@@ -93,7 +93,7 @@ export interface EmployeeItem {
   email: string;
   phone?: string | null;
   position?: string | null;
-  employmentType: "full_time" | "part_time" | "contract" | "intern" | string;
+  employmentType: "full_time" | "part_time" | "contract" | "intern" | "fixed_term" | string;
   status: "active" | "on_leave" | "terminated" | string;
   joinedAt?: string | null;
   avatarUrl?: string | null;
@@ -117,6 +117,8 @@ function formatEmploymentType(type?: string): string {
       return "Contract";
     case "intern":
       return "Intern";
+    case "fixed_term":
+      return "Fixed-Term (FTE)";
     default:
       return type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   }
@@ -645,6 +647,7 @@ export default function EmployeesDirectoryPage() {
                         <SelectItem value="full_time">Full Time</SelectItem>
                         <SelectItem value="part_time">Part Time</SelectItem>
                         <SelectItem value="contract">Contract</SelectItem>
+                        <SelectItem value="fixed_term">Fixed-Term (FTE)</SelectItem>
                         <SelectItem value="intern">Intern</SelectItem>
                       </SelectContent>
                     </Select>

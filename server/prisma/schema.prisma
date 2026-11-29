@@ -265,6 +265,55 @@ model Tenant {
   workspaceSlugRedirects       WorkspaceSlugRedirect[]
   workspaceTodos               WorkspaceTodo[]
   deviceSessions               DeviceSession[]
+  appraisalCycles              AppraisalCycle[]
+  appraisalParticipants        AppraisalParticipant[]
+  appraisalPeerFeedbacks       AppraisalPeerFeedback[]
+  continuousFeedbacks          ContinuousFeedback[]
+  compensationCycles           CompensationCycle[]
+  departmentCompBudgets        DepartmentCompBudget[]
+  compensationProposals        CompensationProposal[]
+  payrollArrearEntries         PayrollArrearEntry[]
+  preboardingCases             PreboardingCase[]
+  candidateVerificationChecks  CandidateVerificationCheck[]
+  preboardingDocuments         PreboardingDocument[]
+  employeeFaceProfiles         EmployeeFaceProfile[]
+  smartAttendancePunches       SmartAttendancePunch[]
+  fieldVisitLogs               FieldVisitLog[]
+  attendanceKioskDevices       AttendanceKioskDevice[]
+  whatsappBotConfig            WhatsAppBotConfig?
+  whatsappBotMessageLogs       WhatsAppBotMessageLog[]
+  engagementSurveys            EngagementSurvey[]
+  engagementSurveyResponses    EngagementSurveyResponse[]
+  engagementPolls              EngagementPoll[]
+  engagementPollVotes          EngagementPollVote[]
+  socialWallPosts              SocialWallPost[]
+  peerKudosTransactions        PeerKudosTransaction[]
+  rewardCatalogItems           RewardCatalogItem[]
+  rewardRedemptions            RewardRedemption[]
+  benefitPlans                 BenefitPlan[]
+  employeeBenefitEnrollments   EmployeeBenefitEnrollment[]
+  benefitClaims                BenefitClaim[]
+  esopGrants                   EsopGrant[]
+  poshIccMembers               PoshIccMember[]
+  poshComplaintCases           PoshComplaintCase[]
+  statutoryCalendarTasks       StatutoryCalendarTask[]
+  workforcePositions           WorkforcePosition[]
+  manpowerRequisitions         ManpowerRequisition[]
+  exitIntelligenceRecords      ExitIntelligenceRecord[]
+  contractorAgencies           ContractorAgency[]
+  contractWorkers              ContractWorker[]
+  competencySkills             CompetencySkill[]
+  employeeSkillAssessments     EmployeeSkillAssessment[]
+  successionCriticalRoles      SuccessionCriticalRole[]
+  successionNominations        SuccessionNomination[]
+  ewaPolicyConfig              EwaPolicyConfig?
+  ewaDrawdownRequests          EwaDrawdownRequest[]
+  vernacularPreferences        VernacularPreference[]
+  enterpriseIntegrationConfigs EnterpriseIntegrationConfig[]
+  integrationExportJobs        IntegrationExportJob[]
+  plantVisitorPasses           PlantVisitorPass[]
+  canteenMealLogs              CanteenMealLog[]
+  ppeUniformIssues             PpeUniformIssue[]
 
   @@map("tenants")
 }
@@ -319,6 +368,13 @@ model Department {
   trainers                     Trainer[]
   trainingSessions             TrainingSession[]
   trainingTypeMasters          TrainingTypeMaster[]
+  appraisalParticipants        AppraisalParticipant[]
+  departmentCompBudgets        DepartmentCompBudget[]
+  preboardingCases             PreboardingCase[]
+  engagementSurveyResponses    EngagementSurveyResponse[]
+  workforcePositions           WorkforcePosition[]
+  manpowerRequisitions         ManpowerRequisition[]
+  successionCriticalRoles      SuccessionCriticalRole[]
 
   @@map("departments")
 }
@@ -370,6 +426,9 @@ model Employee {
   permanentAddress             String?                       @map("permanent_address") @db.Text
   completion480DaysDate        DateTime?                     @map("completion_480_days_date") @db.Date
   permanentEmploymentDate      DateTime?                     @map("permanent_employment_date") @db.Date
+  contractEndDate              DateTime?                     @map("contract_end_date") @db.Date
+  appointmentLetterIssuedAt    DateTime?                     @map("appointment_letter_issued_at")
+  appointmentLetterNumber      String?                       @map("appointment_letter_number") @db.VarChar(80)
   workerAgeClassification      String                        @default("Adult") @map("worker_age_classification") @db.VarChar(20)
   maternityNominationDate      DateTime?                     @map("maternity_nomination_date") @db.Date
   maritalStatus                String?                       @map("marital_status") @db.VarChar(20)
@@ -466,6 +525,39 @@ model Employee {
   timesheets                   Timesheet[]
   assignedTrainingTasks        TrainingTask[]
   wfhRequests                  WfhRequest[]
+  appraisalParticipations      AppraisalParticipant[]        @relation("AppraisalEmployee")
+  appraisalsManaged            AppraisalParticipant[]        @relation("AppraisalManager")
+  appraisalsSkipManaged        AppraisalParticipant[]        @relation("AppraisalSkipManager")
+  appraisalPeerReviewsGiven    AppraisalPeerFeedback[]       @relation("PeerFeedbackReviewer")
+  continuousFeedbackGiven      ContinuousFeedback[]          @relation("ContinuousFeedbackFrom")
+  continuousFeedbackReceived   ContinuousFeedback[]          @relation("ContinuousFeedbackTo")
+  deptCompBudgetsOwned         DepartmentCompBudget[]        @relation("DeptCompBudgetOwner")
+  compensationProposals        CompensationProposal[]
+  payrollArrearEntries         PayrollArrearEntry[]
+  faceProfile                  EmployeeFaceProfile?
+  smartAttendancePunches       SmartAttendancePunch[]
+  fieldVisitLogs               FieldVisitLog[]
+  whatsappBotMessageLogs       WhatsAppBotMessageLog[]
+  engagementSurveyResponses    EngagementSurveyResponse[]
+  engagementPollVotes          EngagementPollVote[]
+  socialWallPosts              SocialWallPost[]
+  kudosGiven                   PeerKudosTransaction[]        @relation("KudosFromEmployee")
+  kudosReceived                PeerKudosTransaction[]        @relation("KudosToEmployee")
+  rewardRedemptions            RewardRedemption[]
+  benefitEnrollments           EmployeeBenefitEnrollment[]
+  benefitClaims                BenefitClaim[]
+  esopGrants                   EsopGrant[]
+  poshIccMemberships           PoshIccMember[]
+  poshComplaintsFiled          PoshComplaintCase[]
+  exitIntelligenceRecords      ExitIntelligenceRecord[]
+  skillAssessments             EmployeeSkillAssessment[]
+  successionIncumbentRoles     SuccessionCriticalRole[]      @relation("SuccessionIncumbent")
+  successionNominations        SuccessionNomination[]        @relation("SuccessionCandidate")
+  ewaDrawdownRequests          EwaDrawdownRequest[]
+  vernacularPreference         VernacularPreference?
+  hostedVisitorPasses          PlantVisitorPass[]
+  canteenMealLogs              CanteenMealLog[]
+  ppeUniformIssues             PpeUniformIssue[]
 
   @@unique([tenantId, employeeCode], name: "uq_employees_tenant_employee_code")
   @@unique([tenantId, email], name: "uq_employees_tenant_email")
@@ -770,6 +862,7 @@ model PayrollRun {
   payslips                Payslip[]
   encashmentRequests      LeaveEncashmentRequest[]
   statutoryReturnFilings  StatutoryReturnFiling[]
+  payrollArrearEntries    PayrollArrearEntry[]
 
   @@index([tenantId, status])
   @@index([tenantId, periodYear, periodMonth])
@@ -5027,6 +5120,13 @@ model Branch {
   trainers            Trainer[]
   trainingSessions    TrainingSession[]
   trainingTypeMasters TrainingTypeMaster[]
+  preboardingCases    PreboardingCase[]
+  smartAttendancePunches SmartAttendancePunch[]
+  attendanceKioskDevices AttendanceKioskDevice[]
+  workforcePositions     WorkforcePosition[]
+  manpowerRequisitions   ManpowerRequisition[]
+  plantVisitorPasses     PlantVisitorPass[]
+  canteenMealLogs        CanteenMealLog[]
 
   @@index([tenantId])
   @@map("branches")
@@ -5046,6 +5146,9 @@ model Designation {
   tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   employees       Employee[]
   jobPostings     JobPosting[]
+  compensationPromotions CompensationProposal[]
+  workforcePositions     WorkforcePosition[]
+  manpowerRequisitions   ManpowerRequisition[]
 
   @@index([tenantId])
   @@map("designations")
@@ -5140,6 +5243,9 @@ model Establishment {
   employees              Employee[]
   tenant                 Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   statutoryReturnFilings StatutoryReturnFiling[]
+  statutoryCalendarTasks StatutoryCalendarTask[]
+  contractorAgencies     ContractorAgency[]
+  contractWorkers        ContractWorker[]
 
   @@index([tenantId, stateCode])
   @@map("establishments")
@@ -6932,6 +7038,258 @@ model GeneratedLetter {
   @@map("generated_letters")
 }
 
+// =========================================================================
+// WAVE 1 ENTERPRISE ADD-ON A1: APPRAISAL CYCLE ENGINE (slug: appraisal-cycles)
+// =========================================================================
+model AppraisalCycle {
+  id                   String                 @id @default(uuid()) @db.VarChar(36)
+  tenantId             String                 @map("tenant_id") @db.VarChar(36)
+  code                 String                 @db.VarChar(50)
+  name                 String                 @db.VarChar(200)
+  cycleType            String                 @default("annual") @map("cycle_type") @db.VarChar(40)
+  financialYear        String                 @default("2026-27") @map("financial_year") @db.VarChar(20)
+  description          String?
+  startDate            DateTime               @map("start_date") @db.Date
+  endDate              DateTime               @map("end_date") @db.Date
+  status               String                 @default("draft") @db.VarChar(40)
+  ratingScaleMax       Int                    @default(5) @map("rating_scale_max")
+  requireCalibration   Boolean                @default(true) @map("require_calibration")
+  stageConfigJson      Json?                  @map("stage_config_json")
+  weightageJson        Json?                  @map("weightage_json")
+  bellCurveTargetsJson Json?                  @map("bell_curve_targets_json")
+  publishedAt          DateTime?              @map("published_at")
+  createdById          String?                @map("created_by_id") @db.VarChar(36)
+  createdAt            DateTime               @default(now()) @map("created_at")
+  updatedAt            DateTime               @updatedAt @map("updated_at")
+  tenant               Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  participants         AppraisalParticipant[]
+  compensationCycles   CompensationCycle[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@map("appraisal_cycles")
+}
+
+model AppraisalParticipant {
+  id                    String                  @id @default(uuid()) @db.VarChar(36)
+  tenantId              String                  @map("tenant_id") @db.VarChar(36)
+  cycleId               String                  @map("cycle_id") @db.VarChar(36)
+  employeeId            String                  @map("employee_id") @db.VarChar(36)
+  managerId             String?                 @map("manager_id") @db.VarChar(36)
+  skipManagerId         String?                 @map("skip_manager_id") @db.VarChar(36)
+  departmentId          String?                 @map("department_id") @db.VarChar(36)
+  stage                 String                  @default("pending") @db.VarChar(40)
+  selfScore             Decimal?                @map("self_score") @db.Decimal(4, 2)
+  selfComments          String?                 @map("self_comments")
+  selfGoalsJson         Json?                   @map("self_goals_json")
+  selfSubmittedAt       DateTime?               @map("self_submitted_at")
+  managerScore          Decimal?                @map("manager_score") @db.Decimal(4, 2)
+  managerComments       String?                 @map("manager_comments")
+  managerSubmittedAt    DateTime?               @map("manager_submitted_at")
+  skipManagerScore      Decimal?                @map("skip_manager_score") @db.Decimal(4, 2)
+  skipManagerComments   String?                 @map("skip_manager_comments")
+  skipApprovedAt        DateTime?               @map("skip_approved_at")
+  peer360Score          Decimal?                @map("peer_360_score") @db.Decimal(4, 2)
+  computedWeightedScore Decimal?                @map("computed_weighted_score") @db.Decimal(4, 2)
+  calibratedRating      Decimal?                @map("calibrated_rating") @db.Decimal(4, 2)
+  potentialRating       String?                 @map("potential_rating") @db.VarChar(20)
+  nineBoxCell           String?                 @map("nine_box_cell") @db.VarChar(40)
+  calibrationReason     String?                 @map("calibration_reason")
+  publishedAt           DateTime?               @map("published_at")
+  acknowledgedAt        DateTime?               @map("acknowledged_at")
+  employeeAckRemarks    String?                 @map("employee_ack_remarks")
+  createdAt             DateTime                @default(now()) @map("created_at")
+  updatedAt             DateTime                @updatedAt @map("updated_at")
+  tenant                Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cycle                 AppraisalCycle          @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  employee              Employee                @relation("AppraisalEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  manager               Employee?               @relation("AppraisalManager", fields: [managerId], references: [id])
+  skipManager           Employee?               @relation("AppraisalSkipManager", fields: [skipManagerId], references: [id])
+  department            Department?             @relation(fields: [departmentId], references: [id])
+  peerFeedbacks         AppraisalPeerFeedback[]
+
+  @@unique([cycleId, employeeId])
+  @@index([tenantId, cycleId, stage])
+  @@index([tenantId, employeeId])
+  @@map("appraisal_participants")
+}
+
+model AppraisalPeerFeedback {
+  id                    String               @id @default(uuid()) @db.VarChar(36)
+  tenantId              String               @map("tenant_id") @db.VarChar(36)
+  participantId         String               @map("participant_id") @db.VarChar(36)
+  reviewerId            String               @map("reviewer_id") @db.VarChar(36)
+  relationship          String               @default("peer") @db.VarChar(40)
+  isAnonymous           Boolean              @default(true) @map("is_anonymous")
+  rating                Decimal?             @db.Decimal(4, 2)
+  strengths             String?
+  improvements          String?
+  competencyRatingsJson Json?                @map("competency_ratings_json")
+  status                String               @default("pending") @db.VarChar(30)
+  submittedAt           DateTime?            @map("submitted_at")
+  createdAt             DateTime             @default(now()) @map("created_at")
+  updatedAt             DateTime             @updatedAt @map("updated_at")
+  tenant                Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  participant           AppraisalParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  reviewer              Employee             @relation("PeerFeedbackReviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+
+  @@unique([participantId, reviewerId])
+  @@index([tenantId, reviewerId, status])
+  @@map("appraisal_peer_feedback")
+}
+
+model ContinuousFeedback {
+  id             String   @id @default(uuid()) @db.VarChar(36)
+  tenantId       String   @map("tenant_id") @db.VarChar(36)
+  fromEmployeeId String   @map("from_employee_id") @db.VarChar(36)
+  toEmployeeId   String   @map("to_employee_id") @db.VarChar(36)
+  type           String   @default("praise") @db.VarChar(30)
+  visibility     String   @default("private_both") @db.VarChar(30)
+  message        String
+  tagsJson       Json?    @map("tags_json")
+  createdAt      DateTime @default(now()) @map("created_at")
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  fromEmployee   Employee @relation("ContinuousFeedbackFrom", fields: [fromEmployeeId], references: [id], onDelete: Cascade)
+  toEmployee     Employee @relation("ContinuousFeedbackTo", fields: [toEmployeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, toEmployeeId])
+  @@index([tenantId, fromEmployeeId])
+  @@map("continuous_feedback")
+}
+
+// =========================================================================
+// WAVE 1 ENTERPRISE ADD-ON A2: COMPENSATION & INCREMENT CYCLE (slug: compensation-planning)
+// =========================================================================
+model CompensationCycle {
+  id                     String                 @id @default(uuid()) @db.VarChar(36)
+  tenantId               String                 @map("tenant_id") @db.VarChar(36)
+  code                   String                 @db.VarChar(50)
+  name                   String                 @db.VarChar(200)
+  financialYear          String                 @default("2026-27") @map("financial_year") @db.VarChar(20)
+  linkedAppraisalCycleId String?                @map("linked_appraisal_cycle_id") @db.VarChar(36)
+  effectiveDate          DateTime               @map("effective_date") @db.Date
+  currency               String                 @default("INR") @db.VarChar(10)
+  totalBudgetPercent     Decimal                @default(10.00) @map("total_budget_percent") @db.Decimal(5, 2)
+  totalBudgetAmount      Decimal                @default(0.00) @map("total_budget_amount") @db.Decimal(15, 2)
+  allocatedBudgetAmount  Decimal                @default(0.00) @map("allocated_budget_amount") @db.Decimal(15, 2)
+  status                 String                 @default("draft") @db.VarChar(40)
+  meritMatrixJson        Json?                  @map("merit_matrix_json")
+  guardrailsJson         Json?                  @map("guardrails_json")
+  appliedAt              DateTime?              @map("applied_at")
+  createdById            String?                @map("created_by_id") @db.VarChar(36)
+  createdAt              DateTime               @default(now()) @map("created_at")
+  updatedAt              DateTime               @updatedAt @map("updated_at")
+  tenant                 Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  linkedAppraisalCycle   AppraisalCycle?        @relation(fields: [linkedAppraisalCycleId], references: [id])
+  departmentBudgets      DepartmentCompBudget[]
+  proposals              CompensationProposal[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@map("compensation_cycles")
+}
+
+model DepartmentCompBudget {
+  id                    String                 @id @default(uuid()) @db.VarChar(36)
+  tenantId              String                 @map("tenant_id") @db.VarChar(36)
+  compCycleId           String                 @map("comp_cycle_id") @db.VarChar(36)
+  departmentId          String?                @map("department_id") @db.VarChar(36)
+  departmentName        String                 @default("General") @map("department_name") @db.VarChar(150)
+  managerOwnerId        String?                @map("manager_owner_id") @db.VarChar(36)
+  headcountEligible     Int                    @default(0) @map("headcount_eligible")
+  currentPayrollPool    Decimal                @default(0.00) @map("current_payroll_pool") @db.Decimal(15, 2)
+  budgetPercent         Decimal                @default(10.00) @map("budget_percent") @db.Decimal(5, 2)
+  allocatedBudgetAmount Decimal                @default(0.00) @map("allocated_budget_amount") @db.Decimal(15, 2)
+  utilizedAmount        Decimal                @default(0.00) @map("utilized_amount") @db.Decimal(15, 2)
+  status                String                 @default("open") @db.VarChar(30)
+  submittedAt           DateTime?              @map("submitted_at")
+  approvedAt            DateTime?              @map("approved_at")
+  createdAt             DateTime               @default(now()) @map("created_at")
+  updatedAt             DateTime               @updatedAt @map("updated_at")
+  tenant                Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  compCycle             CompensationCycle      @relation(fields: [compCycleId], references: [id], onDelete: Cascade)
+  department            Department?            @relation(fields: [departmentId], references: [id])
+  managerOwner          Employee?              @relation("DeptCompBudgetOwner", fields: [managerOwnerId], references: [id])
+  proposals             CompensationProposal[]
+
+  @@index([tenantId, compCycleId])
+  @@map("department_comp_budgets")
+}
+
+model CompensationProposal {
+  id                       String                @id @default(uuid()) @db.VarChar(36)
+  tenantId                 String                @map("tenant_id") @db.VarChar(36)
+  compCycleId              String                @map("comp_cycle_id") @db.VarChar(36)
+  departmentBudgetId       String?               @map("department_budget_id") @db.VarChar(36)
+  employeeId               String                @map("employee_id") @db.VarChar(36)
+  appraisalRating          Decimal?              @map("appraisal_rating") @db.Decimal(4, 2)
+  currentAnnualCtc         Decimal               @default(0.00) @map("current_annual_ctc") @db.Decimal(15, 2)
+  currentMonthlyCtc        Decimal               @default(0.00) @map("current_monthly_ctc") @db.Decimal(15, 2)
+  compaRatio               Decimal               @default(1.00) @map("compa_ratio") @db.Decimal(5, 3)
+  recommendedMinPct        Decimal               @default(0.00) @map("recommended_min_pct") @db.Decimal(5, 2)
+  recommendedHikePct       Decimal               @default(0.00) @map("recommended_hike_pct") @db.Decimal(5, 2)
+  recommendedMaxPct        Decimal               @default(0.00) @map("recommended_max_pct") @db.Decimal(5, 2)
+  proposedHikePct          Decimal               @default(0.00) @map("proposed_hike_pct") @db.Decimal(5, 2)
+  proposedAnnualCtc        Decimal               @default(0.00) @map("proposed_annual_ctc") @db.Decimal(15, 2)
+  proposedMonthlyCtc       Decimal               @default(0.00) @map("proposed_monthly_ctc") @db.Decimal(15, 2)
+  lumpSumBonus             Decimal               @default(0.00) @map("lump_sum_bonus") @db.Decimal(15, 2)
+  promotionDesignationId   String?               @map("promotion_designation_id") @db.VarChar(36)
+  isGuardrailException     Boolean               @default(false) @map("is_guardrail_exception")
+  exceptionReason          String?               @map("exception_reason")
+  labourCode50PctCompliant Boolean               @default(true) @map("labour_code_50pct_compliant")
+  status                   String                @default("draft") @db.VarChar(40)
+  hrApprovedBy             String?               @map("hr_approved_by") @db.VarChar(150)
+  hrApprovedAt             DateTime?             @map("hr_approved_at")
+  financeApprovedBy        String?               @map("finance_approved_by") @db.VarChar(150)
+  financeApprovedAt        DateTime?             @map("finance_approved_at")
+  effectiveDate            DateTime              @map("effective_date") @db.Date
+  appliedAssignmentId      String?               @map("applied_assignment_id") @db.VarChar(36)
+  revisionLetterId         String?               @map("revision_letter_id") @db.VarChar(36)
+  esignStatus              String                @default("not_sent") @map("esign_status") @db.VarChar(30)
+  esignSignedAt            DateTime?             @map("esign_signed_at")
+  remarks                  String?
+  createdAt                DateTime              @default(now()) @map("created_at")
+  updatedAt                DateTime              @updatedAt @map("updated_at")
+  tenant                   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  compCycle                CompensationCycle     @relation(fields: [compCycleId], references: [id], onDelete: Cascade)
+  departmentBudget         DepartmentCompBudget? @relation(fields: [departmentBudgetId], references: [id])
+  employee                 Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  promotionDesignation     Designation?          @relation(fields: [promotionDesignationId], references: [id])
+  arrearEntries            PayrollArrearEntry[]
+
+  @@unique([compCycleId, employeeId])
+  @@index([tenantId, compCycleId, status])
+  @@index([tenantId, employeeId])
+  @@map("compensation_proposals")
+}
+
+model PayrollArrearEntry {
+  id                String                @id @default(uuid()) @db.VarChar(36)
+  tenantId          String                @map("tenant_id") @db.VarChar(36)
+  employeeId        String                @map("employee_id") @db.VarChar(36)
+  compProposalId    String?               @map("comp_proposal_id") @db.VarChar(36)
+  payrollRunId      String?               @map("payroll_run_id") @db.VarChar(36)
+  sourceType        String                @default("salary_revision") @map("source_type") @db.VarChar(40)
+  effectiveFrom     DateTime              @map("effective_from") @db.Date
+  effectiveTo       DateTime              @map("effective_to") @db.Date
+  monthsCount       Decimal               @default(1.00) @map("months_count") @db.Decimal(5, 2)
+  monthlyDiffAmount Decimal               @default(0.00) @map("monthly_diff_amount") @db.Decimal(15, 2)
+  totalArrearAmount Decimal               @default(0.00) @map("total_arrear_amount") @db.Decimal(15, 2)
+  status            String                @default("pending") @db.VarChar(30)
+  paidAt            DateTime?             @map("paid_at")
+  remarks           String?
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @updatedAt @map("updated_at")
+  tenant            Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee          Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  compProposal      CompensationProposal? @relation(fields: [compProposalId], references: [id], onDelete: SetNull)
+  payrollRun        PayrollRun?           @relation(fields: [payrollRunId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, employeeId, status])
+  @@index([tenantId, status])
+  @@map("payroll_arrear_entries")
+}
+
 enum AppRole {
   super_admin
   hr_admin
@@ -6944,6 +7302,7 @@ enum EmploymentType {
   part_time
   contract
   intern
+  fixed_term
 }
 
 enum EmployeeStatus {
@@ -7453,4 +7812,997 @@ model TenantMailTemplate {
   @@unique([tenantId, eventKey])
   @@index([tenantId, module])
   @@map("tenant_mail_templates")
+}
+
+// =========================================================================
+// WAVE 1 (A3): ENTERPRISE PRE-BOARDING, CANDIDATE PORTAL & INDIA KYC / BGV
+// =========================================================================
+
+model PreboardingCase {
+  id                      String                       @id @default(uuid()) @db.VarChar(36)
+  tenantId                String                       @map("tenant_id") @db.VarChar(36)
+  candidateId             String?                      @map("candidate_id") @db.VarChar(36)
+  offerId                 String?                      @map("offer_id") @db.VarChar(36)
+  onboardingId            String?                      @map("onboarding_id") @db.VarChar(36)
+  convertedEmployeeId     String?                      @map("converted_employee_id") @db.VarChar(36)
+  portalToken             String                       @unique @map("portal_token") @db.VarChar(96)
+  tokenExpiresAt          DateTime?                    @map("token_expires_at")
+  candidateName           String                       @map("candidate_name") @db.VarChar(180)
+  candidateEmail          String                       @map("candidate_email") @db.VarChar(255)
+  candidatePhone          String?                      @map("candidate_phone") @db.VarChar(50)
+  designationTitle        String?                      @map("designation_title") @db.VarChar(150)
+  departmentId            String?                      @map("department_id") @db.VarChar(36)
+  branchId                String?                      @map("branch_id") @db.VarChar(36)
+  employmentType          String                       @default("full_time") @map("employment_type") @db.VarChar(30)
+  joiningDate             DateTime                     @map("joining_date") @db.Date
+  annualCtc               Decimal?                     @map("annual_ctc") @db.Decimal(12, 2)
+  status                  String                       @default("invited") @db.VarChar(40)
+  progressPct             Int                          @default(0) @map("progress_pct")
+  personalDetailsJson     Json?                        @map("personal_details_json")
+  kycProfileJson          Json?                        @map("kyc_profile_json")
+  appointmentLetterNumber String?                      @map("appointment_letter_number") @db.VarChar(80)
+  appointmentLetterHtml   String?                      @map("appointment_letter_html") @db.Text
+  appointmentLetterId     String?                      @map("appointment_letter_id") @db.VarChar(36)
+  esignStatus             String                       @default("pending") @map("esign_status") @db.VarChar(30)
+  esignSignedAt           DateTime?                    @map("esign_signed_at")
+  esignProvider           String?                      @map("esign_provider") @db.VarChar(50)
+  esignIp                 String?                      @map("esign_ip") @db.VarChar(100)
+  bgvVendor               String?                      @map("bgv_vendor") @db.VarChar(50)
+  bgvOrderRef             String?                      @map("bgv_order_ref") @db.VarChar(100)
+  bgvStatus               String                       @default("not_ordered") @map("bgv_status") @db.VarChar(40)
+  notes                   String?
+  createdAt               DateTime                     @default(now()) @map("created_at")
+  updatedAt               DateTime                     @updatedAt @map("updated_at")
+  tenant                  Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  department              Department?                  @relation(fields: [departmentId], references: [id])
+  branch                  Branch?                      @relation(fields: [branchId], references: [id])
+  checks                  CandidateVerificationCheck[]
+  documents               PreboardingDocument[]
+
+  @@index([tenantId, status])
+  @@index([tenantId, joiningDate])
+  @@index([candidateId])
+  @@index([offerId])
+  @@map("preboarding_cases")
+}
+
+model CandidateVerificationCheck {
+  id                String          @id @default(uuid()) @db.VarChar(36)
+  tenantId          String          @map("tenant_id") @db.VarChar(36)
+  preboardingCaseId String          @map("preboarding_case_id") @db.VarChar(36)
+  checkType         String          @map("check_type") @db.VarChar(50)
+  provider          String          @default("sandbox_kyc_v1") @db.VarChar(60)
+  inputSummary      String?         @map("input_summary") @db.VarChar(180)
+  status            String          @default("pending") @db.VarChar(30)
+  externalRefId     String?         @map("external_ref_id") @db.VarChar(120)
+  confidenceScore   Float?          @map("confidence_score")
+  resultJson        Json?           @map("result_json")
+  remarks           String?
+  verifiedBy        String?         @map("verified_by") @db.VarChar(150)
+  verifiedAt        DateTime?       @map("verified_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  preboardingCase   PreboardingCase @relation(fields: [preboardingCaseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, preboardingCaseId])
+  @@index([tenantId, checkType, status])
+  @@map("candidate_verification_checks")
+}
+
+model PreboardingDocument {
+  id                String          @id @default(uuid()) @db.VarChar(36)
+  tenantId          String          @map("tenant_id") @db.VarChar(36)
+  preboardingCaseId String          @map("preboarding_case_id") @db.VarChar(36)
+  docType           String          @map("doc_type") @db.VarChar(50)
+  title             String          @db.VarChar(160)
+  fileName          String?         @map("file_name") @db.VarChar(255)
+  fileUrl           String?         @map("file_url") @db.Text
+  isMandatory       Boolean         @default(true) @map("is_mandatory")
+  status            String          @default("pending") @db.VarChar(30)
+  rejectionReason   String?         @map("rejection_reason")
+  uploadedAt        DateTime?       @map("uploaded_at")
+  verifiedBy        String?         @map("verified_by") @db.VarChar(150)
+  verifiedAt        DateTime?       @map("verified_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  preboardingCase   PreboardingCase @relation(fields: [preboardingCaseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, preboardingCaseId])
+  @@map("preboarding_documents")
+}
+
+// =========================================================================
+// WAVE 1 (A4): SMART ATTENDANCE (SELFIE, FACE MATCH, FIELD FORCE & KIOSK)
+// =========================================================================
+
+model EmployeeFaceProfile {
+  id                String    @id @default(uuid()) @db.VarChar(36)
+  tenantId          String    @map("tenant_id") @db.VarChar(36)
+  employeeId        String    @unique @map("employee_id") @db.VarChar(36)
+  enrolledPhotoUrl  String    @map("enrolled_photo_url") @db.Text
+  faceSignatureHash String    @map("face_signature_hash") @db.VarChar(128)
+  provider          String    @default("sandbox_face_v1") @db.VarChar(50)
+  status            String    @default("active") @db.VarChar(30)
+  enrolledBy        String?   @map("enrolled_by") @db.VarChar(150)
+  enrolledAt        DateTime  @default(now()) @map("enrolled_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee          Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@map("employee_face_profiles")
+}
+
+model AttendanceKioskDevice {
+  id                String                 @id @default(uuid()) @db.VarChar(36)
+  tenantId          String                 @map("tenant_id") @db.VarChar(36)
+  branchId          String?                @map("branch_id") @db.VarChar(36)
+  name              String                 @db.VarChar(150)
+  kioskCode         String                 @map("kiosk_code") @db.VarChar(40)
+  pinHash           String                 @map("pin_hash") @db.VarChar(128)
+  locationLabel     String?                @map("location_label") @db.VarChar(200)
+  requireSelfie     Boolean                @default(true) @map("require_selfie")
+  allowOfflineQueue Boolean                @default(true) @map("allow_offline_queue")
+  status            String                 @default("active") @db.VarChar(30)
+  lastHeartbeatAt   DateTime?              @map("last_heartbeat_at")
+  createdAt         DateTime               @default(now()) @map("created_at")
+  updatedAt         DateTime               @updatedAt @map("updated_at")
+  tenant            Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch            Branch?                @relation(fields: [branchId], references: [id])
+  punches           SmartAttendancePunch[]
+
+  @@unique([tenantId, kioskCode])
+  @@index([tenantId, status])
+  @@map("attendance_kiosk_devices")
+}
+
+model SmartAttendancePunch {
+  id                       String                 @id @default(uuid()) @db.VarChar(36)
+  tenantId                 String                 @map("tenant_id") @db.VarChar(36)
+  employeeId               String                 @map("employee_id") @db.VarChar(36)
+  attendanceId             String?                @map("attendance_id") @db.VarChar(36)
+  branchId                 String?                @map("branch_id") @db.VarChar(36)
+  kioskId                  String?                @map("kiosk_id") @db.VarChar(36)
+  punchType                String                 @map("punch_type") @db.VarChar(20)
+  captureMode              String                 @default("selfie_mobile") @map("capture_mode") @db.VarChar(30)
+  punchTime                DateTime               @default(now()) @map("punch_time")
+  latitude                 Float?
+  longitude                Float?
+  accuracyMeters           Float?                 @map("accuracy_meters")
+  distanceFromBranchMeters Float?                 @map("distance_from_branch_meters")
+  geofenceStatus           String                 @default("unknown") @map("geofence_status") @db.VarChar(30)
+  selfiePhotoUrl           String?                @map("selfie_photo_url") @db.Text
+  faceMatchScore           Float?                 @map("face_match_score")
+  faceMatchStatus          String                 @default("not_enrolled") @map("face_match_status") @db.VarChar(30)
+  livenessPassed           Boolean                @default(true) @map("liveness_passed")
+  offlineClientUuid        String?                @map("offline_client_uuid") @db.VarChar(80)
+  syncedAt                 DateTime?              @map("synced_at")
+  verificationStatus       String                 @default("verified") @map("verification_status") @db.VarChar(30)
+  flagReason               String?                @map("flag_reason")
+  reviewedBy               String?                @map("reviewed_by") @db.VarChar(150)
+  reviewedAt               DateTime?              @map("reviewed_at")
+  deviceInfo               String?                @map("device_info") @db.VarChar(255)
+  createdAt                DateTime               @default(now()) @map("created_at")
+  tenant                   Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee                 Employee               @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  branch                   Branch?                @relation(fields: [branchId], references: [id])
+  kiosk                    AttendanceKioskDevice? @relation(fields: [kioskId], references: [id])
+
+  @@unique([tenantId, offlineClientUuid])
+  @@index([tenantId, punchTime])
+  @@index([tenantId, employeeId, punchTime])
+  @@index([tenantId, verificationStatus])
+  @@map("smart_attendance_punches")
+}
+
+model FieldVisitLog {
+  id               String    @id @default(uuid()) @db.VarChar(36)
+  tenantId         String    @map("tenant_id") @db.VarChar(36)
+  employeeId       String    @map("employee_id") @db.VarChar(36)
+  clientName       String    @map("client_name") @db.VarChar(180)
+  siteAddress      String?   @map("site_address") @db.VarChar(300)
+  purpose          String?   @db.VarChar(255)
+  status           String    @default("checked_in") @db.VarChar(30)
+  checkInAt        DateTime  @default(now()) @map("check_in_at")
+  checkInLat       Float?    @map("check_in_lat")
+  checkInLng       Float?    @map("check_in_lng")
+  checkInSelfieUrl String?   @map("check_in_selfie_url") @db.Text
+  checkOutAt       DateTime? @map("check_out_at")
+  checkOutLat      Float?    @map("check_out_lat")
+  checkOutLng      Float?    @map("check_out_lng")
+  distanceKm       Float?    @map("distance_km")
+  outcomeNotes     String?   @map("outcome_notes")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee         Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, employeeId, checkInAt])
+  @@index([tenantId, status])
+  @@map("field_visit_logs")
+}
+
+// =========================================================================
+// WAVE 1 (A5): WHATSAPP SELF-SERVICE BOT (ESS & MANAGER APPROVALS)
+// =========================================================================
+
+model WhatsAppBotConfig {
+  id                 String   @id @default(uuid()) @db.VarChar(36)
+  tenantId           String   @unique @map("tenant_id") @db.VarChar(36)
+  provider           String   @default("sandbox_whatsapp_v1") @db.VarChar(50)
+  phoneNumberId      String?  @map("phone_number_id") @db.VarChar(120)
+  businessAccountId  String?  @map("business_account_id") @db.VarChar(120)
+  verifyToken        String   @default("masterhrms-wa-verify") @map("verify_token") @db.VarChar(120)
+  displayPhone       String?  @map("display_phone") @db.VarChar(40)
+  isActive           Boolean  @default(true) @map("is_active")
+  enabledIntentsJson Json?    @map("enabled_intents_json")
+  welcomeMessage     String?  @map("welcome_message") @db.Text
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("whatsapp_bot_configs")
+}
+
+model WhatsAppBotMessageLog {
+  id               String    @id @default(uuid()) @db.VarChar(36)
+  tenantId         String    @map("tenant_id") @db.VarChar(36)
+  employeeId       String?   @map("employee_id") @db.VarChar(36)
+  fromPhone        String    @map("from_phone") @db.VarChar(50)
+  direction        String    @default("inbound") @db.VarChar(20)
+  rawMessage       String    @map("raw_message") @db.Text
+  parsedIntent     String    @map("parsed_intent") @db.VarChar(60)
+  executionStatus  String    @default("processed") @map("execution_status") @db.VarChar(30)
+  replyText        String    @map("reply_text") @db.Text
+  linkedEntityType String?   @map("linked_entity_type") @db.VarChar(50)
+  linkedEntityId   String?   @map("linked_entity_id") @db.VarChar(36)
+  channel          String    @default("sandbox") @db.VarChar(30)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee         Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, employeeId])
+  @@index([tenantId, parsedIntent])
+  @@map("whatsapp_bot_message_logs")
+}
+
+// =========================================================================
+// WAVE 2 (A6): EMPLOYEE ENGAGEMENT SUITE (eNPS, SURVEYS, POLLS, WALL, KUDOS)
+// =========================================================================
+
+model EngagementSurvey {
+  id                String                     @id @default(uuid()) @db.VarChar(36)
+  tenantId          String                     @map("tenant_id") @db.VarChar(36)
+  title             String                     @db.VarChar(180)
+  description       String?
+  surveyType        String                     @default("enps") @map("survey_type") @db.VarChar(40)
+  isAnonymous       Boolean                    @default(true) @map("is_anonymous")
+  minAnonymityCount Int                        @default(3) @map("min_anonymity_count")
+  status            String                     @default("active") @db.VarChar(30)
+  questionsJson     Json                       @map("questions_json")
+  startsAt          DateTime?                  @map("starts_at")
+  endsAt            DateTime?                  @map("ends_at")
+  createdBy         String?                    @map("created_by") @db.VarChar(150)
+  createdAt         DateTime                   @default(now()) @map("created_at")
+  updatedAt         DateTime                   @updatedAt @map("updated_at")
+  tenant            Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  responses         EngagementSurveyResponse[]
+
+  @@index([tenantId, status])
+  @@map("engagement_surveys")
+}
+
+model EngagementSurveyResponse {
+  id             String           @id @default(uuid()) @db.VarChar(36)
+  tenantId       String           @map("tenant_id") @db.VarChar(36)
+  surveyId       String           @map("survey_id") @db.VarChar(36)
+  employeeId     String?          @map("employee_id") @db.VarChar(36)
+  departmentId   String?          @map("department_id") @db.VarChar(36)
+  enpsScore      Int?             @map("enps_score")
+  sentimentScore Float?           @map("sentiment_score")
+  answersJson    Json             @map("answers_json")
+  comment        String?          @db.Text
+  submittedAt    DateTime         @default(now()) @map("submitted_at")
+  tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  survey         EngagementSurvey @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  employee       Employee?        @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  department     Department?      @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  @@unique([surveyId, employeeId])
+  @@index([tenantId, surveyId])
+  @@index([tenantId, departmentId])
+  @@map("engagement_survey_responses")
+}
+
+model EngagementPoll {
+  id          String               @id @default(uuid()) @db.VarChar(36)
+  tenantId    String               @map("tenant_id") @db.VarChar(36)
+  question    String               @db.VarChar(255)
+  optionsJson Json                 @map("options_json")
+  isAnonymous Boolean              @default(true) @map("is_anonymous")
+  status      String               @default("active") @db.VarChar(30)
+  expiresAt   DateTime?            @map("expires_at")
+  createdBy   String?              @map("created_by") @db.VarChar(150)
+  createdAt   DateTime             @default(now()) @map("created_at")
+  updatedAt   DateTime             @updatedAt @map("updated_at")
+  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  votes       EngagementPollVote[]
+
+  @@index([tenantId, status])
+  @@map("engagement_polls")
+}
+
+model EngagementPollVote {
+  id         String         @id @default(uuid()) @db.VarChar(36)
+  tenantId   String         @map("tenant_id") @db.VarChar(36)
+  pollId     String         @map("poll_id") @db.VarChar(36)
+  employeeId String         @map("employee_id") @db.VarChar(36)
+  optionId   String         @map("option_id") @db.VarChar(60)
+  votedAt    DateTime       @default(now()) @map("voted_at")
+  tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  poll       EngagementPoll @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  employee   Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, employeeId])
+  @@index([tenantId, pollId])
+  @@map("engagement_poll_votes")
+}
+
+model SocialWallPost {
+  id               String   @id @default(uuid()) @db.VarChar(36)
+  tenantId         String   @map("tenant_id") @db.VarChar(36)
+  authorEmployeeId String   @map("author_employee_id") @db.VarChar(36)
+  postType         String   @default("update") @map("post_type") @db.VarChar(30)
+  content          String   @db.Text
+  tagsJson         Json?    @map("tags_json")
+  likesCount       Int      @default(0) @map("likes_count")
+  likedByJson      Json?    @map("liked_by_json")
+  isPinned         Boolean  @default(false) @map("is_pinned")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  author           Employee @relation(fields: [authorEmployeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("social_wall_posts")
+}
+
+model PeerKudosTransaction {
+  id             String   @id @default(uuid()) @db.VarChar(36)
+  tenantId       String   @map("tenant_id") @db.VarChar(36)
+  fromEmployeeId String   @map("from_employee_id") @db.VarChar(36)
+  toEmployeeId   String   @map("to_employee_id") @db.VarChar(36)
+  points         Int      @default(25)
+  coreValue      String   @default("Teamwork") @map("core_value") @db.VarChar(60)
+  message        String   @db.Text
+  isPublic       Boolean  @default(true) @map("is_public")
+  createdAt      DateTime @default(now()) @map("created_at")
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  fromEmployee   Employee @relation("KudosFromEmployee", fields: [fromEmployeeId], references: [id], onDelete: Cascade)
+  toEmployee     Employee @relation("KudosToEmployee", fields: [toEmployeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, toEmployeeId])
+  @@index([tenantId, fromEmployeeId, createdAt])
+  @@map("peer_kudos_transactions")
+}
+
+model RewardCatalogItem {
+  id          String             @id @default(uuid()) @db.VarChar(36)
+  tenantId    String             @map("tenant_id") @db.VarChar(36)
+  title       String             @db.VarChar(160)
+  description String?
+  category    String             @default("voucher") @db.VarChar(40)
+  pointsCost  Int                @map("points_cost")
+  stockCount  Int?               @map("stock_count")
+  isActive    Boolean            @default(true) @map("is_active")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  redemptions RewardRedemption[]
+
+  @@index([tenantId, isActive])
+  @@map("reward_catalog_items")
+}
+
+model RewardRedemption {
+  id              String            @id @default(uuid()) @db.VarChar(36)
+  tenantId        String            @map("tenant_id") @db.VarChar(36)
+  employeeId      String            @map("employee_id") @db.VarChar(36)
+  rewardItemId    String            @map("reward_item_id") @db.VarChar(36)
+  pointsSpent     Int               @map("points_spent")
+  status          String            @default("requested") @db.VarChar(30)
+  fulfillmentCode String?           @map("fulfillment_code") @db.VarChar(120)
+  fulfilledBy     String?           @map("fulfilled_by") @db.VarChar(150)
+  fulfilledAt     DateTime?         @map("fulfilled_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+  tenant          Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee        Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  rewardItem      RewardCatalogItem @relation(fields: [rewardItemId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, employeeId])
+  @@index([tenantId, status])
+  @@map("reward_redemptions")
+}
+
+// =========================================================================
+// WAVE 2 (A7): BENEFITS ADMINISTRATION (GMC/GPA/GTL, NPS & ESOP)
+// =========================================================================
+
+model BenefitPlan {
+  id                         String                      @id @default(uuid()) @db.VarChar(36)
+  tenantId                   String                      @map("tenant_id") @db.VarChar(36)
+  name                       String                      @db.VarChar(180)
+  planType                   String                      @default("gmc_health") @map("plan_type") @db.VarChar(40)
+  insurerName                String?                     @map("insurer_name") @db.VarChar(160)
+  policyNumber               String?                     @map("policy_number") @db.VarChar(80)
+  baseSumInsured             Decimal                     @default(500000) @map("base_sum_insured") @db.Decimal(12, 2)
+  employerContributionAnnual Decimal                     @default(12000) @map("employer_contribution_annual") @db.Decimal(12, 2)
+  employeeTopUpRatePct       Decimal                     @default(1.25) @map("employee_top_up_rate_pct") @db.Decimal(5, 2)
+  maxDependents              Int                         @default(5) @map("max_dependents")
+  enrollmentOpenUntil        DateTime?                   @map("enrollment_open_until") @db.Date
+  status                     String                      @default("active") @db.VarChar(30)
+  createdAt                  DateTime                    @default(now()) @map("created_at")
+  updatedAt                  DateTime                    @updatedAt @map("updated_at")
+  tenant                     Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  enrollments                EmployeeBenefitEnrollment[]
+
+  @@index([tenantId, status])
+  @@map("benefit_plans")
+}
+
+model EmployeeBenefitEnrollment {
+  id                      String         @id @default(uuid()) @db.VarChar(36)
+  tenantId                String         @map("tenant_id") @db.VarChar(36)
+  benefitPlanId           String         @map("benefit_plan_id") @db.VarChar(36)
+  employeeId              String         @map("employee_id") @db.VarChar(36)
+  baseSumInsured          Decimal        @map("base_sum_insured") @db.Decimal(12, 2)
+  topUpSumInsured         Decimal        @default(0) @map("top_up_sum_insured") @db.Decimal(12, 2)
+  annualEmployeeDeduction Decimal        @default(0) @map("annual_employee_deduction") @db.Decimal(12, 2)
+  monthlyPayrollDeduction Decimal        @default(0) @map("monthly_payroll_deduction") @db.Decimal(12, 2)
+  employerNpsPct          Decimal?       @map("employer_nps_pct") @db.Decimal(5, 2)
+  dependentsJson          Json?          @map("dependents_json")
+  ecardNumber             String?        @map("ecard_number") @db.VarChar(80)
+  status                  String         @default("active") @db.VarChar(30)
+  enrolledAt              DateTime       @default(now()) @map("enrolled_at")
+  createdAt               DateTime       @default(now()) @map("created_at")
+  updatedAt               DateTime       @updatedAt @map("updated_at")
+  tenant                  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  benefitPlan             BenefitPlan    @relation(fields: [benefitPlanId], references: [id], onDelete: Cascade)
+  employee                Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  claims                  BenefitClaim[]
+
+  @@index([tenantId, employeeId])
+  @@index([tenantId, benefitPlanId])
+  @@map("employee_benefit_enrollments")
+}
+
+model BenefitClaim {
+  id             String                    @id @default(uuid()) @db.VarChar(36)
+  tenantId       String                    @map("tenant_id") @db.VarChar(36)
+  enrollmentId   String                    @map("enrollment_id") @db.VarChar(36)
+  employeeId     String                    @map("employee_id") @db.VarChar(36)
+  claimNumber    String                    @map("claim_number") @db.VarChar(60)
+  hospitalName   String                    @map("hospital_name") @db.VarChar(180)
+  admissionDate  DateTime                  @map("admission_date") @db.Date
+  claimAmount    Decimal                   @map("claim_amount") @db.Decimal(12, 2)
+  approvedAmount Decimal?                  @map("approved_amount") @db.Decimal(12, 2)
+  claimType      String                    @default("cashless") @map("claim_type") @db.VarChar(30)
+  status         String                    @default("submitted") @db.VarChar(30)
+  remarks        String?
+  createdAt      DateTime                  @default(now()) @map("created_at")
+  updatedAt      DateTime                  @updatedAt @map("updated_at")
+  tenant         Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  enrollment     EmployeeBenefitEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  employee       Employee                  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@index([tenantId, employeeId])
+  @@map("benefit_claims")
+}
+
+model EsopGrant {
+  id                 String   @id @default(uuid()) @db.VarChar(36)
+  tenantId           String   @map("tenant_id") @db.VarChar(36)
+  employeeId         String   @map("employee_id") @db.VarChar(36)
+  grantCode          String   @map("grant_code") @db.VarChar(60)
+  grantDate          DateTime @map("grant_date") @db.Date
+  totalOptions       Int      @map("total_options")
+  exercisePriceInr   Decimal  @map("exercise_price_inr") @db.Decimal(12, 2)
+  fairMarketValueInr Decimal  @map("fair_market_value_inr") @db.Decimal(12, 2)
+  vestingMonths      Int      @default(48) @map("vesting_months")
+  cliffMonths        Int      @default(12) @map("cliff_months")
+  vestingFrequency   String   @default("monthly") @map("vesting_frequency") @db.VarChar(20)
+  exercisedOptions   Int      @default(0) @map("exercised_options")
+  status             String   @default("active") @db.VarChar(30)
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee           Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, employeeId])
+  @@map("esop_grants")
+}
+
+// =========================================================================
+// WAVE 2 (A8): POSH / ICC INQUIRY & STATUTORY COMPLIANCE CALENDAR
+// =========================================================================
+
+model PoshIccMember {
+  id               String    @id @default(uuid()) @db.VarChar(36)
+  tenantId         String    @map("tenant_id") @db.VarChar(36)
+  employeeId       String?   @map("employee_id") @db.VarChar(36)
+  fullName         String    @map("full_name") @db.VarChar(160)
+  email            String    @db.VarChar(255)
+  phone            String?   @db.VarChar(40)
+  iccRole          String    @default("internal_member") @map("icc_role") @db.VarChar(40)
+  organizationName String?   @map("organization_name") @db.VarChar(180)
+  appointedAt      DateTime  @default(now()) @map("appointed_at")
+  termEndsAt       DateTime? @map("term_ends_at") @db.Date
+  isActive         Boolean   @default(true) @map("is_active")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee         Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, isActive])
+  @@map("posh_icc_members")
+}
+
+model PoshComplaintCase {
+  id                    String    @id @default(uuid()) @db.VarChar(36)
+  tenantId              String    @map("tenant_id") @db.VarChar(36)
+  caseCode              String    @unique @map("case_code") @db.VarChar(50)
+  complainantEmployeeId String?   @map("complainant_employee_id") @db.VarChar(36)
+  isAnonymous           Boolean   @default(false) @map("is_anonymous")
+  respondentName        String    @map("respondent_name") @db.VarChar(180)
+  incidentDate          DateTime  @map("incident_date") @db.Date
+  reportedAt            DateTime  @default(now()) @map("reported_at")
+  inquiryDeadlineAt     DateTime  @map("inquiry_deadline_at")
+  summary               String    @db.Text
+  conciliationRequested Boolean   @default(false) @map("conciliation_requested")
+  status                String    @default("received") @db.VarChar(40)
+  interimReliefJson     Json?     @map("interim_relief_json")
+  findingsSummary       String?   @map("findings_summary") @db.Text
+  actionRecommended     String?   @map("action_recommended") @db.Text
+  closedAt              DateTime? @map("closed_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+  tenant                Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  complainant           Employee? @relation(fields: [complainantEmployeeId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@index([tenantId, inquiryDeadlineAt])
+  @@map("posh_complaint_cases")
+}
+
+model StatutoryCalendarTask {
+  id              String         @id @default(uuid()) @db.VarChar(36)
+  tenantId        String         @map("tenant_id") @db.VarChar(36)
+  establishmentId String?        @map("establishment_id") @db.VarChar(36)
+  complianceType  String         @map("compliance_type") @db.VarChar(50)
+  title           String         @db.VarChar(200)
+  periodLabel     String         @map("period_label") @db.VarChar(60)
+  dueDate         DateTime       @map("due_date") @db.Date
+  status          String         @default("upcoming") @db.VarChar(30)
+  challanRef      String?        @map("challan_ref") @db.VarChar(120)
+  filedBy         String?        @map("filed_by") @db.VarChar(150)
+  filedAt         DateTime?      @map("filed_at")
+  notes           String?
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+  tenant          Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  establishment   Establishment? @relation(fields: [establishmentId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, dueDate])
+  @@index([tenantId, status])
+  @@map("statutory_calendar_tasks")
+}
+
+// =========================================================================
+// WAVE 2 (A9): WORKFORCE PLANNING & POSITION MANAGEMENT
+// =========================================================================
+
+model WorkforcePosition {
+  id                       String                @id @default(uuid()) @db.VarChar(36)
+  tenantId                 String                @map("tenant_id") @db.VarChar(36)
+  positionCode             String                @map("position_code") @db.VarChar(60)
+  title                    String                @db.VarChar(180)
+  departmentId             String?               @map("department_id") @db.VarChar(36)
+  branchId                 String?               @map("branch_id") @db.VarChar(36)
+  designationId            String?               @map("designation_id") @db.VarChar(36)
+  fiscalYear               String                @default("2026-27") @map("fiscal_year") @db.VarChar(20)
+  sanctionedHeadcount      Int                   @default(1) @map("sanctioned_headcount")
+  filledHeadcount          Int                   @default(0) @map("filled_headcount")
+  budgetedAnnualCtcPerSeat Decimal               @map("budgeted_annual_ctc_per_seat") @db.Decimal(12, 2)
+  totalBudgetAmount        Decimal               @map("total_budget_amount") @db.Decimal(14, 2)
+  status                   String                @default("active") @db.VarChar(30)
+  createdAt                DateTime              @default(now()) @map("created_at")
+  updatedAt                DateTime              @updatedAt @map("updated_at")
+  tenant                   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  department               Department?           @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  branch                   Branch?               @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  designation              Designation?          @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  requisitions             ManpowerRequisition[]
+
+  @@unique([tenantId, positionCode])
+  @@index([tenantId, fiscalYear])
+  @@map("workforce_positions")
+}
+
+model ManpowerRequisition {
+  id                 String             @id @default(uuid()) @db.VarChar(36)
+  tenantId           String             @map("tenant_id") @db.VarChar(36)
+  requisitionCode    String             @map("requisition_code") @db.VarChar(60)
+  positionId         String?            @map("position_id") @db.VarChar(36)
+  departmentId       String?            @map("department_id") @db.VarChar(36)
+  branchId           String?            @map("branch_id") @db.VarChar(36)
+  designationId      String?            @map("designation_id") @db.VarChar(36)
+  roleTitle          String             @map("role_title") @db.VarChar(180)
+  requisitionType    String             @default("new_budgeted") @map("requisition_type") @db.VarChar(40)
+  openingsCount      Int                @default(1) @map("openings_count")
+  targetAnnualCtc    Decimal            @map("target_annual_ctc") @db.Decimal(12, 2)
+  justification      String?            @db.Text
+  requestedById      String?            @map("requested_by_id") @db.VarChar(150)
+  status             String             @default("pending_approval") @db.VarChar(30)
+  approvedBy         String?            @map("approved_by") @db.VarChar(150)
+  approvedAt         DateTime?          @map("approved_at")
+  linkedJobPostingId String?            @map("linked_job_posting_id") @db.VarChar(36)
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+  tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  position           WorkforcePosition? @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  department         Department?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  branch             Branch?            @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  designation        Designation?       @relation(fields: [designationId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@map("manpower_requisitions")
+}
+
+// =========================================================================
+// WAVE 2 (A10): EXIT 2.0 (BUYOUT, EXIT INTERVIEWS, REHIRE & ALUMNI)
+// =========================================================================
+
+model ExitIntelligenceRecord {
+  id                       String   @id @default(uuid()) @db.VarChar(36)
+  tenantId                 String   @map("tenant_id") @db.VarChar(36)
+  employeeId               String   @map("employee_id") @db.VarChar(36)
+  employeeExitId           String?  @map("employee_exit_id") @db.VarChar(36)
+  employeeName             String   @map("employee_name") @db.VarChar(180)
+  employeeCode             String   @map("employee_code") @db.VarChar(60)
+  departmentName           String?  @map("department_name") @db.VarChar(150)
+  lastWorkingDay           DateTime @map("last_working_day") @db.Date
+  requiredNoticeDays       Int      @default(60) @map("required_notice_days")
+  servedNoticeDays         Int      @default(60) @map("served_notice_days")
+  shortfallDays            Int      @default(0) @map("shortfall_days")
+  monthlyBaseSalary        Decimal  @default(0) @map("monthly_base_salary") @db.Decimal(12, 2)
+  buyoutAmountInr          Decimal  @default(0) @map("buyout_amount_inr") @db.Decimal(12, 2)
+  buyoutDirection          String   @default("none") @map("buyout_direction") @db.VarChar(30)
+  primaryExitReason        String   @default("career_growth") @map("primary_exit_reason") @db.VarChar(50)
+  overallExperienceRating  Int?     @map("overall_experience_rating")
+  managerRating            Int?     @map("manager_rating")
+  wouldRecommendCompany    Boolean? @map("would_recommend_company")
+  exitInterviewAnswersJson Json?    @map("exit_interview_answers_json")
+  rehireEligibility        String   @default("eligible") @map("rehire_eligibility") @db.VarChar(30)
+  rehireNotes              String?  @map("rehire_notes")
+  alumniOptIn              Boolean  @default(true) @map("alumni_opt_in")
+  alumniEmail              String?  @map("alumni_email") @db.VarChar(255)
+  alumniPhone              String?  @map("alumni_phone") @db.VarChar(40)
+  boomerangStatus          String   @default("alumni") @map("boomerang_status") @db.VarChar(30)
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+  tenant                   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee                 Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, rehireEligibility])
+  @@index([tenantId, primaryExitReason])
+  @@map("exit_intelligence_records")
+}
+
+// =========================================================================
+// WAVE 2 (A11): CONTRACT LABOUR (CLRA) MANAGEMENT
+// =========================================================================
+
+model ContractorAgency {
+  id                 String           @id @default(uuid()) @db.VarChar(36)
+  tenantId           String           @map("tenant_id") @db.VarChar(36)
+  establishmentId    String?          @map("establishment_id") @db.VarChar(36)
+  agencyName         String           @map("agency_name") @db.VarChar(200)
+  contactPerson      String           @map("contact_person") @db.VarChar(150)
+  phone              String           @db.VarChar(40)
+  email              String?          @db.VarChar(255)
+  gstin              String?          @db.VarChar(30)
+  clraLicenseNumber  String           @map("clra_license_number") @db.VarChar(80)
+  licenseValidUntil  DateTime         @map("license_valid_until") @db.Date
+  maxLicensedWorkers Int              @default(50) @map("max_licensed_workers")
+  epfSubCode         String?          @map("epf_sub_code") @db.VarChar(60)
+  esicSubCode        String?          @map("esic_sub_code") @db.VarChar(60)
+  status             String           @default("active") @db.VarChar(30)
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  tenant             Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  establishment      Establishment?   @relation(fields: [establishmentId], references: [id], onDelete: SetNull)
+  workers            ContractWorker[]
+
+  @@index([tenantId, status])
+  @@map("contractor_agencies")
+}
+
+model ContractWorker {
+  id                       String           @id @default(uuid()) @db.VarChar(36)
+  tenantId                 String           @map("tenant_id") @db.VarChar(36)
+  contractorAgencyId       String           @map("contractor_agency_id") @db.VarChar(36)
+  establishmentId          String?          @map("establishment_id") @db.VarChar(36)
+  workerCode               String           @map("worker_code") @db.VarChar(60)
+  fullName                 String           @map("full_name") @db.VarChar(180)
+  phone                    String?          @db.VarChar(40)
+  aadhaarMasked            String?          @map("aadhaar_masked") @db.VarChar(30)
+  skillCategory            String           @default("semi_skilled") @map("skill_category") @db.VarChar(30)
+  workStateCode            String           @default("TN") @map("work_state_code") @db.VarChar(10)
+  dailyWageInr             Decimal          @map("daily_wage_inr") @db.Decimal(10, 2)
+  statutoryMinDailyWageInr Decimal          @map("statutory_min_daily_wage_inr") @db.Decimal(10, 2)
+  wageCompliant            Boolean          @default(true) @map("wage_compliant")
+  gatePassNumber           String           @map("gate_pass_number") @db.VarChar(60)
+  gatePassValidUntil       DateTime         @map("gate_pass_valid_until") @db.Date
+  daysWorkedCurrentMonth   Int              @default(0) @map("days_worked_current_month")
+  status                   String           @default("active") @map("status") @db.VarChar(30)
+  createdAt                DateTime         @default(now()) @map("created_at")
+  updatedAt                DateTime         @updatedAt @map("updated_at")
+  tenant                   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contractorAgency         ContractorAgency @relation(fields: [contractorAgencyId], references: [id], onDelete: Cascade)
+  establishment            Establishment?   @relation(fields: [establishmentId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, workerCode])
+  @@index([tenantId, contractorAgencyId])
+  @@index([tenantId, wageCompliant])
+  @@map("contract_workers")
+}
+
+// =========================================================================
+// WAVE 3 (A12): SUCCESSION PLANNING & SKILLS MATRIX
+// =========================================================================
+
+model CompetencySkill {
+  id          String                    @id @default(uuid()) @db.VarChar(36)
+  tenantId    String                    @map("tenant_id") @db.VarChar(36)
+  name        String                    @db.VarChar(150)
+  category    String                    @default("technical") @db.VarChar(40)
+  description String?
+  targetLevel Int                       @default(4) @map("target_level")
+  createdAt   DateTime                  @default(now()) @map("created_at")
+  tenant      Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assessments EmployeeSkillAssessment[]
+
+  @@unique([tenantId, name])
+  @@map("competency_skills")
+}
+
+model EmployeeSkillAssessment {
+  id            String          @id @default(uuid()) @db.VarChar(36)
+  tenantId      String          @map("tenant_id") @db.VarChar(36)
+  employeeId    String          @map("employee_id") @db.VarChar(36)
+  skillId       String          @map("skill_id") @db.VarChar(36)
+  currentLevel  Int             @default(3) @map("current_level")
+  targetLevel   Int             @default(4) @map("target_level")
+  assessedBy    String?         @map("assessed_by") @db.VarChar(150)
+  notes         String?
+  assessedAt    DateTime        @default(now()) @map("assessed_at")
+  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee      Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  skill         CompetencySkill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, skillId])
+  @@index([tenantId, employeeId])
+  @@map("employee_skill_assessments")
+}
+
+model SuccessionCriticalRole {
+  id                  String                 @id @default(uuid()) @db.VarChar(36)
+  tenantId            String                 @map("tenant_id") @db.VarChar(36)
+  roleTitle           String                 @map("role_title") @db.VarChar(180)
+  departmentId        String?                @map("department_id") @db.VarChar(36)
+  incumbentEmployeeId String?                @map("incumbent_employee_id") @db.VarChar(36)
+  criticality         String                 @default("mission_critical") @db.VarChar(40)
+  riskOfLoss          String                 @default("medium") @map("risk_of_loss") @db.VarChar(20)
+  createdAt           DateTime               @default(now()) @map("created_at")
+  updatedAt           DateTime               @updatedAt @map("updated_at")
+  tenant              Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  department          Department?            @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  incumbent           Employee?              @relation("SuccessionIncumbent", fields: [incumbentEmployeeId], references: [id], onDelete: SetNull)
+  nominations         SuccessionNomination[]
+
+  @@index([tenantId])
+  @@map("succession_critical_roles")
+}
+
+model SuccessionNomination {
+  id                   String                 @id @default(uuid()) @db.VarChar(36)
+  tenantId             String                 @map("tenant_id") @db.VarChar(36)
+  criticalRoleId       String                 @map("critical_role_id") @db.VarChar(36)
+  candidateEmployeeId  String                 @map("candidate_employee_id") @db.VarChar(36)
+  readinessHorizon     String                 @default("1_2_years") @map("readiness_horizon") @db.VarChar(30)
+  nineBoxCell          String?                @map("nine_box_cell") @db.VarChar(40)
+  developmentPlanNotes String?                @map("development_plan_notes") @db.Text
+  status               String                 @default("active") @db.VarChar(30)
+  createdAt            DateTime               @default(now()) @map("created_at")
+  tenant               Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  criticalRole         SuccessionCriticalRole @relation(fields: [criticalRoleId], references: [id], onDelete: Cascade)
+  candidate            Employee               @relation("SuccessionCandidate", fields: [candidateEmployeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, criticalRoleId])
+  @@map("succession_nominations")
+}
+
+// =========================================================================
+// WAVE 3 (A13): EARNED WAGE ACCESS (EWA)
+// =========================================================================
+
+model EwaPolicyConfig {
+  id                     String   @id @default(uuid()) @db.VarChar(36)
+  tenantId               String   @unique @map("tenant_id") @db.VarChar(36)
+  maxDrawdownPctOfEarned Decimal  @default(50) @map("max_drawdown_pct_of_earned") @db.Decimal(5, 2)
+  flatConvenienceFeeInr  Decimal  @default(49) @map("flat_convenience_fee_inr") @db.Decimal(10, 2)
+  minDaysWorkedRequired  Int      @default(5) @map("min_days_worked_required")
+  payoutAdapter          String   @default("sandbox_ewa_imps_v1") @map("payout_adapter") @db.VarChar(60)
+  autoRecoverInPayroll   Boolean  @default(true) @map("auto_recover_in_payroll")
+  isActive               Boolean  @default(true) @map("is_active")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+  tenant                 Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("ewa_policy_configs")
+}
+
+model EwaDrawdownRequest {
+  id                   String    @id @default(uuid()) @db.VarChar(36)
+  tenantId             String    @map("tenant_id") @db.VarChar(36)
+  employeeId           String    @map("employee_id") @db.VarChar(36)
+  requestCode          String    @map("request_code") @db.VarChar(60)
+  periodMonth          Int       @map("period_month")
+  periodYear           Int       @map("period_year")
+  daysWorkedSoFar      Int       @map("days_worked_so_far")
+  earnedWageAccruedInr Decimal   @map("earned_wage_accrued_inr") @db.Decimal(12, 2)
+  maxEligibleInr       Decimal   @map("max_eligible_inr") @db.Decimal(12, 2)
+  requestedAmountInr   Decimal   @map("requested_amount_inr") @db.Decimal(12, 2)
+  convenienceFeeInr    Decimal   @map("convenience_fee_inr") @db.Decimal(10, 2)
+  netDisbursedInr      Decimal   @map("net_disbursed_inr") @db.Decimal(12, 2)
+  status               String    @default("requested") @db.VarChar(30)
+  payoutUtr            String?   @map("payout_utr") @db.VarChar(80)
+  disbursedAt          DateTime? @map("disbursed_at")
+  recoveredAt          DateTime? @map("recovered_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  tenant               Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee             Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, periodYear, periodMonth])
+  @@index([tenantId, employeeId])
+  @@map("ewa_drawdown_requests")
+}
+
+// =========================================================================
+// WAVE 3 (A15): BLUE-COLLAR & VERNACULAR MODE
+// =========================================================================
+
+model VernacularPreference {
+  id                  String   @id @default(uuid()) @db.VarChar(36)
+  tenantId            String   @map("tenant_id") @db.VarChar(36)
+  employeeId          String   @unique @map("employee_id") @db.VarChar(36)
+  preferredLocale     String   @default("en") @map("preferred_locale") @db.VarChar(10)
+  iconFirstMode       Boolean  @default(true) @map("icon_first_mode")
+  voicePromptsEnabled Boolean  @default(false) @map("voice_prompts_enabled")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee            Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, preferredLocale])
+  @@map("vernacular_preferences")
+}
+
+// =========================================================================
+// WAVE 3 (A16): ENTERPRISE INTEGRATIONS (SSO, BANK H2H, TALLY/ZOHO, CHATOPS)
+// =========================================================================
+
+model EnterpriseIntegrationConfig {
+  id             String    @id @default(uuid()) @db.VarChar(36)
+  tenantId       String    @map("tenant_id") @db.VarChar(36)
+  integrationKey String    @map("integration_key") @db.VarChar(60)
+  displayName    String    @map("display_name") @db.VarChar(160)
+  category       String    @db.VarChar(40)
+  status         String    @default("sandbox") @db.VarChar(30)
+  configJson     Json?     @map("config_json")
+  lastSyncAt     DateTime? @map("last_sync_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, integrationKey])
+  @@map("enterprise_integration_configs")
+}
+
+model IntegrationExportJob {
+  id             String   @id @default(uuid()) @db.VarChar(36)
+  tenantId       String   @map("tenant_id") @db.VarChar(36)
+  integrationKey String   @map("integration_key") @db.VarChar(60)
+  exportType     String   @map("export_type") @db.VarChar(50)
+  periodLabel    String   @map("period_label") @db.VarChar(40)
+  recordCount    Int      @default(0) @map("record_count")
+  totalAmountInr Decimal  @default(0) @map("total_amount_inr") @db.Decimal(14, 2)
+  payloadPreview String   @map("payload_preview") @db.Text
+  status         String   @default("generated") @db.VarChar(30)
+  createdBy      String?  @map("created_by") @db.VarChar(150)
+  createdAt      DateTime @default(now()) @map("created_at")
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("integration_export_jobs")
+}
+
+// =========================================================================
+// WAVE 3 (A17): PLANT OPERATIONS (VISITOR GATE, CANTEEN & UNIFORM/PPE)
+// =========================================================================
+
+model PlantVisitorPass {
+  id                 String    @id @default(uuid()) @db.VarChar(36)
+  tenantId           String    @map("tenant_id") @db.VarChar(36)
+  branchId           String?   @map("branch_id") @db.VarChar(36)
+  passNumber         String    @map("pass_number") @db.VarChar(60)
+  visitorName        String    @map("visitor_name") @db.VarChar(160)
+  companyName        String?   @map("company_name") @db.VarChar(180)
+  phone              String    @db.VarChar(40)
+  hostEmployeeId     String?   @map("host_employee_id") @db.VarChar(36)
+  purpose            String    @db.VarChar(200)
+  vehicleNumber      String?   @map("vehicle_number") @db.VarChar(40)
+  safetyBriefingDone Boolean   @default(true) @map("safety_briefing_done")
+  status             String    @default("checked_in") @db.VarChar(30)
+  checkInAt          DateTime  @default(now()) @map("check_in_at")
+  checkOutAt         DateTime? @map("check_out_at")
+  tenant             Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch             Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  hostEmployee       Employee? @relation(fields: [hostEmployeeId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@map("plant_visitor_passes")
+}
+
+model CanteenMealLog {
+  id                   String   @id @default(uuid()) @db.VarChar(36)
+  tenantId             String   @map("tenant_id") @db.VarChar(36)
+  employeeId           String   @map("employee_id") @db.VarChar(36)
+  branchId             String?  @map("branch_id") @db.VarChar(36)
+  mealDate             DateTime @default(now()) @map("meal_date") @db.Date
+  mealType             String   @default("lunch") @map("meal_type") @db.VarChar(30)
+  fullPriceInr         Decimal  @default(80) @map("full_price_inr") @db.Decimal(8, 2)
+  subsidyInr           Decimal  @default(50) @map("subsidy_inr") @db.Decimal(8, 2)
+  employeeDeductionInr Decimal  @default(30) @map("employee_deduction_inr") @db.Decimal(8, 2)
+  billingMonth         String   @map("billing_month") @db.VarChar(10)
+  createdAt            DateTime @default(now()) @map("created_at")
+  tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee             Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  branch               Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, billingMonth])
+  @@index([tenantId, employeeId])
+  @@map("canteen_meal_logs")
+}
+
+model PpeUniformIssue {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  tenantId     String   @map("tenant_id") @db.VarChar(36)
+  employeeId   String   @map("employee_id") @db.VarChar(36)
+  itemType     String   @map("item_type") @db.VarChar(50)
+  sizeLabel    String?  @map("size_label") @db.VarChar(30)
+  quantity     Int      @default(1)
+  issuedAt     DateTime @default(now()) @map("issued_at") @db.Date
+  renewalDueAt DateTime @map("renewal_due_at") @db.Date
+  condition    String   @default("issued") @db.VarChar(30)
+  remarks      String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, employeeId])
+  @@index([tenantId, renewalDueAt])
+  @@map("ppe_uniform_issues")
 }

@@ -1089,8 +1089,9 @@ export function DreamsSidebar({
                       "/leads-dashboard",
                       "/hrm-dashboard",
                       "/payroll-dashboard",
+                      "/hr/payroll/dashboard",
                       "/recruitment-dashboard",
-                      "/attendance-dashboard",
+                      "/hr/recruitment/dashboard",
                       "/finance-dashboard",
                       "/it-admin-dashboard",
                       "/asset-dashboard",
@@ -1164,29 +1165,20 @@ export function DreamsSidebar({
                       </li>
                       <li>
                         <Link
-                          to="/payroll-dashboard"
+                          to="/hr/payroll/dashboard"
                           onClick={onCloseMobile}
-                          className={cn(currentPath === "/payroll-dashboard" && "active")}
+                          className={cn((currentPath === "/hr/payroll/dashboard" || currentPath === "/payroll-dashboard") && "active")}
                         >
                           Payroll Dashboard
                         </Link>
                       </li>
                       <li>
                         <Link
-                          to="/recruitment-dashboard"
+                          to="/hr/recruitment/dashboard"
                           onClick={onCloseMobile}
-                          className={cn(currentPath === "/recruitment-dashboard" && "active")}
+                          className={cn((currentPath === "/hr/recruitment/dashboard" || currentPath === "/recruitment-dashboard") && "active")}
                         >
                           Recruitment Dashboard
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/attendance-dashboard"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/attendance-dashboard" && "active")}
-                        >
-                          Attendance Dashboard
                         </Link>
                       </li>
                     </>

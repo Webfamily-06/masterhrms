@@ -109,6 +109,29 @@ import { addonsRouter } from "./routes/addons.routes";
 import { emailRouter } from "./routes/email.routes";
 import { userEmailAccountsRouter } from "./routes/user-email-accounts.routes";
 import { okrRouter } from "./routes/okr.routes";
+import { hrAppraisalsRouter, meAppraisalsRouter } from "./routes/appraisal-cycles.routes";
+import { hrCompensationRouter, meCompensationRouter } from "./routes/compensation-planning.routes";
+import { hrPreboardingRouter, publicPreboardingRouter } from "./routes/preboarding-bgv.routes";
+import { hrSmartAttendanceRouter, meSmartAttendanceRouter } from "./routes/smart-attendance.routes";
+import { hrWhatsappBotRouter, meWhatsappBotRouter, publicWhatsappWebhookRouter } from "./routes/whatsapp-ess.routes";
+import { hrEngagementRouter, meEngagementRouter } from "./routes/engagement-suite.routes";
+import { hrBenefitsRouter, meBenefitsRouter } from "./routes/benefits-admin.routes";
+import { hrPoshComplianceRouter, mePoshRouter } from "./routes/posh-compliance.routes";
+import { hrWorkforcePlanningRouter } from "./routes/workforce-planning.routes";
+import { hrExitIntelligenceRouter } from "./routes/exit-intelligence.routes";
+import { hrClraRouter } from "./routes/clra-management.routes";
+import {
+  hrSuccessionSkillsRouter,
+  meSuccessionSkillsRouter,
+  hrEwaRouter,
+  meEwaRouter,
+  hrPeopleAnalyticsAiRouter,
+} from "./routes/wave3-talent-ewa-ai.routes";
+import {
+  meVernacularRouter,
+  hrEnterpriseIntegrationsRouter,
+  hrPlantOpsRouter,
+} from "./routes/wave3-vernacular-integrations-plant.routes";
 import { assetsRouter } from "./routes/assets.routes";
 import { recruitmentRouter, publicJobsRouter } from "./routes/recruitment.routes";
 import { shiftsRouter } from "./routes/shifts.routes";
@@ -707,6 +730,34 @@ app.use("/api/v1/super", superRouter);
 app.use("/api/super", superRouter);
 app.use("/api/addons", addonsRouter);
 app.use(["/api/addons/okr", "/api/okr"], okrRouter);
+app.use(["/api/hr/appraisals", "/api/v1/hr/appraisals"], hrAppraisalsRouter);
+app.use(["/api/me/appraisals", "/api/v1/me/appraisals"], meAppraisalsRouter);
+app.use(["/api/hr/compensation", "/api/v1/hr/compensation"], hrCompensationRouter);
+app.use(["/api/me/compensation", "/api/v1/me/compensation"], meCompensationRouter);
+app.use(["/api/hr/preboarding", "/api/v1/hr/preboarding"], hrPreboardingRouter);
+app.use(["/api/public/preboarding", "/api/v1/public/preboarding"], publicPreboardingRouter);
+app.use(["/api/hr/smart-attendance", "/api/v1/hr/smart-attendance"], hrSmartAttendanceRouter);
+app.use(["/api/me/smart-attendance", "/api/v1/me/smart-attendance"], meSmartAttendanceRouter);
+app.use(["/api/hr/whatsapp-bot", "/api/v1/hr/whatsapp-bot"], hrWhatsappBotRouter);
+app.use(["/api/me/whatsapp-bot", "/api/v1/me/whatsapp-bot"], meWhatsappBotRouter);
+app.use(["/api/public/whatsapp-ess", "/api/v1/public/whatsapp-ess"], publicWhatsappWebhookRouter);
+app.use(["/api/hr/engagement", "/api/v1/hr/engagement"], hrEngagementRouter);
+app.use(["/api/me/engagement", "/api/v1/me/engagement"], meEngagementRouter);
+app.use(["/api/hr/benefits", "/api/v1/hr/benefits"], hrBenefitsRouter);
+app.use(["/api/me/benefits", "/api/v1/me/benefits"], meBenefitsRouter);
+app.use(["/api/hr/posh-compliance", "/api/v1/hr/posh-compliance"], hrPoshComplianceRouter);
+app.use(["/api/me/posh", "/api/v1/me/posh"], mePoshRouter);
+app.use(["/api/hr/workforce-planning", "/api/v1/hr/workforce-planning"], hrWorkforcePlanningRouter);
+app.use(["/api/hr/exit-intelligence", "/api/v1/hr/exit-intelligence"], hrExitIntelligenceRouter);
+app.use(["/api/hr/clra", "/api/v1/hr/clra"], hrClraRouter);
+app.use(["/api/hr/succession-skills", "/api/v1/hr/succession-skills"], hrSuccessionSkillsRouter);
+app.use(["/api/me/career-skills", "/api/v1/me/career-skills"], meSuccessionSkillsRouter);
+app.use(["/api/hr/ewa", "/api/v1/hr/ewa"], hrEwaRouter);
+app.use(["/api/me/ewa", "/api/v1/me/ewa"], meEwaRouter);
+app.use(["/api/hr/people-analytics-ai", "/api/v1/hr/people-analytics-ai"], hrPeopleAnalyticsAiRouter);
+app.use(["/api/me/vernacular", "/api/v1/me/vernacular"], meVernacularRouter);
+app.use(["/api/hr/enterprise-integrations", "/api/v1/hr/enterprise-integrations"], hrEnterpriseIntegrationsRouter);
+app.use(["/api/hr/plant-ops", "/api/v1/hr/plant-ops"], hrPlantOpsRouter);
 app.use("/api/addons/assets", assetsRouter);
 app.use("/api/assets", assetsRouter);
 app.use("/api/v1/two-factor-auth", twoFactorRouter);

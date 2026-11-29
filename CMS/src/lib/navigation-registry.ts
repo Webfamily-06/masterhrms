@@ -202,6 +202,24 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "moduleKey": "attendance",
     "children": [
       {
+        "id": "hr-att-smart",
+        "portal": "hr",
+        "module": "attendance",
+        "label": "Smart Attendance & Selfie",
+        "route": "/hr/attendance/smart",
+        "icon": "Camera",
+        "order": 119
+      },
+      {
+        "id": "hr-att-kiosk",
+        "portal": "hr",
+        "module": "attendance",
+        "label": "Shop-Floor Kiosk Mode",
+        "route": "/hr/attendance/kiosk",
+        "icon": "Tablet",
+        "order": 120
+      },
+      {
         "id": "hr-att-records",
         "portal": "hr",
         "module": "attendance",
@@ -390,6 +408,15 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "moduleKey": "recruitment",
     "children": [
       {
+        "id": "hr-rec-dashboard",
+        "portal": "hr",
+        "module": "recruitment",
+        "label": "Recruitment Dashboard",
+        "route": "/hr/recruitment/dashboard",
+        "icon": "LayoutDashboard",
+        "order": 200
+      },
+      {
         "id": "hr-rec-job-postings",
         "portal": "hr",
         "module": "recruitment",
@@ -424,6 +451,15 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "route": "/hr/recruitment/offers",
         "icon": "FileText",
         "order": 204
+      },
+      {
+        "id": "hr-rec-preboarding",
+        "portal": "hr",
+        "module": "recruitment",
+        "label": "Pre-boarding & KYC/BGV",
+        "route": "/hr/recruitment/preboarding",
+        "icon": "ShieldCheck",
+        "order": 204.5
       },
       {
         "id": "hr-rec-onboarding",
@@ -630,6 +666,24 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "section": "Talent & Growth",
     "children": [
       {
+        "id": "hr-pf-appraisals",
+        "portal": "hr",
+        "module": "performance",
+        "label": "Appraisal Cycles",
+        "route": "/hr/performance/appraisals",
+        "icon": "Award",
+        "order": 229
+      },
+      {
+        "id": "hr-pf-feedback",
+        "portal": "hr",
+        "module": "performance",
+        "label": "Continuous Feedback",
+        "route": "/hr/performance/feedback",
+        "icon": "MessageSquare",
+        "order": 230
+      },
+      {
         "id": "hr-pf-reviews",
         "portal": "hr",
         "module": "performance",
@@ -745,6 +799,24 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "moduleKey": "payroll",
     "children": [
       {
+        "id": "hr-pay-dashboard",
+        "portal": "hr",
+        "module": "payroll",
+        "label": "Payroll Dashboard",
+        "route": "/hr/payroll/dashboard",
+        "icon": "LayoutDashboard",
+        "order": 300
+      },
+      {
+        "id": "hr-pay-compensation",
+        "portal": "hr",
+        "module": "payroll",
+        "label": "Compensation Planning",
+        "route": "/hr/payroll/compensation",
+        "icon": "TrendingUp",
+        "order": 300.5
+      },
+      {
         "id": "hr-pay-payslips",
         "portal": "hr",
         "module": "payroll",
@@ -830,6 +902,126 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "order": 314
       }
     ]
+  },
+  {
+    "id": "hr-whatsapp-bot",
+    "portal": "hr",
+    "module": "communications",
+    "label": "WhatsApp ESS Bot",
+    "route": "/hr/communications/whatsapp-bot",
+    "icon": "MessageSquare",
+    "order": 398,
+    "section": "Communication & Content"
+  },
+  {
+    "id": "hr-engagement",
+    "portal": "hr",
+    "module": "engagement",
+    "label": "Engagement Suite",
+    "route": "/hr/engagement",
+    "icon": "Sparkles",
+    "order": 399,
+    "section": "Communication & Content"
+  },
+  {
+    "id": "hr-benefits-admin",
+    "portal": "hr",
+    "module": "payroll",
+    "label": "Benefits, NPS & ESOP",
+    "route": "/hr/benefits",
+    "icon": "ShieldCheck",
+    "order": 399.1,
+    "section": "Finance & Assets"
+  },
+  {
+    "id": "hr-posh-calendar",
+    "portal": "hr",
+    "module": "compliance",
+    "label": "POSH & Statutory Calendar",
+    "route": "/hr/compliance/posh-calendar",
+    "icon": "ShieldAlert",
+    "order": 399.2,
+    "section": "Finance & Assets"
+  },
+  {
+    "id": "hr-workforce-planning",
+    "portal": "hr",
+    "module": "recruitment",
+    "label": "Workforce Planning",
+    "route": "/hr/workforce-planning",
+    "icon": "Users",
+    "order": 399.3,
+    "section": "Talent & Growth"
+  },
+  {
+    "id": "hr-exit-intelligence",
+    "portal": "hr",
+    "module": "lifecycle",
+    "label": "Exit 2.0 & Alumni",
+    "route": "/hr/lifecycle/exit-intelligence",
+    "icon": "LogOut",
+    "order": 399.4,
+    "section": "Talent & Growth"
+  },
+  {
+    "id": "hr-clra-management",
+    "portal": "hr",
+    "module": "compliance",
+    "label": "Contract Labour (CLRA)",
+    "route": "/hr/compliance/clra",
+    "icon": "Building2",
+    "order": 399.5,
+    "section": "Finance & Assets"
+  },
+  {
+    "id": "hr-succession-skills",
+    "portal": "hr",
+    "module": "performance",
+    "label": "Succession & Skills",
+    "route": "/hr/talent/succession-skills",
+    "icon": "Award",
+    "order": 399.6,
+    "section": "Talent & Growth"
+  },
+  {
+    "id": "hr-ewa",
+    "portal": "hr",
+    "module": "payroll",
+    "label": "Earned Wage Access (EWA)",
+    "route": "/hr/payroll/ewa",
+    "icon": "Wallet",
+    "order": 399.7,
+    "section": "Finance & Assets"
+  },
+  {
+    "id": "hr-people-analytics-ai",
+    "portal": "hr",
+    "module": "reports",
+    "label": "People Analytics & AI",
+    "route": "/hr/analytics/people-ai",
+    "icon": "Sparkles",
+    "order": 399.8,
+    "section": "Reports & Analytics"
+  },
+  {
+    "id": "hr-enterprise-integrations",
+    "portal": "hr",
+    "module": "integrations",
+    "label": "Enterprise Integrations",
+    "route": "/hr/integrations/enterprise",
+    "icon": "Layers",
+    "order": 399.9,
+    "section": "Settings & Administration"
+  },
+  {
+    "id": "hr-plant-operations",
+    "portal": "hr",
+    "module": "operations",
+    "label": "Plant Operations",
+    "route": "/hr/plant-operations",
+    "icon": "Building2",
+    "order": 399.95,
+    "section": "Workforce Management"
   },
   {
     "id": "hr-meetings",
@@ -1168,6 +1360,15 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "moduleKey": "attendance",
     "children": [
       {
+        "id": "me-att-smart",
+        "portal": "me",
+        "module": "attendance",
+        "label": "Smart Selfie & Field Punch",
+        "route": "/me/attendance/smart",
+        "icon": "Camera",
+        "order": 120
+      },
+      {
         "id": "me-att-records",
         "portal": "me",
         "module": "attendance",
@@ -1434,6 +1635,15 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "section": "Talent & Growth",
     "children": [
       {
+        "id": "me-pf-appraisals",
+        "portal": "me",
+        "module": "performance",
+        "label": "My Appraisals & 360°",
+        "route": "/me/performance/appraisals",
+        "icon": "Award",
+        "order": 220
+      },
+      {
         "id": "me-pf-reviews",
         "portal": "me",
         "module": "performance",
@@ -1538,6 +1748,15 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "route": "/me/payroll/salary",
         "icon": "DollarSign",
         "order": 302
+      },
+      {
+        "id": "me-pay-revisions",
+        "portal": "me",
+        "module": "payroll",
+        "label": "Salary Revisions & Arrears",
+        "route": "/me/payroll/revisions",
+        "icon": "TrendingUp",
+        "order": 302.5
       },
       {
         "id": "me-pay-tax",
@@ -1738,6 +1957,76 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "icon": "LifeBuoy",
     "order": 510,
     "section": "My Account"
+  },
+  {
+    "id": "me-whatsapp-assistant",
+    "portal": "me",
+    "module": "communications",
+    "label": "WhatsApp HR Assistant",
+    "route": "/me/whatsapp-assistant",
+    "icon": "MessageSquare",
+    "order": 511,
+    "section": "My Account"
+  },
+  {
+    "id": "me-engagement",
+    "portal": "me",
+    "module": "engagement",
+    "label": "Engagement & Peer Kudos",
+    "route": "/me/engagement",
+    "icon": "Sparkles",
+    "order": 512,
+    "section": "Talent & Growth"
+  },
+  {
+    "id": "me-benefits",
+    "portal": "me",
+    "module": "payroll",
+    "label": "My Benefits & ESOPs",
+    "route": "/me/benefits",
+    "icon": "ShieldCheck",
+    "order": 513,
+    "section": "Finance & Assets"
+  },
+  {
+    "id": "me-posh",
+    "portal": "me",
+    "module": "compliance",
+    "label": "POSH Safe Workplace",
+    "route": "/me/posh",
+    "icon": "ShieldAlert",
+    "order": 514,
+    "section": "My Account"
+  },
+  {
+    "id": "me-career-skills",
+    "portal": "me",
+    "module": "performance",
+    "label": "My Skills & Career",
+    "route": "/me/career-skills",
+    "icon": "Award",
+    "order": 515,
+    "section": "Talent & Growth"
+  },
+  {
+    "id": "me-ewa",
+    "portal": "me",
+    "module": "payroll",
+    "label": "Earned Wage Access (EWA)",
+    "route": "/me/payroll/ewa",
+    "icon": "Wallet",
+    "order": 516,
+    "section": "Finance & Assets"
+  },
+  {
+    "id": "me-vernacular",
+    "portal": "me",
+    "module": "core",
+    "label": "Worker Mode (6 Languages)",
+    "route": "/me/vernacular",
+    "icon": "Globe",
+    "order": 517,
+    "section": "Overview"
   },
   {
     "id": "me-approvals",

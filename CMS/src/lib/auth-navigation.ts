@@ -55,6 +55,8 @@ export function resolveDefaultRoute(
       ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r)
     );
   const isHrAdmin = isTenantAdmin || normalized.some((r) => ["hradmin", "hr", "hrmanager", "manager"].includes(r));
+  const isRecruiter = normalized.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
+  const isPayrollRole = normalized.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
   const isEmployee = normalized.includes("employee") || normalized.includes("staff") || roles.length === 0;
 
   // Resolve authorized landing page based on role hierarchy
@@ -64,6 +66,10 @@ export function resolveDefaultRoute(
     ? "/tenant/dashboard"
     : isHrAdmin
     ? "/hr/dashboard"
+    : isRecruiter
+    ? "/hr/recruitment/dashboard"
+    : isPayrollRole
+    ? "/hr/payroll/dashboard"
     : "/me/dashboard";
 
   // If super admin is impersonating a tenant, preserve tenant landing (/hrm-dashboard)
@@ -112,7 +118,26 @@ export function resolveDefaultRoute(
     if (redirect.startsWith("/tenant") && !isTenantAdmin) {
       return defaultLanding;
     }
-    if (redirect.startsWith("/hr") && !isHrAdmin) {
+    if (
+      (redirect.startsWith("/hr/recruitment") || redirect.startsWith("/recruitment-dashboard")) &&
+      !isHrAdmin &&
+      !isRecruiter
+    ) {
+      return defaultLanding;
+    }
+    if (
+      (redirect.startsWith("/hr/payroll") || redirect.startsWith("/payroll-dashboard")) &&
+      !isHrAdmin &&
+      !isPayrollRole
+    ) {
+      return defaultLanding;
+    }
+    if (
+      redirect.startsWith("/hr") &&
+      !redirect.startsWith("/hr/recruitment") &&
+      !redirect.startsWith("/hr/payroll") &&
+      !isHrAdmin
+    ) {
       return defaultLanding;
     }
 
@@ -137,7 +162,9 @@ export function resolveWorkspaceChatRoute(
     ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r)
   );
   const isHrAdmin = isTenantAdmin || normalized.some((r) => ["hradmin", "hr", "hrmanager", "manager"].includes(r));
-  const prefix = isTenantAdmin ? "/tenant/chat" : isHrAdmin ? "/hr/chat" : "/me/chat";
+  const isRecruiter = normalized.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
+  const isPayrollRole = normalized.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
+  const prefix = isTenantAdmin ? "/tenant/chat" : (isHrAdmin || isRecruiter || isPayrollRole) ? "/hr/chat" : "/me/chat";
   return `${prefix}${subpath}`;
 }
 

@@ -9,6 +9,7 @@ import {
   calculateStatutoryEPF,
   calculateStatutoryESI,
   calculateLabourWelfareFund,
+  queryAndApplyPendingArrears,
 } from "./payroll-engine.service";
 import { autoPostPayrollToLedger } from "./ledger-posting.service";
 import { runWithTenantContext, TenantContext } from "../context/tenant-context";
@@ -536,6 +537,9 @@ export class PayrollOrchestratorService {
         0
       );
 
+      // Wave 1 A2 Auto-Arrears: Pull pending retroactive salary revision arrears
+      const pendingArrears = await queryAndApplyPendingArrears(tenantId, emp.id);
+
       const breakdown = computeEmployeePayrollBreakdown(
         {
           id: emp.id,
@@ -544,6 +548,7 @@ export class PayrollOrchestratorService {
           lastName: emp.rawEmployee.lastName || "",
           email: emp.rawEmployee.email || `${emp.employeeCode.toLowerCase()}@company.com`,
           baseMonthlyCtc,
+          employmentType: (emp.rawEmployee as any).employmentType || "full_time",
           pfEligible: emp.pfEligible,
           esiEligible: emp.esiEligible,
           ptEligible: (emp.rawEmployee as any).ptEligible ?? true,
@@ -563,6 +568,7 @@ export class PayrollOrchestratorService {
           periodYear: run.periodYear,
           structureComponents: customComponents && customComponents.length > 0 ? customComponents : undefined,
           overtimeAmount,
+          arrears: pendingArrears.totalArrearAmount,
           reimbursements: reimbursementAmount,
         }
       );
@@ -608,6 +614,8 @@ export class PayrollOrchestratorService {
         approvedOtHours,
         loanDeduction,
         reimbursementAmount,
+        arrearAmount: pendingArrears.totalArrearAmount,
+        arrearIds: pendingArrears.arrearIds,
         empClaims,
         empEncashments,
         leaveEncashmentAmount: leaveEncashmentAmount.toNumber(),
@@ -686,6 +694,13 @@ export class PayrollOrchestratorService {
             },
           },
         });
+
+        if (item.arrearIds && item.arrearIds.length > 0) {
+          await tx.payrollArrearEntry.updateMany({
+            where: { tenantId, id: { in: item.arrearIds }, status: "pending" },
+            data: { status: "included_in_run", payrollRunId: runId },
+          });
+        }
 
         if (item.empEncashments.length > 0) {
           await tx.leaveEncashmentRequest.updateMany({

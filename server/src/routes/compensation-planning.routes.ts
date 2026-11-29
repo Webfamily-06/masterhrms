@@ -1,0 +1,825 @@
+import { Router, Response } from "express";
+import { requireAuth, requireRole, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireAddon } from "../middleware/entitlements";
+import { getTenantDb } from "../context/tenant-context";
+import { AuditService } from "../services/audit.service";
+import {
+  calculateRetroactiveArrears,
+  computeCompaRatio,
+  DEFAULT_MERIT_MATRIX,
+  evaluateProposalGuardrails,
+  resolveMeritMatrixBand,
+} from "../services/appraisal-comp-engine.service";
+
+const COMP_ADMIN_ROLES = [
+  "super_admin",
+  "admin",
+  "tenant_admin",
+  "workspace_admin",
+  "hr_admin",
+  "hr",
+  "hr_manager",
+  "payroll",
+  "payroll_admin",
+  "payroll_manager",
+  "finance",
+  "finance_payroll",
+];
+const requireCompAdmin = requireRole(...COMP_ADMIN_ROLES);
+const requireCompAdminOrManager = requireRole(...COMP_ADMIN_ROLES, "manager");
+
+export const hrCompensationRouter = Router();
+export const meCompensationRouter = Router();
+
+hrCompensationRouter.use(requireAuth, resolveTenantContext, requireAddon("compensation-planning"));
+meCompensationRouter.use(requireAuth, resolveTenantContext, requireAddon("compensation-planning"));
+
+async function resolveCurrentEmployee(db: any, tenantId: string, req: AuthRequest) {
+  const userId = req.user?.userId || (req.user as any)?.id;
+  const email = req.user?.email;
+  const employeeId = (req.user as any)?.employeeId;
+  if (employeeId) {
+    const byId = await db.employee.findFirst({ where: { id: employeeId, tenantId } });
+    if (byId) return byId;
+  }
+  if (userId) {
+    const byUser = await db.employee.findFirst({ where: { userId, tenantId } });
+    if (byUser) return byUser;
+  }
+  if (email) {
+    return db.employee.findFirst({ where: { email: String(email).toLowerCase(), tenantId } });
+  }
+  return null;
+}
+
+function medianOf(nums: number[]): number {
+  if (!nums.length) return 0;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+async function recalculateBudgetUtilization(db: any, compCycleId: string, departmentBudgetId?: string | null) {
+  if (departmentBudgetId) {
+    const deptProps = await db.compensationProposal.findMany({
+      where: { compCycleId, departmentBudgetId },
+      select: { currentAnnualCtc: true, proposedAnnualCtc: true, lumpSumBonus: true },
+    });
+    const utilized = deptProps.reduce(
+      (s: number, p: any) =>
+        s + Math.max(0, Number(p.proposedAnnualCtc || 0) - Number(p.currentAnnualCtc || 0)) + Number(p.lumpSumBonus || 0),
+      0
+    );
+    await db.departmentCompBudget.update({
+      where: { id: departmentBudgetId },
+      data: { utilizedAmount: Math.round(utilized * 100) / 100 },
+    });
+  }
+
+  const allProps = await db.compensationProposal.findMany({
+    where: { compCycleId },
+    select: { currentAnnualCtc: true, proposedAnnualCtc: true, lumpSumBonus: true },
+  });
+  const totalAllocated = allProps.reduce(
+    (s: number, p: any) =>
+      s + Math.max(0, Number(p.proposedAnnualCtc || 0) - Number(p.currentAnnualCtc || 0)) + Number(p.lumpSumBonus || 0),
+    0
+  );
+  await db.compensationCycle.update({
+    where: { id: compCycleId },
+    data: { allocatedBudgetAmount: Math.round(totalAllocated * 100) / 100 },
+  });
+}
+
+// =========================================================================
+// HR & FINANCE COMPENSATION CYCLES API (/api/hr/compensation)
+// =========================================================================
+
+hrCompensationRouter.get("/cycles", requireCompAdminOrManager, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+
+    const [cycles, appraisalCycles] = await Promise.all([
+      db.compensationCycle.findMany({
+        where: { tenantId },
+        include: {
+          linkedAppraisalCycle: { select: { id: true, code: true, name: true, status: true } },
+          _count: { select: { proposals: true, departmentBudgets: true } },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+      db.appraisalCycle.findMany({
+        where: { tenantId },
+        select: { id: true, code: true, name: true, status: true, financialYear: true },
+        orderBy: { createdAt: "desc" },
+      }).catch(() => []),
+    ]);
+
+    return res.json({ cycles, appraisalCycles });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to list compensation cycles." });
+  }
+});
+
+hrCompensationRouter.post("/cycles", requireCompAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || (req.user as any)?.id || "system";
+    const db = getTenantDb();
+
+    const {
+      name,
+      code,
+      financialYear = "2026-27",
+      linkedAppraisalCycleId,
+      effectiveDate,
+      currency = "INR",
+      totalBudgetPercent = 10,
+      meritMatrixJson,
+      guardrailsJson,
+    } = req.body;
+
+    if (!name || !effectiveDate) {
+      return res.status(400).json({ error: "Cycle name and effectiveDate are required." });
+    }
+
+    const existingCount = await db.compensationCycle.count({ where: { tenantId } });
+    const generatedCode = code?.trim() || `CMP-${financialYear.replace(/[^0-9]/g, "").slice(0, 4)}-${String(existingCount + 1).padStart(3, "0")}`;
+
+    const cycle = await db.compensationCycle.create({
+      data: {
+        tenantId,
+        code: generatedCode,
+        name: String(name).trim(),
+        financialYear,
+        linkedAppraisalCycleId: linkedAppraisalCycleId || null,
+        effectiveDate: new Date(effectiveDate),
+        currency,
+        totalBudgetPercent: Number(totalBudgetPercent) || 10,
+        status: "draft",
+        meritMatrixJson: meritMatrixJson || DEFAULT_MERIT_MATRIX,
+        guardrailsJson: guardrailsJson || {
+          maxHikeWithoutExceptionPct: 25,
+          enforceDeptBudgetCap: true,
+          requireCodeOnWages50PctCheck: true,
+        },
+        createdById: actorId,
+      },
+    });
+
+    await AuditService.log({
+      tenantId,
+      actorId,
+      action: "COMPENSATION_CYCLE_CREATED",
+      entityType: "CompensationCycle",
+      entityId: cycle.id,
+      details: { code: cycle.code, effectiveDate: cycle.effectiveDate },
+    }).catch(() => {});
+
+    return res.status(201).json(cycle);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to create compensation cycle." });
+  }
+});
+
+hrCompensationRouter.post("/cycles/:id/initialize", requireCompAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || (req.user as any)?.id || "system";
+    const db = getTenantDb();
+
+    const cycle = await db.compensationCycle.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!cycle) return res.status(404).json({ error: "Compensation cycle not found." });
+
+    const [employees, appraisalParticipants] = await Promise.all([
+      db.employee.findMany({
+        where: { tenantId, status: { not: "terminated" } },
+        include: {
+          department: { select: { id: true, name: true } },
+          designation: { select: { id: true, name: true } },
+          salaryAssignments: {
+            where: { isCurrent: true },
+            take: 1,
+          },
+        },
+      }),
+      cycle.linkedAppraisalCycleId
+        ? db.appraisalParticipant.findMany({
+            where: { tenantId, cycleId: cycle.linkedAppraisalCycleId },
+            select: { employeeId: true, calibratedRating: true, computedWeightedScore: true, managerScore: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const ratingByEmp = new Map<string, number>();
+    for (const ap of appraisalParticipants as any[]) {
+      const r = Number(ap.calibratedRating ?? ap.computedWeightedScore ?? ap.managerScore ?? 3);
+      ratingByEmp.set(ap.employeeId, r);
+    }
+
+    // Group active salaried employees by department & designation for compa-ratio medians
+    const salariesByDesig = new Map<string, number[]>();
+    const empWithCtc = (employees as any[]).map((e) => {
+      const assign = e.salaryAssignments?.[0];
+      const monthly = Number(assign?.ctcMonthly || e.salary || 0);
+      const annual = Number(assign?.ctcAnnual || monthly * 12);
+      const desigKey = e.designationId || e.departmentId || "org";
+      if (annual > 0) {
+        const list = salariesByDesig.get(desigKey) || [];
+        list.push(annual);
+        salariesByDesig.set(desigKey, list);
+      }
+      return { ...e, monthly, annual, desigKey };
+    });
+
+    const deptGroups = new Map<string, { deptId: string | null; deptName: string; employees: typeof empWithCtc }>();
+    for (const e of empWithCtc) {
+      const key = e.department?.id || "general";
+      const grp = deptGroups.get(key) || {
+        deptId: e.department?.id || null,
+        deptName: e.department?.name || "General",
+        employees: [],
+      };
+      grp.employees.push(e);
+      deptGroups.set(key, grp);
+    }
+
+    const budgetPct = Number(cycle.totalBudgetPercent || 10);
+    let totalPoolBudget = 0;
+    let proposalsCreated = 0;
+
+    // Reset previous draft budgets if re-initializing
+    await db.departmentCompBudget.deleteMany({ where: { tenantId, compCycleId: cycle.id } });
+
+    for (const grp of deptGroups.values()) {
+      const deptPayrollPool = Math.round(grp.employees.reduce((s, e) => s + e.annual, 0) * 100) / 100;
+      const allocatedDeptBudget = Math.round(deptPayrollPool * (budgetPct / 100) * 100) / 100;
+      totalPoolBudget += allocatedDeptBudget;
+
+      const deptBudget = await db.departmentCompBudget.create({
+        data: {
+          tenantId,
+          compCycleId: cycle.id,
+          departmentId: grp.deptId,
+          departmentName: grp.deptName,
+          headcountEligible: grp.employees.length,
+          currentPayrollPool: deptPayrollPool,
+          budgetPercent: budgetPct,
+          allocatedBudgetAmount: allocatedDeptBudget,
+          utilizedAmount: 0,
+          status: "open",
+        },
+      });
+
+      for (const emp of grp.employees) {
+        const peerMedian = medianOf(salariesByDesig.get(emp.desigKey) || [emp.annual]);
+        const compaRatio = computeCompaRatio(emp.annual, peerMedian);
+        const rating = ratingByEmp.get(emp.id) ?? 3;
+        const band = resolveMeritMatrixBand(rating, compaRatio, cycle.meritMatrixJson as any);
+        const guard = evaluateProposalGuardrails({
+          currentAnnualCtc: emp.annual,
+          proposedHikePct: band.targetPct,
+          recommendedBand: band,
+          maxHikeWithoutExceptionPct: (cycle.guardrailsJson as any)?.maxHikeWithoutExceptionPct ?? 25,
+        });
+
+        await db.compensationProposal.upsert({
+          where: { compCycleId_employeeId: { compCycleId: cycle.id, employeeId: emp.id } },
+          create: {
+            tenantId,
+            compCycleId: cycle.id,
+            departmentBudgetId: deptBudget.id,
+            employeeId: emp.id,
+            appraisalRating: rating,
+            currentAnnualCtc: emp.annual,
+            currentMonthlyCtc: emp.monthly,
+            compaRatio,
+            recommendedMinPct: band.minPct,
+            recommendedHikePct: band.targetPct,
+            recommendedMaxPct: band.maxPct,
+            proposedHikePct: band.targetPct,
+            proposedAnnualCtc: guard.proposedAnnualCtc,
+            proposedMonthlyCtc: guard.proposedMonthlyCtc,
+            isGuardrailException: guard.isGuardrailException,
+            labourCode50PctCompliant: guard.labourCode50PctCompliant,
+            status: "draft",
+            effectiveDate: cycle.effectiveDate,
+          },
+          update: {
+            departmentBudgetId: deptBudget.id,
+            appraisalRating: rating,
+            compaRatio,
+            recommendedMinPct: band.minPct,
+            recommendedHikePct: band.targetPct,
+            recommendedMaxPct: band.maxPct,
+          },
+        });
+        proposalsCreated += 1;
+      }
+
+      await recalculateBudgetUtilization(db, cycle.id, deptBudget.id);
+    }
+
+    const updated = await db.compensationCycle.update({
+      where: { id: cycle.id },
+      data: {
+        totalBudgetAmount: Math.round(totalPoolBudget * 100) / 100,
+        status: "open_for_managers",
+      },
+    });
+
+    await AuditService.log({
+      tenantId,
+      actorId,
+      action: "COMPENSATION_CYCLE_INITIALIZED",
+      entityType: "CompensationCycle",
+      entityId: cycle.id,
+      details: { proposalsCreated, totalPoolBudget },
+    }).catch(() => {});
+
+    return res.json({ cycle: updated, proposalsCreated, totalBudgetAmount: totalPoolBudget });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to initialize compensation cycle." });
+  }
+});
+
+hrCompensationRouter.get("/cycles/:id/workbench", requireCompAdminOrManager, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+
+    const [cycle, departmentBudgets, proposals, designations] = await Promise.all([
+      db.compensationCycle.findFirst({
+        where: { id: req.params.id, tenantId },
+        include: { linkedAppraisalCycle: { select: { id: true, name: true, code: true } } },
+      }),
+      db.departmentCompBudget.findMany({
+        where: { tenantId, compCycleId: req.params.id },
+        orderBy: { departmentName: "asc" },
+      }),
+      db.compensationProposal.findMany({
+        where: { tenantId, compCycleId: req.params.id },
+        include: {
+          employee: {
+            select: {
+              id: true,
+              employeeCode: true,
+              firstName: true,
+              lastName: true,
+              position: true,
+              employmentType: true,
+              department: { select: { name: true } },
+            },
+          },
+          promotionDesignation: { select: { id: true, name: true } },
+          arrearEntries: { select: { id: true, totalArrearAmount: true, monthsCount: true, status: true } },
+        },
+        orderBy: { createdAt: "asc" },
+      }),
+      db.designation.findMany({
+        where: { tenantId },
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+      }),
+    ]);
+
+    if (!cycle) return res.status(404).json({ error: "Compensation cycle not found." });
+
+    const totalCurrentPool = proposals.reduce((s: number, p: any) => s + Number(p.currentAnnualCtc || 0), 0);
+    const totalProposedIncrease = proposals.reduce(
+      (s: number, p: any) => s + Math.max(0, Number(p.proposedAnnualCtc || 0) - Number(p.currentAnnualCtc || 0)),
+      0
+    );
+    const totalLumpSum = proposals.reduce((s: number, p: any) => s + Number(p.lumpSumBonus || 0), 0);
+    const totalBudget = Number(cycle.totalBudgetAmount || 0);
+    const utilizationPct = totalBudget > 0 ? Math.round(((totalProposedIncrease + totalLumpSum) / totalBudget) * 1000) / 10 : 0;
+
+    return res.json({
+      cycle,
+      departmentBudgets,
+      designations,
+      summary: {
+        totalProposals: proposals.length,
+        totalCurrentPool: Math.round(totalCurrentPool * 100) / 100,
+        totalProposedIncrease: Math.round(totalProposedIncrease * 100) / 100,
+        totalLumpSum: Math.round(totalLumpSum * 100) / 100,
+        totalBudget,
+        utilizationPct,
+        exceptionCount: proposals.filter((p: any) => p.isGuardrailException).length,
+        approvedCount: proposals.filter((p: any) => ["hr_approved", "finance_approved", "applied"].includes(p.status)).length,
+        appliedCount: proposals.filter((p: any) => p.status === "applied").length,
+      },
+      proposals: proposals.map((p: any) => ({
+        ...p,
+        employeeName: `${p.employee?.firstName || ""} ${p.employee?.lastName || ""}`.trim(),
+        employeeCode: p.employee?.employeeCode,
+        position: p.employee?.position || "Staff",
+        departmentName: p.employee?.department?.name || "General",
+        currentAnnualCtc: Number(p.currentAnnualCtc || 0),
+        currentMonthlyCtc: Number(p.currentMonthlyCtc || 0),
+        compaRatio: Number(p.compaRatio || 1),
+        appraisalRating: p.appraisalRating !== null ? Number(p.appraisalRating) : null,
+        recommendedMinPct: Number(p.recommendedMinPct || 0),
+        recommendedHikePct: Number(p.recommendedHikePct || 0),
+        recommendedMaxPct: Number(p.recommendedMaxPct || 0),
+        proposedHikePct: Number(p.proposedHikePct || 0),
+        proposedAnnualCtc: Number(p.proposedAnnualCtc || 0),
+        proposedMonthlyCtc: Number(p.proposedMonthlyCtc || 0),
+        lumpSumBonus: Number(p.lumpSumBonus || 0),
+      })),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load compensation workbench." });
+  }
+});
+
+hrCompensationRouter.put("/proposals/:id", requireCompAdminOrManager, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+
+    const existing = await db.compensationProposal.findFirst({
+      where: { id: req.params.id, tenantId },
+      include: { compCycle: true, departmentBudget: true },
+    });
+    if (!existing) return res.status(404).json({ error: "Compensation proposal not found." });
+    if (existing.status === "applied") {
+      return res.status(400).json({ error: "Cannot edit an already applied salary revision." });
+    }
+
+    const proposedHikePct = Number(req.body.proposedHikePct ?? existing.proposedHikePct);
+    const lumpSumBonus = Math.max(0, Number(req.body.lumpSumBonus ?? existing.lumpSumBonus ?? 0));
+    const currentAnnual = Number(existing.currentAnnualCtc || 0);
+
+    const guard = evaluateProposalGuardrails({
+      currentAnnualCtc: currentAnnual,
+      proposedHikePct,
+      recommendedBand: {
+        minPct: Number(existing.recommendedMinPct || 0),
+        targetPct: Number(existing.recommendedHikePct || 0),
+        maxPct: Number(existing.recommendedMaxPct || 100),
+      },
+      maxHikeWithoutExceptionPct: (existing.compCycle?.guardrailsJson as any)?.maxHikeWithoutExceptionPct ?? 25,
+    });
+
+    const updated = await db.compensationProposal.update({
+      where: { id: existing.id },
+      data: {
+        proposedHikePct,
+        proposedAnnualCtc: guard.proposedAnnualCtc,
+        proposedMonthlyCtc: guard.proposedMonthlyCtc,
+        lumpSumBonus,
+        promotionDesignationId:
+          req.body.promotionDesignationId !== undefined
+            ? req.body.promotionDesignationId || null
+            : existing.promotionDesignationId,
+        isGuardrailException: guard.isGuardrailException,
+        exceptionReason: req.body.exceptionReason ?? (guard.reasons.join(" ") || null),
+        labourCode50PctCompliant: guard.labourCode50PctCompliant,
+        remarks: req.body.remarks ?? existing.remarks,
+        status: req.body.submitByManager ? "submitted_by_manager" : existing.status,
+      },
+    });
+
+    await recalculateBudgetUtilization(db, existing.compCycleId, existing.departmentBudgetId);
+    return res.json({ proposal: updated, guardrailEvaluation: guard });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to update compensation proposal." });
+  }
+});
+
+hrCompensationRouter.post("/proposals/:id/approve", requireCompAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actor = req.user?.email || req.user?.userId || "Admin";
+    const db = getTenantDb();
+
+    const existing = await db.compensationProposal.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) return res.status(404).json({ error: "Proposal not found." });
+
+    const stage = String(req.body.stage || "finance").toLowerCase();
+    const now = new Date();
+
+    let updateData: any = {};
+    if (stage === "reject") {
+      updateData = { status: "rejected", remarks: req.body.remarks || existing.remarks };
+    } else if (stage === "hr") {
+      updateData = { status: "hr_approved", hrApprovedBy: actor, hrApprovedAt: now };
+    } else {
+      updateData = {
+        status: "finance_approved",
+        hrApprovedBy: existing.hrApprovedBy || actor,
+        hrApprovedAt: existing.hrApprovedAt || now,
+        financeApprovedBy: actor,
+        financeApprovedAt: now,
+      };
+    }
+
+    const updated = await db.compensationProposal.update({
+      where: { id: existing.id },
+      data: updateData,
+    });
+    return res.json(updated);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to approve proposal." });
+  }
+});
+
+hrCompensationRouter.post("/cycles/:id/approve-all", requireCompAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actor = req.user?.email || req.user?.userId || "Admin";
+    const db = getTenantDb();
+    const now = new Date();
+
+    const resUpdate = await db.compensationProposal.updateMany({
+      where: {
+        tenantId,
+        compCycleId: req.params.id,
+        status: { in: ["draft", "submitted_by_manager", "hr_approved"] },
+      },
+      data: {
+        status: "finance_approved",
+        hrApprovedBy: actor,
+        hrApprovedAt: now,
+        financeApprovedBy: actor,
+        financeApprovedAt: now,
+      },
+    });
+
+    await db.compensationCycle.update({
+      where: { id: req.params.id },
+      data: { status: "approved" },
+    });
+
+    return res.json({ approvedCount: resUpdate.count });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to approve cycle proposals." });
+  }
+});
+
+hrCompensationRouter.post("/cycles/:id/apply", requireCompAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || (req.user as any)?.id || "system";
+    const db = getTenantDb();
+
+    const cycle = await db.compensationCycle.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!cycle) return res.status(404).json({ error: "Compensation cycle not found." });
+
+    const approvedProposals = await db.compensationProposal.findMany({
+      where: {
+        tenantId,
+        compCycleId: cycle.id,
+        status: { in: ["finance_approved", "hr_approved"] },
+      },
+      include: {
+        employee: true,
+        promotionDesignation: true,
+      },
+    });
+
+    if (approvedProposals.length === 0) {
+      return res.status(400).json({ error: "No approved proposals found to apply. Approve proposals first." });
+    }
+
+    const now = new Date();
+    const dayBeforeEffective = new Date(new Date(cycle.effectiveDate).getTime() - 86400000);
+    let appliedCount = 0;
+    let arrearsCreatedCount = 0;
+    let totalArrearsValue = 0;
+
+    for (const prop of approvedProposals as any[]) {
+      const newAnnual = Number(prop.proposedAnnualCtc || 0);
+      const newMonthly = Number(prop.proposedMonthlyCtc || 0);
+      const oldMonthly = Number(prop.currentMonthlyCtc || 0);
+
+      // 1. Close previous current salary assignment
+      await db.employeeSalaryAssignment.updateMany({
+        where: { tenantId, employeeId: prop.employeeId, isCurrent: true },
+        data: { isCurrent: false, effectiveTo: dayBeforeEffective },
+      });
+
+      // 2. Create effective-dated new salary assignment
+      const assignment = await db.employeeSalaryAssignment.create({
+        data: {
+          tenantId,
+          employeeId: prop.employeeId,
+          ctcAnnual: newAnnual,
+          ctcMonthly: newMonthly,
+          effectiveFrom: prop.effectiveDate,
+          isCurrent: true,
+          taxRegime: prop.employee?.taxRegime || "new",
+          remarks: `Applied via Compensation Cycle ${cycle.code} (${prop.proposedHikePct}% increment)`,
+        },
+      });
+
+      // 3. Update Employee.salary (and designation if promoted)
+      await db.employee.update({
+        where: { id: prop.employeeId },
+        data: {
+          salary: newMonthly,
+          ...(prop.promotionDesignationId
+            ? {
+                designationId: prop.promotionDesignationId,
+                position: prop.promotionDesignation?.name || prop.employee?.position,
+              }
+            : {}),
+        },
+      });
+
+      // 4. Auto-Arrears if effectiveDate is retroactive
+      const arrearCalc = calculateRetroactiveArrears({
+        oldMonthlyCtc: oldMonthly,
+        newMonthlyCtc: newMonthly,
+        effectiveDate: prop.effectiveDate,
+        appliedDate: now,
+      });
+
+      if (arrearCalc.hasArrears) {
+        await db.payrollArrearEntry.create({
+          data: {
+            tenantId,
+            employeeId: prop.employeeId,
+            compProposalId: prop.id,
+            sourceType: "salary_revision",
+            effectiveFrom: arrearCalc.effectiveFrom,
+            effectiveTo: arrearCalc.effectiveTo,
+            monthsCount: arrearCalc.monthsCount,
+            monthlyDiffAmount: arrearCalc.monthlyDiffAmount,
+            totalArrearAmount: arrearCalc.totalArrearAmount,
+            status: "pending",
+            remarks: `Retroactive salary revision arrears (${cycle.code}: +${prop.proposedHikePct}%)`,
+          },
+        });
+        arrearsCreatedCount += 1;
+        totalArrearsValue += arrearCalc.totalArrearAmount;
+      }
+
+      // 5. Generate formal Salary Revision Letter (with Sandbox e-Sign readiness)
+      const empName = `${prop.employee?.firstName || ""} ${prop.employee?.lastName || ""}`.trim();
+      const letterHtml = `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6;">
+          <h2>Salary Revision &amp; Increment Letter</h2>
+          <p><strong>Cycle:</strong> ${cycle.name} (${cycle.code})</p>
+          <p><strong>Employee:</strong> ${empName} (${prop.employee?.employeeCode || ""})</p>
+          <p><strong>Effective Date:</strong> ${new Date(prop.effectiveDate).toISOString().split("T")[0]}</p>
+          <p>We are pleased to revise your Annual CTC from <strong>INR ${Number(prop.currentAnnualCtc).toLocaleString("en-IN")}</strong> to <strong>INR ${newAnnual.toLocaleString("en-IN")}</strong> (+${prop.proposedHikePct}%).</p>
+          ${Number(prop.lumpSumBonus || 0) > 0 ? `<p><strong>One-Time Lump-Sum Bonus:</strong> INR ${Number(prop.lumpSumBonus).toLocaleString("en-IN")}</p>` : ""}
+          ${arrearCalc.hasArrears ? `<p><strong>Retroactive Arrears Queued for Next Payroll:</strong> INR ${arrearCalc.totalArrearAmount.toLocaleString("en-IN")} (${arrearCalc.monthsCount} month(s))</p>` : ""}
+          <p><em>Structurally validated under India Code on Wages, 2019 (50% Wage Rule).</em></p>
+        </div>
+      `;
+
+      const letter = await db.generatedLetter.create({
+        data: {
+          tenantId,
+          employeeId: prop.employeeId,
+          letterType: "salary_revision",
+          title: `Salary Revision Letter — ${cycle.name}`,
+          contentHtml: letterHtml,
+          issuedById: actorId,
+        },
+      });
+
+      await db.compensationProposal.update({
+        where: { id: prop.id },
+        data: {
+          status: "applied",
+          appliedAssignmentId: assignment.id,
+          revisionLetterId: letter.id,
+          esignStatus: "pending_esign",
+        },
+      });
+
+      appliedCount += 1;
+    }
+
+    const updatedCycle = await db.compensationCycle.update({
+      where: { id: cycle.id },
+      data: { status: "applied_to_payroll", appliedAt: now },
+    });
+
+    await AuditService.log({
+      tenantId,
+      actorId,
+      action: "COMPENSATION_CYCLE_APPLIED",
+      entityType: "CompensationCycle",
+      entityId: cycle.id,
+      details: { appliedCount, arrearsCreatedCount, totalArrearsValue },
+    }).catch(() => {});
+
+    return res.json({
+      cycle: updatedCycle,
+      appliedCount,
+      arrearsCreatedCount,
+      totalArrearsValue: Math.round(totalArrearsValue * 100) / 100,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to apply compensation cycle." });
+  }
+});
+
+hrCompensationRouter.get("/arrears", requireCompAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const arrears = await db.payrollArrearEntry.findMany({
+      where: { tenantId },
+      include: {
+        employee: { select: { id: true, employeeCode: true, firstName: true, lastName: true, department: { select: { name: true } } } },
+        compProposal: { select: { id: true, proposedHikePct: true, compCycle: { select: { code: true, name: true } } } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return res.json({ arrears });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to fetch payroll arrears ledger." });
+  }
+});
+
+hrCompensationRouter.post("/arrears/:id/mark-paid", requireCompAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const updated = await db.payrollArrearEntry.updateMany({
+      where: { id: req.params.id, tenantId },
+      data: { status: "paid", paidAt: new Date() },
+    });
+    return res.json({ updatedCount: updated.count });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to mark arrear paid." });
+  }
+});
+
+// =========================================================================
+// EMPLOYEE SELF-SERVICE REVISIONS & SANDBOX E-SIGN (/api/me/compensation)
+// =========================================================================
+
+meCompensationRouter.get("/my-revisions", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const emp = await resolveCurrentEmployee(db, tenantId, req);
+    if (!emp) {
+      return res.json({ revisions: [], arrears: [], letters: [] });
+    }
+
+    const [revisions, arrears, letters] = await Promise.all([
+      db.compensationProposal.findMany({
+        where: { tenantId, employeeId: emp.id, status: "applied" },
+        include: {
+          compCycle: { select: { id: true, code: true, name: true, financialYear: true } },
+          promotionDesignation: { select: { name: true } },
+        },
+        orderBy: { effectiveDate: "desc" },
+      }),
+      db.payrollArrearEntry.findMany({
+        where: { tenantId, employeeId: emp.id },
+        orderBy: { createdAt: "desc" },
+      }),
+      db.generatedLetter.findMany({
+        where: { tenantId, employeeId: emp.id, letterType: "salary_revision" },
+        orderBy: { issuedAt: "desc" },
+      }),
+    ]);
+
+    return res.json({ revisions, arrears, letters });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to fetch salary revisions." });
+  }
+});
+
+meCompensationRouter.post("/revisions/:id/esign", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const emp = await resolveCurrentEmployee(db, tenantId, req);
+    const prop = await db.compensationProposal.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!prop) return res.status(404).json({ error: "Salary revision not found." });
+    if (!emp || prop.employeeId !== emp.id) {
+      return res.status(403).json({ error: "Forbidden: Only the employee can e-sign their revision letter." });
+    }
+
+    const updated = await db.compensationProposal.update({
+      where: { id: prop.id },
+      data: {
+        esignStatus: "sandbox_signed",
+        esignSignedAt: new Date(),
+      },
+    });
+    return res.json({
+      proposal: updated,
+      adapter: "sandbox_esign_v1",
+      message: "Salary revision letter acknowledged via Sandbox e-Sign adapter.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to e-sign revision letter." });
+  }
+});

@@ -531,13 +531,45 @@ export const OFFICIAL_STATUTORY_FORMS: OfficialStatutoryFormDefinition[] = [
     ],
   },
   {
-    code: "FORM_16_ITA2025",
+    code: "FORM_130_ITA2025",
     actGroup: "ita_2025",
-    actTitle: "Income-tax Act, 2025",
+    actTitle: "Income-tax Act, 2025 (Income-tax Rules, 2026)",
+    formNumber: "FORM NO. 130",
+    title: "Annual Salary TDS Certificate under Section 395(4)(b) & Section 392 (replaces Form 16 from Tax Year 2026-27)",
+    ruleCitation: "[See Income-tax Rules, 2026 & Sections 392 / 395(4)(b) of Income-tax Act, 2025]",
+    purpose: "Authoritative annual salary TDS certificate issued by employers from Tax Year 2026-27 onwards (payments on/after April 1, 2026), detailing gross salary, exemptions, deductions, Section 392 tax computation, and deposited challans.",
+    sections: [
+      {
+        id: "part_a",
+        title: "PART A — SUMMARY OF TAX DEDUCTED AT SOURCE & DEPOSITED",
+        fields: [
+          { id: "employer_name", label: "Name & Address of the Employer (Deductor)", type: "text", binding: "tenant.name", readOnly: true },
+          { id: "employee_name", label: "Name & Designation of the Employee (Deductee)", type: "text", binding: "employee.fullName", readOnly: true },
+          { id: "employer_tan", label: "Employer TAN", type: "tan", binding: "tenant.tan", readOnly: true },
+          { id: "employer_pan", label: "Employer PAN", type: "pan", binding: "tenant.pan", readOnly: true },
+          { id: "employee_pan", label: "Employee PAN", type: "pan", binding: "employee.pan", readOnly: true },
+        ],
+      },
+      {
+        id: "part_b",
+        title: "PART B — SALARY BREAKDOWN & SECTION 392 TAX COMPUTATION",
+        fields: [
+          { id: "gross_salary", label: "Gross Salary (Section 15 / ITA 2025)", type: "currency", binding: "payroll.annualCtc", readOnly: true },
+          { id: "standard_deduction", label: "Standard Deduction (₹75,000 New Regime / ₹50,000 Old Regime)", type: "currency", binding: "payroll.standardDeduction", readOnly: true },
+          { id: "taxable_income", label: "Net Taxable Income", type: "currency", binding: "payroll.taxableIncome", readOnly: true },
+          { id: "total_tds", label: "Total Tax Deducted & Deposited (INR)", type: "currency", binding: "payroll.totalAnnualTds", readOnly: true },
+        ],
+      },
+    ],
+  },
+  {
+    code: "FORM_16_ITA2025",
+    actGroup: "ita_1961",
+    actTitle: "Income-tax Act, 1961 (Legacy — FY 2025-26 & Prior)",
     formNumber: "FORM NO. 16",
-    title: "Certificate under Section 392 of the Income-tax Act, 2025 for Tax Deducted at Source on Salary",
-    ruleCitation: "[See rule 31(1)(a) & section 392 of Income-tax Act, 2025 (formerly Section 203 of ITA 1961)]",
-    purpose: "Official annual salary TDS certificate issued to employee specifying gross earnings, Section 392 standard deduction (₹75k), rebate u/s 156 (formerly Section 87A), cess, and deposited challan details.",
+    title: "Legacy Salary TDS Certificate under Section 203 (Final Issuance FY 2025-26; Replaced by Form No. 130 from TY 2026-27)",
+    ruleCitation: "[See rule 31(1)(a) & section 203 of Income-tax Act, 1961 (Superseded by Form 130 under ITA 2025)]",
+    purpose: "Legacy annual salary TDS certificate retained for FY 2025-26 (payments on/before March 31, 2026). For Tax Year 2026-27 onwards, issue Form No. 130.",
     sections: [
       {
         id: "part_a",

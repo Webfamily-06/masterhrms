@@ -3888,11 +3888,14 @@ hrPayrollRouter.get("/forms/summary", async (req: AuthRequest, res: Response) =>
 
     return res.json({
       statutoryForms: [
-        { code: "FORM_16", title: "Form 16 (Part A & B)", act: "Income-tax Act, 1961", frequency: "Annual", status: "READY" },
-        { code: "FORM_24Q", title: "Form 24Q (Quarterly Salary TDS)", act: "Income-tax Act, 1961", frequency: "Quarterly", status: "READY" },
-        { code: "PF_ECR", title: "EPF Electronic Challan-cum-Return (ECR)", act: "EPF & MP Act, 1952", frequency: "Monthly", status: "READY" },
-        { code: "ESIC_RETURN", title: "ESIC Monthly Contribution Return", act: "ESI Act, 1948", frequency: "Monthly", status: "READY" },
-        { code: "PT_FORM_5", title: "Professional Tax Return (Form 5)", act: "State Professional Tax Act", frequency: "Monthly", status: "READY" },
+        { code: "FORM_130", title: "Form 130 — Annual Salary TDS Certificate (TY 2026-27+)", act: "Income-tax Act, 2025 (Sec 395(4)(b) & Sec 392)", frequency: "Annual", status: "READY", era: "ITA_2025" },
+        { code: "FORM_138", title: "Form 138 — Quarterly Salary TDS Return (TY 2026-27+)", act: "Income-tax Act, 2025 (Section 392)", frequency: "Quarterly", status: "READY", era: "ITA_2025" },
+        { code: "LABOUR_CODE_WAGE_AUDIT", title: "Four Labour Codes 50% Wage & Gratuity Audit Register", act: "Code on Wages, 2019 s.2(y) & Code on Social Security, 2020", frequency: "Monthly", status: "READY", era: "LABOUR_CODES_2025" },
+        { code: "FORM_16", title: "Form 16 (Legacy — FY 2025-26 & Prior)", act: "Income-tax Act, 1961 (Legacy)", frequency: "Annual", status: "READY", era: "ITA_1961" },
+        { code: "FORM_24Q", title: "Form 24Q (Legacy Quarterly Salary TDS — FY 2025-26 & Prior)", act: "Income-tax Act, 1961 (Legacy)", frequency: "Quarterly", status: "READY", era: "ITA_1961" },
+        { code: "PF_ECR", title: "EPF Electronic Challan-cum-Return (ECR)", act: "EPF & MP Act, 1952 / Code on Social Security, 2020", frequency: "Monthly", status: "READY", era: "STATUTORY" },
+        { code: "ESIC_RETURN", title: "ESIC Monthly Contribution Return", act: "ESI Act, 1948 / Code on Social Security, 2020", frequency: "Monthly", status: "READY", era: "STATUTORY" },
+        { code: "PT_FORM_5", title: "Professional Tax Return (Form 5)", act: "State Professional Tax Act", frequency: "Monthly", status: "READY", era: "STATUTORY" },
       ],
       metrics: { runsCount, payslipsCount, employeesCount, declarationsCount },
     });
@@ -3908,11 +3911,99 @@ hrPayrollRouter.get("/forms/:code/download", async (req: AuthRequest, res: Respo
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
-    const code = String(req.params.code || "FORM_16").toUpperCase();
+    const code = String(req.params.code || "FORM_130").toUpperCase();
     const month = req.query.month ? Number(req.query.month) : undefined;
     const year = req.query.year ? Number(req.query.year) : undefined;
 
     const db = getTenantDb();
+
+    if (code === "LABOUR_CODE_WAGE_AUDIT") {
+      const { calculateCodeOnWagesBase, calculateStatutoryGratuity } = await import("../services/payroll-engine.service");
+      const activeEmps = await db.employee.findMany({
+        where: { tenantId, status: { not: "terminated" } },
+        include: {
+          department: { select: { name: true } },
+          salaryAssignments: {
+            where: { isCurrent: true },
+            include: { items: { include: { component: true } } },
+            take: 1,
+          },
+        },
+        orderBy: { firstName: "asc" },
+      });
+
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet("Labour_Codes_Audit");
+      sheet.columns = [
+        { header: "Employee Code", key: "code", width: 16 },
+        { header: "Employee Name", key: "name", width: 24 },
+        { header: "Department", key: "dept", width: 18 },
+        { header: "Employment Type", key: "type", width: 16 },
+        { header: "Monthly Gross (INR)", key: "gross", width: 18 },
+        { header: "Core Basic+DA (INR)", key: "core", width: 18 },
+        { header: "Core Ratio %", key: "ratio", width: 14 },
+        { header: "50% Rule Add-Back (INR)", key: "addBack", width: 20 },
+        { header: "Statutory Wages (INR)", key: "statWages", width: 20 },
+        { header: "50% Rule Status", key: "status", width: 18 },
+        { header: "Gratuity Eligibility", key: "gratStatus", width: 24 },
+        { header: "Appointment Letter", key: "appt", width: 18 },
+      ];
+      sheet.getRow(1).font = { bold: true };
+
+      for (const emp of activeEmps as any[]) {
+        const assign = emp.salaryAssignments?.[0];
+        let basic = 0;
+        let da = 0;
+        let excluded = 0;
+        if (assign?.items?.length) {
+          for (const it of assign.items) {
+            if (String(it.component?.type || "").toLowerCase() === "deduction") continue;
+            const c = String(it.component?.code || "").toUpperCase();
+            const amt = Number(it.monthlyAmount || 0);
+            if (c === "BASIC" || c === "BASIC_SALARY") basic += amt;
+            else if (c === "DA") da += amt;
+            else excluded += amt;
+          }
+        } else {
+          const monthly = Number(assign?.ctcMonthly || emp.salary || 0);
+          basic = Math.round(monthly * 0.5 * 100) / 100;
+          excluded = Math.max(0, Math.round((monthly - basic) * 100) / 100);
+        }
+        const evalRes = calculateCodeOnWagesBase({
+          basicSalary: basic,
+          dearnessAllowance: da,
+          excludedAllowances: excluded,
+          employmentType: emp.employmentType,
+        });
+        const grat = calculateStatutoryGratuity({
+          lastDrawnStatutoryWages: evalRes.computedStatutoryWages,
+          joinedAt: emp.joinedAt,
+          employmentType: emp.employmentType,
+        });
+        sheet.addRow({
+          code: emp.employeeCode || "—",
+          name: `${emp.firstName || ""} ${emp.lastName || ""}`.trim(),
+          dept: emp.department?.name || "General",
+          type: emp.employmentType || "full_time",
+          gross: evalRes.totalRemuneration,
+          core: evalRes.coreWages,
+          ratio: `${evalRes.coreWageRatioPct}%`,
+          addBack: evalRes.statutoryWageAddBack,
+          statWages: evalRes.computedStatutoryWages,
+          status: evalRes.isCompliant50PercentRule ? "COMPLIANT" : "ADD-BACK APPLIED",
+          gratStatus: grat.isEligible ? `ELIGIBLE (${grat.ruleApplied})` : `NOT YET (${grat.minRequiredYears}yr rule)`,
+          appt: emp.appointmentLetterIssuedAt ? "ISSUED" : "PENDING",
+        });
+      }
+      ["gross", "core", "addBack", "statWages"].forEach((k) => {
+        sheet.getColumn(k).numFmt = "₹#,##0.00";
+      });
+      const buf = await workbook.xlsx.writeBuffer();
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", `attachment; filename="LABOUR_CODE_WAGE_AUDIT_${year || "All"}_${month || "All"}.xlsx"`);
+      return res.send(Buffer.from(buf));
+    }
+
     const where: any = { tenantId };
     if (month) where.periodMonth = month;
     if (year) where.periodYear = year;

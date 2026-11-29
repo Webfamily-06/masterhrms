@@ -79,7 +79,10 @@ export const createEmployeeSchema = z.object({
   shiftId: z.string().uuid("Invalid shift ID").nullable().optional(),
   reportingToId: z.string().uuid("Invalid reporting manager ID").nullable().optional(),
   managerId: z.string().uuid("Invalid reporting manager ID").nullable().optional(),
-  employmentType: z.enum(["full_time", "part_time", "contract", "intern", "probation"]).optional().default("full_time"),
+  employmentType: z.enum(["full_time", "part_time", "contract", "intern", "fixed_term", "probation"]).optional().default("full_time"),
+  contractEndDate: z.union([z.string(), z.date()]).nullable().optional(),
+  appointmentLetterIssuedAt: z.union([z.string(), z.date()]).nullable().optional(),
+  appointmentLetterNumber: z.string().trim().max(80).nullable().optional(),
   joinedAt: z.union([z.string(), z.date()]).optional(),
   salary: z.union([z.number(), z.string()]).transform((val) => Number(val)).refine((num) => !isNaN(num) && num >= 0, {
     message: "Salary must be a non-negative number",

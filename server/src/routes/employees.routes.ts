@@ -127,12 +127,13 @@ function parseEmployeeStatus(status?: any): "active" | "on_leave" | "terminated"
   return "active";
 }
 
-function parseEmploymentType(type?: any): "full_time" | "part_time" | "contract" | "intern" {
+function parseEmploymentType(type?: any): "full_time" | "part_time" | "contract" | "intern" | "fixed_term" {
   if (!type) return "full_time";
   const t = String(type).toLowerCase().trim();
   if (t === "part_time" || t === "parttime") return "part_time";
   if (t === "contract") return "contract";
   if (t === "intern" || t === "internship") return "intern";
+  if (t === "fixed_term" || t === "fixedterm" || t === "fixed-term" || t === "fte") return "fixed_term";
   return "full_time";
 }
 
@@ -275,6 +276,9 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
       designationId,
       managerId,
       employmentType,
+      contractEndDate,
+      appointmentLetterIssuedAt,
+      appointmentLetterNumber,
       salary,
       joinedAt,
       avatarUrl,
@@ -360,6 +364,9 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
         designationId: designationId || null,
         managerId: managerId || null,
         employmentType: parseEmploymentType(employmentType),
+        contractEndDate: contractEndDate && !isNaN(Date.parse(contractEndDate)) ? new Date(contractEndDate) : null,
+        appointmentLetterIssuedAt: appointmentLetterIssuedAt && !isNaN(Date.parse(appointmentLetterIssuedAt)) ? new Date(appointmentLetterIssuedAt) : null,
+        appointmentLetterNumber: appointmentLetterNumber ? String(appointmentLetterNumber).trim() : null,
         status: parseEmployeeStatus(req.body.status),
         salary: salary ? Number(salary) : null,
         joinedAt: joinedAt ? new Date(joinedAt) : new Date(),
@@ -428,6 +435,9 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
       designationId,
       managerId,
       employmentType,
+      contractEndDate,
+      appointmentLetterIssuedAt,
+      appointmentLetterNumber,
       status,
       salary,
       joinedAt,
@@ -536,6 +546,9 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
             ...(designationId !== undefined && { designationId: designationId || null }),
             managerId: managerId || null,
             employmentType: employmentType ? parseEmploymentType(employmentType) : undefined,
+            ...(contractEndDate !== undefined && { contractEndDate: contractEndDate && !isNaN(Date.parse(contractEndDate)) ? new Date(contractEndDate) : null }),
+            ...(appointmentLetterIssuedAt !== undefined && { appointmentLetterIssuedAt: appointmentLetterIssuedAt && !isNaN(Date.parse(appointmentLetterIssuedAt)) ? new Date(appointmentLetterIssuedAt) : null }),
+            ...(appointmentLetterNumber !== undefined && { appointmentLetterNumber: appointmentLetterNumber ? String(appointmentLetterNumber).trim() : null }),
             status: newStatus,
             salary: salary !== undefined && salary !== "" && !isNaN(Number(salary)) ? Number(salary) : undefined,
             joinedAt: joinedAt && !isNaN(Date.parse(joinedAt)) ? new Date(joinedAt) : undefined,
@@ -615,6 +628,9 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
         ...(designationId !== undefined && { designationId: designationId || null }),
         managerId: managerId || null,
         employmentType: employmentType ? parseEmploymentType(employmentType) : undefined,
+        ...(contractEndDate !== undefined && { contractEndDate: contractEndDate && !isNaN(Date.parse(contractEndDate)) ? new Date(contractEndDate) : null }),
+        ...(appointmentLetterIssuedAt !== undefined && { appointmentLetterIssuedAt: appointmentLetterIssuedAt && !isNaN(Date.parse(appointmentLetterIssuedAt)) ? new Date(appointmentLetterIssuedAt) : null }),
+        ...(appointmentLetterNumber !== undefined && { appointmentLetterNumber: appointmentLetterNumber ? String(appointmentLetterNumber).trim() : null }),
         status: newStatus,
         salary: salary !== undefined && salary !== "" && !isNaN(Number(salary)) ? Number(salary) : undefined,
         joinedAt: joinedAt && !isNaN(Date.parse(joinedAt)) ? new Date(joinedAt) : undefined,

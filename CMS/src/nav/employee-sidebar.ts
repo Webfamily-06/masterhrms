@@ -54,6 +54,7 @@ export const employeeSidebar: EmployeeMenuSection[] = [
     icon: "ph-squares-four",
     children: [
       { label: "Dashboard", path: "/me/dashboard", icon: "ph-squares-four" },
+      { label: "Worker Mode (6 Languages)", path: "/me/vernacular", icon: "ph-translate", addonSlug: "vernacular-kiosk" },
       { label: "Calendar", path: "/me/calendar", icon: "ph-calendar" },
       EMPLOYEE_TODO_NAV_GROUP,
       { label: "My Notes", path: "/me/notes", icon: "ph-note-pencil" },
@@ -81,6 +82,7 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         label: "Attendance",
         icon: "ph-clock",
         children: [
+          { label: "Smart Selfie & Field Punch", path: "/me/attendance/smart", icon: "ph-scan-smiley", addonSlug: "smart-attendance" },
           { label: "Attendance Records", path: "/me/attendance/records", icon: "ph-clock" },
           { label: "Timesheet", path: "/me/attendance/timesheet", icon: "ph-calendar-check" },
           { label: "Attendance Regularizations", path: "/me/attendance/regularizations", icon: "ph-check-circle" },
@@ -133,6 +135,8 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         label: "Performance Management",
         icon: "ph-target",
         children: [
+          { label: "My Appraisals & 360°", path: "/me/performance/appraisals", icon: "ph-medal", addonSlug: "appraisal-cycles" },
+          { label: "My Skills & Career", path: "/me/career-skills", icon: "ph-crown", addonSlug: "succession-skills" },
           { label: "Employee Review", path: "/me/performance/reviews", icon: "ph-target" },
           { label: "Employee Goals", path: "/me/performance/goals", icon: "ph-crosshair" },
         ],
@@ -160,6 +164,9 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         children: [
           { label: "Payslips", path: "/me/payroll/payslips", icon: "ph-receipt" },
           { label: "Employee Salaries", path: "/me/payroll/salary", icon: "ph-currency-dollar" },
+          { label: "Salary Revisions & Arrears", path: "/me/payroll/revisions", icon: "ph-trend-up", addonSlug: "compensation-planning" },
+          { label: "Earned Wage Access (EWA)", path: "/me/payroll/ewa", icon: "ph-lightning", addonSlug: "earned-wage-access" },
+          { label: "My Benefits & ESOPs", path: "/me/benefits", icon: "ph-shield-plus", addonSlug: "benefits-admin" },
         ],
       },
       {
@@ -197,6 +204,9 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         ],
       },
       { label: "Helpdesk & Tickets", path: "/me/helpdesk", icon: "ph-lifebuoy" },
+      { label: "WhatsApp HR Assistant", path: "/me/whatsapp-assistant", icon: "ph-whatsapp-logo", addonSlug: "whatsapp-ess-bot" },
+      { label: "Engagement & Kudos", path: "/me/engagement", icon: "ph-hands-clapping", addonSlug: "engagement-suite" },
+      { label: "POSH Safe Workplace", path: "/me/posh", icon: "ph-scales", addonSlug: "posh-compliance" },
     ],
   },
 

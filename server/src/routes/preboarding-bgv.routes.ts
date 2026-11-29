@@ -1,0 +1,820 @@
+import { Router, Response } from "express";
+import crypto from "crypto";
+import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireAddon } from "../middleware/entitlements";
+import { getTenantDb } from "../context/tenant-context";
+import { prisma, rawPrisma } from "../prisma";
+import { AuditService } from "../services/audit.service";
+import {
+  DEFAULT_PREBOARDING_DOCS,
+  buildAppointmentLetterHtml,
+  computePreboardingProgress,
+  runSandboxBgvOrderAdapter,
+  runSandboxKycAdapter,
+} from "../services/preboarding-verification.service";
+
+const HR_PREBOARD_ROLES = [
+  "super_admin",
+  "tenant_admin",
+  "company_admin",
+  "hr_admin",
+  "hr_manager",
+  "hr",
+  "recruiter",
+];
+
+function requirePreboardAdmin(req: AuthRequest, res: Response, next: any) {
+  const roles = req.user?.roles || [];
+  if (roles.some((r) => HR_PREBOARD_ROLES.includes(r))) return next();
+  return res.status(403).json({ error: "Forbidden: HR or Recruiter role required." });
+}
+
+async function refreshCaseProgress(db: any, caseId: string) {
+  const rec = await db.preboardingCase.findUnique({
+    where: { id: caseId },
+    include: { documents: true, checks: true },
+  });
+  if (!rec) return null;
+
+  const progress = computePreboardingProgress({
+    personalDetailsJson: rec.personalDetailsJson,
+    documents: rec.documents || [],
+    checks: rec.checks || [],
+    esignStatus: rec.esignStatus,
+  });
+
+  let nextStatus = rec.status;
+  if (rec.status !== "converted" && rec.status !== "dropped") {
+    if (progress.readyToJoin) {
+      nextStatus = "ready_to_join";
+    } else if (rec.bgvStatus === "in_progress") {
+      nextStatus = "bgv_in_progress";
+    } else if (progress.progressPct >= 50) {
+      nextStatus = "kyc_verified";
+    } else if (progress.progressPct > 0) {
+      nextStatus = "in_progress";
+    }
+  }
+
+  const updated = await db.preboardingCase.update({
+    where: { id: caseId },
+    data: {
+      progressPct: progress.progressPct,
+      status: nextStatus,
+    },
+    include: {
+      department: { select: { id: true, name: true } },
+      branch: { select: { id: true, name: true } },
+      documents: { orderBy: { createdAt: "asc" } },
+      checks: { orderBy: { createdAt: "desc" } },
+    },
+  });
+
+  return { caseRecord: updated, progress };
+}
+
+export const hrPreboardingRouter = Router();
+hrPreboardingRouter.use(requireAuth, resolveTenantContext, requireAddon("preboarding-bgv"), requirePreboardAdmin);
+
+hrPreboardingRouter.get("/cases", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+
+    const [cases, departments, branches, offers] = await Promise.all([
+      db.preboardingCase.findMany({
+        where: { tenantId },
+        include: {
+          department: { select: { id: true, name: true } },
+          branch: { select: { id: true, name: true } },
+          documents: { select: { id: true, status: true, isMandatory: true } },
+          checks: { select: { id: true, checkType: true, status: true, provider: true } },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+      db.department.findMany({
+        where: { tenantId },
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+      }),
+      db.branch.findMany({
+        where: { tenantId },
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+      }),
+      db.candidateOffer.findMany({
+        where: { tenantId, status: { in: ["accepted", "sent", "approved"] } },
+        include: {
+          candidate: { select: { id: true, fullName: true, email: true, phone: true } },
+          designation: { select: { name: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 40,
+      }),
+    ]);
+
+    const stats = {
+      total: cases.length,
+      inProgress: cases.filter((c: any) => ["invited", "in_progress", "kyc_verified", "bgv_in_progress"].includes(c.status)).length,
+      readyToJoin: cases.filter((c: any) => c.status === "ready_to_join").length,
+      converted: cases.filter((c: any) => c.status === "converted").length,
+      bgvClear: cases.filter((c: any) => c.bgvStatus === "verified").length,
+    };
+
+    return res.json({ cases, stats, departments, branches, offers });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load pre-boarding cases." });
+  }
+});
+
+hrPreboardingRouter.post("/cases", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const {
+      offerId,
+      candidateId,
+      candidateName,
+      candidateEmail,
+      candidatePhone,
+      designationTitle,
+      departmentId,
+      branchId,
+      employmentType = "full_time",
+      joiningDate,
+      annualCtc,
+      notes,
+    } = req.body;
+
+    let resolvedName = candidateName;
+    let resolvedEmail = candidateEmail;
+    let resolvedPhone = candidatePhone || null;
+    let resolvedDesignation = designationTitle || "Associate";
+    let resolvedDeptId = departmentId || null;
+    let resolvedBranchId = branchId || null;
+    let resolvedJoiningDate = joiningDate ? new Date(joiningDate) : new Date(Date.now() + 14 * 86400000);
+    let resolvedAnnualCtc = Number(annualCtc || 0);
+    let resolvedCandidateId = candidateId || null;
+
+    if (offerId) {
+      const offer = await db.candidateOffer.findFirst({
+        where: { id: offerId, tenantId },
+        include: { candidate: true, designation: true },
+      });
+      if (offer) {
+        resolvedName = resolvedName || offer.candidate?.fullName;
+        resolvedEmail = resolvedEmail || offer.candidate?.email;
+        resolvedPhone = resolvedPhone || offer.candidate?.phone || null;
+        resolvedDesignation = designationTitle || offer.designation?.name || resolvedDesignation;
+        resolvedDeptId = resolvedDeptId || offer.departmentId || null;
+        resolvedBranchId = resolvedBranchId || offer.branchId || null;
+        resolvedJoiningDate = joiningDate ? new Date(joiningDate) : offer.joiningDate;
+        resolvedAnnualCtc = annualCtc ? Number(annualCtc) : Number(offer.annualCtc || 0);
+        resolvedCandidateId = resolvedCandidateId || offer.candidateId;
+      }
+    }
+
+    if (!resolvedName || !resolvedEmail) {
+      return res.status(400).json({ error: "Candidate name and email are required." });
+    }
+
+    const tenant = await (rawPrisma || prisma).tenant.findUnique({
+      where: { id: tenantId },
+      select: { name: true },
+    });
+
+    const portalToken = crypto.randomBytes(32).toString("hex");
+    const letterNumber = `APPT-${new Date().getFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const letterHtml = buildAppointmentLetterHtml({
+      companyName: tenant?.name || "MasterHRMS Organization",
+      letterNumber,
+      candidateName: resolvedName,
+      designationTitle: resolvedDesignation,
+      joiningDate: resolvedJoiningDate.toISOString().split("T")[0],
+      annualCtc: resolvedAnnualCtc,
+      employmentType,
+    });
+
+    const created = await db.preboardingCase.create({
+      data: {
+        tenantId,
+        candidateId: resolvedCandidateId,
+        offerId: offerId || null,
+        portalToken,
+        tokenExpiresAt: new Date(Date.now() + 45 * 86400000),
+        candidateName: String(resolvedName).trim(),
+        candidateEmail: String(resolvedEmail).trim().toLowerCase(),
+        candidatePhone: resolvedPhone,
+        designationTitle: resolvedDesignation,
+        departmentId: resolvedDeptId,
+        branchId: resolvedBranchId,
+        employmentType: employmentType === "fixed_term" ? "fixed_term" : "full_time",
+        joiningDate: resolvedJoiningDate,
+        annualCtc: resolvedAnnualCtc > 0 ? resolvedAnnualCtc : null,
+        appointmentLetterNumber: letterNumber,
+        appointmentLetterHtml: letterHtml,
+        notes: notes || null,
+        documents: {
+          create: DEFAULT_PREBOARDING_DOCS.map((doc) => ({
+            tenantId,
+            docType: doc.docType,
+            title: doc.title,
+            isMandatory: doc.isMandatory,
+            status: "pending",
+          })),
+        },
+      },
+      include: {
+        documents: true,
+        checks: true,
+        department: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true } },
+      },
+    });
+
+    return res.status(201).json({
+      caseRecord: created,
+      portalPath: `/portal/preboarding/${created.portalToken}`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to create pre-boarding case." });
+  }
+});
+
+hrPreboardingRouter.get("/cases/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const rec = await db.preboardingCase.findFirst({
+      where: { id: req.params.id, tenantId },
+      include: {
+        department: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true } },
+        documents: { orderBy: { createdAt: "asc" } },
+        checks: { orderBy: { createdAt: "desc" } },
+      },
+    });
+    if (!rec) return res.status(404).json({ error: "Pre-boarding case not found." });
+
+    const progress = computePreboardingProgress({
+      personalDetailsJson: rec.personalDetailsJson,
+      documents: rec.documents || [],
+      checks: rec.checks || [],
+      esignStatus: rec.esignStatus,
+    });
+
+    return res.json({
+      caseRecord: rec,
+      progress,
+      portalPath: `/portal/preboarding/${rec.portalToken}`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to fetch pre-boarding case." });
+  }
+});
+
+hrPreboardingRouter.post("/cases/:id/verify-kyc", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actor = req.user?.email || req.user?.userId || "HR";
+    const db = getTenantDb();
+    const rec = await db.preboardingCase.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!rec) return res.status(404).json({ error: "Pre-boarding case not found." });
+
+    const { checkType, payload = {} } = req.body;
+    if (!["aadhaar_ekyc", "pan_verify", "bank_penny_drop", "uan_epfo"].includes(checkType)) {
+      return res.status(400).json({ error: "Unsupported KYC check type." });
+    }
+
+    const result = runSandboxKycAdapter({
+      checkType,
+      candidateName: rec.candidateName,
+      payload,
+    });
+
+    const checkRow = await db.candidateVerificationCheck.create({
+      data: {
+        tenantId,
+        preboardingCaseId: rec.id,
+        checkType,
+        provider: result.provider,
+        inputSummary: result.inputSummary,
+        status: result.status,
+        externalRefId: result.externalRefId,
+        confidenceScore: result.confidenceScore,
+        resultJson: result.resultJson,
+        remarks: result.remarks,
+        verifiedBy: actor,
+        verifiedAt: result.status === "verified" ? new Date() : null,
+      },
+    });
+
+    // Update masked KYC profile snapshot safely
+    const currentKyc = (rec.kycProfileJson as Record<string, any>) || {};
+    const mergedKyc = { ...currentKyc };
+    if (checkType === "aadhaar_ekyc" && result.status === "verified") {
+      mergedKyc.aadhaarMasked = result.resultJson.maskedAadhaar;
+    } else if (checkType === "pan_verify" && result.status === "verified") {
+      mergedKyc.pan = result.resultJson.pan;
+    } else if (checkType === "bank_penny_drop" && result.status === "verified") {
+      mergedKyc.bankAccount = String(payload.bankAccount || "").replace(/\s/g, "");
+      mergedKyc.bankIfsc = result.resultJson.ifsc;
+      mergedKyc.bankName = result.resultJson.bankName;
+    } else if (checkType === "uan_epfo" && result.status === "verified") {
+      mergedKyc.uan = result.resultJson.uan;
+    }
+
+    await db.preboardingCase.update({
+      where: { id: rec.id },
+      data: { kycProfileJson: mergedKyc },
+    });
+
+    const refreshed = await refreshCaseProgress(db, rec.id);
+    return res.status(201).json({ check: checkRow, ...refreshed });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to execute KYC verification." });
+  }
+});
+
+hrPreboardingRouter.post("/cases/:id/order-bgv", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actor = req.user?.email || req.user?.userId || "HR";
+    const db = getTenantDb();
+    const rec = await db.preboardingCase.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!rec) return res.status(404).json({ error: "Pre-boarding case not found." });
+
+    const { vendor = "sandbox_bgv_v1", packageChecks, currentCompany } = req.body;
+    const bgvOrder = runSandboxBgvOrderAdapter({
+      candidateName: rec.candidateName,
+      currentCompany: currentCompany || (rec.personalDetailsJson as any)?.currentCompany || null,
+      vendor,
+      packageChecks,
+    });
+
+    const createdChecks = [];
+    for (const c of bgvOrder.checks) {
+      const row = await db.candidateVerificationCheck.create({
+        data: {
+          tenantId,
+          preboardingCaseId: rec.id,
+          checkType: c.checkType,
+          provider: c.provider,
+          inputSummary: c.inputSummary,
+          status: c.status,
+          externalRefId: c.externalRefId,
+          confidenceScore: c.confidenceScore,
+          resultJson: c.resultJson,
+          remarks: c.remarks,
+          verifiedBy: actor,
+          verifiedAt: new Date(),
+        },
+      });
+      createdChecks.push(row);
+    }
+
+    await db.preboardingCase.update({
+      where: { id: rec.id },
+      data: {
+        bgvVendor: bgvOrder.vendor,
+        bgvOrderRef: bgvOrder.orderRef,
+        bgvStatus: "verified",
+      },
+    });
+
+    const refreshed = await refreshCaseProgress(db, rec.id);
+    return res.status(201).json({ bgvOrder: { vendor: bgvOrder.vendor, orderRef: bgvOrder.orderRef }, checks: createdChecks, ...refreshed });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to place BGV order." });
+  }
+});
+
+hrPreboardingRouter.post("/cases/:id/checks/:checkId/override", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actor = req.user?.email || req.user?.userId || "HR";
+    const db = getTenantDb();
+    const { status, remarks } = req.body;
+    if (!["verified", "discrepancy", "failed", "pending"].includes(status)) {
+      return res.status(400).json({ error: "Invalid verification status." });
+    }
+
+    const updated = await db.candidateVerificationCheck.updateMany({
+      where: { id: req.params.checkId, preboardingCaseId: req.params.id, tenantId },
+      data: {
+        status,
+        remarks: remarks || undefined,
+        verifiedBy: actor,
+        verifiedAt: status === "verified" ? new Date() : null,
+      },
+    });
+    if (updated.count === 0) return res.status(404).json({ error: "Verification check not found." });
+
+    const refreshed = await refreshCaseProgress(db, req.params.id);
+    return res.json(refreshed);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to update verification check." });
+  }
+});
+
+hrPreboardingRouter.post("/cases/:id/documents/:docId/review", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actor = req.user?.email || req.user?.userId || "HR";
+    const db = getTenantDb();
+    const { status, rejectionReason } = req.body;
+    if (!["verified", "rejected"].includes(status)) {
+      return res.status(400).json({ error: "Document review status must be verified or rejected." });
+    }
+
+    const updated = await db.preboardingDocument.updateMany({
+      where: { id: req.params.docId, preboardingCaseId: req.params.id, tenantId },
+      data: {
+        status,
+        rejectionReason: status === "rejected" ? rejectionReason || "Document unclear; please re-upload." : null,
+        verifiedBy: actor,
+        verifiedAt: status === "verified" ? new Date() : null,
+      },
+    });
+    if (updated.count === 0) return res.status(404).json({ error: "Document record not found." });
+
+    const refreshed = await refreshCaseProgress(db, req.params.id);
+    return res.json(refreshed);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to review document." });
+  }
+});
+
+hrPreboardingRouter.post("/cases/:id/convert-to-employee", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || (req.user as any)?.id || "system";
+    const db = getTenantDb();
+
+    const rec = await db.preboardingCase.findFirst({
+      where: { id: req.params.id, tenantId },
+      include: { documents: true, checks: true },
+    });
+    if (!rec) return res.status(404).json({ error: "Pre-boarding case not found." });
+    if (rec.status === "converted" && rec.convertedEmployeeId) {
+      return res.status(400).json({ error: "Candidate has already been converted to an active Employee." });
+    }
+
+    const existingEmail = await db.employee.findFirst({
+      where: { tenantId, email: rec.candidateEmail },
+    });
+    if (existingEmail) {
+      return res.status(409).json({
+        error: `An employee with email ${rec.candidateEmail} already exists (${existingEmail.employeeCode}).`,
+      });
+    }
+
+    const nameParts = String(rec.candidateName || "New Joiner").trim().split(/\s+/);
+    const firstName = nameParts[0] || "New";
+    const lastName = nameParts.slice(1).join(" ") || "Joiner";
+    const employeeCode =
+      String(req.body.employeeCode || "").trim() ||
+      `EMP-${new Date().getFullYear()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+
+    const pd = (rec.personalDetailsJson as Record<string, any>) || {};
+    const kyc = (rec.kycProfileJson as Record<string, any>) || {};
+    const annualCtc = Number(rec.annualCtc || 0);
+    const monthlyCtc = annualCtc > 0 ? Math.round((annualCtc / 12) * 100) / 100 : null;
+
+    const employee = await db.employee.create({
+      data: {
+        tenantId,
+        employeeCode,
+        firstName,
+        lastName,
+        email: rec.candidateEmail,
+        phone: rec.candidatePhone || pd.phone || null,
+        position: rec.designationTitle || "Associate",
+        departmentId: rec.departmentId || null,
+        branchId: rec.branchId || null,
+        employmentType: rec.employmentType === "fixed_term" ? "fixed_term" : "full_time",
+        status: "active",
+        joinedAt: rec.joiningDate,
+        salary: monthlyCtc,
+        pan: kyc.pan || null,
+        aadhaar: kyc.aadhaarMasked || null,
+        uan: kyc.uan || null,
+        bankName: kyc.bankName || null,
+        bankAccount: kyc.bankAccount || null,
+        bankIfsc: kyc.bankIfsc || null,
+        dateOfBirth: pd.dateOfBirth ? new Date(pd.dateOfBirth) : null,
+        gender: pd.gender || null,
+        fatherOrSpouseName: pd.fatherOrSpouseName || null,
+        presentAddress: pd.presentAddress || null,
+        permanentAddress: pd.permanentAddress || null,
+        emergencyContactName: pd.emergencyContactName || null,
+        emergencyContactRelationship: pd.emergencyContactRelationship || null,
+        emergencyContactPhone: pd.emergencyContactPhone || null,
+        appointmentLetterIssuedAt: rec.esignSignedAt || new Date(),
+        appointmentLetterNumber: rec.appointmentLetterNumber || null,
+      },
+    });
+
+    if (annualCtc > 0 && monthlyCtc) {
+      await db.employeeSalaryAssignment.create({
+        data: {
+          tenantId,
+          employeeId: employee.id,
+          ctcAnnual: annualCtc,
+          ctcMonthly: monthlyCtc,
+          effectiveFrom: rec.joiningDate,
+          isCurrent: true,
+          taxRegime: "new",
+          remarks: `Auto-provisioned from Pre-boarding Case ${rec.appointmentLetterNumber || rec.id}`,
+        },
+      });
+    }
+
+    let letterId: string | null = rec.appointmentLetterId || null;
+    if (rec.appointmentLetterHtml) {
+      const letter = await db.generatedLetter.create({
+        data: {
+          tenantId,
+          employeeId: employee.id,
+          letterType: "appointment_letter",
+          title: `Mandatory Appointment Letter — ${rec.appointmentLetterNumber || employeeCode}`,
+          contentHtml: rec.appointmentLetterHtml,
+          issuedById: actorId,
+        },
+      });
+      letterId = letter.id;
+    }
+
+    if (rec.candidateId) {
+      await db.jobCandidate
+        .updateMany({
+          where: { id: rec.candidateId, tenantId },
+          data: { isConvertedToEmployee: true, convertedEmployeeId: employee.id, stage: "hired" },
+        })
+        .catch(() => {});
+    }
+
+    const updatedCase = await db.preboardingCase.update({
+      where: { id: rec.id },
+      data: {
+        status: "converted",
+        progressPct: 100,
+        convertedEmployeeId: employee.id,
+        appointmentLetterId: letterId,
+      },
+    });
+
+    await AuditService.log({
+      tenantId,
+      actorId,
+      action: "PREBOARDING_CONVERTED_TO_EMPLOYEE",
+      entityType: "PreboardingCase",
+      entityId: rec.id,
+      details: { employeeId: employee.id, employeeCode: employee.employeeCode },
+    }).catch(() => {});
+
+    return res.status(201).json({
+      employee,
+      caseRecord: updatedCase,
+      message: `${employee.firstName} ${employee.lastName} (${employee.employeeCode}) converted to active Day-1 Employee.`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to convert candidate to Employee." });
+  }
+});
+
+// =========================================================================
+// PUBLIC TOKENIZED CANDIDATE PRE-BOARDING PORTAL (/api/public/preboarding)
+// No main-app login required; strictly scoped to cryptographically random portalToken.
+// =========================================================================
+
+export const publicPreboardingRouter = Router();
+
+async function resolvePublicCaseByToken(token: string) {
+  const db = rawPrisma || prisma;
+  const rec = await db.preboardingCase.findUnique({
+    where: { portalToken: token },
+    include: {
+      tenant: { select: { id: true, name: true, slug: true } },
+      department: { select: { name: true } },
+      branch: { select: { name: true } },
+      documents: { orderBy: { createdAt: "asc" } },
+      checks: { orderBy: { createdAt: "desc" } },
+    },
+  });
+  if (!rec) return { error: "Invalid pre-boarding invitation link.", status: 404 as const };
+  if (rec.tokenExpiresAt && new Date(rec.tokenExpiresAt) < new Date()) {
+    return { error: "This pre-boarding link has expired. Please request a fresh link from HR.", status: 410 as const };
+  }
+  return { db, rec };
+}
+
+publicPreboardingRouter.get("/:token", async (req, res: Response) => {
+  try {
+    const resolved = await resolvePublicCaseByToken(req.params.token);
+    if ("error" in resolved) return res.status(resolved.status).json({ error: resolved.error });
+    const { rec } = resolved;
+
+    const progress = computePreboardingProgress({
+      personalDetailsJson: rec.personalDetailsJson,
+      documents: rec.documents || [],
+      checks: rec.checks || [],
+      esignStatus: rec.esignStatus,
+    });
+
+    return res.json({
+      companyName: rec.tenant?.name || "MasterHRMS Organization",
+      caseRecord: {
+        id: rec.id,
+        candidateName: rec.candidateName,
+        candidateEmail: rec.candidateEmail,
+        candidatePhone: rec.candidatePhone,
+        designationTitle: rec.designationTitle,
+        departmentName: rec.department?.name || null,
+        branchName: rec.branch?.name || null,
+        employmentType: rec.employmentType,
+        joiningDate: rec.joiningDate,
+        annualCtc: rec.annualCtc,
+        status: rec.status,
+        progressPct: progress.progressPct,
+        personalDetailsJson: rec.personalDetailsJson || {},
+        kycProfileJson: rec.kycProfileJson || {},
+        appointmentLetterNumber: rec.appointmentLetterNumber,
+        appointmentLetterHtml: rec.appointmentLetterHtml,
+        esignStatus: rec.esignStatus,
+        esignSignedAt: rec.esignSignedAt,
+        bgvStatus: rec.bgvStatus,
+        documents: rec.documents,
+        checks: rec.checks.map((c: any) => ({
+          id: c.id,
+          checkType: c.checkType,
+          provider: c.provider,
+          inputSummary: c.inputSummary,
+          status: c.status,
+          confidenceScore: c.confidenceScore,
+          remarks: c.remarks,
+          verifiedAt: c.verifiedAt,
+        })),
+      },
+      progress,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load pre-boarding portal." });
+  }
+});
+
+publicPreboardingRouter.put("/:token/personal", async (req, res: Response) => {
+  try {
+    const resolved = await resolvePublicCaseByToken(req.params.token);
+    if ("error" in resolved) return res.status(resolved.status).json({ error: resolved.error });
+    const { db, rec } = resolved;
+    if (rec.status === "converted") {
+      return res.status(400).json({ error: "Pre-boarding is already completed and converted." });
+    }
+
+    const pd = {
+      ...((rec.personalDetailsJson as Record<string, any>) || {}),
+      dateOfBirth: req.body.dateOfBirth || null,
+      gender: req.body.gender || null,
+      fatherOrSpouseName: req.body.fatherOrSpouseName || null,
+      presentAddress: req.body.presentAddress || null,
+      permanentAddress: req.body.permanentAddress || null,
+      emergencyContactName: req.body.emergencyContactName || null,
+      emergencyContactRelationship: req.body.emergencyContactRelationship || null,
+      emergencyContactPhone: req.body.emergencyContactPhone || null,
+      currentCompany: req.body.currentCompany || null,
+    };
+
+    await db.preboardingCase.update({
+      where: { id: rec.id },
+      data: {
+        candidatePhone: req.body.phone || rec.candidatePhone,
+        personalDetailsJson: pd,
+      },
+    });
+
+    const refreshed = await refreshCaseProgress(db, rec.id);
+    return res.json(refreshed);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to save personal details." });
+  }
+});
+
+publicPreboardingRouter.post("/:token/documents/:docId/upload", async (req, res: Response) => {
+  try {
+    const resolved = await resolvePublicCaseByToken(req.params.token);
+    if ("error" in resolved) return res.status(resolved.status).json({ error: resolved.error });
+    const { db, rec } = resolved;
+    const { fileName, fileUrl } = req.body;
+    if (!fileName) return res.status(400).json({ error: "Document file name is required." });
+
+    const updated = await db.preboardingDocument.updateMany({
+      where: { id: req.params.docId, preboardingCaseId: rec.id },
+      data: {
+        fileName: String(fileName).slice(0, 250),
+        fileUrl: fileUrl ? String(fileUrl).slice(0, 200000) : `uploaded://${fileName}`,
+        status: "uploaded",
+        rejectionReason: null,
+        uploadedAt: new Date(),
+      },
+    });
+    if (updated.count === 0) return res.status(404).json({ error: "Document item not found." });
+
+    const refreshed = await refreshCaseProgress(db, rec.id);
+    return res.json(refreshed);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to upload document." });
+  }
+});
+
+publicPreboardingRouter.post("/:token/verify-kyc", async (req, res: Response) => {
+  try {
+    const resolved = await resolvePublicCaseByToken(req.params.token);
+    if ("error" in resolved) return res.status(resolved.status).json({ error: resolved.error });
+    const { db, rec } = resolved;
+
+    const { checkType, payload = {} } = req.body;
+    if (!["aadhaar_ekyc", "pan_verify", "bank_penny_drop", "uan_epfo"].includes(checkType)) {
+      return res.status(400).json({ error: "Unsupported KYC verification type." });
+    }
+
+    const result = runSandboxKycAdapter({
+      checkType,
+      candidateName: rec.candidateName,
+      payload,
+    });
+
+    const checkRow = await db.candidateVerificationCheck.create({
+      data: {
+        tenantId: rec.tenantId,
+        preboardingCaseId: rec.id,
+        checkType,
+        provider: result.provider,
+        inputSummary: result.inputSummary,
+        status: result.status,
+        externalRefId: result.externalRefId,
+        confidenceScore: result.confidenceScore,
+        resultJson: result.resultJson,
+        remarks: result.remarks,
+        verifiedBy: "candidate_self_kyc",
+        verifiedAt: result.status === "verified" ? new Date() : null,
+      },
+    });
+
+    const mergedKyc = { ...((rec.kycProfileJson as Record<string, any>) || {}) };
+    if (checkType === "aadhaar_ekyc" && result.status === "verified") {
+      mergedKyc.aadhaarMasked = result.resultJson.maskedAadhaar;
+    } else if (checkType === "pan_verify" && result.status === "verified") {
+      mergedKyc.pan = result.resultJson.pan;
+    } else if (checkType === "bank_penny_drop" && result.status === "verified") {
+      mergedKyc.bankAccount = String(payload.bankAccount || "").replace(/\s/g, "");
+      mergedKyc.bankIfsc = result.resultJson.ifsc;
+      mergedKyc.bankName = result.resultJson.bankName;
+    } else if (checkType === "uan_epfo" && result.status === "verified") {
+      mergedKyc.uan = result.resultJson.uan;
+    }
+
+    await db.preboardingCase.update({
+      where: { id: rec.id },
+      data: { kycProfileJson: mergedKyc },
+    });
+
+    const refreshed = await refreshCaseProgress(db, rec.id);
+    return res.status(201).json({ check: checkRow, ...refreshed });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to verify KYC." });
+  }
+});
+
+publicPreboardingRouter.post("/:token/esign-appointment", async (req, res: Response) => {
+  try {
+    const resolved = await resolvePublicCaseByToken(req.params.token);
+    if ("error" in resolved) return res.status(resolved.status).json({ error: resolved.error });
+    const { db, rec } = resolved;
+
+    const ip =
+      (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+      req.socket?.remoteAddress ||
+      "127.0.0.1";
+
+    await db.preboardingCase.update({
+      where: { id: rec.id },
+      data: {
+        esignStatus: "sandbox_signed",
+        esignSignedAt: new Date(),
+        esignProvider: "sandbox_esign_v1",
+        esignIp: ip,
+      },
+    });
+
+    const refreshed = await refreshCaseProgress(db, rec.id);
+    return res.json({
+      adapter: "sandbox_esign_v1",
+      message: "Mandatory Appointment Letter e-signed via Sandbox e-Sign adapter.",
+      ...refreshed,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to e-sign appointment letter." });
+  }
+});

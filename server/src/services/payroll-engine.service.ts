@@ -36,6 +36,8 @@ export interface EmployeePayrollContext {
   isResident?: boolean;
   baseMonthlyCtc: number;
   annualCtc?: number;
+  employmentType?: "full_time" | "part_time" | "contract" | "intern" | "fixed_term" | string | null;
+  contractEndDate?: Date | string | null;
   joinedAt?: Date | string | null;
   relievedAt?: Date | string | null;
 }
@@ -135,6 +137,8 @@ export interface SalaryBreakdownResult {
   };
 
   statutoryManifest?: Record<string, any>;
+
+  labourCodeCompliance?: CodeOnWagesEvaluation;
 
   netPay: number;
   currency: string;
@@ -463,6 +467,231 @@ export function calculateGratuityAccrual(
     daysFactor,
     ruleVersion: ruleRecord?.version || 1,
     ruleId: ruleRecord?.id,
+  };
+}
+
+// -------------------------------------------------------------
+// 2B. INDIA FOUR LABOUR CODES (IN FORCE NOV 21, 2025; CENTRAL RULES MAY 8, 2026)
+//     - Code on Wages, 2019 Section 2(y): 50% Wage Definition Rule
+//     - Code on Social Security, 2020: Fixed-Term Employment (1-Year Pro-Rata Gratuity)
+// -------------------------------------------------------------
+export interface CodeOnWagesEvaluation {
+  isCompliant50PercentRule: boolean;
+  coreWages: number; // Basic + DA + Retaining Allowance
+  excludedAllowances: number; // HRA, Conveyance, Special, Medical, Bonus, etc.
+  totalRemuneration: number;
+  coreWageRatioPct: number;
+  exclusionRatioPct: number;
+  statutoryWageAddBack: number; // Excess above 50% cap added back to "wages"
+  computedStatutoryWages: number; // coreWages + statutoryWageAddBack (>= 50% of totalRemuneration)
+  employmentType: string;
+  gratuityEligibilityYears: number;
+  warningMessage?: string;
+}
+
+export function calculateCodeOnWagesBase(input: {
+  basicSalary: number;
+  dearnessAllowance?: number;
+  retainingAllowance?: number;
+  excludedAllowances: number;
+  employmentType?: string | null;
+  minWageRatio?: number;
+}): CodeOnWagesEvaluation {
+  const minRatio = input.minWageRatio ?? 0.5;
+  const maxExclusionRatio = 1 - minRatio;
+  const coreWages = Math.max(
+    0,
+    Math.round(((input.basicSalary || 0) + (input.dearnessAllowance || 0) + (input.retainingAllowance || 0)) * 100) / 100
+  );
+  const excludedAllowances = Math.max(0, Math.round((input.excludedAllowances || 0) * 100) / 100);
+  const totalRemuneration = Math.round((coreWages + excludedAllowances) * 100) / 100;
+
+  if (totalRemuneration <= 0) {
+    const empType = String(input.employmentType || "full_time").toLowerCase();
+    return {
+      isCompliant50PercentRule: true,
+      coreWages: 0,
+      excludedAllowances: 0,
+      totalRemuneration: 0,
+      coreWageRatioPct: 0,
+      exclusionRatioPct: 0,
+      statutoryWageAddBack: 0,
+      computedStatutoryWages: 0,
+      employmentType: empType,
+      gratuityEligibilityYears: empType === "fixed_term" ? 1 : 5,
+    };
+  }
+
+  const exclusionCap = Math.round(totalRemuneration * maxExclusionRatio * 100) / 100;
+  const statutoryWageAddBack = Math.max(0, Math.round((excludedAllowances - exclusionCap) * 100) / 100);
+  const computedStatutoryWages = Math.round((coreWages + statutoryWageAddBack) * 100) / 100;
+  const coreWageRatioPct = Math.round((coreWages / totalRemuneration) * 1000) / 10;
+  const exclusionRatioPct = Math.round((excludedAllowances / totalRemuneration) * 1000) / 10;
+  const isCompliant50PercentRule = statutoryWageAddBack <= 0.01;
+  const empType = String(input.employmentType || "full_time").toLowerCase();
+
+  return {
+    isCompliant50PercentRule,
+    coreWages,
+    excludedAllowances,
+    totalRemuneration,
+    coreWageRatioPct,
+    exclusionRatioPct,
+    statutoryWageAddBack,
+    computedStatutoryWages,
+    employmentType: empType,
+    gratuityEligibilityYears: empType === "fixed_term" ? 1 : 5,
+    warningMessage: isCompliant50PercentRule
+      ? undefined
+      : `Code on Wages s.2(y): Basic+DA is ${coreWageRatioPct}% (<50% of remuneration). ₹${statutoryWageAddBack.toLocaleString("en-IN")} added back to statutory wages for EPF & Gratuity.`,
+  };
+}
+
+export interface StatutoryGratuityResult {
+  isEligible: boolean;
+  ruleApplied: "FIXED_TERM_1_YEAR_PRO_RATA" | "PERMANENT_5_YEAR" | "DEATH_OR_DISABLEMENT_EXEMPT" | "INELIGIBLE";
+  employmentType: string;
+  serviceDays: number;
+  completedYears: number;
+  proRataYears: number;
+  minRequiredYears: number;
+  statutoryWageBase: number;
+  rawGratuityAmount: number;
+  payableGratuityAmount: number;
+  statutoryMaxCap: number;
+  reason: string;
+}
+
+export function calculateStatutoryGratuity(input: {
+  lastDrawnStatutoryWages: number;
+  joinedAt?: Date | string | null;
+  exitDate?: Date | string | null;
+  employmentType?: string | null;
+  isDeathOrDisablement?: boolean;
+  statutoryMaxCap?: number;
+}): StatutoryGratuityResult {
+  const empType = String(input.employmentType || "full_time").toLowerCase();
+  const isFixedTerm = empType === "fixed_term";
+  const minRequiredYears = isFixedTerm ? 1 : 5;
+  const statutoryMaxCap = Number(input.statutoryMaxCap ?? 2000000);
+  const wageBase = Math.max(0, Number(input.lastDrawnStatutoryWages || 0));
+
+  if (!input.joinedAt || wageBase <= 0) {
+    return {
+      isEligible: false,
+      ruleApplied: "INELIGIBLE",
+      employmentType: empType,
+      serviceDays: 0,
+      completedYears: 0,
+      proRataYears: 0,
+      minRequiredYears,
+      statutoryWageBase: wageBase,
+      rawGratuityAmount: 0,
+      payableGratuityAmount: 0,
+      statutoryMaxCap,
+      reason: !input.joinedAt ? "Joining date is required to calculate statutory gratuity." : "Last-drawn statutory wages must be > 0.",
+    };
+  }
+
+  const start = new Date(input.joinedAt);
+  const end = input.exitDate ? new Date(input.exitDate) : new Date();
+  const serviceDays = Math.max(0, Math.floor((end.getTime() - start.getTime()) / 86400000));
+  const proRataYears = Math.round((serviceDays / 365) * 100) / 100;
+  const fullYears = Math.floor(serviceDays / 365);
+  const remainderDays = serviceDays - fullYears * 365;
+  // Standard Act rounding: > 6 months (183 days) rounds up for permanent staff
+  const completedYears = remainderDays > 183 ? fullYears + 1 : fullYears;
+
+  if (input.isDeathOrDisablement) {
+    const yearsFactor = Math.max(1, isFixedTerm ? proRataYears : completedYears);
+    const raw = Math.round(((15 * wageBase) / 26) * yearsFactor * 100) / 100;
+    const payable = Math.min(statutoryMaxCap, raw);
+    return {
+      isEligible: true,
+      ruleApplied: "DEATH_OR_DISABLEMENT_EXEMPT",
+      employmentType: empType,
+      serviceDays,
+      completedYears,
+      proRataYears,
+      minRequiredYears: 0,
+      statutoryWageBase: wageBase,
+      rawGratuityAmount: raw,
+      payableGratuityAmount: payable,
+      statutoryMaxCap,
+      reason: "Minimum service period waived due to death or disablement under Code on Social Security, 2020.",
+    };
+  }
+
+  if (isFixedTerm) {
+    // Code on Social Security, 2020 s.53: Fixed-Term Employees eligible for pro-rata gratuity after 1 year (365 days)
+    if (serviceDays >= 365) {
+      const raw = Math.round(((15 * wageBase) / 26) * proRataYears * 100) / 100;
+      const payable = Math.min(statutoryMaxCap, raw);
+      return {
+        isEligible: true,
+        ruleApplied: "FIXED_TERM_1_YEAR_PRO_RATA",
+        employmentType: empType,
+        serviceDays,
+        completedYears,
+        proRataYears,
+        minRequiredYears: 1,
+        statutoryWageBase: wageBase,
+        rawGratuityAmount: raw,
+        payableGratuityAmount: payable,
+        statutoryMaxCap,
+        reason: `Fixed-Term Employee eligible for pro-rata gratuity after ${proRataYears} year(s) of service (Code on Social Security, 2020).`,
+      };
+    }
+    return {
+      isEligible: false,
+      ruleApplied: "INELIGIBLE",
+      employmentType: empType,
+      serviceDays,
+      completedYears,
+      proRataYears,
+      minRequiredYears: 1,
+      statutoryWageBase: wageBase,
+      rawGratuityAmount: 0,
+      payableGratuityAmount: 0,
+      statutoryMaxCap,
+      reason: `Fixed-Term Employee requires at least 1 year (365 days) continuous service (current: ${serviceDays} days).`,
+    };
+  }
+
+  // Permanent employee: 5 years continuous service (or 4 years + 240 days = 1700 days statutory rule)
+  if (serviceDays >= 4 * 365 + 240) {
+    const calcYears = Math.max(5, completedYears);
+    const raw = Math.round(((15 * wageBase) / 26) * calcYears * 100) / 100;
+    const payable = Math.min(statutoryMaxCap, raw);
+    return {
+      isEligible: true,
+      ruleApplied: "PERMANENT_5_YEAR",
+      employmentType: empType,
+      serviceDays,
+      completedYears: calcYears,
+      proRataYears,
+      minRequiredYears: 5,
+      statutoryWageBase: wageBase,
+      rawGratuityAmount: raw,
+      payableGratuityAmount: payable,
+      statutoryMaxCap,
+      reason: `Permanent employee eligible after ${calcYears} completed year(s) of continuous service.`,
+    };
+  }
+
+  return {
+    isEligible: false,
+    ruleApplied: "INELIGIBLE",
+    employmentType: empType,
+    serviceDays,
+    completedYears,
+    proRataYears,
+    minRequiredYears: 5,
+    statutoryWageBase: wageBase,
+    rawGratuityAmount: 0,
+    payableGratuityAmount: 0,
+    statutoryMaxCap,
+    reason: `Permanent employee requires 5 continuous years (or 4 yrs 240 days) of service (current: ${proRataYears} yrs).`,
   };
 }
 
@@ -984,6 +1213,20 @@ export function computeEmployeePayrollBreakdown(
   // Non-taxable expense reimbursements are not wages under EPF/ESIC/PT/LWF/TDS
   const statutoryWages = Math.round((totalEarnedGross - reimbursements) * 100) / 100;
 
+  // Code on Wages, 2019 s.2(y): 50% Wage Definition Rule (in force 21 Nov 2025)
+  const excludedAllowancesForWageRule = Math.max(
+    0,
+    Math.round((hra + specialAllowance + statutoryBonus + conveyance + medical + otherAllowance + overtime) * 100) / 100
+  );
+  const labourCodeCompliance = calculateCodeOnWagesBase({
+    basicSalary,
+    excludedAllowances: excludedAllowancesForWageRule,
+    employmentType: employee.employmentType,
+  });
+  const epfAndGratuityWageBase = labourCodeCompliance.computedStatutoryWages > 0
+    ? labourCodeCompliance.computedStatutoryWages
+    : basicSalary;
+
   // Statutory Calculations with dynamic rule resolution with dynamic rule resolution
   const epfRule = options?.statutoryRules?.find(
     (r) => r.ruleType === "EPF" && (r.isActive !== false)
@@ -996,7 +1239,7 @@ export function computeEmployeePayrollBreakdown(
   );
 
   const pfCalc = employee.pfEligible !== false
-    ? calculateStatutoryEPF(basicSalary, true, epfRule, {
+    ? calculateStatutoryEPF(epfAndGratuityWageBase, true, epfRule, {
         pfWageBasis: options?.pfWageBasis ?? (employee as any).pfWageBasis,
         grossWages: statutoryWages,
         allowContractGross: options?.allowContractGrossPf ?? (employee as any).allowContractGrossPf,
@@ -1015,7 +1258,7 @@ export function computeEmployeePayrollBreakdown(
     ? calculateLabourWelfareFund(statutoryWages, employee.state || "MH", periodMonth, options?.statutoryRules)
     : { isApplicable: false, employeeLwf: 0, employerLwf: 0, totalLwf: 0, ruleVersion: 1, isDeductionMonth: false };
 
-  const gratuityCalc = calculateGratuityAccrual(basicSalary, gratuityRule);
+  const gratuityCalc = calculateGratuityAccrual(epfAndGratuityWageBase, gratuityRule);
 
   // Tax Withholding (TDS) Calculation
   // Annualization logic:
@@ -1153,8 +1396,10 @@ export function computeEmployeePayrollBreakdown(
       pt: { stateCode: employee.state || "MH", amount: ptAmount },
       lwf: { ruleId: lwfCalc.ruleId, version: lwfCalc.ruleVersion, ruleType: "LWF", stateCode: employee.state || "MH", employeeContribution: lwfCalc.employeeLwf, employerContribution: lwfCalc.employerLwf, isDeductionMonth: Boolean(lwfCalc.isDeductionMonth) },
       gratuity: { ruleId: gratuityCalc.ruleId, version: gratuityCalc.ruleVersion, ruleType: "GRATUITY", monthlyAccrual: gratuityCalc.monthlyAccrual, statutoryMaxCap: gratuityCalc.statutoryMaxCap },
+      labourCodes: labourCodeCompliance,
       tds: { ruleId: (taxResult as any)?.ruleId, version: taxResult.ruleVersion || 1, ruleType: (taxResult as any)?.statutoryAct || "TDS_ITA2025", taxYear: taxResult.taxYear, standardDeduction: taxResult.standardDeduction, regime: taxResult.taxRegime },
     },
+    labourCodeCompliance,
     netPay,
     currency,
     currencySymbol,
@@ -1268,6 +1513,56 @@ export async function markLeaveEncashmentsPaid(
     return res.count;
   } catch (err: any) {
     console.warn("[PayrollEngine] markLeaveEncashmentsPaid non-fatal:", err?.message);
+    return 0;
+  }
+}
+
+/**
+ * Wave 1 A2 Auto-Arrears Hook: Queries pending PayrollArrearEntry records for an employee
+ * so Payroll Runs automatically include retroactive salary-revision arrears in monthly gross.
+ */
+export async function queryAndApplyPendingArrears(
+  tenantId: string,
+  employeeId: string
+): Promise<{ totalArrearAmount: number; arrearIds: string[] }> {
+  try {
+    const entries = await (rawPrisma as any).payrollArrearEntry.findMany({
+      where: {
+        tenantId,
+        employeeId,
+        status: "pending",
+      },
+      select: { id: true, totalArrearAmount: true },
+    });
+    if (!entries || entries.length === 0) {
+      return { totalArrearAmount: 0, arrearIds: [] };
+    }
+    const totalArrearAmount = Math.round(
+      entries.reduce((s: number, e: any) => s + Number(e.totalArrearAmount || 0), 0) * 100
+    ) / 100;
+    return {
+      totalArrearAmount,
+      arrearIds: entries.map((e: any) => e.id),
+    };
+  } catch (err: any) {
+    console.warn("[PayrollEngine] queryAndApplyPendingArrears non-fatal:", err?.message);
+    return { totalArrearAmount: 0, arrearIds: [] };
+  }
+}
+
+export async function markArrearsPaid(
+  arrearIds: string[],
+  payrollRunId: string
+): Promise<number> {
+  if (!arrearIds || arrearIds.length === 0) return 0;
+  try {
+    const res = await (rawPrisma as any).payrollArrearEntry.updateMany({
+      where: { id: { in: arrearIds } },
+      data: { status: "paid", payrollRunId, paidAt: new Date() },
+    });
+    return res.count;
+  } catch (err: any) {
+    console.warn("[PayrollEngine] markArrearsPaid non-fatal:", err?.message);
     return 0;
   }
 }

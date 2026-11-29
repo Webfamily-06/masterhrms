@@ -42,6 +42,15 @@ export default function HrExitsPage() {
     },
   });
 
+  const { data: fnfPreview, isLoading: isFnfLoading } = useQuery<any>({
+    queryKey: ["hr-lifecycle-exit-fnf-preview", activeExit?.id],
+    enabled: Boolean(activeExit?.id),
+    queryFn: async () => {
+      const res: any = await api.get(`/hr/lifecycle/exits/${activeExit.id}/fnf-preview`);
+      return res?.data || res || null;
+    },
+  });
+
   const toggleChecklistMutation = useMutation({
     mutationFn: async ({ exitId, itemId, isCompleted }: { exitId: string; itemId: string; isCompleted: boolean }) => {
       return await api.put(`/hr/lifecycle/exits/${exitId}/checklist/${itemId}`, { isCompleted });
@@ -182,6 +191,57 @@ export default function HrExitsPage() {
           </DialogHeader>
           {activeExit && (
             <div className="space-y-4 py-2 max-h-[60vh] overflow-y-auto">
+              {/* Labour Codes Statutory Gratuity & 50% Wage Base F&F Preview */}
+              <div className="rounded-lg border border-border/80 bg-muted/30 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <i className="ph-duotone ph-scales text-primary text-sm" />
+                    Statutory Gratuity Preview (Code on Social Security, 2020)
+                  </span>
+                  {fnfPreview?.gratuity && (
+                    <Badge variant={fnfPreview.gratuity.isEligible ? "default" : "secondary"} className="text-[10px]">
+                      {fnfPreview.gratuity.isEligible ? "Gratuity Eligible" : "Not Eligible"}
+                    </Badge>
+                  )}
+                </div>
+                {isFnfLoading ? (
+                  <p className="text-xs text-muted-foreground">Computing 50% wage base and statutory gratuity...</p>
+                ) : fnfPreview?.gratuity ? (
+                  <div className="space-y-1.5 text-xs">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-muted-foreground">Employment Type: </span>
+                        <span className="font-medium capitalize">
+                          {String(fnfPreview.employmentType || "full_time").replace(/_/g, " ")}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Service Tenure: </span>
+                        <span className="font-medium">{fnfPreview.gratuity.proRataYears} yr(s)</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">50% Wage Base: </span>
+                        <span className="font-medium tabular-nums">
+                          ₹{Number(fnfPreview.wageCompliance?.computedStatutoryWages || 0).toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Payable Gratuity: </span>
+                        <span className="font-semibold text-emerald-600 tabular-nums">
+                          ₹{Number(fnfPreview.gratuity.payableGratuityAmount || 0).toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">{fnfPreview.gratuity.reason}</p>
+                    {fnfPreview.wageCompliance?.warningMessage && (
+                      <p className="text-[11px] text-amber-600">{fnfPreview.wageCompliance.warningMessage}</p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Statutory gratuity preview unavailable.</p>
+                )}
+              </div>
+
               {activeExit.checklists?.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No clearance items configured for this case.</p>
               ) : (

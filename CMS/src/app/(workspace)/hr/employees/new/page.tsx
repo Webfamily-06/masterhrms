@@ -1124,6 +1124,7 @@ function NewEmployeeWizardPage() {
                       <SelectItem value="full_time">Full Time</SelectItem>
                       <SelectItem value="part_time">Part Time</SelectItem>
                       <SelectItem value="contract">Contract</SelectItem>
+                      <SelectItem value="fixed_term">Fixed-Term (FTE — 1-Yr Gratuity)</SelectItem>
                       <SelectItem value="intern">Intern</SelectItem>
                     </SelectContent>
                   </Select>

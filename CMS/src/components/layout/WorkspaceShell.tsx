@@ -117,6 +117,7 @@ const EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS = [
   { title: "Employees", url: "/me/employees", group: "Workforce Management", icon: Users },
   { title: "Holiday", url: "/me/organization/holidays", group: "Workforce Management", icon: CalendarDays },
   { title: "Announcements", url: "/me/organization/announcements", group: "Workforce Management", icon: Megaphone },
+  { title: "Smart Selfie & Field Punch", url: "/me/attendance/smart", group: "Workforce Management", icon: Fingerprint },
   { title: "Attendance Records", url: "/me/attendance/records", group: "Workforce Management", icon: Clock },
   { title: "Timesheet", url: "/me/attendance/timesheet", group: "Workforce Management", icon: Clock },
   { title: "Attendance Regularizations", url: "/me/attendance/regularizations", group: "Workforce Management", icon: Clock },
@@ -137,6 +138,7 @@ const EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS = [
   { title: "Resignations", url: "/me/lifecycle/resignation", group: "Talent & Growth", icon: LogOut },
   { title: "Trips", url: "/me/lifecycle/trips", group: "Talent & Growth", icon: Globe },
   { title: "Complaints", url: "/me/lifecycle/complaints", group: "Talent & Growth", icon: MessageSquare },
+  { title: "My Appraisals & 360°", url: "/me/performance/appraisals", group: "Talent & Growth", icon: Award },
   { title: "Employee Review", url: "/me/performance/reviews", group: "Talent & Growth", icon: Target },
   { title: "Employee Goals", url: "/me/performance/goals", group: "Talent & Growth", icon: Target },
   { title: "Employee Trainings", url: "/me/training/trainings", group: "Talent & Growth", icon: GraduationCap },
@@ -144,6 +146,7 @@ const EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS = [
   { title: "Training Programs", url: "/me/training/programs", group: "Talent & Growth", icon: GraduationCap },
   { title: "Payslips", url: "/me/payroll/payslips", group: "Finance & Assets", icon: Receipt },
   { title: "Employee Salaries", url: "/me/payroll/salary", group: "Finance & Assets", icon: Wallet },
+  { title: "Salary Revisions & Arrears", url: "/me/payroll/revisions", group: "Finance & Assets", icon: TrendingUp },
   { title: "Assets", url: "/me/assets", group: "Finance & Assets", icon: HardDrive },
   { title: "Asset Requests", url: "/me/assets/requests", group: "Finance & Assets", icon: Package },
   { title: "Meetings", url: "/me/meetings", group: "Communication & Content", icon: CalendarDays },
@@ -153,6 +156,13 @@ const EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS = [
   { title: "Employee Contracts", url: "/me/documents/contracts", group: "Communication & Content", icon: FileText },
   { title: "Acknowledgements", url: "/me/documents/acknowledgements", group: "Communication & Content", icon: ShieldCheck },
   { title: "Helpdesk & Tickets", url: "/me/helpdesk", group: "Communication & Content", icon: HelpCircle },
+  { title: "WhatsApp HR Assistant", url: "/me/whatsapp-assistant", group: "Communication & Content", icon: MessageSquare },
+  { title: "Engagement, Social Wall & Kudos", url: "/me/engagement", group: "Talent & Growth", icon: Sparkles },
+  { title: "My Benefits, Insurance & ESOPs", url: "/me/benefits", group: "Finance & Assets", icon: ShieldCheck },
+  { title: "POSH Safe Workplace Portal", url: "/me/posh", group: "Communication & Content", icon: ShieldAlert },
+  { title: "My Skills & Career Growth", url: "/me/career-skills", group: "Talent & Growth", icon: Award },
+  { title: "Earned Wage Access (EWA)", url: "/me/payroll/ewa", group: "Finance & Assets", icon: Wallet },
+  { title: "Worker Mode (6 Languages)", url: "/me/vernacular", group: "Overview", icon: Globe },
   { title: "File Manager", url: "/me/files", group: "File Manager", icon: FolderLock },
   { title: "My Profile, Password & 2FA", url: "/profile", group: "Account", icon: User },
   { title: "My Settings", url: "/me/settings", group: "Account", icon: Settings },
@@ -162,8 +172,8 @@ const ALL_SEARCH_ITEMS = [
   { title: "HRM Dashboard", url: "/hrm-dashboard", group: "ERP Core", icon: Home },
   { title: "Deals Dashboard", url: "/deals-dashboard", group: "ERP Core", icon: Compass },
   { title: "Leads Dashboard", url: "/leads-dashboard", group: "ERP Core", icon: Users },
-  { title: "Payroll Dashboard", url: "/payroll-dashboard", group: "ERP Core", icon: Wallet },
-  { title: "Recruitment Dashboard", url: "/recruitment-dashboard", group: "ERP Core", icon: Briefcase },
+  { title: "Payroll Dashboard", url: "/hr/payroll/dashboard", group: "ERP Core", icon: Wallet },
+  { title: "Recruitment Dashboard", url: "/hr/recruitment/dashboard", group: "ERP Core", icon: Briefcase },
   { title: "Help Desk Dashboard", url: "/help-desk-dashboard", group: "ERP Core", icon: HelpCircle },
   { title: "Asset Dashboard", url: "/asset-dashboard", group: "ERP Core", icon: HardDrive },
   { title: "IT Admin Dashboard", url: "/it-admin-dashboard", group: "ERP Core", icon: SlidersHorizontal },
@@ -228,7 +238,25 @@ const ALL_SEARCH_ITEMS = [
   { title: "Personal Tasks Board", url: "/tasks", group: "Platform", icon: Kanban },
   { title: "Global Task Board", url: "/task-board", group: "Platform", icon: Kanban },
   { title: "Payroll Runs", url: "/hr/payroll/runs", group: "HRM Suite", icon: Wallet },
+  { title: "Compensation & Increment Planning", url: "/hr/payroll/compensation", group: "HRM Suite", icon: TrendingUp },
+  { title: "Appraisal Cycles & 9-Box", url: "/hr/performance/appraisals", group: "HRM Suite", icon: Award },
+  { title: "Continuous Feedback Hub", url: "/hr/performance/feedback", group: "HRM Suite", icon: MessageSquare },
   { title: "Recruitment (ATS)", url: "/hr/recruitment/job-postings", group: "HRM Suite", icon: Briefcase },
+  { title: "Pre-boarding & India KYC/BGV", url: "/hr/recruitment/preboarding", group: "HRM Suite", icon: UserCheck },
+  { title: "Smart Attendance & Selfie", url: "/hr/attendance/smart", group: "HRM Suite", icon: Fingerprint },
+  { title: "Shop-Floor Kiosk Mode", url: "/hr/attendance/kiosk", group: "HRM Suite", icon: ShieldCheck },
+  { title: "WhatsApp Self-Service Bot", url: "/hr/communications/whatsapp-bot", group: "HRM Suite", icon: MessageSquare },
+  { title: "Employee Engagement Suite (eNPS & Kudos)", url: "/hr/engagement", group: "HRM Suite", icon: Sparkles },
+  { title: "Benefits Administration (GMC/NPS/ESOP)", url: "/hr/benefits", group: "HRM Suite", icon: ShieldCheck },
+  { title: "POSH / ICC & Statutory Calendar", url: "/hr/compliance/posh-calendar", group: "HRM Suite", icon: ShieldAlert },
+  { title: "Workforce Planning & Positions", url: "/hr/workforce-planning", group: "HRM Suite", icon: Users },
+  { title: "Exit 2.0, Buyout & Alumni", url: "/hr/lifecycle/exit-intelligence", group: "HRM Suite", icon: LogOut },
+  { title: "Contract Labour (CLRA) Management", url: "/hr/compliance/clra", group: "HRM Suite", icon: Building2 },
+  { title: "Succession Planning & Skills Matrix", url: "/hr/talent/succession-skills", group: "HRM Suite", icon: Award },
+  { title: "Earned Wage Access (EWA)", url: "/hr/payroll/ewa", group: "HRM Suite", icon: Wallet },
+  { title: "People Analytics & AI Copilot", url: "/hr/analytics/people-ai", group: "AI Center", icon: Sparkles },
+  { title: "Enterprise Integrations Hub (Bank/Tally/SSO)", url: "/hr/integrations/enterprise", group: "Extensions", icon: Layers },
+  { title: "Plant Operations (Gate, Canteen & PPE)", url: "/hr/plant-operations", group: "HRM Suite", icon: Building2 },
   { title: "Campus Hiring", url: "/hr/recruitment/candidates", group: "HRM Suite", icon: GraduationCap },
   { title: "Employee Referrals", url: "/hr/recruitment/referrals", group: "HRM Suite", icon: Gift },
   { title: "Training & LMS", url: "/hr/training/employee-trainings", group: "HRM Suite", icon: GraduationCap },
@@ -310,8 +338,10 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     ["admin", "super_admin", "tenant_admin", "hr_admin"].includes(r)
   );
   const isManager = userRoles.includes("manager");
+  const isRecruiter = normalizedUserRoles.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
+  const isPayrollRole = normalizedUserRoles.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
   const isClientOnly = userRoles.includes("client") && !isAdminOrSuper;
-  const isEmployeeOnly = (userRoles.includes("employee") || isManager) && !isAdminOrSuper;
+  const isEmployeeOnly = (userRoles.includes("employee") || isManager) && !isAdminOrSuper && !isRecruiter && !isPayrollRole;
   const isHrAdmin = userRoles.some((r) => ["hr_admin", "hr"].includes(r));
 
   const enabledModules = profile?.enabledModules || (profile as any)?.tenant?.enabledModules || [];
@@ -365,8 +395,12 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         ? "/client-dashboard"
         : isEmployeeOnly
           ? "/me/dashboard"
-          : isHrmsEntitled
-            ? (isHrAdmin ? "/hr/dashboard" : "/hrm-dashboard")
+          : isRecruiter && !isHrAdmin && !isTenantAdmin
+            ? "/hr/recruitment/dashboard"
+            : isPayrollRole && !isHrAdmin && !isTenantAdmin
+              ? "/hr/payroll/dashboard"
+              : isHrmsEntitled
+                ? (isHrAdmin ? "/hr/dashboard" : "/hrm-dashboard")
             : isPosEntitled
               ? "/pos-dashboard"
               : isCrmEntitled
@@ -413,9 +447,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     "/hrm-dashboard",
     "/deals-dashboard",
     "/leads-dashboard",
-    "/payroll-dashboard",
-    "/recruitment-dashboard",
-    "/attendance-dashboard",
     "/finance-dashboard",
     "/it-admin-dashboard",
     "/asset-dashboard",
