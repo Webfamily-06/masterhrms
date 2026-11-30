@@ -11,47 +11,50 @@ const featureCards = [
   {
     type: 'image' as const,
     src: featureImgOne,
-    alt: 'Core Features',
+    alt: 'MasterHRMS Core HR and Payroll Workspace',
   },
   {
     type: 'card' as const,
     variant: 'white' as const,
-    title: 'Workflow builder',
+    title: 'India Statutory Payroll',
     description:
-      'Build multi-step automation with triggers, conditions, and actions across your stack.',
+      'Automate monthly pay runs, EPF ECR, ESIC, PT, LWF, Old vs New Tax Regime TDS, Form 16, and Labour Code registers.',
   },
   {
     type: 'image' as const,
     src: avatarImgTwo,
-    alt: 'Core Features',
+    alt: 'MasterHRMS HR Operations Leader',
   },
   {
     type: 'card' as const,
     variant: 'white' as const,
-    title: 'Real-time monitoring',
-    description: 'Track run history, error rates, and completion trends from one dashboard.',
+    title: 'Biometric & Smart Kiosk',
+    description:
+      'Connect ZKTeco/eSSL terminals, GPS selfie check-ins, rotational shift rosters, overtime rules, and Leave Sandwich math.',
   },
   {
     type: 'card' as const,
     variant: 'accent' as const,
-    title: 'App integrations',
-    description: 'Connect CRM, support, payments, and internal tools with ready-made connectors.',
+    title: 'Talent & Appraisals',
+    description:
+      'Run full ATS pipelines, tokenized KYC/BGV pre-boarding, 360° appraisals, 9-Box calibration, OKRs, LMS, and Succession.',
   },
   {
     type: 'image' as const,
     src: featureImgTwo,
-    alt: 'Core Features',
+    alt: 'MasterHRMS Employee Self-Service and Analytics',
   },
   {
     type: 'card' as const,
     variant: 'accent' as const,
-    title: 'Governance & control',
-    description: 'Manage permissions, approval steps, and audit logs for safe automation at scale.',
+    title: 'RBAC, 2FA & Audit Governance',
+    description:
+      'Protect every workspace with strict multi-tenant isolation, TOTP 2FA, instant exit session revocation, and immutable audit logs.',
   },
   {
     type: 'image' as const,
     src: avatarImgOne,
-    alt: 'Core Features',
+    alt: 'MasterHRMS Enterprise Security Administrator',
   },
 ];
 
@@ -62,18 +65,19 @@ const FeaturesSection = () => {
         <div className="space-y-3 text-center md:pb-4">
           <div className="space-y-2 text-center md:space-y-3">
             <RevealAnimation delay={0.1}>
-              <BadgePrimary>Core features</BadgePrimary>
+              <BadgePrimary>Platform Capabilities</BadgePrimary>
             </RevealAnimation>
 
             <TextReveal delay={0.2}>
-              <h2 className="mx-auto max-w-[650px]">Everything you need to automate smarter</h2>
+              <h1 className="mx-auto max-w-[780px]">
+                Everything HR, Payroll &amp; Operations teams need in one workspace
+              </h1>
             </TextReveal>
 
             <TextReveal delay={0.3}>
-              <p className="text-tagline-1 text-secondary/60">
-                Unlock a powerful automation suite designed to streamline operations,
-                <br className="hidden md:block" />
-                connect your tools, and keep your workflows reliable.
+              <p className="text-tagline-1 text-secondary/60 mx-auto max-w-[640px]">
+                208 HR portal screens, 100 Employee Self-Service views, built-in Chat/Todo/Gantt,
+                and 17 modular Enterprise Add-ons — zero fragmented tools.
               </p>
             </TextReveal>
           </div>
@@ -98,17 +102,17 @@ const FeaturesSection = () => {
             return (
               <div
                 key={item.title}
-                className={`flex flex-col justify-between rounded-xl p-10.5 ${
+                className={`flex flex-col justify-between rounded-xl p-8 lg:p-10 ${
                   isAccent ? 'bg-background-4' : 'bg-white'
                 }`}
               >
                 <TextReveal delay={0.1}>
-                  <h3 className={`text-heading-4 ${isAccent ? '' : 'text-secondary/80'}`}>
+                  <h3 className={`text-heading-4 ${isAccent ? '' : 'text-secondary/85'}`}>
                     {item.title}
                   </h3>
                 </TextReveal>
                 <TextReveal delay={0.2}>
-                  <p className={`text-tagline-2 ${isAccent ? '' : 'text-secondary/50'}`}>
+                  <p className={`text-tagline-2 mt-4 ${isAccent ? '' : 'text-secondary/60'}`}>
                     {item.description}
                   </p>
                 </TextReveal>

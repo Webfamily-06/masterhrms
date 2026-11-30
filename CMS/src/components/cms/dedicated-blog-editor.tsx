@@ -80,12 +80,12 @@ interface DedicatedBlogEditorProps {
 }
 
 const DEFAULT_CATEGORIES: BlogCategory[] = [
-  { id: 'cat-1', name: 'ERP Systems', slug: 'erp-systems', description: 'Core ERP architecture, databases, and enterprise planning.' },
-  { id: 'cat-2', name: 'Global Payroll & Tax', slug: 'global-payroll-tax', description: 'Automated payroll calculations, statutory deductions, and cross-border pay runs.' },
-  { id: 'cat-3', name: 'Workforce AI', slug: 'workforce-ai', description: 'Generative AI, talent analytics, and automated decision workflows.' },
-  { id: 'cat-4', name: 'Supply Chain & Operations', slug: 'supply-chain-operations', description: 'Procurement, inventory tracking, and warehouse logistics.' },
-  { id: 'cat-5', name: 'Compliance & HRMS', slug: 'compliance-hrms', description: 'Labor laws, audits, privacy standards, and statutory filings.' },
-  { id: 'cat-6', name: 'Financial Ledgers', slug: 'financial-ledgers', description: 'Double-entry ledgers, reconciliation, and automated invoicing.' },
+  { id: 'cat-1', name: 'HR & Payroll', slug: 'hr-payroll', description: 'India statutory payroll, CTC structures, EPF, ESIC, PT, TDS, and Form 16 automation.' },
+  { id: 'cat-2', name: 'India Compliance', slug: 'india-compliance', description: 'India 4 Labour Codes, CLRA, POSH/ICC, and statutory audit readiness.' },
+  { id: 'cat-3', name: 'Attendance & Plant Ops', slug: 'attendance-plant-ops', description: 'Biometric sync, rotational shift rosters, geo-fenced selfie check-ins, and shop-floor kiosks.' },
+  { id: 'cat-4', name: 'Employee Experience', slug: 'employee-experience', description: 'Employee self-service, WhatsApp HR bots, vernacular worker mode, and engagement.' },
+  { id: 'cat-5', name: 'Talent & Performance', slug: 'talent-performance', description: 'Recruitment ATS, KYC pre-boarding, 360° appraisals, OKRs, and LMS training.' },
+  { id: 'cat-6', name: 'Security & Architecture', slug: 'security-architecture', description: 'Multi-tenant RBAC, DPDP Act 2023 safeguards, 2FA, and enterprise integrations.' },
 ];
 
 export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogEditorProps) {
@@ -101,7 +101,9 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [editorView, setEditorView] = useState<'editor' | 'split' | 'preview'>('split');
+  const [editorView, setEditorView] = useState<'richtext' | 'editor' | 'split' | 'preview'>('richtext');
+  const richTextRef = useRef<HTMLDivElement>(null);
+  const lastRichTextSyncedRef = useRef<string>('');
   const [mediaLibraryOpen, setMediaLibraryOpen] = useState(false);
   const [bodyImagePickerOpen, setBodyImagePickerOpen] = useState(false);
   const [socialImagePickerOpen, setSocialImagePickerOpen] = useState(false);
@@ -115,9 +117,9 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
     title: '',
     slug: '',
     excerpt: '',
-    category: 'ERP Systems',
+    category: 'HR & Payroll',
     tags: [] as string[],
-    author: 'Master ERP Editorial',
+    author: 'MasterHRMS Editorial',
     readTime: '5 min read',
     coverImage: '',
     coverImageAlt: '',
@@ -1191,7 +1193,7 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
       <Card className="p-4 border-border/70 shadow-xs bg-card">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <Badge variant="outline"className="tabular-nums text-xs gap-1.5 py-1 px-2.5 bg-muted/40">
+            <Badge variant="outline" className="tabular-nums text-xs gap-1.5 py-1 px-2.5 bg-muted/40">
               <Globe className="size-3.5 text-primary" />
               <span>Domain: {resolvedDomain}</span>
             </Badge>
@@ -1309,33 +1311,45 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
               <div className="space-y-2 pt-2">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <Label htmlFor="blog-editor-body" className="text-xs font-semibold text-foreground">
-                    Article Content (Markdown)
+                    Article Content (Rich Text &amp; Markdown Editor)
                   </Label>
                   <div className="flex items-center gap-1 border border-border/70 p-0.5 rounded-lg bg-muted/30">
                     <button
                       type="button"
-                      onClick={() => setEditorView('editor')}
-                      className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                        editorView === 'editor' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                      onClick={() => {
+                        setEditorView('richtext');
+                        setTimeout(() => {
+                          if (richTextRef.current) {
+                            richTextRef.current.innerHTML = form.body || '<p></p>';
+                          }
+                        }, 0);
+                      }}
+                      className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${editorView === 'richtext' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
+                        }`}
                     >
-                      Editor
+                      Rich Text
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditorView('editor')}
+                      className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${editorView === 'editor' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                    >
+                      Markdown
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditorView('split')}
-                      className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                        editorView === 'split' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                      className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${editorView === 'split' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
+                        }`}
                     >
                       Split View
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditorView('preview')}
-                      className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                        editorView === 'preview' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                      className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${editorView === 'preview' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
+                        }`}
                     >
                       Live Preview
                     </button>
@@ -1729,6 +1743,85 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
                 </div>
 
                 {/* Editor Content Area */}
+                {editorView === 'richtext' && (
+                  <div className="border border-t-0 border-border/70 rounded-b-lg bg-background overflow-hidden">
+                    <div className="flex flex-wrap items-center gap-1 px-2.5 py-1.5 bg-primary/5 border-b border-border/60 text-[11px]">
+                      <span className="font-semibold text-primary mr-2">WYSIWYG Controls:</span>
+                      {[
+                        { label: 'B', cmd: 'bold', title: 'Bold' },
+                        { label: 'I', cmd: 'italic', title: 'Italic' },
+                        { label: 'U', cmd: 'underline', title: 'Underline' },
+                        { label: 'H2', cmd: 'formatBlock', val: '<h2>', title: 'Heading 2' },
+                        { label: 'H3', cmd: 'formatBlock', val: '<h3>', title: 'Heading 3' },
+                        { label: 'P', cmd: 'formatBlock', val: '<p>', title: 'Paragraph' },
+                        { label: '• List', cmd: 'insertUnorderedList', title: 'Bullet List' },
+                        { label: '1. List', cmd: 'insertOrderedList', title: 'Numbered List' },
+                        { label: 'Quote', cmd: 'formatBlock', val: '<blockquote>', title: 'Blockquote' },
+                      ].map((btn) => (
+                        <button
+                          key={btn.label}
+                          type="button"
+                          title={btn.title}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            if (typeof document !== 'undefined') {
+                              richTextRef.current?.focus();
+                              document.execCommand(btn.cmd, false, btn.val);
+                              if (richTextRef.current) {
+                                updateBody(richTextRef.current.innerHTML);
+                              }
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded border border-border/70 bg-background hover:bg-muted font-medium text-foreground cursor-pointer"
+                        >
+                          {btn.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          const url = window.prompt('Enter URL (https://...)');
+                          if (url && typeof document !== 'undefined') {
+                            richTextRef.current?.focus();
+                            document.execCommand('createLink', false, url);
+                            if (richTextRef.current) updateBody(richTextRef.current.innerHTML);
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded border border-border/70 bg-background hover:bg-muted font-medium text-foreground cursor-pointer"
+                      >
+                        Link
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setBodyImagePickerOpen(true)}
+                        className="px-2 py-0.5 rounded border border-border/70 bg-background hover:bg-muted font-medium text-foreground cursor-pointer"
+                      >
+                        + Image
+                      </button>
+                    </div>
+                    <div
+                      ref={(el) => {
+                        richTextRef.current = el;
+                        if (el && lastRichTextSyncedRef.current !== form.body && document.activeElement !== el) {
+                          el.innerHTML = form.body || '';
+                          lastRichTextSyncedRef.current = form.body || '';
+                        }
+                      }}
+                      contentEditable
+                      suppressContentEditableWarning
+                      onInput={(e) => {
+                        const html = e.currentTarget.innerHTML;
+                        lastRichTextSyncedRef.current = html;
+                        updateBody(html);
+                      }}
+                      data-placeholder="Start writing your blog post with rich text formatting..."
+                      className="min-h-[380px] max-h-[560px] overflow-y-auto p-5 text-sm leading-relaxed focus:outline-none prose prose-sm max-w-none dark:prose-invert"
+                    />
+                  </div>
+                )}
+
                 {editorView === 'editor' && (
                   <div className="space-y-0">
                     <div className="flex items-center justify-between px-3 py-1.5 bg-muted/40 border border-t-0 border-border/70 text-[11px] text-muted-foreground">
@@ -2137,9 +2230,8 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
                   <Label htmlFor="seo-title" className="text-xs font-semibold text-foreground">
                     SEO Meta Title
                   </Label>
-                  <span className={`text-[10px] ${
-                    (form.seoTitle || form.title).length > 60 ? 'text-amber-500 font-semibold' : 'text-muted-foreground'
-                  }`}>
+                  <span className={`text-[10px] ${(form.seoTitle || form.title).length > 60 ? 'text-amber-500 font-semibold' : 'text-muted-foreground'
+                    }`}>
                     {(form.seoTitle || form.title).length}/60 chars
                   </span>
                 </div>
@@ -2161,9 +2253,8 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
                   <Label htmlFor="seo-desc" className="text-xs font-semibold text-foreground">
                     SEO Meta Description
                   </Label>
-                  <span className={`text-[10px] ${
-                    (form.seoDescription || form.excerpt).length > 160 ? 'text-amber-500 font-semibold' : 'text-muted-foreground'
-                  }`}>
+                  <span className={`text-[10px] ${(form.seoDescription || form.excerpt).length > 160 ? 'text-amber-500 font-semibold' : 'text-muted-foreground'
+                    }`}>
                     {(form.seoDescription || form.excerpt).length}/160 chars
                   </span>
                 </div>

@@ -205,10 +205,10 @@ function PublicCareersListingContent() {
   const paginated = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Public Brand Header */}
-      <header className="bg-card border-b border-border/80 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 lg:px-6 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-screen pt-[120px] pb-16 flex flex-col">
+      {/* Careers Portal Sub-Header */}
+      <div className="max-w-7xl w-full mx-auto px-4 lg:px-6 mb-4">
+        <div className="bg-white border border-stroke-1 rounded-[20px] px-5 py-4 flex items-center justify-between gap-4">
           <Link href={`/careers${tenantQuerySuffix}`} className="flex items-center gap-3">
             {tenant?.logoUrl ? (
               <img
@@ -218,12 +218,12 @@ function PublicCareersListingContent() {
               />
             ) : (
               <div className="h-9 w-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-sm">
-                {(tenant?.name || "C").slice(0, 2).toUpperCase()}
+                {(tenant?.name || "M").slice(0, 2).toUpperCase()}
               </div>
             )}
             <div>
               <p className="text-sm font-bold text-foreground leading-tight">
-                {tenant?.name || "Company Careers"}
+                {tenant?.name || "MasterHRMS Careers"}
               </p>
               <p className="text-[11px] text-muted-foreground">Careers & Open Positions</p>
             </div>
@@ -235,7 +235,7 @@ function PublicCareersListingContent() {
             </span>
           </div>
         </div>
-      </header>
+      </div>
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 lg:px-6 py-8 space-y-6">

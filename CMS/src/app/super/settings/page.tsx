@@ -118,6 +118,13 @@ export type SuperSettings = {
   logoDarkId?: string | null;
   faviconId?: string | null;
   footerText?: string;
+  footerTagline?: string;
+  socialLinkedin?: string;
+  socialTwitter?: string;
+  socialYoutube?: string;
+  socialInstagram?: string;
+  socialFacebook?: string;
+  socialGithub?: string;
   primaryThemeColor: string;
   fontFamily: string;
 
@@ -392,7 +399,14 @@ const DEFAULT_SETTINGS: SuperSettings = {
   ],
 
   // Platform Origin / Dispatch Address Defaults
-  platformLegalName: "Master ERP Technologies Private Limited",
+  footerTagline: "Enterprise HRMS, India Statutory Payroll, Biometric Attendance, Employee Self-Service, and modular A1–A17 Workforce Add-ons — unified in one multi-tenant platform.",
+  socialLinkedin: "https://www.linkedin.com/company/masterhrms",
+  socialTwitter: "https://x.com/masterhrms",
+  socialYoutube: "https://www.youtube.com/@masterhrms",
+  socialInstagram: "https://www.instagram.com/masterhrms",
+  socialFacebook: "https://www.facebook.com/masterhrms",
+  socialGithub: "",
+  platformLegalName: "MasterHRMS Technologies Private Limited",
   platformAddress: "DLF Cyber City, Tower B, 8th Floor, DLF Phase 2",
   platformCity: "Gurugram",
   platformState: "Haryana (06)",
@@ -1504,9 +1518,90 @@ function SuperSettingsAdmin() {
                   <Input
                     value={form.footerText || ""}
                     onChange={(e) => setForm({ ...form, footerText: e.target.value })}
-                    placeholder="© 2026 Webfamily Tech Solutions. All rights reserved."
+                    placeholder="© 2026 MasterHRMS by Webfamily Tech Solutions. All rights reserved."
                     className="text-xs"
                   />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Public Website Footer Tagline</Label>
+                  <Textarea
+                    rows={2}
+                    value={form.footerTagline || ""}
+                    onChange={(e) => setForm({ ...form, footerTagline: e.target.value })}
+                    placeholder="Enterprise HRMS, India Statutory Payroll, Biometric Attendance & Employee Self-Service..."
+                    className="text-xs resize-none"
+                  />
+                </div>
+
+                <div className="space-y-3 pt-3 border-t">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                        <i className="ph-duotone ph-share-network text-primary text-sm" />
+                        Public Footer Social Media Links (Real-Time Sync)
+                      </Label>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        Links saved here sync immediately to the public website Footer. Leave any URL blank to hide that icon.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium">LinkedIn URL</Label>
+                      <Input
+                        value={form.socialLinkedin ?? ""}
+                        onChange={(e) => setForm({ ...form, socialLinkedin: e.target.value })}
+                        placeholder="https://www.linkedin.com/company/masterhrms"
+                        className="text-xs h-8"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium">X (Twitter) URL</Label>
+                      <Input
+                        value={form.socialTwitter ?? ""}
+                        onChange={(e) => setForm({ ...form, socialTwitter: e.target.value })}
+                        placeholder="https://x.com/masterhrms"
+                        className="text-xs h-8"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium">YouTube URL</Label>
+                      <Input
+                        value={form.socialYoutube ?? ""}
+                        onChange={(e) => setForm({ ...form, socialYoutube: e.target.value })}
+                        placeholder="https://www.youtube.com/@masterhrms"
+                        className="text-xs h-8"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium">Instagram URL</Label>
+                      <Input
+                        value={form.socialInstagram ?? ""}
+                        onChange={(e) => setForm({ ...form, socialInstagram: e.target.value })}
+                        placeholder="https://www.instagram.com/masterhrms"
+                        className="text-xs h-8"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium">Facebook URL</Label>
+                      <Input
+                        value={form.socialFacebook ?? ""}
+                        onChange={(e) => setForm({ ...form, socialFacebook: e.target.value })}
+                        placeholder="https://www.facebook.com/masterhrms"
+                        className="text-xs h-8"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium">GitHub URL (Optional)</Label>
+                      <Input
+                        value={form.socialGithub ?? ""}
+                        onChange={(e) => setForm({ ...form, socialGithub: e.target.value })}
+                        placeholder="https://github.com/masterhrms"
+                        className="text-xs h-8"
+                      />
+                    </div>
+                  </div>
                 </div>
               </Card>
             </div>

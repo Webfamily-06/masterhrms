@@ -1,12 +1,14 @@
 'use client';
-import {  createFileRoute, notFound  } from "@/src/lib/router-compat";
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import { MarketingLayout, PageHero } from "@/components/marketing/marketing-layout";
-import { DynamicTemplateRenderer } from "@/components/cms/dynamic-template-renderer";
-import { Loader2 } from "lucide-react";
 
-const Route = createFileRoute("/p/$slug")({
+import { createFileRoute, notFound } from '@/src/lib/router-compat';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import { DynamicTemplateRenderer } from '@/components/cms/dynamic-template-renderer';
+import { Loader2 } from 'lucide-react';
+import Link from 'next/link';
+import { ButtonPrimary } from '@/src/components/shared/ui/button';
+
+const Route = createFileRoute('/p/$slug')({
   component: CmsPage,
 });
 
@@ -20,10 +22,11 @@ type Content = {
 function CmsPage() {
   const { slug } = Route.useParams();
   const { data, isLoading, error } = useQuery({
-    queryKey: ["cms-page", slug],
+    queryKey: ['cms-page', slug],
     queryFn: async () => {
       try {
-        const page = await api.get(`/cms/pages/${slug}`);
+        const res = await api.get(`/cms/pages/${slug}`);
+        const page = (res as any)?.data ?? res;
         if (!page) throw notFound();
         return page;
       } catch {
@@ -34,33 +37,38 @@ function CmsPage() {
 
   if (isLoading) {
     return (
-      <MarketingLayout>
-        <div className="min-h-[60vh] grid place-items-center">
-          <Loader2 className="size-6 animate-spin text-muted-foreground" />
-        </div>
-      </MarketingLayout>
+      <section className="grid min-h-[65vh] place-items-center pt-[160px]">
+        <Loader2 className="text-secondary/60 size-7 animate-spin" />
+      </section>
     );
   }
 
   if (error || !data) {
     return (
-      <MarketingLayout>
-        <div className="mx-auto max-w-3xl px-6 py-24 text-center">
-          <h1 className="text-3xl font-bold">Page not found</h1>
-          <p className="mt-3 text-muted-foreground">The page you requested does not exist yet.</p>
+      <section className="pt-[190px] pb-24">
+        <div className="main-container max-w-2xl text-center space-y-5">
+          <h1 className="text-heading-3 text-secondary">Page not found</h1>
+          <p className="text-tagline-1 text-background-14/65">
+            The published CMS page you requested does not exist or has been archived.
+          </p>
+          <div className="pt-2 flex justify-center">
+            <Link href="/resources">
+              <ButtonPrimary>Explore Resources Hub</ButtonPrimary>
+            </Link>
+          </div>
         </div>
-      </MarketingLayout>
+      </section>
     );
   }
 
   const content = (data.content ?? {}) as Content;
 
   return (
-    <MarketingLayout>
-      <div className="pt-8">
+    <section className="pt-[150px] pb-20">
+      <div className="main-container">
         <DynamicTemplateRenderer content={content} fallbackTitle={data.title} />
       </div>
-    </MarketingLayout>
+    </section>
   );
 }
 

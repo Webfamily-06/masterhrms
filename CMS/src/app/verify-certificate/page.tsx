@@ -1,31 +1,20 @@
-"use client";
+'use client';
 
-import { useEffect, useState, Suspense } from "react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import {
-  ShieldCheck,
-  ShieldAlert,
-  Search,
-  Award,
-  Calendar,
-  Building2,
-  User,
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  Sparkles,
-} from "lucide-react";
-import { format } from "date-fns";
-import { MarketingLayout, PageHero } from "@/components/marketing/marketing-layout";
+import RevealAnimation from '@/src/components/animation/reveal-animation';
+import { TextReveal } from '@/src/components/animation/text-reveal';
+import CTA from '@/src/components/shared/cta';
+import { CheckIcon } from '@/src/components/shared/icon';
+import { BadgePrimary } from '@/src/components/shared/ui/badge';
+import { ButtonPrimary, ButtonWhite } from '@/src/components/shared/ui/button';
+import { format } from 'date-fns';
+import Image from 'next/image';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { FormEvent, Suspense, useEffect, useState } from 'react';
 
 interface VerificationResult {
   valid: boolean;
-  status?: "ACTIVE" | "REVOKED";
+  status?: 'ACTIVE' | 'REVOKED';
   certificateNumber?: string;
   awardTitle?: string;
   awardCategory?: string;
@@ -40,7 +29,7 @@ interface VerificationResult {
 
 function VerifyCertificateContent() {
   const searchParams = useSearchParams();
-  const initialCode = searchParams.get("code") || "";
+  const initialCode = searchParams.get('code') || '';
   const [codeInput, setCodeInput] = useState(initialCode);
   const [isVerifying, setIsVerifying] = useState(false);
   const [hasVerified, setHasVerified] = useState(false);
@@ -58,12 +47,13 @@ function VerifyCertificateContent() {
       if (res.ok && data?.success && data?.data) {
         setResult(data.data);
       } else {
-        setResult(data || { valid: false, message: "Invalid verification response." });
+        setResult(data || { valid: false, message: 'No matching certificate record found.' });
       }
-    } catch (err: any) {
+    } catch {
       setResult({
         valid: false,
-        message: "Unable to verify certificate. Please check the code and ensure connection to the registry.",
+        message:
+          'Unable to verify this certificate right now. Please confirm the certificate code and try again.',
       });
     } finally {
       setIsVerifying(false);
@@ -76,213 +66,278 @@ function VerifyCertificateContent() {
     }
   }, [initialCode]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     performVerification(codeInput);
   };
 
   return (
-    <MarketingLayout>
-      <PageHero
-        eyebrow="Official Certificate Registry"
-        title="Certificate Authenticity Verification"
-        subtitle="Verify the cryptographic legitimacy, active validity, and recipient credentials of any corporate recognition award issued through MASTERHRMS."
-      />
+    <>
+      <section className="pt-[175px] pb-16">
+        <div className="main-container space-y-12">
+          {/* Breadcrumbs */}
+          <nav
+            aria-label="Breadcrumb"
+            className="text-tagline-3 text-secondary/60 flex items-center justify-center gap-2"
+          >
+            <Link href="/" className="hover:text-secondary">
+              Home
+            </Link>
+            <span>/</span>
+            <Link href="/resources" className="hover:text-secondary">
+              Resources
+            </Link>
+            <span>/</span>
+            <span className="text-secondary">Verify Certificate</span>
+          </nav>
 
-      <section className="py-12 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto w-full">
-        {/* Search Card */}
-        <Card className="border-border/60 shadow-sm bg-card text-card-foreground mb-8">
-          <CardHeader className="pb-3 text-center">
-            <div className="mx-auto size-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-2">
-              <ShieldCheck className="size-6" />
-            </div>
-            <CardTitle className="text-xl font-bold">Search Certificate Registry</CardTitle>
-            <CardDescription className="text-xs max-w-md mx-auto">
-              Enter the unique Certificate Number (e.g. CERT-2026-...) or unguessable Verification Code from the award.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2 max-w-xl mx-auto">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                <Input
+          {/* Hero */}
+          <div className="space-y-4 text-center">
+            <RevealAnimation delay={0.05}>
+              <BadgePrimary>Official Verification Registry</BadgePrimary>
+            </RevealAnimation>
+            <TextReveal delay={0.1}>
+              <h1 className="mx-auto max-w-[780px]">
+                Verify MasterHRMS Certificate Authenticity
+              </h1>
+            </TextReveal>
+            <TextReveal delay={0.2}>
+              <p className="text-tagline-1 text-background-14/65 mx-auto max-w-[640px]">
+                Instantly confirm the active validity, issuing organization, and recipient details
+                of any experience letter, training credential, or recognition award issued via
+                MasterHRMS.
+              </p>
+            </TextReveal>
+          </div>
+
+          {/* Search Verification Card */}
+          <RevealAnimation delay={0.15}>
+            <div className="border-stroke-1 mx-auto max-w-3xl space-y-6 rounded-[20px] border bg-white p-7 md:p-10">
+              <div className="flex flex-col items-center gap-3 text-center">
+                <Image
+                  src="/addons-icons/DigitalCertificate.png"
+                  alt="Certificate Verification"
+                  width={52}
+                  height={52}
+                  className="border-stroke-1 size-13 rounded-2xl border bg-background-4 object-contain p-2"
+                />
+                <h2 className="text-heading-4 text-secondary">Search Certificate Registry</h2>
+                <p className="text-tagline-2 text-background-14/65 max-w-lg">
+                  Enter the unique Certificate Serial Number (for example{' '}
+                  <code className="rounded bg-background-4 px-1.5 py-0.5 text-secondary">
+                    CERT-2026-...
+                  </code>
+                  ) or scan the QR code printed on the certificate.
+                </p>
+              </div>
+
+              <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
+                <input
+                  type="text"
                   value={codeInput}
                   onChange={(e) => setCodeInput(e.target.value)}
                   placeholder="Enter Certificate Number or Verification Code..."
-                  className="pl-9 h-11 text-sm font-mono uppercase bg-background"
+                  aria-label="Certificate Number or Verification Code"
+                  className="border-stroke-1 text-tagline-1 text-secondary placeholder:text-secondary/45 flex-1 rounded-full border bg-background-4 px-5 py-3 font-mono uppercase focus:border-secondary/60 focus:outline-none"
                   autoFocus
                 />
-              </div>
-              <Button
-                type="submit"
-                disabled={isVerifying || !codeInput.trim()}
-                className="h-11 px-6 gap-2 shrink-0 font-medium"
-              >
-                {isVerifying ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>Verifying...</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="size-4" />
-                    <span>Verify Authenticity</span>
-                  </>
-                )}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+                <ButtonPrimary
+                  type="submit"
+                  disabled={isVerifying || !codeInput.trim()}
+                  className="shrink-0"
+                >
+                  {isVerifying ? 'Verifying...' : 'Verify Authenticity'}
+                </ButtonPrimary>
+              </form>
+            </div>
+          </RevealAnimation>
 
-        {/* Verification Result Display */}
-        {hasVerified && result && (
-          <div className="space-y-6 animate-in fade-in-50 duration-300">
-            {result.valid ? (
-              <Card className="border-emerald-500/40 bg-emerald-500/5 shadow-md overflow-hidden">
-                <div className="bg-emerald-600 px-6 py-3 text-white flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="size-5" />
-                    <span className="font-semibold text-sm tracking-wide">
-                      AUTHENTIC & VALID CERTIFICATE
+          {/* Verification Result */}
+          {hasVerified && result && (
+            <div className="mx-auto max-w-3xl">
+              {result.valid ? (
+                <div className="border-stroke-1 overflow-hidden rounded-[20px] border bg-white">
+                  <div className="bg-secondary flex flex-wrap items-center justify-between gap-2 px-7 py-4 text-white">
+                    <div className="flex items-center gap-2.5">
+                      <span className="bg-primary-500 flex size-6 items-center justify-center rounded-full">
+                        <CheckIcon className="size-3.5 stroke-white" />
+                      </span>
+                      <span className="text-tagline-2 font-medium tracking-wide">
+                        Authentic &amp; Active Certificate
+                      </span>
+                    </div>
+                    <span className="rounded-full bg-white/15 px-3 py-1 font-mono text-xs text-white">
+                      ACTIVE
                     </span>
                   </div>
-                  <Badge variant="outline" className="bg-white/20 text-white border-white/30 text-xs font-mono">
-                    ACTIVE
-                  </Badge>
+
+                  <div className="space-y-6 p-7 md:p-9">
+                    <div className="border-stroke-1 space-y-2 border-b pb-6 text-center">
+                      <p className="text-tagline-3 text-secondary/60 uppercase tracking-wider">
+                        Official Recipient
+                      </p>
+                      <h3 className="text-heading-3 text-secondary">{result.recipientName}</h3>
+                      <span className="text-tagline-3 text-primary-700 inline-block rounded-full bg-primary-50 px-3.5 py-1 font-medium">
+                        Verified against issuing organization registry
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {[
+                        { label: 'Award / Credential Title', value: result.awardTitle },
+                        { label: 'Issuing Organization', value: result.issuingOrganization },
+                        { label: 'Conferred Date', value: result.awardDate },
+                        { label: 'Certificate Serial', value: result.certificateNumber, mono: true },
+                      ].map((row) => (
+                        <div
+                          key={row.label}
+                          className="border-stroke-1 rounded-2xl border bg-background-4 p-4"
+                        >
+                          <p className="text-tagline-3 text-secondary/60">{row.label}</p>
+                          <p
+                            className={`text-tagline-1 text-secondary mt-1 font-medium ${
+                              row.mono ? 'font-mono' : ''
+                            }`}
+                          >
+                            {row.value || '—'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {result.issuedAt && (
+                      <p className="text-tagline-3 text-secondary/60 text-center font-mono">
+                        Issued Timestamp: {format(new Date(result.issuedAt), 'PPPppp')}
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <CardContent className="p-6 sm:p-8 space-y-6">
-                  {/* Recipient Headline */}
-                  <div className="border-b pb-6 text-center space-y-2">
-                    <p className="text-xs text-muted-foreground uppercase tracking-widest font-mono">
-                      Official Recipient
-                    </p>
-                    <h2 className="text-2xl sm:text-3xl font-bold text-foreground">
-                      {result.recipientName}
-                    </h2>
-                    <div className="inline-flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400 font-medium bg-emerald-100 dark:bg-emerald-950/60 px-3 py-1 rounded-full">
-                      <Sparkles className="size-3.5" />
-                      <span>Cryptographically validated against master tenant ledger</span>
-                    </div>
-                  </div>
-
-                  {/* Metadata Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                    <div className="bg-background/80 p-3.5 rounded-lg border border-border/50 space-y-1">
-                      <div className="flex items-center gap-1.5 text-muted-foreground">
-                        <Award className="size-3.5 text-primary" />
-                        <span className="font-semibold uppercase tracking-wider text-[10px]">Award Title</span>
-                      </div>
-                      <p className="font-medium text-foreground text-sm pl-5">{result.awardTitle}</p>
-                    </div>
-
-                    <div className="bg-background/80 p-3.5 rounded-lg border border-border/50 space-y-1">
-                      <div className="flex items-center gap-1.5 text-muted-foreground">
-                        <Building2 className="size-3.5 text-primary" />
-                        <span className="font-semibold uppercase tracking-wider text-[10px]">Issuing Organization</span>
-                      </div>
-                      <p className="font-medium text-foreground text-sm pl-5">{result.issuingOrganization}</p>
-                    </div>
-
-                    <div className="bg-background/80 p-3.5 rounded-lg border border-border/50 space-y-1">
-                      <div className="flex items-center gap-1.5 text-muted-foreground">
-                        <Calendar className="size-3.5 text-primary" />
-                        <span className="font-semibold uppercase tracking-wider text-[10px]">Conferred Date</span>
-                      </div>
-                      <p className="font-medium text-foreground text-sm pl-5">{result.awardDate}</p>
-                    </div>
-
-                    <div className="bg-background/80 p-3.5 rounded-lg border border-border/50 space-y-1">
-                      <div className="flex items-center gap-1.5 text-muted-foreground">
-                        <ShieldCheck className="size-3.5 text-primary" />
-                        <span className="font-semibold uppercase tracking-wider text-[10px]">Certificate Serial</span>
-                      </div>
-                      <p className="font-mono text-foreground text-sm pl-5">{result.certificateNumber}</p>
-                    </div>
-                  </div>
-
-                  {result.issuedAt && (
-                    <div className="text-center pt-2 text-[11px] text-muted-foreground font-mono">
-                      Timestamp: {format(new Date(result.issuedAt), "PPPppp")}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            ) : result.status === "REVOKED" ? (
-              <Card className="border-destructive/40 bg-destructive/5 shadow-md overflow-hidden">
-                <div className="bg-destructive px-6 py-3 text-white flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <ShieldAlert className="size-5" />
-                    <span className="font-semibold text-sm tracking-wide">
-                      CERTIFICATE OFFICIALLY REVOKED
+              ) : result.status === 'REVOKED' ? (
+                <div className="border-stroke-1 overflow-hidden rounded-[20px] border bg-white">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-rose-600 px-7 py-4 text-white">
+                    <span className="text-tagline-2 font-medium">
+                      Certificate Officially Revoked
+                    </span>
+                    <span className="rounded-full bg-white/20 px-3 py-1 font-mono text-xs">
+                      REVOKED
                     </span>
                   </div>
-                  <Badge variant="outline" className="bg-white/20 text-white border-white/30 text-xs font-mono">
-                    REVOKED
-                  </Badge>
-                </div>
-                <CardContent className="p-6 sm:p-8 space-y-4">
-                  <div className="text-center space-y-2">
-                    <p className="text-xs text-muted-foreground uppercase tracking-widest font-mono">
-                      Originally Issued To
-                    </p>
-                    <h2 className="text-2xl font-bold text-foreground">
-                      {result.recipientName}
-                    </h2>
-                    <p className="text-xs text-destructive font-medium">
-                      This certificate has been revoked by {result.issuingOrganization} and is no longer valid.
-                    </p>
-                  </div>
+                  <div className="space-y-5 p-7 md:p-9">
+                    <div className="space-y-1 text-center">
+                      <p className="text-tagline-3 text-secondary/60 uppercase tracking-wider">
+                        Originally Issued To
+                      </p>
+                      <h3 className="text-heading-4 text-secondary">{result.recipientName}</h3>
+                      <p className="text-tagline-2 text-rose-600">
+                        This certificate was revoked by {result.issuingOrganization} and is no
+                        longer valid.
+                      </p>
+                    </div>
 
-                  <div className="bg-background/80 p-4 rounded-lg border border-border/50 text-xs space-y-2">
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Award Title:</span>
-                      <span className="font-medium text-foreground">{result.awardTitle}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Serial Number:</span>
-                      <span className="font-mono text-foreground">{result.certificateNumber}</span>
-                    </div>
-                    {result.revocationReason && (
-                      <div className="flex justify-between border-t pt-2 mt-2">
-                        <span className="text-muted-foreground">Revocation Reason:</span>
-                        <span className="font-medium text-destructive">{result.revocationReason}</span>
+                    <div className="border-stroke-1 space-y-2.5 rounded-2xl border bg-background-4 p-5 text-tagline-2">
+                      <div className="flex justify-between gap-4">
+                        <span className="text-secondary/65">Title</span>
+                        <span className="text-secondary font-medium">{result.awardTitle}</span>
                       </div>
-                    )}
-                    {result.revokedAt && (
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">Revocation Date:</span>
-                        <span className="font-mono text-foreground">
-                          {format(new Date(result.revokedAt), "PPP")}
-                        </span>
+                      <div className="flex justify-between gap-4">
+                        <span className="text-secondary/65">Serial Number</span>
+                        <span className="text-secondary font-mono">{result.certificateNumber}</span>
                       </div>
-                    )}
+                      {result.revocationReason && (
+                        <div className="flex justify-between gap-4">
+                          <span className="text-secondary/65">Revocation Reason</span>
+                          <span className="font-medium text-rose-600">
+                            {result.revocationReason}
+                          </span>
+                        </div>
+                      )}
+                      {result.revokedAt && (
+                        <div className="flex justify-between gap-4">
+                          <span className="text-secondary/65">Revocation Date</span>
+                          <span className="text-secondary font-mono">
+                            {format(new Date(result.revokedAt), 'PPP')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </CardContent>
-              </Card>
-            ) : (
-              <Card className="border-border/60 bg-muted/20 shadow-sm text-center py-12">
-                <CardContent className="space-y-3">
-                  <div className="mx-auto size-12 rounded-full bg-amber-500/10 text-amber-600 flex items-center justify-center">
-                    <XCircle className="size-7" />
-                  </div>
-                  <h3 className="text-base font-semibold text-foreground">No Certificate Found</h3>
-                  <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
+                </div>
+              ) : (
+                <div className="border-stroke-1 space-y-3 rounded-[20px] border bg-white p-9 text-center">
+                  <span className="text-tagline-3 inline-block rounded-full bg-amber-50 px-3.5 py-1 font-medium text-amber-700">
+                    Record Not Found
+                  </span>
+                  <h3 className="text-heading-5 text-secondary">No Matching Certificate Found</h3>
+                  <p className="text-tagline-2 text-background-14/65 mx-auto max-w-md">
                     {result.message ||
-                      "The identifier provided does not match any certificate in the MASTERHRMS verification registry. Please ensure you entered the exact number or code without typographical errors."}
+                      'The identifier entered does not match any active record in the MasterHRMS registry. Double-check the serial number or scan the QR code again.'}
                   </p>
-                </CardContent>
-              </Card>
-            )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* How Digital Certificate Verification Works */}
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+            {[
+              {
+                step: '01',
+                title: 'Tamper-Evident Serial IDs',
+                detail:
+                  'Every experience letter, recognition award, and training badge issued in MasterHRMS receives a unique verification code and QR code.',
+              },
+              {
+                step: '02',
+                title: 'Instant Employer Background Checks',
+                detail:
+                  'Background-check agencies, recruiters, and auditors can validate authenticity online in seconds without emailing HR.',
+              },
+              {
+                step: '03',
+                title: 'Real-Time Revocation Control',
+                detail:
+                  'Issuing organizations retain full lifecycle control to mark superseded or withdrawn credentials immediately.',
+              },
+            ].map((item) => (
+              <div
+                key={item.step}
+                className="border-stroke-1 space-y-3 rounded-[20px] border bg-white p-7"
+              >
+                <span className="text-tagline-3 text-primary-700 inline-block rounded-full bg-primary-50 px-3 py-1 font-medium">
+                  Step {item.step}
+                </span>
+                <h3 className="text-heading-6 text-secondary">{item.title}</h3>
+                <p className="text-tagline-2 text-background-14/65">{item.detail}</p>
+              </div>
+            ))}
           </div>
-        )}
+
+          <div className="flex justify-center gap-3">
+            <Link href="/modules/core-hr">
+              <ButtonWhite>Explore Core HR &amp; Certificates</ButtonWhite>
+            </Link>
+            <Link href="/book-demo">
+              <ButtonPrimary>Book a Live Demo</ButtonPrimary>
+            </Link>
+          </div>
+        </div>
       </section>
-    </MarketingLayout>
+      <CTA />
+    </>
   );
 }
 
 export default function VerifyCertificatePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><Loader2 className="size-8 animate-spin text-primary" /></div>}>
+    <Suspense
+      fallback={
+        <section className="pt-[175px] pb-24">
+          <div className="main-container text-center">
+            <p className="text-tagline-1 text-secondary/60">Loading certificate registry...</p>
+          </div>
+        </section>
+      }
+    >
       <VerifyCertificateContent />
     </Suspense>
   );

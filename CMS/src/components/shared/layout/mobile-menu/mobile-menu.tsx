@@ -1,6 +1,8 @@
 'use client';
+
 import MenuCloseButton from '@/src/components/shared/layout/mobile-menu/menu-close-button';
 import MobileMenuItem from '@/src/components/shared/layout/mobile-menu/mobile-menu-item';
+import { ButtonPrimary } from '@/src/components/shared/ui/button';
 import { useMobileMenuContext } from '@/src/context/MobileMenuContext';
 import { cn } from '@/src/utils/cn';
 import Image from 'next/image';
@@ -33,18 +35,24 @@ const MobileMenu = ({ menuData }: { menuData: MobileMenuGroup[] }) => {
         isOpen && 'translate-x-0'
       )}
     >
-      <div className="space-y-4 p-5 sm:p-8 lg:p-9">
+      <div className="flex h-full flex-col p-5 sm:p-8 lg:p-9">
         <div className="flex items-center justify-between">
-          <Link href="/">
-            <span className="sr-only">Home</span>
-            <figure className="max-w-[140px] flex items-center">
-              <Image src="/images/logo/logo.webp" alt="Logo" width={140} height={36} className="h-8 w-auto object-contain" />
+          <Link href="/" onClick={closeMenu}>
+            <span className="sr-only">MasterHRMS Home</span>
+            <figure className="flex max-w-[140px] items-center">
+              <Image
+                src="/images/logo/logo.webp"
+                alt="MasterHRMS"
+                width={140}
+                height={36}
+                className="h-8 w-auto object-contain"
+              />
             </figure>
           </Link>
           <MenuCloseButton />
         </div>
 
-        <div className="scroll-bar mt-6 h-[85vh] w-full overflow-x-hidden overflow-y-auto pb-10">
+        <div className="scroll-bar mt-6 flex-1 w-full overflow-x-hidden overflow-y-auto pb-6">
           <ul className="space-y-2">
             {menuData.map((item) => (
               <MobileMenuItem
@@ -71,6 +79,21 @@ const MobileMenu = ({ menuData }: { menuData: MobileMenuGroup[] }) => {
               </MobileMenuItem>
             ))}
           </ul>
+        </div>
+
+        <div className="border-stroke-1 flex flex-col gap-3 border-t pt-4">
+          <Link
+            href="/login"
+            onClick={closeMenu}
+            className="border-stroke-1 text-tagline-2 text-secondary rounded-full border py-2.5 text-center font-medium"
+          >
+            Sign in to Workspace
+          </Link>
+          <Link href="/book-demo" onClick={closeMenu} className="block">
+            <ButtonPrimary className="w-full" textClassName="text-center flex-1 pr-8!">
+              Book a Demo
+            </ButtonPrimary>
+          </Link>
         </div>
       </div>
     </aside>

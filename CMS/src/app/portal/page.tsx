@@ -31,7 +31,7 @@ import {
 
 const Route = createFileRoute("/portal")({
   component: CustomerPortalStatementPage,
-  head: () => ({ meta: [{ title: "Customer Self-Service Billing Portal — Master ERP" }] }),
+  head: () => ({ meta: [{ title: "Customer Self-Service Billing Portal — MasterHRMS" }] }),
 });
 
 export default function CustomerPortalStatementPage() {
@@ -162,7 +162,7 @@ export default function CustomerPortalStatementPage() {
             </div>
             <div>
               <h1 className="text-base font-extrabold tracking-tight">
-                {statement?.company?.name || "Master ERP"} — Client Billing Portal
+                {statement?.company?.name || "MasterHRMS"} — Client Billing Portal
               </h1>
               <p className="text-xs text-muted-foreground">Self-service statement of accounts & online invoice settlement</p>
             </div>

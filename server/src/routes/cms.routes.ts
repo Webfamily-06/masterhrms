@@ -71,9 +71,17 @@ cmsRouter.use(async (req: AuthRequest, res, next) => {
 cmsRouter.get("/pages", async (req, res) => {
   try {
     const pages = await prisma.cmsPage.findMany({
-      where: (req as AuthRequest).user?.roles.includes("super_admin") ? {} : {
-        published: true, NOT: [{ slug: { startsWith: "system-" } }, { slug: { startsWith: "tenant-" } }, { slug: { startsWith: "catalog-" } }],
-      },
+      where: (req as AuthRequest).user?.roles.includes("super_admin")
+        ? { NOT: [{ slug: { startsWith: "enquiry-" } }] }
+        : {
+            published: true,
+            NOT: [
+              { slug: { startsWith: "system-" } },
+              { slug: { startsWith: "tenant-" } },
+              { slug: { startsWith: "catalog-" } },
+              { slug: { startsWith: "enquiry-" } },
+            ],
+          },
       orderBy: { updatedAt: "desc" },
       select: {
         id: true,
@@ -2118,6 +2126,191 @@ cmsRouter.patch("/guides/reorder", requireAuth, async (req: AuthRequest, res: Re
     return res.json({ success: true, guides: reordered });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to reorder resource guides" });
+  }
+});
+
+// ============================================================================
+// PUBLIC CONTACT & DEMO ENQUIRIES CRUD (/api/cms/enquiries)
+// ============================================================================
+
+const enquiryCreateSchema = z.object({
+  refId: z.string().max(64).optional(),
+  mode: z.enum(["contact", "demo"]).default("contact"),
+  name: z.string().trim().min(1, "Name is required").max(160),
+  email: z.string().trim().email("Valid email is required").max(180),
+  company: z.string().trim().max(180).optional().default(""),
+  phone: z.string().trim().max(48).optional().default(""),
+  headcount: z.string().trim().max(64).optional().default("51-250"),
+  interest: z.string().trim().max(180).optional().default("Full HRMS & India Payroll"),
+  message: z.string().trim().max(4000).optional().default(""),
+  sourceUrl: z.string().trim().max(255).optional().default("/contact"),
+});
+
+const enquiryUpdateSchema = z.object({
+  status: z.enum(["NEW", "CONTACTED", "DEMO_SCHEDULED", "QUALIFIED", "CLOSED"]).optional(),
+  adminNotes: z.string().max(4000).optional(),
+  assignedTo: z.string().max(160).optional(),
+});
+
+// POST /api/cms/enquiries - Public submission from /contact & /book-demo
+cmsRouter.post("/enquiries", async (req, res: Response) => {
+  try {
+    const parsed = enquiryCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid enquiry payload.",
+      });
+    }
+
+    const d = parsed.data;
+    const refId = (d.refId && /^[A-Z0-9-]+$/i.test(d.refId) ? d.refId : `MHRMS-${Date.now().toString(36).toUpperCase()}`);
+    const slug = `enquiry-${refId.toLowerCase()}-${crypto.randomBytes(3).toString("hex")}`;
+
+    const record = await prisma.cmsPage.create({
+      data: {
+        slug,
+        title: `${d.mode === "demo" ? "Demo Request" : "Contact Enquiry"} — ${d.company || d.name}`,
+        metaDescription: d.email,
+        published: false,
+        content: {
+          refId,
+          mode: d.mode,
+          name: d.name,
+          email: d.email,
+          company: d.company,
+          phone: d.phone,
+          headcount: d.headcount,
+          interest: d.interest,
+          message: d.message,
+          sourceUrl: d.sourceUrl,
+          status: "NEW",
+          adminNotes: "",
+          assignedTo: "",
+          submittedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      id: record.id,
+      refId,
+      message: "Enquiry received successfully.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to save enquiry" });
+  }
+});
+
+// GET /api/cms/enquiries - Super Admin enquiry inbox
+cmsRouter.get("/enquiries", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const isSuper = req.user?.roles.includes("super_admin");
+    if (!isSuper) {
+      return res.status(403).json({ error: "Super Admin access required." });
+    }
+
+    const rows = await prisma.cmsPage.findMany({
+      where: { slug: { startsWith: "enquiry-" } },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const enquiries = rows.map((row) => {
+      const c = (row.content as any) || {};
+      return {
+        id: row.id,
+        slug: row.slug,
+        refId: c.refId || row.slug.toUpperCase(),
+        mode: c.mode === "demo" ? "demo" : "contact",
+        name: c.name || row.title,
+        email: c.email || row.metaDescription || "",
+        company: c.company || "",
+        phone: c.phone || "",
+        headcount: c.headcount || "",
+        interest: c.interest || "",
+        message: c.message || "",
+        sourceUrl: c.sourceUrl || "/contact",
+        status: c.status || "NEW",
+        adminNotes: c.adminNotes || "",
+        assignedTo: c.assignedTo || "",
+        submittedAt: c.submittedAt || row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+      };
+    });
+
+    return res.json({
+      enquiries,
+      stats: {
+        total: enquiries.length,
+        newCount: enquiries.filter((e) => e.status === "NEW").length,
+        demoCount: enquiries.filter((e) => e.mode === "demo").length,
+        closedCount: enquiries.filter((e) => e.status === "CLOSED" || e.status === "CONTACTED" || e.status === "QUALIFIED").length,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to fetch enquiries" });
+  }
+});
+
+// PATCH /api/cms/enquiries/:id - Update status / internal admin notes
+cmsRouter.patch("/enquiries/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const isSuper = req.user?.roles.includes("super_admin");
+    if (!isSuper) {
+      return res.status(403).json({ error: "Super Admin access required." });
+    }
+
+    const parsed = enquiryUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid update payload." });
+    }
+
+    const existing = await prisma.cmsPage.findUnique({ where: { id: req.params.id } });
+    if (!existing || !existing.slug.startsWith("enquiry-")) {
+      return res.status(404).json({ error: "Enquiry not found." });
+    }
+
+    const prevContent = (existing.content as any) || {};
+    const nextContent = {
+      ...prevContent,
+      ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
+      ...(parsed.data.adminNotes !== undefined ? { adminNotes: parsed.data.adminNotes } : {}),
+      ...(parsed.data.assignedTo !== undefined ? { assignedTo: parsed.data.assignedTo } : {}),
+      lastReviewedBy: req.user?.email || req.user?.userId || "super_admin",
+      lastReviewedAt: new Date().toISOString(),
+    };
+
+    const updated = await prisma.cmsPage.update({
+      where: { id: existing.id },
+      data: {
+        content: nextContent,
+        updatedBy: req.user?.userId || existing.updatedBy,
+      },
+    });
+
+    return res.json({ success: true, id: updated.id, content: nextContent });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to update enquiry" });
+  }
+});
+
+// DELETE /api/cms/enquiries/:id - Delete enquiry
+cmsRouter.delete("/enquiries/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const isSuper = req.user?.roles.includes("super_admin");
+    if (!isSuper) {
+      return res.status(403).json({ error: "Super Admin access required." });
+    }
+
+    const existing = await prisma.cmsPage.findUnique({ where: { id: req.params.id } });
+    if (!existing || !existing.slug.startsWith("enquiry-")) {
+      return res.status(404).json({ error: "Enquiry not found." });
+    }
+
+    await prisma.cmsPage.delete({ where: { id: existing.id } });
+    return res.json({ success: true, message: "Enquiry deleted successfully." });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to delete enquiry" });
   }
 });
 

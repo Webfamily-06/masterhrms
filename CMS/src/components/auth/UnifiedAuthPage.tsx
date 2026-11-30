@@ -165,7 +165,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
     appConfig?.logoDarkUrl ||
     branding?.logoDark ||
     '/white-logo.webp';
-  const appName = resolvedTenantName || appConfig?.appName || branding?.name || 'Master Workspace ERP';
+  const appName = resolvedTenantName || appConfig?.appName || branding?.name || 'MasterHRMS';
   const rawFooter = (isResolvedTenantHost ? branding?.footerText : null) || appConfig?.footerText || branding?.footerText;
   const footerText =
     rawFooter && !rawFooter.includes("Apex HRMS") && !rawFooter.includes("Persisted Forever")

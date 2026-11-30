@@ -12,16 +12,17 @@ const OurMission = () => {
           <div className="grid grid-cols-12 items-center gap-y-12 md:gap-x-16 lg:gap-x-20 xl:gap-x-25">
             <div className="col-span-12 space-y-3 md:col-span-6 md:space-y-4">
               <RevealAnimation delay={0.1}>
-                <BadgePrimary>Our mission</BadgePrimary>
+                <BadgePrimary>Our Mission &amp; Vision</BadgePrimary>
               </RevealAnimation>
 
               <div className="space-y-3">
                 <TextReveal delay={0.2}>
-                  <h2>Building the future of automation</h2>
+                  <h2>Empowering every HR team &amp; every worker</h2>
                 </TextReveal>
                 <TextReveal delay={0.3}>
-                  <p className="text-background-14/60">
-                    A commitment to innovation and simplicity.
+                  <p className="text-background-14/65">
+                    From corporate headquarters to factory shop floors, we believe HR software
+                    should eliminate compliance anxiety and elevate employee trust.
                   </p>
                 </TextReveal>
               </div>
@@ -34,8 +35,9 @@ const OurMission = () => {
               className="col-span-12 space-y-2 md:col-span-3"
             >
               <h3>Vision</h3>
-              <p className="text-background-14/60">
-                To empower every business with tools that drive smarter, faster decisions.
+              <p className="text-background-14/65">
+                To be the unified operating system for workforce operations, statutory payroll, and
+                people growth across India and emerging enterprises.
               </p>
             </RevealAnimation>
 
@@ -47,16 +49,16 @@ const OurMission = () => {
               className="col-span-12 space-y-2 md:col-span-3"
             >
               <h3>Mission</h3>
-              <p className="text-background-14/60">
-                To develop easy-to-use automation that removes repetitive work and helps teams
-                thrive.
+              <p className="text-background-14/65">
+                Deliver bank-grade, multi-tenant HR technology that goes live in days — uniting
+                biometrics, compliance, WhatsApp ESS, and modular enterprise add-ons.
               </p>
             </RevealAnimation>
           </div>
 
           <RevealAnimation delay={0.3} offset={80}>
             <figure className="max-h-[650px] overflow-hidden rounded-[20px]">
-              <Image src={missionImg} alt="Our mission" className="size-full object-cover" />
+              <Image src={missionImg} alt="MasterHRMS mission" className="size-full object-cover" />
             </figure>
           </RevealAnimation>
         </div>

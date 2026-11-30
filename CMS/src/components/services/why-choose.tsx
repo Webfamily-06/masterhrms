@@ -13,7 +13,7 @@ const WhyChoose = () => {
     <section className="pt-20 md:pt-25 lg:pt-39">
       <div className="main-container space-y-10 md:space-y-14">
         <TextReveal delay={0.1}>
-          <h2 className="text-center">Why Master HRMS?</h2>
+          <h2 className="text-center">Why roll out with MasterHRMS specialists?</h2>
         </TextReveal>
 
         <RevealAnimation
@@ -25,7 +25,7 @@ const WhyChoose = () => {
             <figure>
               <Image
                 src={avatarImgOne}
-                alt="Why choose Master HRMS"
+                alt="MasterHRMS Payroll Specialist"
                 className="size-full object-cover"
               />
             </figure>
@@ -35,7 +35,7 @@ const WhyChoose = () => {
             <figure>
               <Image
                 src={avatarImgTwo}
-                alt="Why choose Master HRMS"
+                alt="MasterHRMS Implementation Lead"
                 className="size-full object-cover"
               />
             </figure>
@@ -48,7 +48,7 @@ const WhyChoose = () => {
           >
             <TextReveal delay={0.2}>
               <h3 className="text-heading-5 text-secondary/90">
-                Ship reliable automation across teams and tools
+                Zero-downtime migration from Excel, Keka, or greytHR
               </h3>
             </TextReveal>
           </RevealAnimation>
@@ -60,7 +60,7 @@ const WhyChoose = () => {
           >
             <TextReveal delay={0.3}>
               <h3 className="text-heading-5 text-secondary/90">
-                Standardize workflows without slowing teams down
+                Parallel payroll dry-run validating PF, ESIC, PT &amp; TDS
               </h3>
             </TextReveal>
           </RevealAnimation>
@@ -72,7 +72,7 @@ const WhyChoose = () => {
           >
             <TextReveal delay={0.4}>
               <h3 className="text-heading-5 text-secondary/90">
-                Reduce manual ops work and repetitive handoffs
+                On-site &amp; remote ZKTeco / eSSL biometric synchronization
               </h3>
             </TextReveal>
           </RevealAnimation>
@@ -84,14 +84,18 @@ const WhyChoose = () => {
           >
             <TextReveal delay={0.5}>
               <h3 className="text-heading-5 text-secondary/90">
-                Improve visibility with logs, alerts, and run analytics
+                Role-based HR, Manager &amp; Shop-Floor adoption training
               </h3>
             </TextReveal>
           </RevealAnimation>
 
           <RevealAnimation delay={0.4} className="overflow-hidden rounded-xl">
             <figure>
-              <Image src={featureImg} alt="Why choose Master HRMS" className="size-full object-cover" />
+              <Image
+                src={featureImg}
+                alt="MasterHRMS Enterprise Onboarding"
+                className="size-full object-cover"
+              />
             </figure>
           </RevealAnimation>
 
@@ -99,7 +103,7 @@ const WhyChoose = () => {
             <figure>
               <Image
                 src={avatarImgThree}
-                alt="Why choose Master HRMS"
+                alt="MasterHRMS Support Engineer"
                 className="size-full object-cover"
               />
             </figure>
@@ -107,12 +111,12 @@ const WhyChoose = () => {
         </RevealAnimation>
 
         <RevealAnimation delay={0.1} asChild={false} className="flex justify-center">
-          <Link href="/contact">
+          <Link href="/book-demo">
             <ButtonWhite
               className="mx-auto w-[80%]! md:w-fit!"
               textClassName="text-center text-nowrap max-sm:flex-1 max-sm:pr-8!"
             >
-              Talk to our automation experts
+              Schedule your rollout call
             </ButtonWhite>
           </Link>
         </RevealAnimation>

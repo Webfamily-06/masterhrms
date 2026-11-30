@@ -442,7 +442,7 @@ export default function DeveloperPanelPage() {
                     <h2 className="text-xl font-bold text-foreground tracking-tight"> Developer Engine Overview
                     </h2>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Forensically inspected runtime & API inventory across Master ERP SaaS platform.
+                      Forensically inspected runtime & API inventory across the MasterHRMS SaaS platform.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -657,7 +657,7 @@ export default function DeveloperPanelPage() {
                         </div>
                         <div className="flex justify-between">
                           <span className="text-muted-foreground">Database Engine:</span>
-                          <span className="text-purple-600 dark:text-purple-400 font-medium">MySQL 8.0 (Prisma ORM)</span>
+                          <span className="text-purple-600 dark:text-purple-400 font-medium">PostgreSQL (Prisma ORM)</span>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-muted-foreground">API Documentation:</span>
@@ -931,7 +931,7 @@ export default function DeveloperPanelPage() {
                     <h2 className="text-xl font-bold text-foreground tracking-tight"> Interactive API Console
                     </h2>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Execute real HTTP requests against the running Master ERP backend with SSRF protection.
+                      Execute real HTTP requests against the running MasterHRMS backend with SSRF protection.
                     </p>
                   </div>
                   <Button

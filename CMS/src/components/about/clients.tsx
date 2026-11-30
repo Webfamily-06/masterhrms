@@ -1,69 +1,40 @@
-import asanaLogo from '@/public/images/icons/asana-with-black-text.svg';
-import discordLogo from '@/public/images/icons/discord-with-black-text.svg';
-import dropboxLogo from '@/public/images/icons/dropbox-with-black-text.svg';
-import hotjarLogo from '@/public/images/icons/hotjar-with-black-text.svg';
-import latticeLogo from '@/public/images/icons/lattice-with-black-text.svg';
-import notionLogo from '@/public/images/icons/notion-with-black-text.svg';
-import outreachLogo from '@/public/images/icons/outreach-with-black-text.svg';
-import scapicLogo from '@/public/images/icons/scapic-with-black-text.svg';
-import spotifyLogo from '@/public/images/icons/spotify-with-black-text.svg';
-import squarespaceLogo from '@/public/images/icons/squarespace-with-black-text.svg';
-import stripeLogo from '@/public/images/icons/stripe-with-black-text.svg';
-import { LogoItem, LogosCarousel } from '@/src/components/animation/logos-carousel';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
-import Image from 'next/image';
+
+const ECOSYSTEM_BADGES = [
+  'India 4 Labour Codes',
+  'EPFO & ESIC Ready',
+  'ZKTeco & eSSL Biometrics',
+  'TallyPrime XML Bridge',
+  'Bank H2H Payouts',
+  'WhatsApp ESS Bot',
+  '6-Language Vernacular Mode',
+  'India DPDP Act 2023',
+  'SAML 2.0 SSO & 2FA',
+  '99.9% Enterprise SLA',
+];
 
 const AboutClients = () => {
   return (
-    <section className="pt-20 md:pt-25 lg:pt-39">
+    <section className="pt-16 md:pt-20 lg:pt-24">
       <RevealAnimation
         asChild={false}
         delay={0.1}
         offset={40}
-        className="main-container space-y-6 lg:space-y-8"
+        className="main-container space-y-6"
       >
-        <LogosCarousel
-          count={6}
-          stagger={0.1}
-          duration={550}
-          interval={2800}
-          initialDelay={600}
-          groupClassName="flex flex-wrap items-center justify-center gap-x-2 gap-y-6 lg:gap-x-14 lg:gap-y-8"
-        >
-          <LogoItem>
-            <Image src={scapicLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={notionLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={latticeLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={hotjarLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={discordLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={dropboxLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={stripeLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={spotifyLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={outreachLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={asanaLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-          <LogoItem>
-            <Image src={squarespaceLogo} alt="clients" className="w-fit" />
-          </LogoItem>
-        </LogosCarousel>
+        <p className="text-tagline-3 text-secondary/60 text-center font-medium uppercase tracking-wider">
+          Engineered for India Statutory Compliance, Biometric Hardware &amp; Enterprise Security
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {ECOSYSTEM_BADGES.map((badge) => (
+            <span
+              key={badge}
+              className="border-stroke-1 text-tagline-2 text-secondary/80 rounded-full border bg-white px-4 py-2 font-medium"
+            >
+              {badge}
+            </span>
+          ))}
+        </div>
       </RevealAnimation>
     </section>
   );

@@ -59,20 +59,23 @@ const ALL_SUPER_SEARCH_ITEMS: SuperNavItem[] = [
   { to: '/super/domains', label: 'Custom Domains', iconClass: 'ph-globe-hemisphere-west', group: 'Extensions & Add-ons' },
   { to: '/super/domains/documentation', label: 'Domain Documentation', iconClass: 'ph-book-bookmark', group: 'Extensions & Add-ons' },
 
-  { to: '/super/cms', label: 'Visual CMS Studio', iconClass: 'ph-article', group: 'Marketing & CMS' },
+  // ── CMS & Public Website
+  { to: '/super/cms', label: 'Pages Manager', iconClass: 'ph-article', group: 'CMS' },
   {
     to: '/super/blogs',
-    label: 'Blog Insights',
+    label: 'Blog Studio',
     iconClass: 'ph-book-open',
-    group: 'Marketing & CMS',
+    group: 'CMS',
     children: [
-      { to: '/super/blogs', label: 'All Articles', iconClass: 'ph-article' },
+      { to: '/super/blogs', label: 'All Blog Articles', iconClass: 'ph-article' },
+      { to: '/super/blogs/new', label: 'Create New Blog (RTE)', iconClass: 'ph-note-pencil' },
       { to: '/super/blogs/categories', label: 'Categories', iconClass: 'ph-folders' },
       { to: '/super/blogs/tags', label: 'Tags', iconClass: 'ph-tag' },
     ],
   },
-  { to: '/super/case-studies', label: 'Case Studies', iconClass: 'ph-briefcase', group: 'Marketing & CMS' },
-  { to: '/super/files', label: 'File Manager', iconClass: 'ph-folder-notch-open', group: 'Marketing & CMS' },
+  { to: '/super/enquiries', label: 'Contact & Demo Enquiries', iconClass: 'ph-envelope-open', group: 'CMS' },
+  { to: '/super/case-studies', label: 'Case Studies', iconClass: 'ph-briefcase', group: 'CMS' },
+  { to: '/super/files', label: 'Media & File Manager', iconClass: 'ph-folder-notch-open', group: 'CMS' },
 
   // ── Communications & Support Tickets
   { to: '/super/support', label: 'Support Desk', iconClass: 'ph-lifebuoy', group: 'Communications' },
@@ -191,7 +194,7 @@ function SuperSidebar({
   const path = useRouterState({ select: (r: any) => r.location.pathname });
   const [isHovered, setIsHovered] = useState(false);
   const [ignoreHover, setIgnoreHover] = useState(false);
-  const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({ 'Blog Insights': true });
+  const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({ 'Blog Studio': true });
   const { appConfig } = useAppConfig();
   const { isDark } = useThemeMode();
 
@@ -218,7 +221,7 @@ function SuperSidebar({
   const groups = [
     { title: 'Core Orchestration', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'Core Orchestration') },
     { title: 'Extensions & Add-ons', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'Extensions & Add-ons') },
-    { title: 'Marketing & CMS', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'Marketing & CMS') },
+    { title: 'CMS', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'CMS') },
     { title: 'Communications', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'Communications') },
     { title: 'System Controls', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'System Controls') },
     { title: 'UI & Design System', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'UI & Design System') },
@@ -835,7 +838,7 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
         <CommandInput placeholder="Search Super Admin console..." />
         <CommandList className="max-h-[380px]">
           <CommandEmpty>No matching tools found.</CommandEmpty>
-          {['Core Orchestration', 'Extensions & Add-ons', 'Marketing & CMS', 'Communications', 'System Controls'].map((group) => {
+          {['Core Orchestration', 'Extensions & Add-ons', 'CMS', 'Communications', 'System Controls'].map((group) => {
             const items = ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === group);
             if (!items.length) return null;
             return (

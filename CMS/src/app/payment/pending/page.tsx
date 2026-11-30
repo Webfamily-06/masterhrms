@@ -28,7 +28,7 @@ const Route = createFileRoute("/payment/pending")({
   component: PaymentPendingPage,
   head: () => ({
     meta: [
-      { title: "Payment Processing — Master Workspace ERP" },
+      { title: "Payment Processing — MasterHRMS" },
       { name: "description", content: "Your payment is currently being verified by the banking network." },
     ],
   }),

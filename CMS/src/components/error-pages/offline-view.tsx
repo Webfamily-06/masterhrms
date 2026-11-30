@@ -65,7 +65,7 @@ export function OfflineView({ onReconnected }: OfflineViewProps) {
         <a href="/" className="flex items-center gap-2.5 group">
           <img
             src="/logo.webp"
-            alt="Master ERP"
+            alt="MasterHRMS"
             className="h-8 w-auto object-contain transition-transform group-hover:scale-105 dark:hidden"
             onError={(e) => {
               (e.target as HTMLElement).style.display = "none";
@@ -74,7 +74,7 @@ export function OfflineView({ onReconnected }: OfflineViewProps) {
           />
           <img
             src="/white-logo.webp"
-            alt="Master ERP"
+            alt="MasterHRMS"
             className="h-8 w-auto object-contain transition-transform group-hover:scale-105 hidden dark:block"
             onError={(e) => {
               (e.target as HTMLElement).style.display = "none";
@@ -83,7 +83,7 @@ export function OfflineView({ onReconnected }: OfflineViewProps) {
           />
           <div className="flex flex-col">
             <span className="font-bold text-base tracking-tight text-foreground">
-              Master ERP
+              MasterHRMS
             </span>
             <span className="text-[10px] text-muted-foreground uppercase tracking-widest font-semibold">
               Offline Resiliency
@@ -175,7 +175,7 @@ export function OfflineView({ onReconnected }: OfflineViewProps) {
 
       {/* Footer */}
       <footer className="w-full max-w-5xl mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between border-t border-border/40 text-xs text-muted-foreground relative z-10 gap-2">
-        <span>&copy; {new Date().getFullYear()} Master ERP. Offline sync active.</span>
+        <span>&copy; {new Date().getFullYear()} MasterHRMS. Offline sync active.</span>
         <div className="flex items-center gap-2">
           <span className="size-2 rounded-full bg-amber-500 animate-pulse" />
           <span>Offline Worker Ready</span>

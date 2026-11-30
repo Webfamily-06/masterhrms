@@ -6,14 +6,19 @@ import { generateMetadata } from '@/src/utils/generateMetaData';
 import { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  ...generateMetadata(),
-  title: 'Features — Webfamily Tech Solutions',
+  ...generateMetadata(
+    'Features & Capabilities — MasterHRMS',
+    'Explore all MasterHRMS capabilities: Core HR, India Statutory Payroll, Biometric & Smart Attendance, ATS & Preboarding, 360° Appraisals, WhatsApp ESS, and Enterprise Add-ons.',
+    'https://www.masterhrms.com/features'
+  ),
 };
 
 const FeaturesPage = () => {
   return (
     <>
-      <FeaturesSection />
+      <div className="pt-20">
+        <FeaturesSection />
+      </div>
       <WorkFlow />
       <Testimonial />
       <CTA />

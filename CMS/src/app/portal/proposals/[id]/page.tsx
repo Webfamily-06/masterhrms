@@ -38,7 +38,7 @@ const Route = createFileRoute("/portal/proposals/$id")({
   component: ClientProposalPortalPage,
   head: () => ({
     meta: [
-      { title: "Client Quotation & Proposal Portal — Master ERP" },
+      { title: "Client Quotation & Proposal Portal — MasterHRMS" },
       { name: "description", content: "Review and digitally accept your official quotation." },
     ],
   }),
@@ -367,7 +367,7 @@ export default function ClientProposalPortalPage() {
             <div className="pt-8 border-t flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="size-4 text-emerald-600" />
-                <span>Verified Official Quotation • Master ERP Enterprise Portal</span>
+                <span>Verified Official Quotation • MasterHRMS Enterprise Portal</span>
               </div>
               <p className="text-[11px] font-mono">Doc ID: {proposal.id}</p>
             </div>

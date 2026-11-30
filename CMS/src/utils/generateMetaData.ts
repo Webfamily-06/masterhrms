@@ -52,10 +52,13 @@ const generateMetadata = (
   const resolvedDescription = description || DEFAULT_DESCRIPTION;
   const resolvedUrl = canonicaUrl || DEFAULT_URL;
   const resolvedImage = imageUrl || DEFAULT_IMAGE_URL;
+  const titleConfig = resolvedTitle.includes('MasterHRMS')
+    ? { absolute: resolvedTitle }
+    : resolvedTitle;
 
   return {
     ...defaultMetadata,
-    title: resolvedTitle,
+    title: titleConfig,
     description: resolvedDescription,
     alternates: {
       canonical: resolvedUrl,

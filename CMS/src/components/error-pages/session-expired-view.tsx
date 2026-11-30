@@ -62,7 +62,7 @@ export function SessionExpiredView({ redirectPath }: SessionExpiredViewProps) {
         <a href="/" className="flex items-center gap-2.5 group">
           <img
             src="/logo.webp"
-            alt="Master ERP"
+            alt="MasterHRMS"
             className="h-8 w-auto object-contain transition-transform group-hover:scale-105 dark:hidden"
             onError={(e) => {
               (e.target as HTMLElement).style.display = "none";
@@ -71,7 +71,7 @@ export function SessionExpiredView({ redirectPath }: SessionExpiredViewProps) {
           />
           <img
             src="/white-logo.webp"
-            alt="Master ERP"
+            alt="MasterHRMS"
             className="h-8 w-auto object-contain transition-transform group-hover:scale-105 hidden dark:block"
             onError={(e) => {
               (e.target as HTMLElement).style.display = "none";
@@ -80,7 +80,7 @@ export function SessionExpiredView({ redirectPath }: SessionExpiredViewProps) {
           />
           <div className="flex flex-col">
             <span className="font-bold text-base tracking-tight text-foreground">
-              Master ERP
+              MasterHRMS
             </span>
             <span className="text-[10px] text-muted-foreground uppercase tracking-widest font-semibold">
               Authentication Gateway
@@ -189,7 +189,7 @@ export function SessionExpiredView({ redirectPath }: SessionExpiredViewProps) {
 
       {/* Footer */}
       <footer className="w-full max-w-5xl mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between border-t border-border/40 text-xs text-muted-foreground relative z-10 gap-2">
-        <span>&copy; {new Date().getFullYear()} Master ERP. Protected by zero-trust security.</span>
+        <span>&copy; {new Date().getFullYear()} MasterHRMS. Protected by zero-trust security.</span>
         <a href="/support-dashboard" className="hover:underline hover:text-foreground transition-colors">
           IT Support
         </a>

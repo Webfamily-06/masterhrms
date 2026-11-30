@@ -5,7 +5,7 @@ import { useGSAP } from '@gsap/react';
 import { Slot } from '@radix-ui/react-slot';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { ComponentPropsWithoutRef, RefCallback, useRef } from 'react';
+import { ComponentPropsWithoutRef, isValidElement, RefCallback, useRef } from 'react';
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
@@ -40,7 +40,7 @@ export default function RevealAnimation({
   animationType = 'from',
   ...props
 }: RevealAnimationProps) {
-  const Component = asChild ? Slot : 'div';
+  const Component = asChild && isValidElement(children) ? Slot : 'div';
   const elementRef = useRef<HTMLElement | null>(null);
 
   const setRef: RefCallback<Element> = (node) => {

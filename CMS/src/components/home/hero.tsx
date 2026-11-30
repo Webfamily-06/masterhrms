@@ -13,26 +13,37 @@ import { TextReveal } from '@/src/components/animation/text-reveal';
 import AvatarItem from '@/src/components/shared/ui/avatar-reveal/avatar-item';
 import AvatarReveal from '@/src/components/shared/ui/avatar-reveal/avatar-reveal';
 import { ButtonPrimary, ButtonSecondary } from '@/src/components/shared/ui/button';
-import { AuthModal } from '@/src/components/shared/ui/modal';
 import { useSlightlyMoveOnMouseMove } from '@/src/hooks/use-slightly-move-on-mouse-move';
 import { useCmsPage } from '@/src/hooks/use-cms-page';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
+
+const TRUST_BADGES = [
+  'India 4 Labour Codes Ready',
+  'EPF · ESIC · PT · TDS · Form 16',
+  'DPDP Act 2023 Aligned',
+  'ZKTeco & eSSL Biometric Sync',
+  'RBAC + 2FA + Audit Trails',
+  '99.9% Enterprise SLA',
+];
 
 const Hero = () => {
   const { content } = useCmsPage('home');
   const heroData = content?.hero || {};
 
-  const headline = heroData.title || 'Automate your workflows eliminate manual tasks.';
+  const headline =
+    heroData.title && !heroData.title.toLowerCase().includes('automate your workflows')
+      ? heroData.title
+      : 'One Enterprise HRMS for Payroll, Attendance, Compliance & People.';
   const subtitle =
-    heroData.subtitle ||
-    'Connect your tools, design smart workflows, and automate repetitive work — so your business runs on autopilot.';
+    heroData.subtitle && !heroData.subtitle.toLowerCase().includes('runs on autopilot')
+      ? heroData.subtitle
+      : 'Unify Core HR, India Statutory Payroll, Biometric & Smart Attendance, Recruitment, 360° Appraisals, WhatsApp ESS, and 17 modular Enterprise Add-ons — built for modern Indian & global teams.';
   const primaryCtaText = heroData.primary_cta_text || 'Start free trial';
-  const primaryCtaUrl = heroData.primary_cta_url || '/pricing';
-  const secondaryCtaText = heroData.secondary_cta_text || 'Book demo';
+  const primaryCtaUrl = heroData.primary_cta_url || '/signup';
+  const secondaryCtaText = heroData.secondary_cta_text || 'Book a demo';
 
-  const [authModalOpen, setAuthModalOpen] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
   const leftRef = useRef<HTMLElement>(null);
   const rightRef = useRef<HTMLElement>(null);
@@ -43,7 +54,7 @@ const Hero = () => {
   ]);
 
   return (
-    <section ref={rootRef} className="relative isolate overflow-hidden pt-[190px]">
+    <section ref={rootRef} className="relative isolate overflow-hidden pt-[175px]">
       <video
         className="2k:h-[104%] absolute inset-0 z-0 size-full object-cover"
         autoPlay
@@ -55,10 +66,10 @@ const Hero = () => {
       </video>
 
       <div className="main-container relative z-10">
-        <div className="space-y-9 text-center md:space-y-18">
-          <div className="space-y-8 md:space-y-[70px]">
+        <div className="space-y-9 text-center md:space-y-16">
+          <div className="space-y-8 md:space-y-[56px]">
             <div className="space-y-6">
-              <div className="mx-auto flex max-w-[254px] items-center justify-center gap-x-3">
+              <div className="mx-auto flex max-w-[320px] items-center justify-center gap-x-3">
                 <AvatarReveal
                   className="flex items-center justify-center -space-x-3.5"
                   direction="left"
@@ -73,57 +84,73 @@ const Hero = () => {
                     >
                       <Image
                         src={avatar}
-                        alt={`avatar-${index + 1}`}
+                        alt={`HR leader ${index + 1}`}
                         className="size-full rounded-full object-cover"
                       />
                     </AvatarItem>
                   ))}
                 </AvatarReveal>
                 <RevealAnimation delay={0.2} direction="right" offset={50} instant>
-                  <p className="text-tagline-2 text-background-14/80 mx-auto max-w-[142px] shrink-0 text-left">
-                    <CounterNumberOnScroll value={2000} delay={0.4} />+ teams shipping faster this
-                    week.
+                  <p className="text-tagline-2 text-background-14/80 max-w-[190px] shrink-0 text-left">
+                    Trusted by <CounterNumberOnScroll value={500} delay={0.4} />+ HR &amp; payroll
+                    teams across India.
                   </p>
                 </RevealAnimation>
               </div>
               <div className="space-y-4">
                 <TextReveal delay={0.3}>
-                  <h1 className="mx-auto max-w-[950px]">
-                    {headline}
-                  </h1>
+                  <h1 className="mx-auto max-w-[980px]">{headline}</h1>
                 </TextReveal>
                 <TextReveal delay={0.4}>
-                  <p className="mx-auto max-w-[500px]">
-                    {subtitle}
-                  </p>
+                  <p className="mx-auto max-w-[660px] text-background-14/75">{subtitle}</p>
                 </TextReveal>
               </div>
             </div>
 
             <RevealAnimation delay={0.3} instant>
-              <div className="flex flex-col items-center justify-center gap-y-3 md:flex-row md:gap-x-5">
-                <Link href={primaryCtaUrl} className="w-[70%] md:w-auto">
-                  <ButtonPrimary
-                    className="w-full md:w-auto"
-                    textClassName="text-center text-nowrap max-sm:flex-1 max-sm:pr-8!"
-                  >
-                    {primaryCtaText}
-                  </ButtonPrimary>
-                </Link>
-                <ButtonSecondary
-                  className="w-[70%] outline-0! md:w-auto"
-                  textClassName="text-center text-nowrap max-sm:flex-1 max-sm:pr-8!"
-                  onClick={() => setAuthModalOpen(true)}
-                >
-                  {secondaryCtaText}
-                </ButtonSecondary>
+              <div className="space-y-6">
+                <div className="flex flex-col items-center justify-center gap-y-3 md:flex-row md:gap-x-5">
+                  <Link href={primaryCtaUrl} className="w-[75%] md:w-auto">
+                    <ButtonPrimary
+                      className="w-full md:w-auto"
+                      textClassName="text-center text-nowrap max-sm:flex-1 max-sm:pr-8!"
+                    >
+                      {primaryCtaText}
+                    </ButtonPrimary>
+                  </Link>
+                  <Link href="/book-demo" className="w-[75%] md:w-auto">
+                    <ButtonSecondary
+                      className="w-full outline-0! md:w-auto"
+                      textClassName="text-center text-nowrap max-sm:flex-1 max-sm:pr-8!"
+                    >
+                      {secondaryCtaText}
+                    </ButtonSecondary>
+                  </Link>
+                </div>
+
+                {/* India Statutory & Enterprise Trust Strip */}
+                <div className="mx-auto flex max-w-[920px] flex-wrap items-center justify-center gap-2.5 pt-2">
+                  {TRUST_BADGES.map((badge) => (
+                    <span
+                      key={badge}
+                      className="border-stroke-1 text-tagline-3 text-secondary/80 rounded-full border bg-white/85 px-3.5 py-1.5 backdrop-blur-sm"
+                    >
+                      {badge}
+                    </span>
+                  ))}
+                </div>
               </div>
             </RevealAnimation>
           </div>
 
           <RevealAnimation delay={0.4} instant>
             <figure className="h-[350px] w-full overflow-hidden rounded-[20px] backdrop-blur-[20px] md:h-[650px] xl:h-[825px]">
-              <Image src={heroBanner} alt="hero-banner-img" className="size-full" priority />
+              <Image
+                src={heroBanner}
+                alt="MasterHRMS Enterprise Workspace Dashboard"
+                className="size-full object-cover"
+                priority
+              />
             </figure>
           </RevealAnimation>
         </div>
@@ -134,7 +161,7 @@ const Hero = () => {
         >
           <RevealAnimation delay={0.5} direction="left" offset={50}>
             <div className="size-full">
-              <Image src={leftElement} alt="left-elements" className="size-full object-cover" />
+              <Image src={leftElement} alt="" className="size-full object-cover" />
             </div>
           </RevealAnimation>
         </figure>
@@ -145,7 +172,7 @@ const Hero = () => {
         >
           <RevealAnimation delay={0.6} direction="right" offset={50}>
             <div className="size-full">
-              <Image src={rightElement} alt="right-elements" className="size-full object-cover" />
+              <Image src={rightElement} alt="" className="size-full object-cover" />
             </div>
           </RevealAnimation>
         </figure>
@@ -153,11 +180,9 @@ const Hero = () => {
 
       <RevealAnimation delay={0.5} instant>
         <figure className="absolute -bottom-1 left-0 z-20 h-[500px] w-full md:h-[600px] xl:h-[700px]">
-          <Image src={bottomGradient} alt="bottom-gradient" className="size-full object-cover" />
+          <Image src={bottomGradient} alt="" className="size-full object-cover" />
         </figure>
       </RevealAnimation>
-
-      <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
     </section>
   );
 };

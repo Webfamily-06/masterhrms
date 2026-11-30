@@ -8,24 +8,40 @@ const MARKETING_PAGES = [
   '/',
   '/about',
   '/blog',
+  '/book-demo',
+  '/careers',
+  '/changelog',
+  '/compare',
   '/contact',
-  '/pricing',
-  '/services',
-  '/team',
+  '/customer-stories',
+  '/docs',
+  '/downloads',
+  '/ecosystem',
+  '/enterprise-addons',
+  '/faq',
   '/features',
+  '/help-center',
+  '/industries',
   '/legal',
-  '/product',
-  '/solutions',
-  '/resources',
-  '/cms',
+  '/modules',
   '/p',
+  '/partners',
+  '/pricing',
+  '/process',
+  '/product',
+  '/resources',
+  '/security',
+  '/services',
+  '/solutions',
+  '/tools',
   '/verify-certificate',
+  '/why-masterhrms',
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '/';
-  
-  // Marketing pages render the public website navbar and footer
+
+  // Marketing pages render the public website floating pill navbar and footer
   const isMarketing = MARKETING_PAGES.some((p) =>
     p === '/' ? pathname === '/' : pathname === p || pathname.startsWith(p + '/')
   );

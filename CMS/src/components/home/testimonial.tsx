@@ -24,18 +24,8 @@ import {
 import { ArrowDotLeftIcon, ArrowDotRightIcon, StarIcon } from '@/src/components/shared/icon';
 import AvatarItem from '@/src/components/shared/ui/avatar-reveal/avatar-item';
 import AvatarReveal from '@/src/components/shared/ui/avatar-reveal/avatar-reveal';
+import { HRMS_CUSTOMERS } from '@/src/data/hrms-site-data';
 import Image from 'next/image';
-
-interface TestimonialItem {
-  id: string;
-  name: string;
-  role: string;
-  company: string;
-  content: string;
-  rating?: number;
-  avatar?: string;
-  isActive?: boolean;
-}
 
 const DEFAULT_SLIDE_IMGS = [
   slideImg1,
@@ -48,72 +38,13 @@ const DEFAULT_SLIDE_IMGS = [
   slideImg8,
 ];
 
-const DEFAULT_SLIDES = [
-  {
-    id: 'def-1',
-    name: 'Sarah Jenkins',
-    role: 'Operations Lead',
-    company: 'FinTech Cloud',
-    content:
-      'Before using this platform, our team was drowning in repetitive tasks across tools and spreadsheets. After setup, most daily updates now run automatically and our team finally has time for strategic work.',
-  },
-  {
-    id: 'def-2',
-    name: 'Marcus Chen',
-    role: 'VP of Engineering',
-    company: 'Nexus Scale',
-    content:
-      'MasterHRMS turned scattered handoffs into one clear pipeline we can monitor end to end. Approvals, status updates, and owner changes now propagate automatically, so delivery stays on track without chasing people in chat.',
-  },
-  {
-    id: 'def-3',
-    name: 'Elena Rostova',
-    role: 'Director of HR',
-    company: 'Global Retail',
-    content:
-      'We plugged our CRM, billing, and support stack into the platform in a single afternoon. Triggers and webhooks keep customer records and subscription events in sync, so ops and finance always see the same live automation health.',
-  },
-  {
-    id: 'def-4',
-    name: 'David Zhao',
-    role: 'Head of Product',
-    company: 'HyperLoop Systems',
-    content:
-      'No-code paths let CS and success teams ship playbooks without waiting on engineering for every tweak. We still drop into advanced rules when we need them, but most SaaS lifecycle automation now ship in hours, not sprints.',
-  },
-  {
-    id: 'def-5',
-    name: 'Jessica Vance',
-    role: 'Customer Success VP',
-    company: 'CloudMatrix',
-    content:
-      'Trial-to-paid and renewal reminders used to live in spreadsheets and side threads. The product now sequences emails, in-app nudges, and Slack alerts from one automation graph, with full run history for every account.',
-  },
-  {
-    id: 'def-6',
-    name: 'Arjun Mehta',
-    role: 'Chief Security Officer',
-    company: 'Alpha Secure',
-    content:
-      'Security reviews were a blocker because we could not prove who touched which workflow or credential. Role-based access, audit logs, and environment separation gave our buyers confidence that our SaaS automation are production-grade, not shadow IT.',
-  },
-  {
-    id: 'def-7',
-    name: 'Chloe Dubois',
-    role: 'Infra Architect',
-    company: 'DataStream Corp',
-    content:
-      'Usage spikes used to mean overnight pager rotations whenever a batch job failed silently. Retries, dead-letter queues, and dashboards in the automation layer mean our SaaS backend keeps pace with growth without heroic manual babysitting.',
-  },
-  {
-    id: 'def-8',
-    name: 'Thomas Wright',
-    role: 'Chief Revenue Officer',
-    company: 'Vanguard Media',
-    content:
-      'Executive reviews finally show one automation-backed view of MRR, churn risk, and delivery commitments. Instead of reconciling five tools the night before a board meeting, we export governed dashboards fed by the same SaaS workflows our teams run every day.',
-  },
-];
+const DEFAULT_SLIDES = HRMS_CUSTOMERS.map((c, idx) => ({
+  id: `hrms-cust-${idx + 1}`,
+  name: c.headcount,
+  role: c.industry,
+  company: c.company,
+  content: c.quote,
+}));
 
 const Testimonial = () => {
   const [slides, setSlides] = useState(DEFAULT_SLIDES);
@@ -126,7 +57,13 @@ const Testimonial = () => {
         if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0 && isMounted) {
-          const activeOnly = data.filter((t: any) => t.isActive !== false);
+          const activeOnly = data.filter(
+            (t: any) =>
+              t.isActive !== false &&
+              t.content &&
+              !String(t.content).toLowerCase().includes('batch job failed') &&
+              !String(t.content).toLowerCase().includes('mrr, churn risk')
+          );
           if (activeOnly.length > 0) {
             setSlides(activeOnly);
           }
@@ -142,7 +79,7 @@ const Testimonial = () => {
   }, []);
 
   return (
-    <section id="testimonials" className="pt-20 md:pt-25 lg:pt-39 scroll-mt-24">
+    <section id="testimonials" className="scroll-mt-24 pt-20 md:pt-25 lg:pt-39">
       <div className="main-container">
         <div className="grid grid-cols-12 items-start justify-center gap-x-5 gap-y-5 lg:gap-y-0 xl:gap-x-14">
           <div className="col-span-12 lg:col-span-4">
@@ -162,13 +99,13 @@ const Testimonial = () => {
                       >
                         <Image
                           src={avatar}
-                          alt={`avatar-${index + 1}`}
+                          alt={`Enterprise customer ${index + 1}`}
                           className="size-full rounded-full object-cover"
                         />
                       </AvatarItem>
                     ))}
                     <AvatarItem className="font-inter-tight text-tagline-3 text-secondary flex size-11 items-center justify-center rounded-full bg-white font-normal">
-                      +243
+                      +500
                     </AvatarItem>
                   </AvatarReveal>
                 </div>
@@ -181,8 +118,7 @@ const Testimonial = () => {
                       ))}
                     </span>
                     <p className="text-background-14/60 text-tagline-2">
-                      Happy by <CounterNumberOnScroll value={20} />
-                      k+ clients
+                      Trusted by <CounterNumberOnScroll value={500} />+ HR teams
                     </p>
                   </div>
                 </RevealAnimation>
@@ -194,9 +130,14 @@ const Testimonial = () => {
                   delay={0.4}
                   className="w-full rounded-xl bg-white p-4 text-center"
                 >
-                  <p className="text-tagline-3">Top Customer Ratings</p>
-                  <div className="text-secondary font-medium">
-                    <CounterNumberOnScroll value={91} duration={1.2} />%
+                  <p className="text-tagline-3 text-background-14/60">Payroll &amp; Statutory Accuracy</p>
+                  <div className="text-secondary text-heading-6 font-medium">
+                    <CounterNumberOnScroll
+                      value={99.9}
+                      duration={1.2}
+                      format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
+                    />
+                    %
                   </div>
                 </RevealAnimation>
 
@@ -206,9 +147,9 @@ const Testimonial = () => {
                     delay={0.5}
                     className="w-1/2 rounded-xl bg-white p-4 text-center"
                   >
-                    <p className="text-tagline-3">On-Time Deliveries</p>
-                    <div className="text-secondary font-medium">
-                      <CounterNumberOnScroll value={100} duration={1.2} />%
+                    <p className="text-tagline-3 text-background-14/60">Faster Pay Runs</p>
+                    <div className="text-secondary text-heading-6 font-medium">
+                      <CounterNumberOnScroll value={70} duration={1.2} />%
                     </div>
                   </RevealAnimation>
 
@@ -217,9 +158,9 @@ const Testimonial = () => {
                     delay={0.6}
                     className="w-1/2 rounded-xl bg-white p-4 text-center"
                   >
-                    <p className="text-tagline-3">Logistics Optimization</p>
-                    <div className="text-secondary font-medium">
-                      <CounterNumberOnScroll value={87} duration={1.2} />%
+                    <p className="text-tagline-3 text-background-14/60">Fewer HR Queries</p>
+                    <div className="text-secondary text-heading-6 font-medium">
+                      <CounterNumberOnScroll value={80} duration={1.2} />%
                     </div>
                   </RevealAnimation>
                 </div>
@@ -236,18 +177,20 @@ const Testimonial = () => {
                     <SlideItem key={slide.id || index}>
                       <SlideImg
                         src={fallbackImg}
-                        alt={`${slide.name || 'Testimonial'} - ${slide.company || 'Enterprise'}`}
+                        alt={`${slide.company || 'MasterHRMS Customer'} — ${slide.role || 'Enterprise'}`}
                       />
                       <SlideContent>
                         <div className="space-y-4">
-                          <p className="text-secondary">
-                            &ldquo;{slide.content}&rdquo;
-                          </p>
-                          {(slide.name || slide.role || slide.company) && (
-                            <div className="pt-2 border-t border-border/40">
-                              <p className="font-semibold text-sm text-foreground">{slide.name}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {slide.role}{slide.role && slide.company ? ' at ' : ''}{slide.company}
+                          <p className="text-secondary">&ldquo;{slide.content}&rdquo;</p>
+                          {(slide.company || slide.role || slide.name) && (
+                            <div className="border-stroke-1 border-t pt-2.5">
+                              <p className="text-tagline-1 text-secondary font-medium">
+                                {slide.company || slide.name}
+                              </p>
+                              <p className="text-tagline-3 text-background-14/60">
+                                {slide.role}
+                                {slide.role && slide.name && slide.company ? ' · ' : ''}
+                                {slide.company ? slide.name : ''}
                               </p>
                             </div>
                           )}
@@ -257,29 +200,27 @@ const Testimonial = () => {
                   );
                 })}
 
-                {/* upper md  */}
                 <SlideNavigation className="absolute right-5 bottom-10 z-20 mx-auto mt-6 hidden w-full max-w-[180px] max-[376px]:max-w-[140px] md:flex md:max-w-[220px] lg:max-w-[300px] xl:max-w-[446px]">
                   <SlidePrev>
-                    <button type="button" aria-label="Previous testimonial">
+                    <button type="button" aria-label="Previous customer story">
                       <ArrowDotLeftIcon className="fill-secondary group-hover:fill-accent size-6 transition-colors duration-500" />
                     </button>
                   </SlidePrev>
                   <SlideNext>
-                    <button type="button" aria-label="Next testimonial">
+                    <button type="button" aria-label="Next customer story">
                       <ArrowDotRightIcon className="fill-secondary group-hover:fill-accent size-6 transition-colors duration-500" />
                     </button>
                   </SlideNext>
                 </SlideNavigation>
 
-                {/* lower md and below */}
                 <SlideNavigation className="mx-auto mt-6 flex w-[220px] md:hidden">
                   <SlidePrev>
-                    <button type="button" aria-label="Previous testimonial">
+                    <button type="button" aria-label="Previous customer story">
                       <ArrowDotLeftIcon className="fill-secondary group-hover:fill-accent size-6 transition-colors duration-500" />
                     </button>
                   </SlidePrev>
                   <SlideNext>
-                    <button type="button" aria-label="Next testimonial">
+                    <button type="button" aria-label="Next customer story">
                       <ArrowDotRightIcon className="fill-secondary group-hover:fill-accent size-6 transition-colors duration-500" />
                     </button>
                   </SlideNext>

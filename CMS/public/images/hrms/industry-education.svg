@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" width="880" height="420">
+  <defs>
+    <linearGradient id="bg-industry-education-svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#13171e"/>
+      <stop offset="55%" stop-color="#1b2130"/>
+      <stop offset="100%" stop-color="#261a42"/>
+    </linearGradient>
+    <radialGradient id="glow-industry-education-svg" cx="82%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid-industry-education-svg" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M 36 0 L 0 0 0 36" fill="none" stroke="rgba(255,255,255,0.045)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="880" height="420" fill="url(#bg-industry-education-svg)"/>
+  <rect width="880" height="420" fill="url(#grid-industry-education-svg)"/>
+  <rect width="880" height="420" fill="url(#glow-industry-education-svg)"/>
+  <circle cx="140" cy="390" r="160" fill="#10b981" opacity="0.1"/>
+  <g transform="translate(56, 68)">
+    <rect x="0" y="0" width="187" height="32" rx="16" fill="rgba(182,245,82,0.14)" stroke="rgba(182,245,82,0.5)" stroke-width="1"/>
+    <circle cx="16" cy="16" r="4.5" fill="#b6f552"/>
+    <text x="30" y="21" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#e2f8c3" letter-spacing="0.4">CAMPUSES &amp; EDTECH</text>
+    <text x="0" y="84" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="34" font-weight="800" fill="#ffffff" letter-spacing="-0.6">Education</text>
+    <text x="0" y="122" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="400" fill="#cbd5e1">Academic calendars, faculty contracts &amp; QR certificates</text>
+    <text x="0" y="156" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#94a3b8">MasterHRMS Enterprise Workspace · Live Multi-Tenant Core</text>
+  </g>
+  
+      <g transform="translate(56, 272)">
+        <rect width="152" height="72" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="16" y="32" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#ffffff">QR</text>
+        <text x="16" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500" fill="#cbd5e1">Cert Verify</text>
+      </g>
+      <g transform="translate(221, 272)">
+        <rect width="152" height="72" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="16" y="32" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#ffffff">Multi</text>
+        <text x="16" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500" fill="#cbd5e1">Campus Rules</text>
+      </g>
+      <g transform="translate(386, 272)">
+        <rect width="152" height="72" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="16" y="32" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#ffffff">Auto</text>
+        <text x="16" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500" fill="#cbd5e1">Appraisals</text>
+      </g>
+  
+      <rect x="580" y="72" width="256" height="272" rx="22" fill="rgba(19,23,30,0.82)" stroke="rgba(255,255,255,0.14)" stroke-width="1.2"/>
+      <circle cx="604" cy="96" r="5" fill="#fb7185"/>
+      <circle cx="620" cy="96" r="5" fill="#fbbf24"/>
+      <circle cx="636" cy="96" r="5" fill="#34d399"/>
+      <rect x="598" y="118" width="220" height="46" rx="12" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.1)"/>
+      <rect x="612" y="132" width="20" height="20" rx="6" fill="#8b5cf6"/>
+      <rect x="642" y="132" width="108" height="8" rx="4" fill="#ffffff" opacity="0.85"/>
+      <rect x="642" y="146" width="70" height="6" rx="3" fill="#94a3b8" opacity="0.6"/>
+      <rect x="772" y="133" width="34" height="16" rx="8" fill="rgba(182,245,82,0.2)"/>
+      <rect x="598" y="176" width="220" height="46" rx="12" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.1)"/>
+      <rect x="612" y="190" width="20" height="20" rx="6" fill="#10b981"/>
+      <rect x="642" y="190" width="124" height="8" rx="4" fill="#ffffff" opacity="0.85"/>
+      <rect x="642" y="204" width="84" height="6" rx="3" fill="#94a3b8" opacity="0.6"/>
+      <rect x="598" y="234" width="220" height="90" rx="14" fill="rgba(134,79,254,0.14)" stroke="#8b5cf6" stroke-width="1"/>
+      <path d="M616 302 L654 276 L694 288 L738 256 L798 264" fill="none" stroke="#b6f552" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="738" cy="256" r="5" fill="#b6f552"/>
+      <circle cx="798" cy="264" r="5" fill="#ffffff"/>
+    
+</svg>

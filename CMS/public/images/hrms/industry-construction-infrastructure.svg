@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" width="880" height="420">
+  <defs>
+    <linearGradient id="bg-industry-construction-infrastructure-svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#13171e"/>
+      <stop offset="55%" stop-color="#1b2130"/>
+      <stop offset="100%" stop-color="#331f12"/>
+    </linearGradient>
+    <radialGradient id="glow-industry-construction-infrastructure-svg" cx="82%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#f97316" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid-industry-construction-infrastructure-svg" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M 36 0 L 0 0 0 36" fill="none" stroke="rgba(255,255,255,0.045)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="880" height="420" fill="url(#bg-industry-construction-infrastructure-svg)"/>
+  <rect width="880" height="420" fill="url(#grid-industry-construction-infrastructure-svg)"/>
+  <rect width="880" height="420" fill="url(#glow-industry-construction-infrastructure-svg)"/>
+  <circle cx="140" cy="390" r="160" fill="#864ffe" opacity="0.1"/>
+  <g transform="translate(56, 68)">
+    <rect x="0" y="0" width="150" height="32" rx="16" fill="rgba(182,245,82,0.14)" stroke="rgba(182,245,82,0.5)" stroke-width="1"/>
+    <circle cx="16" cy="16" r="4.5" fill="#b6f552"/>
+    <text x="30" y="21" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#e2f8c3" letter-spacing="0.4">EPC &amp; SITES</text>
+    <text x="0" y="84" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="34" font-weight="800" fill="#ffffff" letter-spacing="-0.6">Construction</text>
+    <text x="0" y="122" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="400" fill="#cbd5e1">Site kiosks, contractor musters, PPE &amp; Tally cost sync</text>
+    <text x="0" y="156" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#94a3b8">MasterHRMS Enterprise Workspace · Live Multi-Tenant Core</text>
+  </g>
+  
+      <g transform="translate(56, 272)">
+        <rect width="152" height="72" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="16" y="32" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#ffffff">100%</text>
+        <text x="16" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500" fill="#cbd5e1">Site Muster</text>
+      </g>
+      <g transform="translate(221, 272)">
+        <rect width="152" height="72" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="16" y="32" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#ffffff">PPE</text>
+        <text x="16" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500" fill="#cbd5e1">Audit Logs</text>
+      </g>
+      <g transform="translate(386, 272)">
+        <rect width="152" height="72" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="16" y="32" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#ffffff">CLRA</text>
+        <text x="16" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500" fill="#cbd5e1">Vendor Track</text>
+      </g>
+  
+      <rect x="580" y="72" width="256" height="272" rx="22" fill="rgba(19,23,30,0.82)" stroke="rgba(255,255,255,0.14)" stroke-width="1.2"/>
+      <line x1="708" y1="136" x2="646" y2="214" stroke="#f97316" stroke-width="2" stroke-dasharray="4 4"/>
+      <line x1="708" y1="136" x2="770" y2="214" stroke="#864ffe" stroke-width="2" stroke-dasharray="4 4"/>
+      <line x1="646" y1="214" x2="708" y2="292" stroke="rgba(255,255,255,0.25)" stroke-width="2"/>
+      <line x1="770" y1="214" x2="708" y2="292" stroke="rgba(255,255,255,0.25)" stroke-width="2"/>
+      <circle cx="708" cy="136" r="28" fill="#f97316" opacity="0.25" stroke="#f97316" stroke-width="2"/>
+      <circle cx="708" cy="136" r="12" fill="#b6f552"/>
+      <circle cx="646" cy="214" r="24" fill="#864ffe" opacity="0.22" stroke="#864ffe" stroke-width="2"/>
+      <circle cx="646" cy="214" r="9" fill="#ffffff"/>
+      <circle cx="770" cy="214" r="24" fill="#f97316" opacity="0.22" stroke="#f97316" stroke-width="2"/>
+      <circle cx="770" cy="214" r="9" fill="#ffffff"/>
+      <rect x="652" y="276" width="112" height="34" rx="17" fill="rgba(182,245,82,0.16)" stroke="#b6f552" stroke-width="1.2"/>
+      <text x="708" y="297" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#b6f552">LIVE SYNC</text>
+    
+</svg>

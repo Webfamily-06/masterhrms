@@ -60,8 +60,8 @@ const Page = async () => {
     publishedAt: p.publishedAt,
     dateTime: p.dateTime,
     readTime: p.readTime,
-    category: 'Automation Insights',
-    tags: ['Automation', 'Workflows'],
+    category: p.category || 'HR & Payroll',
+    tags: Array.isArray(p.tags) && p.tags.length > 0 ? p.tags : ['HRMS', 'Compliance'],
     imageHeight: p.imageHeight,
   }));
 

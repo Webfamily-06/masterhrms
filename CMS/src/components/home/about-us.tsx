@@ -21,7 +21,11 @@ const AboutUs = () => {
             className="col-span-12 lg:col-span-3"
           >
             <figure className="h-[520px] w-full overflow-hidden rounded-[20px]">
-              <Image src={aboutImgPrimary} alt="about-us-img" className="size-full object-cover" />
+              <Image
+                src={aboutImgPrimary}
+                alt="MasterHRMS HR Operations Team"
+                className="size-full object-cover"
+              />
             </figure>
           </RevealAnimation>
 
@@ -30,26 +34,28 @@ const AboutUs = () => {
               <RevealAnimation delay={0.2}>
                 <div className="flex flex-col items-center justify-center gap-y-8 md:gap-x-8 lg:flex-row xl:gap-x-14">
                   <div className="w-full space-y-5 lg:w-1/2">
-                    <BadgePrimary>About Us</BadgePrimary>
+                    <BadgePrimary>Why MasterHRMS</BadgePrimary>
                     <TextReveal delay={0.3}>
-                      <h2>The team behind smarter automation</h2>
+                      <h2>Built for real HR, payroll &amp; plant-floor scale</h2>
                     </TextReveal>
                   </div>
 
-                  <div className="w-full space-y-8 lg:w-1/2 lg:space-y-14">
+                  <div className="w-full space-y-8 lg:w-1/2 lg:space-y-12">
                     <TextReveal delay={0.4}>
-                      <p>
-                        We created this platform to solve one simple problem — too much time is
-                        wasted on repetitive work.
+                      <p className="text-background-14/70">
+                        We engineered MasterHRMS to replace disconnected payroll bureaus, biometric
+                        spreadsheets, ATS tools, and employee portals with one compliant,
+                        multi-tenant platform covering 208 HR workflows, 100 ESS screens, and 17
+                        enterprise add-ons.
                       </p>
                     </TextReveal>
 
-                    <Link href="/about">
+                    <Link href="/why-masterhrms">
                       <ButtonWhite
                         className="mx-auto w-[80%]! md:mx-0 md:w-fit!"
                         textClassName="text-center text-nowrap max-sm:flex-1 max-sm:pr-8!"
                       >
-                        Learn more
+                        Why choose MasterHRMS
                       </ButtonWhite>
                     </Link>
                   </div>
@@ -62,38 +68,50 @@ const AboutUs = () => {
                     <div className="flex items-center justify-start gap-x-8">
                       <div className="space-y-1">
                         <h3 className="text-heading-5">
-                          <CounterNumberOnScroll value={90} />
+                          <CounterNumberOnScroll
+                            value={99.9}
+                            format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
+                          />
                           <span>%</span>
                         </h3>
-                        <p className="text-background-14/60">Client Satisfaction</p>
+                        <p className="text-background-14/60">Payroll &amp; Statutory Accuracy</p>
                       </div>
                       <div className="space-y-1">
                         <h3 className="text-heading-5">
-                          <CounterNumberOnScroll value={10} />
-                          <span>M+</span>
+                          <CounterNumberOnScroll value={17} />
+                          <span>+</span>
                         </h3>
-                        <p className="text-background-14/60">automated workflows</p>
+                        <p className="text-background-14/60">Enterprise Add-ons</p>
                       </div>
                     </div>
 
-                    <div className="space-y-1">
-                      <h3 className="text-heading-5 flex items-center gap-x-2">
-                        <CounterNumberOnScroll
-                          value={4.9}
-                          format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
-                        />
-                        <span className="size-5">
-                          <StarIcon className="fill-primary-500 size-4" />
-                        </span>
-                      </h3>
-                      <p className="text-background-14/60">user rating</p>
+                    <div className="flex items-center justify-start gap-x-8">
+                      <div className="space-y-1">
+                        <h3 className="text-heading-5 flex items-center gap-x-2">
+                          <CounterNumberOnScroll
+                            value={4.9}
+                            format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
+                          />
+                          <span className="size-5">
+                            <StarIcon className="fill-primary-500 size-4" />
+                          </span>
+                        </h3>
+                        <p className="text-background-14/60">HR Leader Rating</p>
+                      </div>
+                      <div className="space-y-1">
+                        <h3 className="text-heading-5">
+                          <CounterNumberOnScroll value={6} />
+                          <span> Langs</span>
+                        </h3>
+                        <p className="text-background-14/60">Indian Vernacular ESS</p>
+                      </div>
                     </div>
                   </div>
 
                   <figure className="h-[290px] w-full overflow-hidden rounded-[20px] md:w-1/2">
                     <Image
                       src={aboutImgSecondary}
-                      alt="about-us-img"
+                      alt="MasterHRMS Enterprise Collaboration"
                       className="size-full object-cover"
                     />
                   </figure>

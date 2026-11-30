@@ -45,7 +45,7 @@ export function WorkspaceUnavailableView({
         <div className="flex items-center gap-2.5">
           <img
             src="/logo.webp"
-            alt="Master ERP"
+            alt="MasterHRMS"
             className="h-8 w-auto object-contain dark:hidden"
             onError={(e) => {
               (e.target as HTMLElement).style.display = "none";
@@ -54,7 +54,7 @@ export function WorkspaceUnavailableView({
           />
           <img
             src="/white-logo.webp"
-            alt="Master ERP"
+            alt="MasterHRMS"
             className="h-8 w-auto object-contain hidden dark:block"
             onError={(e) => {
               (e.target as HTMLElement).style.display = "none";
@@ -62,7 +62,7 @@ export function WorkspaceUnavailableView({
             loading="lazy"
           />
           <span className="font-bold text-sm tracking-tight text-foreground">
-            Master ERP <span className="text-primary font-normal">Cloud</span>
+            MasterHRMS <span className="text-primary font-normal">Cloud</span>
           </span>
         </div>
         <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 text-xs px-2.5 py-0.5">

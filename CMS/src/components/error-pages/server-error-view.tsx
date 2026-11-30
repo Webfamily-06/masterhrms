@@ -318,7 +318,7 @@ export function ServerErrorView({
       {/* Footer */}
       <footer className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 flex flex-col sm:flex-row items-center justify-between border-t border-border/40 text-xs text-muted-foreground relative z-10 gap-3 text-center sm:text-left">
         <span className="leading-normal">
-          &copy; {new Date().getFullYear()} Master ERP &bull; Webfamily Tech Solutions.{" "}
+          &copy; {new Date().getFullYear()} MasterHRMS &bull; Webfamily Tech Solutions.{" "}
           <span className="block sm:inline">All rights reserved.</span>
         </span>
         <div className="flex items-center gap-4">

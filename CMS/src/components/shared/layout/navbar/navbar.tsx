@@ -3,11 +3,11 @@
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import MobileMenu from '@/src/components/shared/layout/mobile-menu/mobile-menu';
 import { CompanyMenu } from '@/src/components/shared/layout/navbar/company-menu';
-import { InnerPagesMenu } from '@/src/components/shared/layout/navbar/inner-pages-menu';
 import { NavChevron } from '@/src/components/shared/layout/navbar/nav-chevron';
 import { NavbarMobileMenuButton } from '@/src/components/shared/layout/navbar/navbar-mobile-menu-button';
-import { PlanAndSupportMenu } from '@/src/components/shared/layout/navbar/plan-and-support-menu';
-import { PlatformMenu } from '@/src/components/shared/layout/navbar/platform-menu';
+import { ProductMenu } from '@/src/components/shared/layout/navbar/product-menu';
+import { ResourcesMenu } from '@/src/components/shared/layout/navbar/resources-menu';
+import { SolutionsMenu } from '@/src/components/shared/layout/navbar/solutions-menu';
 import { ButtonPrimary } from '@/src/components/shared/ui/button';
 import { mobileMenuData } from '@/src/data/mobile-meu';
 import { useNavbarScroll } from '@/src/hooks/useScrollHeader';
@@ -15,15 +15,24 @@ import { cn } from '@/src/utils/cn';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const navLinkClass =
-  'hover:border-stroke-2 text-tagline-1 text-secondary/60 hover:text-secondary flex items-center gap-1 rounded-full border border-transparent px-4 py-2 font-normal transition-all duration-200';
+  'hover:border-stroke-2 text-tagline-1 text-secondary/70 hover:text-secondary flex items-center gap-1 rounded-full border border-transparent px-4 py-2 font-normal transition-all duration-200';
 
 const Navbar = () => {
   const pathname = usePathname();
   const [menuDropdownId, setMenuDropdownId] = useState<string | null>(null);
+  const [isSignedIn, setIsSignedIn] = useState(false);
   const scroll = useNavbarScroll(100);
+
+  useEffect(() => {
+    try {
+      setIsSignedIn(Boolean(localStorage.getItem('hrms_auth_token')));
+    } catch {
+      setIsSignedIn(false);
+    }
+  }, [pathname]);
 
   if (pathname?.startsWith('/dashboard') || pathname === '/login') {
     return null;
@@ -39,15 +48,15 @@ const Navbar = () => {
       >
         <RevealAnimation direction="up" offset={100} delay={0.1} instant>
           <div className="flex w-full items-center justify-between rounded-full bg-white px-2.5 py-2.5 xl:py-0">
-            <div className="py-1 px-2">
-              <Link href="/" className="flex items-center" aria-label="Home">
-                <figure className="relative h-9 sm:h-10 w-auto max-w-[198px] flex items-center">
+            <div className="px-2 py-1">
+              <Link href="/" className="flex items-center" aria-label="MasterHRMS Home">
+                <figure className="relative flex h-9 w-auto max-w-[198px] items-center sm:h-10">
                   <Image
                     src="/images/logo/logo.webp"
-                    alt="Logo"
+                    alt="MasterHRMS"
                     width={180}
                     height={40}
-                    className="h-9 sm:h-10 w-auto object-contain object-left"
+                    className="h-9 w-auto object-contain object-left sm:h-10"
                     priority
                   />
                 </figure>
@@ -59,12 +68,81 @@ const Navbar = () => {
                 <li
                   className={cn(
                     'nav-item relative cursor-pointer py-2.5',
+                    menuDropdownId === 'product-mega-menu-v2' && 'active menu-active'
+                  )}
+                  data-menu="product-mega-menu-v2"
+                  onMouseEnter={() => setMenuDropdownId('product-mega-menu-v2')}
+                >
+                  <Link href="/product" className={navLinkClass}>
+                    <span>Product</span>
+                    <NavChevron open={menuDropdownId === 'product-mega-menu-v2'} />
+                  </Link>
+                  <ProductMenu
+                    menuDropdownId={menuDropdownId}
+                    setMenuDropdownId={setMenuDropdownId}
+                  />
+                </li>
+
+                <li
+                  className={cn(
+                    'nav-item relative cursor-pointer py-2.5',
+                    menuDropdownId === 'solutions-mega-menu-v2' && 'active menu-active'
+                  )}
+                  data-menu="solutions-mega-menu-v2"
+                  onMouseEnter={() => setMenuDropdownId('solutions-mega-menu-v2')}
+                >
+                  <Link href="/solutions" className={navLinkClass}>
+                    <span>Solutions</span>
+                    <NavChevron open={menuDropdownId === 'solutions-mega-menu-v2'} />
+                  </Link>
+                  <SolutionsMenu
+                    menuDropdownId={menuDropdownId}
+                    setMenuDropdownId={setMenuDropdownId}
+                  />
+                </li>
+
+                <li
+                  className={cn(
+                    'nav-item relative cursor-pointer py-2.5',
+                    menuDropdownId === 'resources-mega-menu-v2' && 'active menu-active'
+                  )}
+                  data-menu="resources-mega-menu-v2"
+                  onMouseEnter={() => setMenuDropdownId('resources-mega-menu-v2')}
+                >
+                  <Link href="/resources" className={navLinkClass}>
+                    <span>Resources</span>
+                    <NavChevron open={menuDropdownId === 'resources-mega-menu-v2'} />
+                  </Link>
+                  <ResourcesMenu
+                    menuDropdownId={menuDropdownId}
+                    setMenuDropdownId={setMenuDropdownId}
+                  />
+                </li>
+
+                <li
+                  className="nav-item relative cursor-pointer py-2.5"
+                  onMouseEnter={() => setMenuDropdownId(null)}
+                >
+                  <Link
+                    href="/pricing"
+                    className={cn(
+                      navLinkClass,
+                      pathname === '/pricing' && 'border-stroke-2 text-secondary'
+                    )}
+                  >
+                    <span>Pricing</span>
+                  </Link>
+                </li>
+
+                <li
+                  className={cn(
+                    'nav-item relative cursor-pointer py-2.5',
                     menuDropdownId === 'company-mega-menu-v2' && 'active menu-active'
                   )}
                   data-menu="company-mega-menu-v2"
                   onMouseEnter={() => setMenuDropdownId('company-mega-menu-v2')}
                 >
-                  <Link href="#" className={navLinkClass} onClick={(e) => e.preventDefault()}>
+                  <Link href="/about" className={navLinkClass}>
                     <span>Company</span>
                     <NavChevron open={menuDropdownId === 'company-mega-menu-v2'} />
                   </Link>
@@ -73,71 +151,28 @@ const Navbar = () => {
                     setMenuDropdownId={setMenuDropdownId}
                   />
                 </li>
-                <li
-                  className={cn(
-                    'nav-item relative cursor-pointer py-2.5',
-                    menuDropdownId === 'resources-dropdown-menu-v2' && 'active menu-active'
-                  )}
-                  data-menu="resources-dropdown-menu-v2"
-                  onMouseEnter={() => setMenuDropdownId('resources-dropdown-menu-v2')}
-                >
-                  <Link href="#" className={navLinkClass} onClick={(e) => e.preventDefault()}>
-                    <span>Inner pages</span>
-                    <NavChevron open={menuDropdownId === 'resources-dropdown-menu-v2'} />
-                  </Link>
-                  <InnerPagesMenu
-                    menuDropdownId={menuDropdownId}
-                    setMenuDropdownId={setMenuDropdownId}
-                  />
-                </li>
-                <li
-                  className={cn(
-                    'nav-item relative cursor-pointer py-2.5',
-                    menuDropdownId === 'platform-mega-menu-v2' && 'active menu-active'
-                  )}
-                  data-menu="platform-mega-menu-v2"
-                  onMouseEnter={() => setMenuDropdownId('platform-mega-menu-v2')}
-                >
-                  <Link href="#" className={navLinkClass} onClick={(e) => e.preventDefault()}>
-                    <span>Platform</span>
-                    <NavChevron open={menuDropdownId === 'platform-mega-menu-v2'} />
-                  </Link>
-                  <PlatformMenu
-                    menuDropdownId={menuDropdownId}
-                    setMenuDropdownId={setMenuDropdownId}
-                  />
-                </li>
-                <li
-                  className={cn(
-                    'nav-item relative cursor-pointer py-2.5',
-                    menuDropdownId === 'product-mega-menu' && 'active menu-active'
-                  )}
-                  data-menu="product-mega-menu"
-                  onMouseEnter={() => setMenuDropdownId('product-mega-menu')}
-                >
-                  <Link href="#" className={navLinkClass} onClick={(e) => e.preventDefault()}>
-                    <span>Plans & Support</span>
-                    <NavChevron open={menuDropdownId === 'product-mega-menu'} />
-                  </Link>
-                  <PlanAndSupportMenu
-                    menuDropdownId={menuDropdownId}
-                    setMenuDropdownId={setMenuDropdownId}
-                  />
-                </li>
               </ul>
             </nav>
 
-            <div className="hidden items-center justify-center xl:flex gap-3">
-              <Link
-                href="/login"
-                className="text-tagline-1 text-secondary/70 hover:text-secondary px-3 py-1.5 font-medium transition-colors"
-                aria-label="Sign in"
-              >
-                Sign in
-              </Link>
-              <Link href="/dashboard" className="inline-block" aria-label="Dashboard">
-                <ButtonPrimary>Dashboard</ButtonPrimary>
-              </Link>
+            <div className="hidden items-center justify-center gap-3 xl:flex">
+              {isSignedIn ? (
+                <Link href="/dashboard" className="inline-block" aria-label="Go to Dashboard">
+                  <ButtonPrimary>Dashboard</ButtonPrimary>
+                </Link>
+              ) : (
+                <>
+                  <Link
+                    href="/login"
+                    className="text-tagline-1 text-secondary/70 hover:text-secondary px-3 py-1.5 font-medium transition-colors"
+                    aria-label="Sign in"
+                  >
+                    Sign in
+                  </Link>
+                  <Link href="/book-demo" className="inline-block" aria-label="Book a Demo">
+                    <ButtonPrimary>Book Demo</ButtonPrimary>
+                  </Link>
+                </>
+              )}
             </div>
             <NavbarMobileMenuButton />
           </div>

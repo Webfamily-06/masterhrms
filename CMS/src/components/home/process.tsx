@@ -36,77 +36,77 @@ type ProcessCardData = {
 const processCards: ProcessCardData[] = [
   {
     image: processCardOneImg,
-    imageAlt: 'process-card-1',
+    imageAlt: 'Workspace and Org Setup',
     overlay: processCardOneOverlay,
-    overlayAlt: 'process-card-1-img',
-    title: 'Connect apps',
+    overlayAlt: 'Workspace setup overlay',
+    title: 'Configure Workspace & Org Tree',
     description:
-      'Link your favorite tools in seconds and start building workflows without any setup complexity.',
+      'Launch your branded subdomain with branches, departments, designations, RBAC roles, and India statutory templates pre-seeded.',
     details: [
       {
-        title: 'One-Click Integrations',
-        description: 'Connect popular apps instantly - no technical setup required.',
+        title: 'Multi-Branch & Policy Templates',
+        description: 'Configure shift rosters, leave Sandwich Rules, and holiday calendars in minutes.',
       },
       {
-        title: 'Secure Connections',
-        description: 'Your data stays protected with enterprise-grade security.',
+        title: 'Granular Workspace RBAC',
+        description: 'Separate Super Admin, Workspace Admin, HR Manager, and Employee Self-Service access.',
       },
     ],
   },
   {
     image: processCardTwoImg,
-    imageAlt: 'process-card-2',
+    imageAlt: 'Data Migration and Biometric Sync',
     overlay: processCardTwoOverlay,
-    overlayAlt: 'process-card-2-img',
-    title: 'Build flows',
+    overlayAlt: 'Biometric sync overlay',
+    title: 'Import Employees & Sync Biometrics',
     description:
-      'Combine your connected apps into clear, repeatable automation in a few simple steps.',
+      'Bulk-import employee master records, salary structures, and leave balances while connecting ZKTeco/eSSL terminals.',
     details: [
       {
-        title: 'Drag And Drop Builder',
-        description: 'Arrange triggers and actions visually with zero coding effort.',
+        title: 'Validated Bulk Import',
+        description: 'Auto-provision employee logins, strong credentials, and KYC documents cleanly.',
       },
       {
-        title: 'Reusable Templates',
-        description: 'Start from prebuilt flows and customize them in minutes.',
+        title: 'Biometric & Geo-Fence Ready',
+        description: 'Link plant biometrics via Device Manager or activate mobile selfie & kiosk punches.',
       },
     ],
   },
   {
     image: processCardThreeImg,
-    imageAlt: 'process-card-3',
+    imageAlt: 'Parallel Payroll Verification',
     overlay: processCardThreeOverlay,
-    overlayAlt: 'process-card-3-img',
-    title: 'Test and optimize',
+    overlayAlt: 'Payroll verification overlay',
+    title: 'Verify Parallel Payroll & Compliance',
     description:
-      'Validate every step, monitor results, and improve your workflow performance over time.',
+      'Run a dry-run payroll comparing EPF, ESIC, PT, TDS, overtime, and LOP outputs line-by-line before payday.',
     details: [
       {
-        title: 'Live Status Tracking',
-        description: 'See exactly how each run performs and catch issues instantly.',
+        title: 'India Statutory Accuracy',
+        description: 'Validate ECR, ESIC, Form 24Q, Old vs New Tax Regime, and Labour Code registers.',
       },
       {
-        title: 'Smart Insights',
-        description: 'Use actionable analytics to refine every stage of your flow.',
+        title: 'Bank H2H & TallyPrime XML',
+        description: 'Verify salary transfer sheets and automated accounting voucher exports.',
       },
     ],
   },
   {
     image: processCardFourImg,
-    imageAlt: 'process-card-4',
+    imageAlt: 'Enterprise Rollout and Add-ons',
     overlay: processCardFourOverlay,
-    overlayAlt: 'process-card-4-img',
-    title: 'Scale with confidence',
+    overlayAlt: 'Scale add-ons overlay',
+    title: 'Go Live & Activate Enterprise Add-ons',
     description:
-      'Launch automation across your team while keeping speed, reliability, and security under control.',
+      'Roll out Employee Self-Service, WhatsApp Bot, and 6-language Worker Mode — expanding with modular add-ons as you grow.',
     details: [
       {
-        title: 'Team Collaboration',
-        description: 'Share workflows and permissions with clear ownership.',
+        title: 'Instant ESS & WhatsApp Adoption',
+        description: 'Employees download payslips, apply leave, and chat without heavy training.',
       },
       {
-        title: 'Enterprise Ready',
-        description: 'Keep every process compliant and secure as you grow.',
+        title: 'Modular Enterprise Growth',
+        description: 'Activate Appraisals, CLRA, POSH, EWA, Plant Ops, or People AI anytime.',
       },
     ],
   },
@@ -120,22 +120,24 @@ const Process = () => {
           <div className="flex w-auto flex-col items-center justify-center gap-x-18 md:mx-auto md:w-[500px] lg:w-auto lg:flex-row">
             <div className="space-y-5 text-center lg:w-1/2 lg:text-left">
               <RevealAnimation delay={0.1}>
-                <BadgePrimary>Process</BadgePrimary>
+                <BadgePrimary>Implementation</BadgePrimary>
               </RevealAnimation>
               <TextReveal delay={0.2}>
-                <h2>From setup to scale — in 4 simple steps</h2>
+                <h2>From spreadsheets to live payroll — in 4 guided steps</h2>
               </TextReveal>
             </div>
             <div className="space-y-8 text-center lg:w-1/2 lg:text-left">
               <TextReveal delay={0.3}>
-                <p>
-                  Follow a guided, step-by-step flow that keeps everything clear and organized from
-                  the beginning.
+                <p className="text-background-14/65">
+                  Go live in days, not months, with zero-downtime data migration, parallel payroll
+                  verification, and dedicated HR implementation engineers.
                 </p>
               </TextReveal>
               <RevealAnimation delay={0.4} className="inline-block w-full md:w-auto">
                 <Link href="/process">
-                  <ButtonWhite className="mx-auto w-[80%]! md:w-fit!">View all process</ButtonWhite>
+                  <ButtonWhite className="mx-auto w-[80%]! md:w-fit!">
+                    See implementation process
+                  </ButtonWhite>
                 </Link>
               </RevealAnimation>
             </div>

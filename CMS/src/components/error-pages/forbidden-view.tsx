@@ -30,7 +30,7 @@ export function ForbiddenView({
         <a href="/" className="flex items-center gap-2.5 group">
           <img
             src="/logo.webp"
-            alt="Master ERP"
+            alt="MasterHRMS"
             className="h-8 w-auto object-contain transition-transform group-hover:scale-105 dark:hidden"
             onError={(e) => {
               (e.target as HTMLElement).style.display = "none";
@@ -39,7 +39,7 @@ export function ForbiddenView({
           />
           <img
             src="/white-logo.webp"
-            alt="Master ERP"
+            alt="MasterHRMS"
             className="h-8 w-auto object-contain transition-transform group-hover:scale-105 hidden dark:block"
             onError={(e) => {
               (e.target as HTMLElement).style.display = "none";
@@ -48,7 +48,7 @@ export function ForbiddenView({
           />
           <div className="flex flex-col">
             <span className="font-bold text-base tracking-tight text-foreground">
-              Master ERP
+              MasterHRMS
             </span>
             <span className="text-[10px] text-muted-foreground uppercase tracking-widest font-semibold">
               Security Boundary

@@ -59,14 +59,16 @@ const BlogList = ({ initialPosts }: BlogListProps) => {
                   (p.created_at ? new Date(p.created_at).toLocaleDateString() : 'Recent'),
                 dateTime: p.created_at || new Date().toISOString(),
                 readTime: c.readTime || '5 min read',
-                category: c.category || 'ERP Systems',
-                tags: Array.isArray(c.tags) ? c.tags : ['ERP'],
+                category: c.category || 'HR & Payroll',
+                tags: Array.isArray(c.tags) ? c.tags : ['HRMS', 'Payroll'],
                 imageHeight: 'h-auto',
               };
             });
 
           if (cmsBlogs.length > 0) {
-            setPosts(cmsBlogs);
+            const seen = new Set(cmsBlogs.map((b) => b.slug));
+            const merged = [...cmsBlogs, ...basePosts.filter((p) => !seen.has(p.slug))];
+            setPosts(merged);
           }
         }
       } catch {
@@ -116,7 +118,7 @@ const BlogList = ({ initialPosts }: BlogListProps) => {
           </RevealAnimation>
 
           <TextReveal delay={0.2}>
-            <h2>Stay ahead with workforce & ERP insights</h2>
+            <h2>Stay ahead with HR, India payroll &amp; compliance insights</h2>
           </TextReveal>
 
           <TextReveal delay={0.3}>
@@ -132,11 +134,10 @@ const BlogList = ({ initialPosts }: BlogListProps) => {
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${
-                  selectedCategory === cat
-                    ? 'bg-secondary text-white shadow-xs'
-                    : 'bg-white border border-stroke-3 text-secondary/70 hover:border-secondary/40'
-                }`}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${selectedCategory === cat
+                  ? 'bg-secondary text-white shadow-xs'
+                  : 'bg-white border border-stroke-3 text-secondary/70 hover:border-secondary/40'
+                  }`}
               >
                 {cat}
               </button>
@@ -151,11 +152,10 @@ const BlogList = ({ initialPosts }: BlogListProps) => {
                 <button
                   key={tag}
                   onClick={() => setSelectedTag(tag)}
-                  className={`px-2.5 py-0.5 rounded-md text-[11px] transition-colors cursor-pointer ${
-                    selectedTag === tag
-                      ? 'bg-primary/20 text-primary font-semibold'
-                      : 'hover:text-foreground text-secondary/50'
-                  }`}
+                  className={`px-2.5 py-0.5 rounded-md text-[11px] transition-colors cursor-pointer ${selectedTag === tag
+                    ? 'bg-primary/20 text-primary font-semibold'
+                    : 'hover:text-foreground text-secondary/50'
+                    }`}
                 >
                   #{tag}
                 </button>

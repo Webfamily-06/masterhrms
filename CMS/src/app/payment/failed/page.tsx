@@ -1,5 +1,5 @@
 'use client';
-import {  createFileRoute, Link, useNavigate  } from "@/src/lib/router-compat";
+import { createFileRoute, Link, useNavigate } from "@/src/lib/router-compat";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -26,7 +26,7 @@ const Route = createFileRoute("/payment/failed")({
   component: PaymentFailedPage,
   head: () => ({
     meta: [
-      { title: "Payment Failed — Master Workspace ERP" },
+      { title: "Payment Failed — MasterHRMS" },
       { name: "description", content: "The payment transaction could not be processed." },
     ],
   }),

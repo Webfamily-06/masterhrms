@@ -1,5 +1,5 @@
 'use client';
-import {  createFileRoute, Link  } from "@/src/lib/router-compat";
+import { createFileRoute, Link } from "@/src/lib/router-compat";
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -28,8 +28,8 @@ const Route = createFileRoute("/help-center")({
   component: HelpCenterPage,
   head: () => ({
     meta: [
-      { title: "Help Center & Documentation — Master ERP" },
-      { name: "description", content: "Knowledge base, tutorials, and guides for Master Workspace ERP." },
+      { title: "Help Center & Documentation — MasterHRMS" },
+      { name: "description", content: "Knowledge base, tutorials, and guides for MasterHRMS." },
     ],
   }),
 });
@@ -152,26 +152,9 @@ export default function HelpCenterPage() {
   });
 
   return (
-    <div className="min-h-screen bg-muted/20 flex flex-col justify-between">
-      {/* Top Navbar */}
-      <header className="border-b bg-card/60 backdrop-blur px-6 py-4 flex items-center justify-between sticky top-0 z-50">
-        <Link to="/" className="flex items-center gap-2 font-black text-lg">
-          <BookOpen className="size-6 text-primary" />
-          <span>Knowledge & Help Center</span>
-        </Link>
-        <div className="flex items-center gap-3">
-          <Button asChild size="sm" variant="ghost" className="text-xs font-semibold">
-            <Link to="/support">Contact Support</Link>
-          </Button>
-          <Button asChild size="sm" variant="outline" className="text-xs font-bold">
-            <Link to="/auth">Sign In</Link>
-          </Button>
-          <ThemeToggle />
-        </div>
-      </header>
-
+    <div className="min-h-screen pt-[130px] pb-16 flex flex-col">
       {/* Hero Search Section */}
-      <section className="bg-card border-b py-12 px-4 text-center">
+      <section className="py-10 px-4 text-center">
         <div className="max-w-2xl mx-auto space-y-4">
           <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-xs">
             Documentation & Guides
@@ -287,11 +270,6 @@ export default function HelpCenterPage() {
           </CardContent>
         </Card>
       </main>
-
-      {/* Footer */}
-      <footer className="border-t py-6 text-center text-xs text-muted-foreground">
-        © {new Date().getFullYear()} Webfamily Tech Solutions. All rights reserved.
-      </footer>
     </div>
   );
 }

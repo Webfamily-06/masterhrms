@@ -29,7 +29,7 @@ const Route = createFileRoute("/payment/success")({
   component: PaymentSuccessPage,
   head: () => ({
     meta: [
-      { title: "Payment Successful — Master Workspace ERP" },
+      { title: "Payment Successful — MasterHRMS" },
       { name: "description", content: "Your subscription payment was successfully completed." },
     ],
   }),

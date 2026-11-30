@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" width="880" height="420">
+  <defs>
+    <linearGradient id="bg-module-people-analytics-ai-svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#13171e"/>
+      <stop offset="55%" stop-color="#1b2130"/>
+      <stop offset="100%" stop-color="#251842"/>
+    </linearGradient>
+    <radialGradient id="glow-module-people-analytics-ai-svg" cx="82%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#a855f7" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid-module-people-analytics-ai-svg" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M 36 0 L 0 0 0 36" fill="none" stroke="rgba(255,255,255,0.045)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="880" height="420" fill="url(#bg-module-people-analytics-ai-svg)"/>
+  <rect width="880" height="420" fill="url(#grid-module-people-analytics-ai-svg)"/>
+  <rect width="880" height="420" fill="url(#glow-module-people-analytics-ai-svg)"/>
+  <circle cx="140" cy="390" r="160" fill="#06b6d4" opacity="0.1"/>
+  <g transform="translate(56, 68)">
+    <rect x="0" y="0" width="151" height="32" rx="16" fill="rgba(182,245,82,0.14)" stroke="rgba(182,245,82,0.5)" stroke-width="1"/>
+    <circle cx="16" cy="16" r="4.5" fill="#b6f552"/>
+    <text x="30" y="21" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#e2f8c3" letter-spacing="0.4">PREDICTIVE AI</text>
+    <text x="0" y="84" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="34" font-weight="800" fill="#ffffff" letter-spacing="-0.6">People Analytics AI</text>
+    <text x="0" y="122" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="400" fill="#cbd5e1">Attrition flight-risk, cost telemetry &amp; HR policy copilot</text>
+    <text x="0" y="156" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#94a3b8">MasterHRMS Enterprise Workspace · Live Multi-Tenant Core</text>
+  </g>
+  
+      <g transform="translate(56, 272)">
+        <rect width="152" height="72" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="16" y="32" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#ffffff">10+</text>
+        <text x="16" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500" fill="#cbd5e1">Live Reports</text>
+      </g>
+      <g transform="translate(221, 272)">
+        <rect width="152" height="72" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="16" y="32" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#ffffff">AI</text>
+        <text x="16" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500" fill="#cbd5e1">Flight-Risk</text>
+      </g>
+      <g transform="translate(386, 272)">
+        <rect width="152" height="72" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="16" y="32" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#ffffff">100%</text>
+        <text x="16" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500" fill="#cbd5e1">Audit Trail</text>
+      </g>
+  
+      <rect x="580" y="72" width="256" height="272" rx="22" fill="rgba(19,23,30,0.82)" stroke="rgba(255,255,255,0.14)" stroke-width="1.2"/>
+      <rect x="602" y="96" width="110" height="10" rx="5" fill="rgba(255,255,255,0.22)"/>
+      <rect x="602" y="116" width="76" height="7" rx="3.5" fill="rgba(255,255,255,0.12)"/>
+      <circle cx="806" cy="106" r="14" fill="#a855f7" opacity="0.25"/>
+      <circle cx="806" cy="106" r="6" fill="#b6f552"/>
+      <line x1="602" y1="292" x2="818" y2="292" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+      <rect x="612" y="217" width="22" height="73" rx="6" fill="#a855f7" opacity="0.88"/><rect x="648" y="185" width="22" height="105" rx="6" fill="#06b6d4" opacity="0.88"/><rect x="684" y="201" width="22" height="89" rx="6" fill="#a855f7" opacity="0.88"/><rect x="720" y="166" width="22" height="124" rx="6" fill="#06b6d4" opacity="0.88"/><rect x="756" y="177" width="22" height="113" rx="6" fill="#a855f7" opacity="0.88"/><rect x="792" y="160" width="22" height="130" rx="6" fill="#b6f552" opacity="1"/>
+      <rect x="602" y="308" width="214" height="18" rx="9" fill="rgba(255,255,255,0.06)"/>
+      <rect x="602" y="308" width="158" height="18" rx="9" fill="#a855f7" opacity="0.55"/>
+    
+</svg>

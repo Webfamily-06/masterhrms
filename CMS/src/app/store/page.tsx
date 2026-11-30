@@ -1,8 +1,9 @@
 'use client';
-import {  createFileRoute, Link  } from "@/src/lib/router-compat";
+import { createFileRoute, Link } from "@/src/lib/router-compat";
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useAppConfig } from "@/src/lib/useAppConfig";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { CartDrawer, CartItem } from "@/components/storefront/cart-drawer";
@@ -39,6 +40,9 @@ const CATEGORIES = [
 ];
 
 export default function PublicStorefrontPage() {
+  const { appConfig } = useAppConfig();
+  const storeName = appConfig?.appName || "MasterHRMS Storefront";
+  const storeInitial = storeName.charAt(0).toUpperCase();
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
@@ -131,7 +135,7 @@ export default function PublicStorefrontPage() {
           <div className="flex items-center gap-4">
             <span className="flex items-center gap-1.5">
               <PhoneCall className="size-3 text-primary" />
-              <span>B2B Sales Desk: +91 44 2828 9000</span>
+              <span>B2B Sales Desk: support@masterhrms.com</span>
             </span>
           </div>
         </div>
@@ -142,10 +146,10 @@ export default function PublicStorefrontPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <Link to="/" className="flex items-center gap-2.5 shrink-0">
             <div className="size-9 rounded-lg bg-primary flex items-center justify-center text-white font-black text-lg shadow-sm">
-              T
+              {storeInitial}
             </div>
             <div>
-              <span className="font-extrabold text-base tracking-tight text-gray-900 dark:text-white">TSV Commerce</span>
+              <span className="font-extrabold text-base tracking-tight text-gray-900 dark:text-white">{storeName}</span>
               <span className="text-[10px] text-primary block font-mono font-semibold uppercase tracking-wider">Enterprise Storefront</span>
             </div>
           </Link>
@@ -227,11 +231,10 @@ export default function PublicStorefrontPage() {
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${
-                  isSelected
-                    ? "bg-primary text-white shadow-sm"
-                    : "bg-white dark:bg-zinc-900 border border-border-color dark:border-zinc-800 text-muted-foreground hover:text-foreground"
-                }`}
+                className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${isSelected
+                  ? "bg-primary text-white shadow-sm"
+                  : "bg-white dark:bg-zinc-900 border border-border-color dark:border-zinc-800 text-muted-foreground hover:text-foreground"
+                  }`}
               >
                 <Icon className="size-3.5" />
                 <span>{cat.label}</span>
@@ -274,7 +277,7 @@ export default function PublicStorefrontPage() {
                         src={p.image}
                         alt={p.name}
                         className="size-full object-cover group-hover:scale-105 transition-transform duration-300"
-                       loading="lazy"/>
+                        loading="lazy" />
                     ) : (
                       <div className="size-full flex items-center justify-center text-muted-foreground/30">
                         <ShoppingBag className="size-12" />
