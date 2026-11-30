@@ -35,7 +35,13 @@ import {
   Bell, History, Database, Code, Webhook, Lightbulb, Bot, Mail
 } from "lucide-react";
 import { api, clearToken, setToken, getAuthToken } from "@/lib/api";
-import { resolveTenantSubdomainOrigin, isTenantSubdomainReachable } from "@/lib/platform-domain";
+import { extractRolesFromToken } from "@/lib/auth-navigation";
+import {
+  resolveTenantSubdomainOrigin,
+  isTenantSubdomainReachable,
+  isTenantWorkspaceHost,
+  resolvePlatformRootOrigin,
+} from "@/lib/platform-domain";
 import { toast } from "sonner";
 import { WorkspaceUnavailableView } from "@/components/workspace-unavailable-view";
 import { useAppConfig } from "@/lib/useAppConfig";
@@ -43,7 +49,7 @@ import { useTenantBranding } from "@/lib/useTenantBranding";
 import { AccessDenied } from "@/components/access-denied";
 import { isSuperAdminUser, isSharedRoute, isPlatformOnlyRoute, isWorkspaceAdminUser, isModuleAllowed, hasPermission } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SuspendedAccountView } from "@/components/subscription/suspended-account-view";
 import { ExpiredSubscriptionView } from "@/components/subscription/expired-subscription-view";
 import { SubscriptionWarningPopup } from "@/components/subscription/subscription-warning-popup";
@@ -322,12 +328,26 @@ const ALL_SEARCH_ITEMS = [
 ];
 
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
   const { data: profile, isLoading, error: profileError, refetch: reloadProfile } = useCurrentProfile();
   const { loading } = useSession();
   const { branding, isDark } = useTenantBranding();
   const { appConfig } = useAppConfig();
   const navigate = useNavigate();
   const path = useRouterState({ select: (r) => r.location.pathname });
+
+  const activeToken = typeof window !== "undefined" ? getAuthToken() : "";
+  const tokenClaims = extractRolesFromToken(activeToken);
+  const isSuperImpersonating = Boolean(
+    profile?.isImpersonating ||
+      tokenClaims.isImpersonating ||
+      (typeof window !== "undefined" && localStorage.getItem("hrms_impersonation_active") === "true")
+  );
+  const isTenantImpersonating =
+    typeof window !== "undefined" &&
+    localStorage.getItem("hrms_tenant_impersonation_active") === "true" &&
+    Boolean(localStorage.getItem("hrms_tenant_admin_backup_token"));
+  const anyImpersonating = isSuperImpersonating || isTenantImpersonating;
 
   const userRoles = profile?.roles || [];
   const isSuperAdmin = isSuperAdminUser(profile);
@@ -418,9 +438,11 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     refetchOnMount: true,
   });
 
-  const isSuspended = !isSuperAdmin && !!profile?.tenant_id && subscription?.status === "suspended";
+  const isSuspended =
+    !isSuperAdmin && !isSuperImpersonating && !!profile?.tenant_id && subscription?.status === "suspended";
   const isExpired =
     !isSuperAdmin &&
+    !isSuperImpersonating &&
     !!profile?.tenant_id &&
     (subscription?.status === "expired" ||
       subscription?.isExpired === true ||
@@ -438,6 +460,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   const isMaintenanceActive =
     !isSuperAdmin &&
+    !isSuperImpersonating &&
     (maintenanceStatus?.active === true || maintenanceStatus?.status === "active");
 
   const EMPLOYEE_ALLOWED_PREFIXES = [
@@ -669,12 +692,22 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     }
   }, [isChatRoute, path]);
 
+  // Keep localStorage impersonation metadata synced when JWT/profile confirms active Super Admin impersonation
   useEffect(() => {
-    const isImpersonating =
-      typeof window !== "undefined" &&
-      (localStorage.getItem("hrms_impersonation_active") === "true" ||
-        localStorage.getItem("hrms_tenant_impersonation_active") === "true");
-    if (!isImpersonating || !impersonationBannerRef.current) {
+    if (typeof window === "undefined") return;
+    if (profile?.isImpersonating || tokenClaims.isImpersonating) {
+      localStorage.setItem("hrms_impersonation_active", "true");
+      if (profile?.tenant?.name) {
+        localStorage.setItem("hrms_impersonated_tenant_name", profile.tenant.name);
+      }
+      if (profile?.tenant?.slug) {
+        localStorage.setItem("hrms_impersonated_tenant_slug", profile.tenant.slug);
+      }
+    }
+  }, [profile?.isImpersonating, profile?.tenant?.name, profile?.tenant?.slug, tokenClaims.isImpersonating]);
+
+  useEffect(() => {
+    if (!anyImpersonating || !impersonationBannerRef.current) {
       document.documentElement.style.removeProperty("--impersonation-banner-height");
       return;
     }
@@ -695,13 +728,14 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       ro.disconnect();
       document.documentElement.style.removeProperty("--impersonation-banner-height");
     };
-  }, []);
+  }, [anyImpersonating, Boolean(profile)]);
 
-  // Enforce tenant subdomain routing only when the subdomain deployment is live & reachable
+  // Enforce tenant subdomain routing ONLY for normal tenant users — NEVER bounce Super Admin or
+  // Super Admin impersonation sessions off the platform origin onto a foreign tenant login host.
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!profile || !profile.tenant?.slug) return;
-    if (isSuperAdminUser(profile)) return;
+    if (isSuperAdminUser(profile) || isSuperImpersonating) return;
 
     const targetOrigin = resolveTenantSubdomainOrigin({
       tenantSlug: profile.tenant.slug,
@@ -722,11 +756,65 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [profile]);
+  }, [profile, isSuperImpersonating]);
+
+  function clearSuperImpersonationStorage() {
+    if (typeof window === "undefined") return;
+    localStorage.removeItem("hrms_impersonation_active");
+    localStorage.removeItem("hrms_impersonated_tenant_name");
+    localStorage.removeItem("hrms_impersonated_tenant_slug");
+    localStorage.removeItem("hrms_super_admin_backup_token");
+    localStorage.removeItem("hrms_super_admin_return_origin");
+    localStorage.removeItem("hrms_super_admin_return_path");
+  }
+
+  async function handleLeaveImpersonation() {
+    setLeavingImpersonation(true);
+    const savedReturnOrigin =
+      typeof window !== "undefined" ? localStorage.getItem("hrms_super_admin_return_origin") : null;
+    const savedReturnPath =
+      (typeof window !== "undefined" ? localStorage.getItem("hrms_super_admin_return_path") : null) ||
+      "/super/tenants";
+    const safeReturnPath = savedReturnPath.startsWith("/super") ? savedReturnPath : "/super/tenants";
+
+    const navigateBackToSuper = () => {
+      qc.clear();
+      if (typeof window !== "undefined" && isTenantWorkspaceHost()) {
+        const rootOrigin = savedReturnOrigin || resolvePlatformRootOrigin();
+        window.location.href = `${rootOrigin}${safeReturnPath}`;
+      } else {
+        window.location.href = safeReturnPath;
+      }
+    };
+
+    try {
+      const res = await api.post("/super/leave-impersonation");
+      const restoredToken = res?.token || res?.data?.token || localStorage.getItem("hrms_super_admin_backup_token");
+      if (restoredToken) {
+        setToken(restoredToken);
+      }
+      clearSuperImpersonationStorage();
+      toast.success("Returned to Super Admin Panel.");
+      navigateBackToSuper();
+    } catch (e: any) {
+      const backup = localStorage.getItem("hrms_super_admin_backup_token");
+      if (backup) {
+        setToken(backup);
+        clearSuperImpersonationStorage();
+        toast.success("Returned to Super Admin Panel.");
+        navigateBackToSuper();
+      } else {
+        toast.error(e?.message || "Failed to return to Super Admin Panel.");
+      }
+    } finally {
+      setLeavingImpersonation(false);
+    }
+  }
 
   async function handleSignOut() {
     try { await api.post("/auth/logout"); } catch { }
     clearToken();
+    clearSuperImpersonationStorage();
     localStorage.removeItem("auth_token");
     localStorage.removeItem("hrms_auth_token");
     sessionStorage.removeItem("auth_token");
@@ -736,11 +824,37 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   if (profileError) {
     return (
-      <WorkspaceUnavailableView
-        error={profileError}
-        onRetry={() => reloadProfile()}
-        onSignOut={handleSignOut}
-      />
+      <div className="min-h-screen flex flex-col bg-background">
+        {isSuperImpersonating && (
+          <div className="bg-amber-600 dark:bg-amber-700 text-white px-4 py-2.5 flex items-center justify-between gap-3 text-xs font-semibold shadow-md">
+            <span className="flex items-center gap-2">
+              <i className="ph-bold ph-shield-check text-sm" />
+              Super Admin Impersonation Active — Unable to load tenant profile.
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-[11px] font-bold px-3 bg-white text-amber-800 hover:bg-slate-100 border-none cursor-pointer gap-1.5"
+              onClick={handleLeaveImpersonation}
+              disabled={leavingImpersonation}
+            >
+              {leavingImpersonation ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <i className="ph-bold ph-arrow-u-up-left text-xs" />
+              )}
+              Back to Super Admin Panel
+            </Button>
+          </div>
+        )}
+        <div className="flex-1">
+          <WorkspaceUnavailableView
+            error={profileError}
+            onRetry={() => reloadProfile()}
+            onSignOut={handleSignOut}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -823,11 +937,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   const roleLabel = (profile.roles?.[0] || "member").replace(/_/g, " ");
 
-  const isImpersonating = typeof window !== "undefined" && localStorage.getItem("hrms_impersonation_active") === "true";
-  const isTenantImpersonating =
-    typeof window !== "undefined" &&
-    localStorage.getItem("hrms_tenant_impersonation_active") === "true" &&
-    Boolean(localStorage.getItem("hrms_tenant_admin_backup_token"));
+  const isImpersonating = isSuperImpersonating;
   const impersonatedUserName =
     (typeof window !== "undefined" ? localStorage.getItem("hrms_tenant_impersonated_user_name") : null) ||
     profile?.full_name ||
@@ -836,11 +946,14 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     (typeof window !== "undefined" ? localStorage.getItem("hrms_tenant_impersonated_user_email") : null) ||
     profile?.email ||
     "";
-  const anyImpersonating = isImpersonating || isTenantImpersonating;
   const impersonatedTenantName =
-    (typeof window !== "undefined" ? localStorage.getItem("hrms_impersonated_tenant_name") : null) ||
     profile?.tenant?.name ||
+    (typeof window !== "undefined" ? localStorage.getItem("hrms_impersonated_tenant_name") : null) ||
     "Workspace";
+  const impersonatedTenantSlug =
+    profile?.tenant?.slug ||
+    (typeof window !== "undefined" ? localStorage.getItem("hrms_impersonated_tenant_slug") : null) ||
+    "";
 
   function handleReturnToTenantPortal() {
     const backup = localStorage.getItem("hrms_tenant_admin_backup_token");
@@ -860,38 +973,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     window.location.href = "/tenant/users";
   }
 
-
-  async function handleLeaveImpersonation() {
-    setLeavingImpersonation(true);
-    try {
-      const res = await api.post("/super/leave-impersonation");
-      if (res?.token) {
-        setToken(res.token);
-      } else {
-        const backup = localStorage.getItem("hrms_super_admin_backup_token");
-        if (backup) setToken(backup);
-      }
-      localStorage.removeItem("hrms_impersonation_active");
-      localStorage.removeItem("hrms_impersonated_tenant_name");
-      localStorage.removeItem("hrms_super_admin_backup_token");
-      toast.success("Exited impersonation. Returned to Super Admin console.");
-      window.location.href = "/super";
-    } catch (e: any) {
-      const backup = localStorage.getItem("hrms_super_admin_backup_token");
-      if (backup) {
-        setToken(backup);
-        localStorage.removeItem("hrms_impersonation_active");
-        localStorage.removeItem("hrms_impersonated_tenant_name");
-        localStorage.removeItem("hrms_super_admin_backup_token");
-        window.location.href = "/super";
-      } else {
-        toast.error(e.message || "Failed to exit impersonation");
-      }
-    } finally {
-      setLeavingImpersonation(false);
-    }
-  }
-
   return (
     <div
       className={cn(
@@ -909,21 +990,27 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           className="impersonation-top-banner bg-amber-600 dark:bg-amber-700 text-white px-3 sm:px-4 py-2 flex items-center justify-between gap-3 text-xs font-semibold shadow-md"
         >
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <span className="size-2 rounded-full bg-white animate-ping shrink-0" />
-            <span className="leading-snug">
-              SUPER ADMIN IMPERSONATION: Acting as administrator for{" "}
-              <strong className="underline underline-offset-2">{impersonatedTenantName}</strong>. Actions affect this tenant&apos;s live database.
+            <span className="size-2 rounded-full bg-white animate-pulse shrink-0" />
+            <i className="ph-bold ph-shield-check text-sm shrink-0" />
+            <span className="leading-snug truncate">
+              Super Admin Mode: Viewing{" "}
+              <strong className="underline underline-offset-2">{impersonatedTenantName}</strong>
+              {impersonatedTenantSlug ? ` (${impersonatedTenantSlug})` : ""} — Actions affect this tenant&apos;s live workspace.
             </span>
           </div>
           <Button
             size="sm"
             variant="outline"
-            className="h-6 text-[11px] font-bold px-2.5 py-0 bg-white text-amber-700 hover:bg-slate-100 border-none shadow-xs shrink-0 cursor-pointer"
+            className="h-7 text-[11px] font-bold px-3 py-0 bg-white text-amber-800 hover:bg-slate-100 border-none shadow-xs shrink-0 cursor-pointer gap-1.5"
             onClick={handleLeaveImpersonation}
             disabled={leavingImpersonation}
           >
-            {leavingImpersonation ? <Loader2 className="size-3 animate-spin mr-1" /> : <LogOut className="size-3 mr-1" />}
-            Exit Impersonation
+            {leavingImpersonation ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <i className="ph-bold ph-arrow-u-up-left text-xs" />
+            )}
+            Back to Super Admin Panel
           </Button>
         </div>
       )}
@@ -1076,6 +1163,19 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                       <span>Workspace Settings</span>
                     </Link>
                   </DropdownMenuItem>
+                  {isImpersonating && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={handleLeaveImpersonation}
+                        disabled={leavingImpersonation}
+                        className="flex items-center gap-2 p-2 cursor-pointer text-xs font-semibold rounded-lg text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 transition-colors"
+                      >
+                        <i className="ph-bold ph-arrow-u-up-left text-sm" />
+                        <span>Back to Super Admin Panel</span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
@@ -1281,7 +1381,21 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                     </>
                   )}
 
-                  {profile.roles?.includes("super_admin") && (
+                  {isImpersonating && (
+                    <>
+                      <DropdownMenuSeparator className="my-1" />
+                      <DropdownMenuItem
+                        onClick={handleLeaveImpersonation}
+                        disabled={leavingImpersonation}
+                        className="flex items-center gap-2.5 cursor-pointer py-2 text-amber-700 dark:text-amber-400 font-semibold rounded-lg hover:bg-amber-500/10 transition-colors"
+                      >
+                        <i className="ph-bold ph-arrow-u-up-left text-sm" />
+                        <span>Back to Super Admin Panel</span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
+
+                  {!isImpersonating && profile.roles?.includes("super_admin") && (
                     <>
                       <DropdownMenuSeparator className="my-1" />
                       <DropdownMenuItem asChild>
@@ -1482,12 +1596,48 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                 return false;
               }
 
-              // HR-only admins (without Tenant/Super Admin) should not see Tenant infrastructure/billing routes
+              // HR-only admins (without Tenant/Super Admin) should not see Tenant infrastructure, billing, or add-on routes
               if (
                 isHrAdmin &&
                 !isTenantAdmin &&
                 !isSuperAdmin &&
-                (i.url.startsWith("/tenant/") || ["/users", "/subscription", "/backup-restore", "/settings/custom-domain"].includes(i.url))
+                (i.url.startsWith("/tenant/") ||
+                  i.url.startsWith("/addons/") ||
+                  i.url.startsWith("/smart-reports") ||
+                  i.url.startsWith("/smart-dashboard") ||
+                  i.url.startsWith("/hr/attendance/smart") ||
+                  i.url.startsWith("/hr/attendance/kiosk") ||
+                  i.url.startsWith("/hr/workforce-planning") ||
+                  i.url.startsWith("/hr/recruitment/preboarding") ||
+                  i.url.startsWith("/hr/lifecycle/exit-intelligence") ||
+                  i.url.startsWith("/hr/performance/appraisals") ||
+                  i.url.startsWith("/hr/performance/feedback") ||
+                  i.url.startsWith("/hr/talent/succession-skills") ||
+                  i.url.startsWith("/hr/payroll/compensation") ||
+                  i.url.startsWith("/hr/payroll/ewa") ||
+                  i.url.startsWith("/hr/benefits") ||
+                  i.url.startsWith("/hr/compliance/posh-calendar") ||
+                  i.url.startsWith("/hr/compliance/clra") ||
+                  i.url.startsWith("/hr/communications/whatsapp-bot") ||
+                  i.url.startsWith("/hr/engagement") ||
+                  i.url.startsWith("/hr/analytics/people-ai") ||
+                  i.url.startsWith("/hr/integrations/enterprise") ||
+                  i.url.startsWith("/hr/plant-operations") ||
+                  [
+                    "/users",
+                    "/subscription",
+                    "/backup-restore",
+                    "/settings/custom-domain",
+                    "/strategy-studio",
+                    "/ai-business-advisor",
+                    "/okr",
+                    "/biometric-sync",
+                    "/custom-fields",
+                    "/apps/integrations/all-apps",
+                    "/marketplace",
+                    "/tally-importer",
+                    "/currencies",
+                  ].includes(i.url))
               ) {
                 return false;
               }

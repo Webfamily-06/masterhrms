@@ -94,7 +94,42 @@ import { CallingTurnCard } from "@/components/super/settings/CallingTurnCard";
 import { SeoAndProvisioningCard } from "@/components/super/settings/SeoAndProvisioningCard";
 import { EnterpriseOAuthProvidersCard } from "@/components/super/settings/EnterpriseOAuthProvidersCard";
 import { StripeAndBillingRulesCard } from "@/components/super/settings/StripeAndBillingRulesCard";
+import { applyPlatformAppearanceToDom, applyThemeVariables } from "@/lib/useAppConfig";
+import { COUNTRY_OPTIONS, getCountryByCode } from "@/src/lib/constants/system-locale";
 import { cn } from "@/lib/utils";
+
+const SORTED_DIAL_COUNTRIES = [...COUNTRY_OPTIONS].sort(
+  (a, b) => b.dialCode.length - a.dialCode.length
+);
+
+function parsePlatformPhone(rawPhone?: string | null, preferredCountryCode?: string | null) {
+  const raw = String(rawPhone || "").trim();
+  const fallbackCountry = getCountryByCode(preferredCountryCode || "IN");
+  if (!raw) {
+    return {
+      phoneCountryCode: fallbackCountry.code,
+      phoneDialCode: fallbackCountry.dialCode,
+      phoneDigits: "",
+    };
+  }
+  if (raw.startsWith("+")) {
+    const compact = raw.replace(/\s+/g, "");
+    const matched = SORTED_DIAL_COUNTRIES.find((c) => compact.startsWith(c.dialCode));
+    if (matched) {
+      const rest = compact.slice(matched.dialCode.length).replace(/\D/g, "");
+      return {
+        phoneCountryCode: matched.code,
+        phoneDialCode: matched.dialCode,
+        phoneDigits: rest,
+      };
+    }
+  }
+  return {
+    phoneCountryCode: fallbackCountry.code,
+    phoneDialCode: fallbackCountry.dialCode,
+    phoneDigits: raw.replace(/\D/g, ""),
+  };
+}
 
 
 
@@ -127,6 +162,12 @@ export type SuperSettings = {
   socialGithub?: string;
   primaryThemeColor: string;
   fontFamily: string;
+  themeMode: "light" | "dark" | "system";
+  layoutMode: "full-width" | "mini" | "hoverview" | "hidden" | "rtl";
+  sidebarVariant: "inset" | "floating" | "minimal";
+  sidebarStyle: "plain" | "colored" | "gradient";
+  navbarStyle: "default" | "solid" | "colored" | "dark";
+  layoutDirection: "ltr" | "rtl";
 
   // Currency & Financial Formatting
   defaultCurrency: string;
@@ -242,8 +283,11 @@ export type SuperSettings = {
   platformCity?: string;
   platformState?: string;
   platformPostalCode?: string;
+  platformCountryCode?: string;
   platformCountry?: string;
   platformGstin?: string;
+  platformPhoneCountryCode?: string;
+  platformPhoneDialCode?: string;
   platformPhone?: string;
 };
 
@@ -285,6 +329,12 @@ const DEFAULT_SETTINGS: SuperSettings = {
   footerText: "© 2026 Webfamily Tech Solutions. All rights reserved.",
   primaryThemeColor: "#FF6B00",
   fontFamily: "Public Sans",
+  themeMode: "light",
+  layoutMode: "full-width",
+  sidebarVariant: "inset",
+  sidebarStyle: "plain",
+  navbarStyle: "default",
+  layoutDirection: "ltr",
 
   // Currency Defaults
   defaultCurrency: "INR",
@@ -409,11 +459,14 @@ const DEFAULT_SETTINGS: SuperSettings = {
   platformLegalName: "MasterHRMS Technologies Private Limited",
   platformAddress: "DLF Cyber City, Tower B, 8th Floor, DLF Phase 2",
   platformCity: "Gurugram",
-  platformState: "Haryana (06)",
+  platformState: "Haryana",
   platformPostalCode: "122002",
+  platformCountryCode: "IN",
   platformCountry: "India",
   platformGstin: "06AAACM1234F1Z8",
-  platformPhone: "+91 98765 43210",
+  platformPhoneCountryCode: "IN",
+  platformPhoneDialCode: "+91",
+  platformPhone: "9876543210",
 };
 
 const COLOR_PRESETS = [
@@ -430,22 +483,19 @@ function SuperSettingsAdmin() {
   const navigate = Route.useNavigate();
   const searchParams = useSearch({ from: "/_authenticated/super/settings" });
   const [form, setForm] = useState<SuperSettings>(DEFAULT_SETTINGS);
+  const [companyErrors, setCompanyErrors] = useState<Record<string, string>>({});
+  const formRef = useRef<SuperSettings>(form);
+  formRef.current = form;
   type SuperSectionId =
     | "branding"
     | "addresses"
     | "currency"
-    | "payments"
-    | "storage"
-    | "smtp"
-    | "messaging"
-    | "oauth"
     | "security"
-    | "pusher"
-    | "firebase"
     | "calling"
     | "ai"
     | "seo-provisioning"
     | "system"
+    | "integrations"
     | "media";
 
   const SUPER_NAV_GROUPS: Array<{
@@ -467,36 +517,9 @@ function SuperSettingsAdmin() {
         ],
       },
       {
-        groupLabel: "Commerce & Storage",
+        groupLabel: "Security, Calling & AI",
         items: [
-          {
-            id: "payments",
-            label: "Payments & Billing",
-            icon: "ph-credit-card",
-            badge: form.razorpayEnabled ? (form.razorpayMode === "live" ? "Live" : "Test") : undefined,
-          },
-          { id: "storage", label: "Cloud Storage (S3/R2)", icon: "ph-hard-drives" },
-        ],
-      },
-      {
-        groupLabel: "Communications",
-        items: [
-          { id: "smtp", label: "Email (SMTP) Engine", icon: "ph-envelope-simple" },
-          { id: "messaging", label: "SMS & WhatsApp", icon: "ph-chat-teardrop-text" },
-        ],
-      },
-      {
-        groupLabel: "Auth & Security",
-        items: [
-          { id: "oauth", label: "OAuth 2.0 & SSO", icon: "ph-key" },
           { id: "security", label: "Security & Turnstile", icon: "ph-shield-check" },
-        ],
-      },
-      {
-        groupLabel: "Realtime, Calling & AI",
-        items: [
-          { id: "pusher", label: "WebSockets (Pusher)", icon: "ph-broadcast" },
-          { id: "firebase", label: "Firebase Push (FCM)", icon: "ph-bell-ringing" },
           { id: "calling", label: "WebRTC Calling (TURN)", icon: "ph-phone-call" },
           { id: "ai", label: "AI Platform & Quotas", icon: "ph-sparkle" },
         ],
@@ -511,26 +534,42 @@ function SuperSettingsAdmin() {
             icon: "ph-wrench",
             badge: form.maintenanceMode ? "Active" : undefined,
           },
+          { id: "integrations", label: "App Integrations", icon: "ph-plugs-connected" },
           { id: "media", label: "Media Gallery", icon: "ph-images" },
         ],
       },
     ],
-    [form.maintenanceMode, form.razorpayEnabled, form.razorpayMode],
+    [form.maintenanceMode],
   );
 
+  const INTEGRATIONS_REDIRECT_MAP: Record<string, string> = {
+    payments: "payments",
+    storage: "storage",
+    "runtime-factories": "storage",
+    smtp: "email",
+    email: "email",
+    messaging: "messaging",
+    oauth: "oauth",
+    pusher: "push",
+    firebase: "push",
+  };
+
   const [activeSection, setActiveSection] = useState<SuperSectionId>(
-    searchParams.tab === "runtime-factories"
-      ? "storage"
-      : searchParams.tab && searchParams.tab !== "overview" && searchParams.tab !== "media"
-        ? (searchParams.tab as SuperSectionId)
-        : "branding",
+    searchParams.tab &&
+      searchParams.tab !== "overview" &&
+      searchParams.tab !== "media" &&
+      !INTEGRATIONS_REDIRECT_MAP[searchParams.tab]
+      ? (searchParams.tab as SuperSectionId)
+      : "branding",
   );
-  const [showRazorpaySecret, setShowRazorpaySecret] = useState(false);
-  const [isTestingRazorpay, setIsTestingRazorpay] = useState(false);
 
   const scrollToSection = (id: SuperSectionId) => {
     if (id === "media") {
       navigate({ to: "/super/media" as any });
+      return;
+    }
+    if (id === "integrations") {
+      navigate({ to: "/super/integrations" as any });
       return;
     }
     setActiveSection(id);
@@ -546,9 +585,13 @@ function SuperSettingsAdmin() {
       navigate({ to: "/super/media" as any, replace: true });
       return;
     }
+    if (searchParams.tab && INTEGRATIONS_REDIRECT_MAP[searchParams.tab]) {
+      const cat = INTEGRATIONS_REDIRECT_MAP[searchParams.tab];
+      navigate({ to: `/super/integrations?category=${cat}` as any, replace: true });
+      return;
+    }
     if (searchParams.tab && searchParams.tab !== "overview") {
-      const target: SuperSectionId =
-        searchParams.tab === "runtime-factories" ? "storage" : (searchParams.tab as SuperSectionId);
+      const target = searchParams.tab as SuperSectionId;
       setActiveSection(target);
       setTimeout(() => {
         const el = document.getElementById(`settings-section-${target}`);
@@ -640,37 +683,6 @@ function SuperSettingsAdmin() {
     }
   }
 
-  async function handleTestRazorpay() {
-    if (!form.razorpayKeyId?.trim()) {
-      return toast.error("Enter a Razorpay Key ID before testing.");
-    }
-    if (form.razorpayMode === "sandbox" && form.razorpayKeyId.trim().startsWith("rzp_live_")) {
-      return toast.error("Switch Razorpay Environment Mode to Live (Production) to test a live key (rzp_live_*).");
-    }
-    setIsTestingRazorpay(true);
-    try {
-      const res: any = await api.post("/v1/settings/PLATFORM/payments/test", {
-        razorpayKeyId: form.razorpayKeyId.trim(),
-        razorpayKeySecret: form.razorpayKeySecret,
-        razorpayMode: form.razorpayMode,
-      });
-      if (res?.success) {
-        toast.success("Razorpay Handshake Verified!", {
-          description: `${res.message || "Credentials verified."} (${res.latencyMs || 0}ms)`,
-        });
-      } else {
-        toast.error("Razorpay Verification Failed", {
-          description: res?.error || "Could not authenticate Razorpay credentials.",
-        });
-      }
-    } catch (err: any) {
-      toast.error("Razorpay Test Error", {
-        description: err?.response?.data?.error || err?.message || "Failed to verify Razorpay credentials.",
-      });
-    } finally {
-      setIsTestingRazorpay(false);
-    }
-  }
 
   async function handleTestFirebase() {
     setIsTestingFirebase(true);
@@ -814,9 +826,12 @@ function SuperSettingsAdmin() {
           if (page?.content) cmsContent = page.content;
         } catch {}
 
+        const cleanCmsContent = Object.fromEntries(
+          Object.entries(cmsContent || {}).filter(([, v]) => v !== null && v !== undefined)
+        );
         const merged: SuperSettings = {
           ...DEFAULT_SETTINGS,
-          ...cmsContent,
+          ...cleanCmsContent,
         };
 
         // Overlay authoritative email from SettingsService if available
@@ -914,6 +929,35 @@ function SuperSettingsAdmin() {
           merged.platformPhone = cmsContent.platformPhone || cmsContent.contactNumber || cmsContent.contactPhone;
         }
 
+        // Normalize Country, State, Postal Code & Dial-Code Phone for Flag dropdowns + numeric validation
+        const resolvedCountry = getCountryByCode(
+          cmsContent.platformCountryCode || merged.platformCountryCode || merged.platformCountry || "IN"
+        );
+        merged.platformCountryCode = resolvedCountry.code;
+        merged.platformCountry = resolvedCountry.name;
+
+        if (merged.platformState) {
+          const cleanState = String(merged.platformState).replace(/\s*\(\d+\)\s*$/, "").trim();
+          const matchedState = resolvedCountry.states.find(
+            (st) => st.toLowerCase() === cleanState.toLowerCase()
+          );
+          if (matchedState) {
+            merged.platformState = matchedState;
+          }
+        }
+
+        if (merged.platformPostalCode) {
+          merged.platformPostalCode = String(merged.platformPostalCode).replace(/\D/g, "");
+        }
+
+        const parsedPhone = parsePlatformPhone(
+          merged.platformPhone,
+          cmsContent.platformPhoneCountryCode || merged.platformPhoneCountryCode || resolvedCountry.code
+        );
+        merged.platformPhoneCountryCode = parsedPhone.phoneCountryCode;
+        merged.platformPhoneDialCode = parsedPhone.phoneDialCode;
+        merged.platformPhone = parsedPhone.phoneDigits;
+
         if (brandingRes?.values) {
           if (brandingRes.values["branding.app_name"]) merged.appName = brandingRes.values["branding.app_name"];
           if (brandingRes.values["branding.support_email"]) merged.supportEmail = brandingRes.values["branding.support_email"];
@@ -938,8 +982,39 @@ function SuperSettingsAdmin() {
   useEffect(() => {
     if (settingsData) {
       setForm(settingsData);
+      applyPlatformAppearanceToDom(
+        {
+          primaryThemeColor: settingsData.primaryThemeColor,
+          themeMode: settingsData.themeMode,
+          layoutMode: settingsData.layoutMode,
+          sidebarVariant: settingsData.sidebarVariant,
+          sidebarStyle: settingsData.sidebarStyle,
+          navbarStyle: settingsData.navbarStyle,
+          layoutDirection: settingsData.layoutDirection,
+        },
+        { persist: true }
+      );
     }
   }, [settingsData]);
+
+  // Apply color, navbar, sidebar, layout, or theme mode immediately to DOM when toggled (outside state updater to avoid cross-component setState-in-render warnings)
+  const updateAppearanceLive = (patch: Partial<SuperSettings>) => {
+    const next = { ...formRef.current, ...patch };
+    formRef.current = next;
+    setForm(next);
+    applyPlatformAppearanceToDom(
+      {
+        primaryThemeColor: next.primaryThemeColor,
+        themeMode: next.themeMode,
+        layoutMode: next.layoutMode,
+        sidebarVariant: next.sidebarVariant,
+        sidebarStyle: next.sidebarStyle,
+        navbarStyle: next.navbarStyle,
+        layoutDirection: next.layoutDirection,
+      },
+      { persist: true }
+    );
+  };
 
   // Keep left sticky nav active highlight synced while scrolling through stacked settings cards
   useEffect(() => {
@@ -948,14 +1023,7 @@ function SuperSettingsAdmin() {
       "branding",
       "addresses",
       "currency",
-      "payments",
-      "storage",
-      "smtp",
-      "messaging",
-      "oauth",
       "security",
-      "pusher",
-      "firebase",
       "calling",
       "ai",
       "seo-provisioning",
@@ -986,7 +1054,7 @@ function SuperSettingsAdmin() {
   // 2. REALTIME MUTATION: Save settings to MySQL & Settings Service
   const saveMutation = useMutation({
     mutationFn: async (updatedForm: SuperSettings) => {
-      // 1. Save typed settings to Settings Service (Phase 1)
+      // 1. Save core platform branding & locale settings (third-party providers are managed on /super/integrations)
       await Promise.all([
         api.put("/v1/settings/PLATFORM/branding", {
           "branding.app_name": updatedForm.appName,
@@ -997,96 +1065,67 @@ function SuperSettingsAdmin() {
           "branding.favicon_id": updatedForm.faviconId || null,
           "branding.footer_text": updatedForm.footerText || "© 2026 Webfamily Tech Solutions. All rights reserved.",
         }),
-        api.put("/v1/settings/PLATFORM/payments", {
-          "payments.razorpay_enabled": Boolean(updatedForm.razorpayEnabled),
-          "payments.razorpay_key_id": updatedForm.razorpayKeyId || "",
-          ...(updatedForm.razorpayKeySecret && !updatedForm.razorpayKeySecret.includes("••••")
-            ? { "payments.razorpay_key_secret": updatedForm.razorpayKeySecret }
-            : {}),
-          "payments.paypal_enabled": Boolean(updatedForm.paypalEnabled),
-          "payments.paypal_client_id": updatedForm.paypalClientId || "",
-          ...(updatedForm.paypalSecret && !updatedForm.paypalSecret.includes("••••")
-            ? { "payments.paypal_secret": updatedForm.paypalSecret }
-            : {}),
-          "payments.paypal_mode": updatedForm.paypalMode || "sandbox",
-          "payments.bank_transfer_enabled": Boolean(updatedForm.bankTransferEnabled),
-          "payments.bank_details": updatedForm.bankTransferDetails || "",
-          "payments.currency": updatedForm.defaultCurrency || "INR",
-        }).catch((err) => console.warn("Failed to sync payments to SettingsService:", err)),
-        api.put("/v1/settings/PLATFORM/email", {
-          "email.provider_type": updatedForm.smtpProvider || "custom",
-          "email.smtp_host": updatedForm.smtpHost || "",
-          "email.smtp_port": parseInt(updatedForm.smtpPort || "587", 10),
-          "email.smtp_user": updatedForm.smtpUser || "",
-          ...(updatedForm.smtpPass && !updatedForm.smtpPass.includes("••••")
-            ? { "email.smtp_password": updatedForm.smtpPass }
-            : {}),
-          "email.smtp_encryption": updatedForm.smtpEncryption || "tls",
-          "email.from_name": updatedForm.smtpFromName || "Master HRMS System",
-          "email.from_email": updatedForm.smtpFromEmail || `no-reply@${getPlatformBaseDomain()}`,
-          "email.reply_to": updatedForm.smtpReplyTo || `support@${getPlatformBaseDomain()}`,
-          "email.ignore_tls": Boolean(updatedForm.smtpIgnoreTls),
-        }).catch((err) => console.warn("Failed to sync email to SettingsService:", err)),
-        api.put("/v1/settings/PLATFORM/pusher", {
-          "pusher.enabled": Boolean(updatedForm.pusherEnabled),
-          "pusher.app_id": updatedForm.pusherAppId || "",
-          "pusher.key": updatedForm.pusherKey || "",
-          "pusher.cluster": updatedForm.pusherCluster || "ap2",
-          ...(updatedForm.pusherSecret && !updatedForm.pusherSecret.includes("••••")
-            ? { "pusher.secret": updatedForm.pusherSecret }
-            : {}),
-        }).catch((err) => console.warn("Failed to sync pusher to SettingsService:", err)),
-        api.put("/v1/settings/PLATFORM/firebase", {
-          "firebase.enabled": Boolean(updatedForm.firebaseEnabled),
-          "firebase.api_key": updatedForm.firebaseApiKey || "",
-          "firebase.auth_domain": updatedForm.firebaseAuthDomain || "",
-          "firebase.project_id": updatedForm.firebaseProjectId || "",
-          "firebase.storage_bucket": updatedForm.firebaseStorageBucket || "",
-          "firebase.messaging_sender_id": updatedForm.firebaseMessagingSenderId || "",
-          "firebase.app_id": updatedForm.firebaseAppId || "",
-          "firebase.measurement_id": updatedForm.firebaseMeasurementId || "",
-          "firebase.vapid_key": updatedForm.firebaseVapidKey || "",
-          ...(updatedForm.firebaseServiceAccountJson && !updatedForm.firebaseServiceAccountJson.includes("••••")
-            ? { "firebase.service_account_json": updatedForm.firebaseServiceAccountJson }
-            : {}),
-        }).catch((err) => console.warn("Failed to sync firebase to SettingsService:", err)),
         api.put("/v1/settings/PLATFORM/locale", {
           "locale.default_currency": updatedForm.defaultCurrency || "INR",
           "locale.currency_symbol": updatedForm.currencySymbol || "₹",
           "locale.date_format": updatedForm.dateFormat || "YYYY-MM-DD",
           "locale.time_format": updatedForm.timeFormat || "24h",
-        }).catch((err) => console.warn("Failed to sync locale to SettingsService:", err)),
+        }).catch((err) => console.warn("Failed to save locale settings:", err)),
       ]);
 
       // 2. Also keep CMS page updated for backward compatibility
+      const savedCountry = getCountryByCode(updatedForm.platformCountryCode || updatedForm.platformCountry);
+      const savedPhoneCountry = getCountryByCode(updatedForm.platformPhoneCountryCode || savedCountry.code);
+      const cleanPhoneDigits = String(updatedForm.platformPhone || "").replace(/\D/g, "");
+      const formattedPhone = cleanPhoneDigits
+        ? `${savedPhoneCountry.dialCode} ${cleanPhoneDigits}`
+        : "";
       await api.put("/cms/pages/system-platform-settings", {
         title: "System Platform Settings",
         meta_description:
           "Global master configuration for currency, language, branding, SMTP, Pusher, and maintenance.",
         content: {
           ...updatedForm,
+          platformCountryCode: savedCountry.code,
+          platformCountry: savedCountry.name,
+          platformPostalCode: String(updatedForm.platformPostalCode || "").replace(/\D/g, ""),
+          platformPhoneCountryCode: savedPhoneCountry.code,
+          platformPhoneDialCode: savedPhoneCountry.dialCode,
+          platformPhone: cleanPhoneDigits,
+          platformGstin: String(updatedForm.platformGstin || "").trim().toUpperCase(),
           companyAddress: updatedForm.platformAddress,
           platformName: updatedForm.platformLegalName,
           companyName: updatedForm.platformLegalName,
-          taxGstNumber: updatedForm.platformGstin,
-          contactPhone: updatedForm.platformPhone,
+          taxGstNumber: String(updatedForm.platformGstin || "").trim().toUpperCase(),
+          contactPhone: formattedPhone,
+          contactNumber: formattedPhone,
         },
         published: true,
       });
     },
     onSuccess: (_, updatedForm) => {
-      toast.success("Settings saved! Realtime changes broadcast across all portals.");
+      toast.success("Settings saved and applied across portals.");
       qc.invalidateQueries({ queryKey: ["realtime-platform-settings"] });
       qc.invalidateQueries({ queryKey: ["app-config"] });
       qc.invalidateQueries({ queryKey: ["tenant-branding"] });
       qc.invalidateQueries({ queryKey: ["platform-media-library"] });
       qc.invalidateQueries({ queryKey: ["oauth-config"] });
       qc.invalidateQueries({ queryKey: ["company-profile"] });
-      // Apply theme immediately in this tab
+      // Apply full platform appearance (color, navbar, sidebar, layout, theme mode) immediately in this tab
+      applyPlatformAppearanceToDom(
+        {
+          primaryThemeColor: updatedForm.primaryThemeColor,
+          themeMode: updatedForm.themeMode,
+          layoutMode: updatedForm.layoutMode,
+          sidebarVariant: updatedForm.sidebarVariant,
+          sidebarStyle: updatedForm.sidebarStyle,
+          navbarStyle: updatedForm.navbarStyle,
+          layoutDirection: updatedForm.layoutDirection,
+        },
+        { persist: true }
+      );
       if (updatedForm.primaryThemeColor) {
-        import("@/lib/useAppConfig").then(({ applyThemeVariables }) => {
-          applyThemeVariables(updatedForm.primaryThemeColor);
-        });
+        applyThemeVariables(updatedForm.primaryThemeColor, { force: true });
       }
       // Broadcast to all other open tabs
       try {
@@ -1100,7 +1139,78 @@ function SuperSettingsAdmin() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const selectedPlatformCountry = getCountryByCode(form.platformCountryCode || form.platformCountry);
+  const selectedPlatformPhoneCountry = getCountryByCode(
+    form.platformPhoneCountryCode || selectedPlatformCountry.code
+  );
+
+  function validateCompanyDispatchForm(currentForm: SuperSettings) {
+    const errs: Record<string, string> = {};
+    const country = getCountryByCode(currentForm.platformCountryCode || currentForm.platformCountry);
+    const phoneCountry = getCountryByCode(currentForm.platformPhoneCountryCode || country.code);
+
+    const legalName = String(currentForm.platformLegalName || "").trim();
+    const pincode = String(currentForm.platformPostalCode || "").trim();
+    const phone = String(currentForm.platformPhone || "").trim();
+    const emailVal = String(currentForm.supportEmail || "").trim();
+    const gstinVal = String(currentForm.platformGstin || "").trim().toUpperCase();
+
+    if (!legalName || legalName.length < 2) {
+      errs.platformLegalName = "Platform Legal Entity Name is required (at least 2 characters).";
+    }
+
+    if (pincode) {
+      const minZ = country.zipMin ?? 4;
+      const maxZ = country.zipMax ?? 10;
+      if (!/^\d+$/.test(pincode)) {
+        errs.platformPostalCode = "Postal / PIN Code must contain numbers only.";
+      } else if (pincode.length < minZ || pincode.length > maxZ) {
+        errs.platformPostalCode =
+          minZ === maxZ
+            ? `Postal / PIN Code for ${country.name} must be exactly ${minZ} digits.`
+            : `Postal / PIN Code for ${country.name} must be ${minZ}–${maxZ} digits.`;
+      }
+    }
+
+    if (phone) {
+      const minP = phoneCountry.phoneMin ?? 7;
+      const maxP = phoneCountry.phoneMax ?? 15;
+      if (!/^\d+$/.test(phone)) {
+        errs.platformPhone = "Mobile / Contact Phone must contain numbers only.";
+      } else if (phone.length < minP || phone.length > maxP) {
+        errs.platformPhone =
+          minP === maxP
+            ? `Mobile number for ${phoneCountry.name} (${phoneCountry.dialCode}) must be exactly ${minP} digits.`
+            : `Mobile number for ${phoneCountry.name} (${phoneCountry.dialCode}) must be ${minP}–${maxP} digits.`;
+      }
+    }
+
+    if (emailVal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+      errs.supportEmail = "Please enter a valid Official Support Email address.";
+    }
+
+    if (gstinVal) {
+      if (country.code === "IN" && !/^[0-9A-Z]{15}$/.test(gstinVal)) {
+        errs.platformGstin = "Indian GSTIN must be a valid 15-character alphanumeric identifier.";
+      } else if (country.code !== "IN" && !/^[0-9A-Z-]{5,20}$/.test(gstinVal)) {
+        errs.platformGstin = "Tax Registration ID must be 5–20 alphanumeric characters.";
+      }
+    }
+
+    return errs;
+  }
+
   function handleSave() {
+    const errs = validateCompanyDispatchForm(form);
+    setCompanyErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      toast.error(Object.values(errs)[0]);
+      const addrEl = document.getElementById("settings-section-addresses");
+      if (addrEl) {
+        addrEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      return;
+    }
     saveMutation.mutate(form);
   }
 
@@ -1217,9 +1327,15 @@ function SuperSettingsAdmin() {
 
       <PageHeader
         title="Settings"
-        description="Manage authoritative platform-wide settings, branding, legal entity, currency, payment gateways, email, OAuth, and system controls."
+        description="Manage platform branding, appearance, company dispatch identity, currency, security, calling, AI, and system controls."
         actions={
           <div className="flex items-center gap-2">
+            <Link to="/super/integrations">
+              <Button type="button" size="sm" variant="outline" className="gap-1.5">
+                <i className="ph ph-plugs-connected" />
+                App Integrations
+              </Button>
+            </Link>
             <Link to="/super/media">
               <Button type="button" size="sm" variant="outline" className="gap-1.5">
                 <i className="ph ph-images" />
@@ -1326,38 +1442,22 @@ function SuperSettingsAdmin() {
                     Save Changes
                   </Button>
                 </div>
-                <div className="grid gap-6 lg:grid-cols-12 items-start">
-            {/* Left 7 Columns: Enterprise Media Uploaders & Identity */}
-            <div className="lg:col-span-7 space-y-6">
+                <div className="grid gap-5 xl:grid-cols-12 items-start">
+            {/* Left 8 Columns: Logos, Theme/Color/Navbar Controls & Identity */}
+            <div className="xl:col-span-8 space-y-5 min-w-0">
               {/* Logos Section */}
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="font-bold text-base flex items-center gap-2 text-foreground">
-                      <ImageIcon className="size-4.5 text-primary" /> Logos & Favicon
-                    </h3>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Upload brand assets with instant 0ms preview and direct storage in the Relational Media Library.
-                    </p>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => saveMutation.mutate(form)}
-                    disabled={saveMutation.isPending}
-                    className="gap-1.5 text-xs font-semibold h-8"
-                  >
-                    {saveMutation.isPending ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Save className="size-3.5 text-primary" />
-                    )}
-                    Save Branding
-                  </Button>
+              <div className="space-y-3.5 min-w-0">
+                <div>
+                  <h3 className="font-bold text-sm flex items-center gap-2 text-foreground">
+                    <ImageIcon className="size-4 text-primary shrink-0" /> Logos &amp; Favicon
+                  </h3>
+                  <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                    Upload brand assets with instant preview and direct storage in the Media Library.
+                  </p>
                 </div>
 
-                {/* Logos: side-by-side, Favicon: full-width below */}
-                <div className="grid gap-3 sm:grid-cols-2">
+                {/* Logos: equal-height side-by-side cards with zero overflow, Favicon full-width below */}
+                <div className="grid gap-4 md:grid-cols-2 items-stretch">
                   <MediaImageUploader
                     label="Light Mode Logo"
                     description="Displayed on white/light surfaces."
@@ -1383,7 +1483,7 @@ function SuperSettingsAdmin() {
 
                   <MediaImageUploader
                     label="Dark Mode Logo"
-                    description="Displayed on dark navbars/headers."
+                    description="Displayed on dark or colored sidebars & headers."
                     currentUrl={form.logoDarkUrl}
                     currentMediaId={form.logoDarkId}
                     previewBg="dark"
@@ -1431,10 +1531,300 @@ function SuperSettingsAdmin() {
                 />
               </div>
 
-              {/* Platform Identity Section */}
-              <Card className="p-5 border shadow-xs space-y-4">
-                <h3 className="font-bold text-sm border-b pb-2 flex items-center gap-2">
-                  <Palette className="size-4 text-primary" /> Platform Identity & Colors
+              {/* Theme, Color Switch, Navbar & Sidebar Appearance Controls */}
+              <Card className="p-5 border border-border/80 shadow-xs space-y-5 min-w-0">
+                <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-3">
+                  <div>
+                    <h3 className="font-bold text-sm flex items-center gap-2 text-foreground">
+                      <Palette className="size-4 text-primary shrink-0" /> Theme Color, Navbar &amp; Sidebar Style
+                    </h3>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Changes preview live across the entire console. Click Save Changes to persist as platform default.
+                    </p>
+                  </div>
+                  <Badge variant="soft" className="text-[10px] shrink-0">Live Controls</Badge>
+                </div>
+
+                {/* 1. Primary Theme Accent Color */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-semibold">Primary Theme Accent Color</Label>
+                    <span className="text-[11px] font-mono text-muted-foreground uppercase">{form.primaryThemeColor}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { name: "Master Orange", hex: "#FF6B00" },
+                      { name: "Royal Blue", hex: "#2563EB" },
+                      { name: "Emerald Green", hex: "#10B981" },
+                      { name: "Purple Indigo", hex: "#6366F1" },
+                      { name: "Rose Ruby", hex: "#E11D48" },
+                      { name: "Amber Gold", hex: "#F59E0B" },
+                      { name: "Cyan Teal", hex: "#06B6D4" },
+                    ].map((swatch) => {
+                      const active = form.primaryThemeColor.toLowerCase() === swatch.hex.toLowerCase();
+                      return (
+                        <button
+                          key={swatch.hex}
+                          type="button"
+                          data-testid={`super-color-swatch-${swatch.hex.replace('#', '')}`}
+                          onClick={() => updateAppearanceLive({ primaryThemeColor: swatch.hex })}
+                          className={cn(
+                            "size-8 rounded-lg transition-all border flex items-center justify-center cursor-pointer",
+                            active
+                              ? "ring-2 ring-foreground ring-offset-2 scale-105 shadow-sm"
+                              : "opacity-85 hover:opacity-100 hover:scale-105 border-border"
+                          )}
+                          style={{ backgroundColor: swatch.hex }}
+                          title={swatch.name}
+                          aria-label={`Select ${swatch.name} (${swatch.hex})`}
+                        >
+                          {active && <Check className="size-4 text-white drop-shadow-xs" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 pt-1">
+                    <input
+                      type="color"
+                      aria-label="Custom Primary Color Picker"
+                      value={/^#[0-9a-fA-F]{6}$/.test(form.primaryThemeColor) ? form.primaryThemeColor : "#2563EB"}
+                      onChange={(e) => updateAppearanceLive({ primaryThemeColor: e.target.value })}
+                      className="size-9 rounded-lg cursor-pointer border p-0.5 bg-background shadow-xs shrink-0"
+                    />
+                    <Input
+                      value={form.primaryThemeColor}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(val.trim())) {
+                          updateAppearanceLive({ primaryThemeColor: val.trim() });
+                        } else {
+                          setForm((prev) => ({ ...prev, primaryThemeColor: val }));
+                        }
+                      }}
+                      placeholder="#FF6B00"
+                      className="text-xs font-mono max-w-[140px] h-9"
+                    />
+                  </div>
+                </div>
+
+                {/* 2. Top Navbar Style */}
+                <div className="space-y-2 pt-3 border-t border-border/60">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    <i className="ph ph-browsers text-sm text-primary" />
+                    Top Navbar Style
+                  </Label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[
+                      { value: "default" as const, label: "Glass" },
+                      { value: "solid" as const, label: "Solid" },
+                      { value: "colored" as const, label: "Colored" },
+                      { value: "dark" as const, label: "Dark" },
+                    ].map((n) => {
+                      const active = (form.navbarStyle || "default") === n.value;
+                      return (
+                        <button
+                          key={n.value}
+                          type="button"
+                          data-testid={`super-navbar-style-${n.value}`}
+                          onClick={() => updateAppearanceLive({ navbarStyle: n.value })}
+                          className={cn(
+                            "h-9 px-3 rounded-lg border text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer",
+                            active
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background text-foreground border-border hover:bg-muted/50"
+                          )}
+                        >
+                          <span>{n.label}</span>
+                          {active && <Check className="size-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Workspace Layout / Navigation Mode */}
+                <div className="space-y-2 pt-3 border-t border-border/60">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    <i className="ph ph-layout text-sm text-primary" />
+                    Navigation Layout Mode
+                  </Label>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { value: "full-width" as const, label: "Full Width" },
+                      { value: "mini" as const, label: "Mini" },
+                      { value: "hoverview" as const, label: "Hover View" },
+                      { value: "hidden" as const, label: "Hidden" },
+                      { value: "rtl" as const, label: "RTL" },
+                    ].map((m) => {
+                      const active = (form.layoutMode || "full-width") === m.value;
+                      return (
+                        <button
+                          key={m.value}
+                          type="button"
+                          data-testid={`super-layout-mode-${m.value}`}
+                          onClick={() =>
+                            updateAppearanceLive({
+                              layoutMode: m.value,
+                              layoutDirection: m.value === "rtl" ? "rtl" : "ltr",
+                            })
+                          }
+                          className={cn(
+                            "h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                            active
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background text-foreground border-border hover:bg-muted/50"
+                          )}
+                        >
+                          <span>{m.label}</span>
+                          {active && <Check className="size-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 4. Sidebar Variant */}
+                <div className="space-y-2 pt-3 border-t border-border/60">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    <i className="ph ph-sidebar text-sm text-primary" />
+                    Sidebar Variant
+                  </Label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { value: "inset" as const, label: "Inset" },
+                      { value: "floating" as const, label: "Floating" },
+                      { value: "minimal" as const, label: "Minimal" },
+                    ].map((v) => {
+                      const active = (form.sidebarVariant || "inset") === v.value;
+                      return (
+                        <button
+                          key={v.value}
+                          type="button"
+                          data-testid={`super-sidebar-variant-${v.value}`}
+                          onClick={() => updateAppearanceLive({ sidebarVariant: v.value })}
+                          className={cn(
+                            "h-9 px-3 rounded-lg border text-xs font-semibold flex items-center justify-between gap-1.5 transition-colors cursor-pointer",
+                            active
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background text-foreground border-border hover:bg-muted/50"
+                          )}
+                        >
+                          <span>{v.label}</span>
+                          {active && <Check className="size-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 5. Sidebar Style */}
+                <div className="space-y-2 pt-3 border-t border-border/60">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    <i className="ph ph-paint-brush-broad text-sm text-primary" />
+                    Sidebar Style
+                  </Label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { value: "plain" as const, label: "Plain" },
+                      { value: "colored" as const, label: "Colored" },
+                      { value: "gradient" as const, label: "Gradient" },
+                    ].map((s) => {
+                      const active = (form.sidebarStyle || "plain") === s.value;
+                      return (
+                        <button
+                          key={s.value}
+                          type="button"
+                          data-testid={`super-sidebar-style-${s.value}`}
+                          onClick={() => updateAppearanceLive({ sidebarStyle: s.value })}
+                          className={cn(
+                            "h-9 px-3 rounded-lg border text-xs font-semibold flex items-center justify-between gap-1.5 transition-colors cursor-pointer",
+                            active
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background text-foreground border-border hover:bg-muted/50"
+                          )}
+                        >
+                          <span>{s.label}</span>
+                          {active && <Check className="size-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 6. Theme Mode */}
+                <div className="space-y-2 pt-3 border-t border-border/60">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    <i className="ph ph-moon text-sm text-primary" />
+                    Theme Mode
+                  </Label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { value: "light" as const, label: "Light" },
+                      { value: "dark" as const, label: "Dark" },
+                      { value: "system" as const, label: "System" },
+                    ].map((t) => {
+                      const active = (form.themeMode || "light") === t.value;
+                      return (
+                        <button
+                          key={t.value}
+                          type="button"
+                          data-testid={`super-theme-mode-${t.value}`}
+                          onClick={() => updateAppearanceLive({ themeMode: t.value })}
+                          className={cn(
+                            "h-9 px-3 rounded-lg border text-xs font-semibold flex items-center justify-between gap-1.5 transition-colors cursor-pointer",
+                            active
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background text-foreground border-border hover:bg-muted/50"
+                          )}
+                        >
+                          <span>{t.label}</span>
+                          {active && <Check className="size-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 7. Layout Direction */}
+                <div className="space-y-2 pt-3 border-t border-border/60">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    <i className="ph ph-text-align-left text-sm text-primary" />
+                    Layout Direction
+                  </Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { value: "ltr" as const, label: "Left-to-Right (LTR)" },
+                      { value: "rtl" as const, label: "Right-to-Left (RTL)" },
+                    ].map((d) => {
+                      const active = (form.layoutDirection || "ltr") === d.value;
+                      return (
+                        <button
+                          key={d.value}
+                          type="button"
+                          data-testid={`super-layout-dir-${d.value}`}
+                          onClick={() => updateAppearanceLive({ layoutDirection: d.value })}
+                          className={cn(
+                            "h-9 px-3 rounded-lg border text-xs font-semibold flex items-center justify-between gap-1.5 transition-colors cursor-pointer",
+                            active
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background text-foreground border-border hover:bg-muted/50"
+                          )}
+                        >
+                          <span>{d.label}</span>
+                          {active && <Check className="size-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </Card>
+
+              {/* Platform Identity, Footer & Social Section */}
+              <Card className="p-5 border border-border/80 shadow-xs space-y-4 min-w-0">
+                <h3 className="font-bold text-sm border-b border-border/60 pb-2.5 flex items-center gap-2 text-foreground">
+                  <Type className="size-4 text-primary shrink-0" /> Platform Identity, Footer &amp; Social Links
                 </h3>
 
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -1444,7 +1834,7 @@ function SuperSettingsAdmin() {
                       value={form.appName}
                       onChange={(e) => setForm({ ...form, appName: e.target.value })}
                       placeholder="e.g. Master HRMS"
-                      className="text-xs"
+                      className="text-xs h-9"
                     />
                   </div>
 
@@ -1455,65 +1845,12 @@ function SuperSettingsAdmin() {
                       value={form.supportEmail}
                       onChange={(e) => setForm({ ...form, supportEmail: e.target.value })}
                       placeholder="support@company.com"
-                      className="text-xs"
+                      className="text-xs h-9"
                     />
                   </div>
                 </div>
 
-                <div className="space-y-2 pt-2 border-t">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-semibold">Primary Theme Accent Color</Label>
-                    <span className="text-[11px] text-muted-foreground">{form.primaryThemeColor}</span>
-                  </div>
-
-                  {/* Preset Swatches */}
-                  <div className="flex flex-wrap items-center gap-2 pb-1">
-                    {[
-                      { name: "Master Orange", hex: "#FF6B00" },
-                      { name: "Royal Blue", hex: "#2563EB" },
-                      { name: "Emerald Green", hex: "#10B981" },
-                      { name: "Purple Indigo", hex: "#6366F1" },
-                      { name: "Rose Ruby", hex: "#E11D48" },
-                      { name: "Amber Gold", hex: "#F59E0B" },
-                      { name: "Cyan Teal", hex: "#06B6D4" },
-                    ].map((swatch) => (
-                      <button
-                        key={swatch.hex}
-                        type="button"
-                        onClick={() => setForm({ ...form, primaryThemeColor: swatch.hex })}
-                        className={`size-7 rounded-lg transition-all border flex items-center justify-center ${
-                          form.primaryThemeColor.toLowerCase() === swatch.hex.toLowerCase()
-                            ? "ring-2 ring-primary ring-offset-2 scale-110 shadow-sm"
-                            : "opacity-80 hover:opacity-100 hover:scale-105"
-                        }`}
-                        style={{ backgroundColor: swatch.hex }}
-                        title={swatch.name}
-                      >
-                        {form.primaryThemeColor.toLowerCase() === swatch.hex.toLowerCase() && (
-                          <Check className="size-3.5 text-white drop-shadow-xs" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Color Picker Input */}
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="color"
-                      value={form.primaryThemeColor}
-                      onChange={(e) => setForm({ ...form, primaryThemeColor: e.target.value })}
-                      className="size-9 rounded-lg cursor-pointer border p-0.5 bg-background shadow-xs shrink-0"
-                    />
-                    <Input
-                      value={form.primaryThemeColor}
-                      onChange={(e) => setForm({ ...form, primaryThemeColor: e.target.value })}
-                      placeholder="#FF6B00"
-                      className="text-xs max-w-[140px]"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 pt-2 border-t">
+                <div className="space-y-1.5 pt-2 border-t border-border/60">
                   <Label className="text-xs font-semibold">Footer Copyright Text</Label>
                   <Input
                     value={form.footerText || ""}
@@ -1539,10 +1876,10 @@ function SuperSettingsAdmin() {
                     <div>
                       <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
                         <i className="ph-duotone ph-share-network text-primary text-sm" />
-                        Public Footer Social Media Links (Real-Time Sync)
+                        Public Footer Social Media Links
                       </Label>
                       <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Links saved here sync immediately to the public website Footer. Leave any URL blank to hide that icon.
+                        Links saved here appear directly in the public website Footer. Leave any URL blank to hide that icon.
                       </p>
                     </div>
                   </div>
@@ -1606,14 +1943,18 @@ function SuperSettingsAdmin() {
               </Card>
             </div>
 
-            {/* Right 5 Columns: Interactive Live Preview Dock */}
-            <div className="lg:col-span-5">
+            {/* Right 4 Columns: Interactive Live Preview Dock */}
+            <div className="xl:col-span-4 min-w-0">
               <LivePreviewDock
                 appName={form.appName}
                 primaryColor={form.primaryThemeColor}
                 logoLightUrl={form.logoLightUrl}
                 logoDarkUrl={form.logoDarkUrl}
                 footerText={form.footerText}
+                sidebarStyle={form.sidebarStyle}
+                navbarStyle={form.navbarStyle}
+                layoutMode={form.layoutMode}
+                themeMode={form.themeMode}
               />
             </div>
           </div>
@@ -1694,13 +2035,24 @@ function SuperSettingsAdmin() {
 
                 <div className="space-y-4">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Platform Legal Entity Name</Label>
+                    <Label className="text-xs font-semibold">
+                      Platform Legal Entity Name <span className="text-rose-500">*</span>
+                    </Label>
                     <Input
+                      data-testid="super-company-legal-name"
                       value={form.platformLegalName || ""}
-                      onChange={(e) => setForm({ ...form, platformLegalName: e.target.value })}
+                      onChange={(e) => {
+                        setForm({ ...form, platformLegalName: e.target.value });
+                        if (companyErrors.platformLegalName) {
+                          setCompanyErrors((p) => ({ ...p, platformLegalName: "" }));
+                        }
+                      }}
                       placeholder="e.g. Master ERP Technologies Private Limited"
-                      className="text-xs font-medium"
+                      className={cn("text-xs font-medium h-9", companyErrors.platformLegalName && "border-rose-500 focus-visible:ring-rose-500/30")}
                     />
+                    {companyErrors.platformLegalName && (
+                      <p className="text-[11px] text-rose-600 font-medium">{companyErrors.platformLegalName}</p>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">
@@ -1714,77 +2066,384 @@ function SuperSettingsAdmin() {
                     />
                   </div>
 
+                  {/* Country (Dropdown with Flag) & State / Province */}
+                  <div className="grid sm:grid-cols-2 gap-3" data-no-translate="true">
+                    <div className="space-y-1.5 min-w-0">
+                      <Label className="text-xs font-semibold">Country</Label>
+                      <Select
+                        value={selectedPlatformCountry.code}
+                        onValueChange={(code) => {
+                          const nextCountry = getCountryByCode(code);
+                          const currentPincode = String(form.platformPostalCode || "").replace(/\D/g, "");
+                          const maxZip = nextCountry.zipMax ?? 10;
+                          setForm({
+                            ...form,
+                            platformCountryCode: nextCountry.code,
+                            platformCountry: nextCountry.name,
+                            platformState: nextCountry.states.includes(form.platformState || "")
+                              ? form.platformState
+                              : "",
+                            platformPostalCode: currentPincode.slice(0, maxZip),
+                            platformPhoneCountryCode: nextCountry.code,
+                            platformPhoneDialCode: nextCountry.dialCode,
+                          });
+                          setCompanyErrors((p) => ({
+                            ...p,
+                            platformPostalCode: "",
+                            platformPhone: "",
+                            platformGstin: "",
+                          }));
+                        }}
+                      >
+                        <SelectTrigger
+                          data-testid="super-company-country-select"
+                          className="h-9 text-xs font-medium w-full min-w-0 overflow-hidden"
+                        >
+                          <SelectValue>
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <img
+                                src={`/assets/img/flags/${selectedPlatformCountry.code.toLowerCase()}.svg`}
+                                alt={selectedPlatformCountry.name}
+                                className="w-5 h-3.5 rounded-[2px] object-cover border border-border/50 shrink-0"
+                              />
+                              <span className="truncate">{selectedPlatformCountry.name}</span>
+                            </span>
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent className="max-h-72">
+                          {COUNTRY_OPTIONS.map((c) => (
+                            <SelectItem key={c.code} value={c.code}>
+                              <span className="inline-flex items-center gap-2">
+                                <img
+                                  src={`/assets/img/flags/${c.code.toLowerCase()}.svg`}
+                                  alt={c.name}
+                                  className="w-5 h-3.5 rounded-[2px] object-cover border border-border/50 shrink-0"
+                                />
+                                <span className="font-medium">{c.name}</span>
+                                <span className="text-[11px] text-muted-foreground font-mono">{c.dialCode}</span>
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5 min-w-0">
+                      <Label className="text-xs font-semibold">State / Province</Label>
+                      {selectedPlatformCountry.states.length > 0 ? (
+                        <Select
+                          value={form.platformState || "__none__"}
+                          onValueChange={(v) =>
+                            setForm({ ...form, platformState: v === "__none__" ? "" : v })
+                          }
+                        >
+                          <SelectTrigger
+                            data-testid="super-company-state-select"
+                            className="h-9 text-xs font-medium w-full min-w-0 overflow-hidden [&>span]:truncate"
+                          >
+                            <SelectValue placeholder={`Select state in ${selectedPlatformCountry.name}`} />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-72">
+                            <SelectItem value="__none__">Select State / Province</SelectItem>
+                            {form.platformState &&
+                              !selectedPlatformCountry.states.includes(form.platformState) && (
+                                <SelectItem value={form.platformState}>{form.platformState}</SelectItem>
+                              )}
+                            {selectedPlatformCountry.states.map((st) => (
+                              <SelectItem key={st} value={st}>
+                                {st}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Input
+                          value={form.platformState || ""}
+                          onChange={(e) => setForm({ ...form, platformState: e.target.value })}
+                          placeholder="Enter state or province"
+                          className="text-xs h-9"
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* City & Postal / PIN Code (Numbers Only) */}
                   <div className="grid sm:grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
+                    <div className="space-y-1.5 min-w-0">
                       <Label className="text-xs font-semibold">City</Label>
                       <Input
                         value={form.platformCity || ""}
                         onChange={(e) => setForm({ ...form, platformCity: e.target.value })}
                         placeholder="e.g. Gurugram"
-                        className="text-xs"
+                        className="text-xs h-9"
                       />
                     </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">State / Province</Label>
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <Label className="text-xs font-semibold">Postal / PIN Code</Label>
+                        <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                          {selectedPlatformCountry.zipMin === selectedPlatformCountry.zipMax
+                            ? `${selectedPlatformCountry.zipMin} digits`
+                            : `${selectedPlatformCountry.zipMin ?? 4}–${selectedPlatformCountry.zipMax ?? 10} digits`}
+                        </span>
+                      </div>
                       <Input
-                        value={form.platformState || ""}
-                        onChange={(e) => setForm({ ...form, platformState: e.target.value })}
-                        placeholder="e.g. Haryana (06)"
-                        className="text-xs"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">Postal / PIN Code</Label>
-                      <Input
+                        data-testid="super-company-pincode"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={selectedPlatformCountry.zipMax ?? 10}
                         value={form.platformPostalCode || ""}
-                        onChange={(e) => setForm({ ...form, platformPostalCode: e.target.value })}
-                        placeholder="e.g. 122002"
-                        className="text-xs"
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const hasNonDigits = /\D/.test(raw);
+                          const digitsOnly = raw.replace(/\D/g, "").slice(0, selectedPlatformCountry.zipMax ?? 10);
+                          setForm({ ...form, platformPostalCode: digitsOnly });
+                          if (hasNonDigits) {
+                            setCompanyErrors((p) => ({
+                              ...p,
+                              platformPostalCode: "Postal / PIN Code must contain numbers only.",
+                            }));
+                          } else {
+                            setCompanyErrors((p) => ({ ...p, platformPostalCode: "" }));
+                          }
+                        }}
+                        onBlur={() => {
+                          const val = String(form.platformPostalCode || "").trim();
+                          if (!val) {
+                            setCompanyErrors((p) => ({ ...p, platformPostalCode: "" }));
+                            return;
+                          }
+                          const minZ = selectedPlatformCountry.zipMin ?? 4;
+                          const maxZ = selectedPlatformCountry.zipMax ?? 10;
+                          if (!/^\d+$/.test(val)) {
+                            setCompanyErrors((p) => ({
+                              ...p,
+                              platformPostalCode: "Postal / PIN Code must contain numbers only.",
+                            }));
+                          } else if (val.length < minZ || val.length > maxZ) {
+                            setCompanyErrors((p) => ({
+                              ...p,
+                              platformPostalCode:
+                                minZ === maxZ
+                                  ? `Postal / PIN Code for ${selectedPlatformCountry.name} must be exactly ${minZ} digits.`
+                                  : `Postal / PIN Code for ${selectedPlatformCountry.name} must be ${minZ}–${maxZ} digits.`,
+                            }));
+                          } else {
+                            setCompanyErrors((p) => ({ ...p, platformPostalCode: "" }));
+                          }
+                        }}
+                        placeholder={
+                          selectedPlatformCountry.zipMin === selectedPlatformCountry.zipMax
+                            ? `Numbers only (${selectedPlatformCountry.zipMin} digits)`
+                            : "Numbers only (e.g. 122002)"
+                        }
+                        className={cn(
+                          "text-xs h-9 font-mono",
+                          companyErrors.platformPostalCode && "border-rose-500 focus-visible:ring-rose-500/30"
+                        )}
                       />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">Country</Label>
-                      <Input
-                        value={form.platformCountry || ""}
-                        onChange={(e) => setForm({ ...form, platformCountry: e.target.value })}
-                        placeholder="e.g. India"
-                        className="text-xs"
-                      />
+                      {companyErrors.platformPostalCode && (
+                        <p data-testid="super-company-pincode-error" className="text-[11px] text-rose-600 font-medium">
+                          {companyErrors.platformPostalCode}
+                        </p>
+                      )}
                     </div>
                   </div>
 
+                  {/* Platform GSTIN / Tax Registration */}
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold">Platform GSTIN / Tax Registration</Label>
                     <Input
+                      data-testid="super-company-gstin"
+                      maxLength={selectedPlatformCountry.code === "IN" ? 15 : 20}
                       value={form.platformGstin || ""}
-                      onChange={(e) => setForm({ ...form, platformGstin: e.target.value.toUpperCase() })}
-                      placeholder="e.g. 06AAACM1234F1Z8"
-                      className="text-xs uppercase tracking-wider"
+                      onChange={(e) => {
+                        setForm({ ...form, platformGstin: e.target.value.toUpperCase() });
+                        if (companyErrors.platformGstin) {
+                          setCompanyErrors((p) => ({ ...p, platformGstin: "" }));
+                        }
+                      }}
+                      placeholder={
+                        selectedPlatformCountry.code === "IN"
+                          ? "e.g. 06AAACM1234F1Z8 (15-char GSTIN)"
+                          : "Enter Tax / VAT / EIN Registration ID"
+                      }
+                      className={cn(
+                        "text-xs h-9 uppercase tracking-wider font-mono",
+                        companyErrors.platformGstin && "border-rose-500 focus-visible:ring-rose-500/30"
+                      )}
                     />
+                    {companyErrors.platformGstin && (
+                      <p className="text-[11px] text-rose-600 font-medium">{companyErrors.platformGstin}</p>
+                    )}
                   </div>
 
-                  <div className="grid sm:grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">Official Support Email</Label>
-                      <Input
-                        value={form.supportEmail || ""}
-                        onChange={(e) => setForm({ ...form, supportEmail: e.target.value })}
-                        placeholder="support@masterhrms.com"
-                        className="text-xs"
-                      />
+                  {/* Official Support Email */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Official Support Email</Label>
+                    <Input
+                      data-testid="super-company-email"
+                      type="email"
+                      value={form.supportEmail || ""}
+                      onChange={(e) => {
+                        setForm({ ...form, supportEmail: e.target.value });
+                        if (companyErrors.supportEmail) {
+                          setCompanyErrors((p) => ({ ...p, supportEmail: "" }));
+                        }
+                      }}
+                      onBlur={() => {
+                        const val = String(form.supportEmail || "").trim();
+                        if (val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
+                          setCompanyErrors((p) => ({
+                            ...p,
+                            supportEmail: "Please enter a valid Official Support Email address.",
+                          }));
+                        } else {
+                          setCompanyErrors((p) => ({ ...p, supportEmail: "" }));
+                        }
+                      }}
+                      placeholder="support@masterhrms.com"
+                      className={cn(
+                        "text-xs h-9",
+                        companyErrors.supportEmail && "border-rose-500 focus-visible:ring-rose-500/30"
+                      )}
+                    />
+                    {companyErrors.supportEmail && (
+                      <p className="text-[11px] text-rose-600 font-medium">{companyErrors.supportEmail}</p>
+                    )}
+                  </div>
+
+                  {/* Support Contact Phone / Mobile Number (Country Flag Dial Code + Numbers Only) */}
+                  <div className="space-y-1.5" data-no-translate="true">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-xs font-semibold">Support Contact Phone / Mobile Number</Label>
+                      <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                        {selectedPlatformPhoneCountry.phoneMin === selectedPlatformPhoneCountry.phoneMax
+                          ? `Numbers only · ${selectedPlatformPhoneCountry.phoneMin} digits`
+                          : `Numbers only · ${selectedPlatformPhoneCountry.phoneMin ?? 7}–${selectedPlatformPhoneCountry.phoneMax ?? 15} digits`}
+                      </span>
                     </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">Support Contact Phone</Label>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Select
+                        value={selectedPlatformPhoneCountry.code}
+                        onValueChange={(code) => {
+                          const nextPhoneCountry = getCountryByCode(code);
+                          const currentDigits = String(form.platformPhone || "").replace(/\D/g, "");
+                          setForm({
+                            ...form,
+                            platformPhoneCountryCode: nextPhoneCountry.code,
+                            platformPhoneDialCode: nextPhoneCountry.dialCode,
+                            platformPhone: currentDigits.slice(0, nextPhoneCountry.phoneMax ?? 15),
+                          });
+                          setCompanyErrors((p) => ({ ...p, platformPhone: "" }));
+                        }}
+                      >
+                        <SelectTrigger
+                          data-testid="super-company-phone-country-select"
+                          className="h-9 w-[118px] shrink-0 text-xs font-medium px-2.5"
+                        >
+                          <SelectValue>
+                            <span className="inline-flex items-center gap-1.5">
+                              <img
+                                src={`/assets/img/flags/${selectedPlatformPhoneCountry.code.toLowerCase()}.svg`}
+                                alt={selectedPlatformPhoneCountry.name}
+                                className="w-4 h-3 rounded-[2px] object-cover border border-border/50 shrink-0"
+                              />
+                              <span className="font-mono">{selectedPlatformPhoneCountry.dialCode}</span>
+                            </span>
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent className="max-h-72">
+                          {COUNTRY_OPTIONS.map((c) => (
+                            <SelectItem key={`super-dial-${c.code}`} value={c.code}>
+                              <span className="inline-flex items-center gap-2">
+                                <img
+                                  src={`/assets/img/flags/${c.code.toLowerCase()}.svg`}
+                                  alt={c.name}
+                                  className="w-5 h-3.5 rounded-[2px] object-cover border border-border/50 shrink-0"
+                                />
+                                <span className="font-semibold font-mono">{c.dialCode}</span>
+                                <span className="text-muted-foreground truncate max-w-[130px]">{c.name}</span>
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                       <Input
+                        data-testid="super-company-phone"
+                        type="tel"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={selectedPlatformPhoneCountry.phoneMax ?? 15}
                         value={form.platformPhone || ""}
-                        onChange={(e) => setForm({ ...form, platformPhone: e.target.value })}
-                        placeholder="+91 98765 43210"
-                        className="text-xs"
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const trimmed = raw.trim();
+                          // Smart paste: if user pastes an international number starting with '+', auto-detect flag/dial code & extract local digits
+                          if (trimmed.startsWith("+") && trimmed.length > 4 && /^[\+\d\s\-()]+$/.test(trimmed)) {
+                            const parsed = parsePlatformPhone(trimmed, selectedPlatformPhoneCountry.code);
+                            const matchedCountry = getCountryByCode(parsed.phoneCountryCode);
+                            setForm({
+                              ...form,
+                              platformPhoneCountryCode: matchedCountry.code,
+                              platformPhoneDialCode: matchedCountry.dialCode,
+                              platformPhone: parsed.phoneDigits.slice(0, matchedCountry.phoneMax ?? 15),
+                            });
+                            setCompanyErrors((p) => ({ ...p, platformPhone: "" }));
+                            return;
+                          }
+                          const hasNonDigits = /\D/.test(raw);
+                          const digitsOnly = raw
+                            .replace(/\D/g, "")
+                            .slice(0, selectedPlatformPhoneCountry.phoneMax ?? 15);
+                          setForm({ ...form, platformPhone: digitsOnly });
+                          if (hasNonDigits) {
+                            setCompanyErrors((p) => ({
+                              ...p,
+                              platformPhone: "Mobile / Contact Phone must contain numbers only.",
+                            }));
+                          } else {
+                            setCompanyErrors((p) => ({ ...p, platformPhone: "" }));
+                          }
+                        }}
+                        onBlur={() => {
+                          const val = String(form.platformPhone || "").trim();
+                          if (!val) {
+                            setCompanyErrors((p) => ({ ...p, platformPhone: "" }));
+                            return;
+                          }
+                          const minP = selectedPlatformPhoneCountry.phoneMin ?? 7;
+                          const maxP = selectedPlatformPhoneCountry.phoneMax ?? 15;
+                          if (!/^\d+$/.test(val)) {
+                            setCompanyErrors((p) => ({
+                              ...p,
+                              platformPhone: "Mobile / Contact Phone must contain numbers only.",
+                            }));
+                          } else if (val.length < minP || val.length > maxP) {
+                            setCompanyErrors((p) => ({
+                              ...p,
+                              platformPhone:
+                                minP === maxP
+                                  ? `Mobile number for ${selectedPlatformPhoneCountry.name} (${selectedPlatformPhoneCountry.dialCode}) must be exactly ${minP} digits.`
+                                  : `Mobile number for ${selectedPlatformPhoneCountry.name} (${selectedPlatformPhoneCountry.dialCode}) must be ${minP}–${maxP} digits.`,
+                            }));
+                          } else {
+                            setCompanyErrors((p) => ({ ...p, platformPhone: "" }));
+                          }
+                        }}
+                        placeholder={`Enter ${selectedPlatformPhoneCountry.phoneMin ?? 10}-digit number`}
+                        className={cn(
+                          "text-xs h-9 flex-1 min-w-0 font-mono",
+                          companyErrors.platformPhone && "border-rose-500 focus-visible:ring-rose-500/30"
+                        )}
                       />
                     </div>
+                    {companyErrors.platformPhone && (
+                      <p data-testid="super-company-phone-error" className="text-[11px] text-rose-600 font-medium">
+                        {companyErrors.platformPhone}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1796,7 +2455,7 @@ function SuperSettingsAdmin() {
                     </span>
                     <span className="text-[10px]">ORIGIN</span>
                   </div>
-                  <div className="p-3 rounded-lg bg-card border text-xs space-y-1">
+                  <div className="p-3 rounded-lg bg-card border text-xs space-y-1.5">
                     <div className="font-bold text-foreground">
                       {form.platformLegalName || form.appName || "Platform Legal Entity"}
                     </div>
@@ -1805,6 +2464,14 @@ function SuperSettingsAdmin() {
                       {form.platformCity && `, ${form.platformCity}`}
                       {form.platformState && `, ${form.platformState}`}
                       {form.platformPostalCode && ` — ${form.platformPostalCode}`}
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground">
+                      <img
+                        src={`/assets/img/flags/${selectedPlatformCountry.code.toLowerCase()}.svg`}
+                        alt={selectedPlatformCountry.name}
+                        className="w-4 h-3 rounded-[2px] object-cover border border-border/50 shrink-0"
+                      />
+                      <span>{selectedPlatformCountry.name}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-muted-foreground tabular-nums">
                       {form.platformGstin && (
@@ -1819,7 +2486,8 @@ function SuperSettingsAdmin() {
                       )}
                       {form.platformPhone && (
                         <span>
-                          <strong className="text-foreground">Phone:</strong> {form.platformPhone}
+                          <strong className="text-foreground">Phone:</strong>{" "}
+                          {selectedPlatformPhoneCountry.dialCode} {form.platformPhone}
                         </span>
                       )}
                     </div>
@@ -1887,22 +2555,17 @@ function SuperSettingsAdmin() {
                     )}
                   </Label>
                   <Select value={selectedTenantId} onValueChange={setSelectedTenantId}>
-                    <SelectTrigger className="h-9 text-xs bg-background">
+                    <SelectTrigger className="h-9 text-xs bg-background w-full min-w-0 overflow-hidden [&>span]:truncate">
                       <SelectValue placeholder="Choose a tenant workspace..." />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="max-w-[360px]">
                       {tenants.map((t: any) => (
                         <SelectItem key={t.id} value={t.id}>
-                          <div className="flex items-center gap-2">
-                            <span className="font-semibold">{t.name}</span>
-                            <span className="text-muted-foreground text-xs">
+                          <div className="flex items-center gap-1.5 min-w-0 max-w-[300px]">
+                            <span className="font-semibold truncate">{t.name}</span>
+                            <span className="text-muted-foreground text-[11px] truncate shrink">
                               ({t.slug})
                             </span>
-                            {t.status && (
-                              <Badge variant="outline" className="text-[9px] px-1 py-0 uppercase">
-                                {t.status}
-                              </Badge>
-                            )}
                           </div>
                         </SelectItem>
                       ))}
@@ -2149,7 +2812,7 @@ function SuperSettingsAdmin() {
                 <div className="p-5 rounded-2xl border bg-gradient-to-br from-amber-500/10 via-card to-primary/10 border-amber-500/30 flex items-center justify-between gap-4">
                   <div>
                     <div className="text-[10px] tabular-nums uppercase tracking-wider text-muted-foreground font-bold">
-                      Realtime Currency Preview
+                      Currency Preview
                     </div>
                     <div className="text-3xl font-bold tabular-nums text-foreground mt-1">
                       {liveSampleAmount}
@@ -2175,16 +2838,16 @@ function SuperSettingsAdmin() {
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold">Default Currency</Label>
                     <Select value={form.defaultCurrency} onValueChange={handleCurrencyChange}>
-                      <SelectTrigger className="h-10 text-xs">
+                      <SelectTrigger className="h-10 text-xs w-full min-w-0 [&>span]:truncate">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="INR">₹ · INR - Indian Rupee (Selected)</SelectItem>
-                        <SelectItem value="USD">$ · USD - US Dollar</SelectItem>
-                        <SelectItem value="EUR">€ · EUR - Euro</SelectItem>
-                        <SelectItem value="GBP">£ · GBP - British Pound</SelectItem>
-                        <SelectItem value="AED">AED · UAE Dirham</SelectItem>
-                        <SelectItem value="CAD">$ · CAD - Canadian Dollar</SelectItem>
+                        <SelectItem value="INR">₹ · INR — Indian Rupee</SelectItem>
+                        <SelectItem value="USD">$ · USD — US Dollar</SelectItem>
+                        <SelectItem value="EUR">€ · EUR — Euro</SelectItem>
+                        <SelectItem value="GBP">£ · GBP — British Pound</SelectItem>
+                        <SelectItem value="AED">AED — UAE Dirham</SelectItem>
+                        <SelectItem value="CAD">$ · CAD — Canadian Dollar</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -2223,12 +2886,12 @@ function SuperSettingsAdmin() {
                       value={form.symbolPosition}
                       onValueChange={(val: any) => setForm({ ...form, symbolPosition: val })}
                     >
-                      <SelectTrigger className="h-10 text-xs">
+                      <SelectTrigger className="h-10 text-xs w-full min-w-0 [&>span]:truncate">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="before">Before Amount ($100 / ₹100)</SelectItem>
-                        <SelectItem value="after">After Amount (100$ / 100₹)</SelectItem>
+                        <SelectItem value="before">Before ($100 / ₹100)</SelectItem>
+                        <SelectItem value="after">After (100$ / 100₹)</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -2443,1598 +3106,31 @@ function SuperSettingsAdmin() {
               </CardContent>
             </Card>
 
-            {/* SECTION: PAYMENT GATEWAYS */}
-            <section id="settings-section-payments" className="scroll-mt-20 space-y-4">
-              <div className="flex items-start justify-between gap-4 border-b border-border/60 pb-3">
-                <div className="flex items-start gap-2.5">
-                  <i className="ph ph-credit-card text-xl text-primary mt-0.5 shrink-0" />
-                  <div>
-                    <h2 className="text-base font-bold text-foreground">Payment Gateways</h2>
-                    <p className="text-xs text-muted-foreground mt-0.5">Configure Razorpay (Live & Sandbox), PayPal checkout credentials, and manual bank transfer details.</p>
+            {/* INTEGRATIONS RELOCATED NOTICE */}
+            <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+              <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="size-10 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
+                    <i className="ph-duotone ph-plugs-connected text-xl" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-foreground">External Providers &amp; Gateways Moved to App Integrations</h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Configure SMTP, Resend, Razorpay, PayPal, Stripe, Cloudflare R2, AWS S3, GCS, SMS, WhatsApp, OAuth, Pusher, and Firebase individually with dedicated verification tools.
+                    </p>
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={saveMutation.isPending}
-                  onClick={handleSave}
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shrink-0"
-                >
-                  <i className={saveMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-floppy-disk"} />
-                  Save Changes
-                </Button>
-              </div>
-              <Card className="p-6 border shadow-xs space-y-6">
-            <h3 className="font-bold text-base border-b pb-4 flex items-center gap-2">
-              <CreditCard className="size-5 text-primary" /> Global Payment Gateways & Bank
-              Instructions
-            </h3>
-
-            {/* 1. Razorpay Gateway */}
-            <div className="space-y-4 border-b pb-6">
-              <div className="flex items-center justify-between gap-3 flex-wrap">
-                <div>
-                  <div className="font-bold text-xs text-blue-600 flex items-center gap-2">
-                    <CreditCard className="size-4" /> Razorpay Payment Gateway (INR ₹)
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        "text-[10px] font-semibold",
-                        form.razorpayMode === "live"
-                          ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
-                          : "bg-amber-500/10 text-amber-600 border-amber-500/20",
-                      )}
-                    >
-                      {form.razorpayMode === "live" ? "Live Production" : "Sandbox Test"}
-                    </Badge>
-                  </div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">
-                    UPI, Credit/Debit Cards, NetBanking for Indian INR subscription payments
-                  </div>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleTestRazorpay}
-                    disabled={isTestingRazorpay || !form.razorpayKeyId}
-                    className="h-8 text-xs gap-1.5 rounded-lg"
-                  >
-                    {isTestingRazorpay ? (
-                      <Loader2 className="size-3.5 animate-spin text-primary" />
-                    ) : (
-                      <Activity className="size-3.5 text-primary" />
-                    )}
-                    {isTestingRazorpay ? "Testing..." : "Test Connection"}
+                <Link to="/super/integrations" className="shrink-0">
+                  <Button type="button" size="sm" className="gap-1.5">
+                    <i className="ph ph-arrow-right" />
+                    Open App Integrations
                   </Button>
-                  <Switch
-                    checked={form.razorpayEnabled}
-                    onCheckedChange={(checked) => setForm({ ...form, razorpayEnabled: checked })}
-                  />
-                </div>
-              </div>
-              <div className="grid sm:grid-cols-3 gap-4">
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label className="text-xs font-semibold">Razorpay Key ID</Label>
-                  <Input
-                    value={form.razorpayKeyId}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const detectedMode = val.trim().startsWith("rzp_live_")
-                        ? "live"
-                        : val.trim().startsWith("rzp_test_")
-                          ? "sandbox"
-                          : form.razorpayMode;
-                      setForm({ ...form, razorpayKeyId: val, razorpayMode: detectedMode });
-                    }}
-                    className="text-xs"
-                    placeholder="rzp_live_... or rzp_test_..."
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Razorpay Environment Mode</Label>
-                  <Select
-                    value={form.razorpayMode || "sandbox"}
-                    onValueChange={(v: "sandbox" | "live") => setForm({ ...form, razorpayMode: v })}
-                  >
-                    <SelectTrigger className="text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="sandbox">Sandbox (Testing — rzp_test_*)</SelectItem>
-                      <SelectItem value="live">Live (Production — rzp_live_*)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5 sm:col-span-3">
-                  <Label className="text-xs font-semibold">Razorpay Key Secret</Label>
-                  <div className="relative">
-                    <Input
-                      type={showRazorpaySecret ? "text" : "password"}
-                      value={form.razorpayKeySecret}
-                      onChange={(e) => setForm({ ...form, razorpayKeySecret: e.target.value })}
-                      className="text-xs pr-10"
-                      placeholder="•••••••••••••••• (leave blank to keep current)"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowRazorpaySecret((v) => !v)}
-                      className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
-                    >
-                      {showRazorpaySecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-              {form.razorpayMode === "sandbox" && form.razorpayKeyId.trim().startsWith("rzp_live_") && (
-                <div className="flex items-center gap-2 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs">
-                  <AlertTriangle className="size-4 shrink-0" />
-                  <span>
-                    Live key detected (<code className="font-mono">rzp_live_*</code>). Switch Environment Mode to{" "}
-                    <strong>Live (Production)</strong> before saving.
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* 2. PayPal Gateway */}
-            <div className="space-y-4 border-b pb-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-xs text-indigo-600 flex items-center gap-1.5">
-                    <Globe className="size-4" /> PayPal Payment Gateway (USD $)
-                  </div>
-                  <div className="text-[10px] text-muted-foreground">
-                    Global PayPal balance and international credit card checkout
-                  </div>
-                </div>
-                <Switch
-                  checked={form.paypalEnabled}
-                  onCheckedChange={(checked) => setForm({ ...form, paypalEnabled: checked })}
-                />
-              </div>
-              <div className="grid sm:grid-cols-3 gap-4">
-                <div className="space-y-1.5 col-span-2">
-                  <Label className="text-xs font-semibold">PayPal Client ID</Label>
-                  <Input
-                    value={form.paypalClientId}
-                    onChange={(e) => setForm({ ...form, paypalClientId: e.target.value })}
-                    className="text-xs"
-                    placeholder="Enter PayPal Client ID..."
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">PayPal Environment Mode</Label>
-                  <Select
-                    value={form.paypalMode}
-                    onValueChange={(v: any) => setForm({ ...form, paypalMode: v })}
-                  >
-                    <SelectTrigger className="text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="sandbox">Sandbox (Testing)</SelectItem>
-                      <SelectItem value="live">Live (Production)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5 col-span-3">
-                  <Label className="text-xs font-semibold">PayPal Secret Key</Label>
-                  <Input
-                    type="password"
-                    value={form.paypalSecret}
-                    onChange={(e) => setForm({ ...form, paypalSecret: e.target.value })}
-                    className="text-xs"
-                    placeholder="•••••••••••••••• (leave blank to keep current)"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 3. Manual Bank Transfer Instructions & Account Details */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-xs text-emerald-600 flex items-center gap-1.5">
-                    <Building className="size-4" /> Manual Bank Transfer Instructions & Account
-                    Details
-                  </div>
-                  <div className="text-[10px] text-muted-foreground">
-                    Shown to tenants when choosing Manual Bank Transfer option
-                  </div>
-                </div>
-                <Switch
-                  checked={form.bankTransferEnabled}
-                  onCheckedChange={(checked) => setForm({ ...form, bankTransferEnabled: checked })}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">
-                  Bank Account Details & Payment Instructions
-                </Label>
-                <Textarea
-                  rows={6}
-                  value={form.bankTransferDetails}
-                  onChange={(e) => setForm({ ...form, bankTransferDetails: e.target.value })}
-                  placeholder="Enter Bank Name, Account Number, IFSC, Swift Code, UPI ID, and Transfer Instructions..."
-                  className="text-xs tabular-nums"
-                />
-                <p className="text-[10px] text-muted-foreground">
-                  Tenants will copy these bank details to transfer money and upload their
-                  transaction receipt screenshot for your approval in Super Admin → Monetization →
-                  Bank Transfers.
-                </p>
-              </div>
-            </div>
-          </Card>
-              <StripeAndBillingRulesCard />
-            </section>
-
-            {/* SECTION: CLOUD STORAGE (S3 / R2 / GCS) */}
-            <StorageSettingsCard />
-
-            {/* SECTION: EMAIL SETTINGS */}
-            <section id="settings-section-smtp" className="scroll-mt-20 space-y-4">
-              <div className="flex items-start justify-between gap-4 border-b border-border/60 pb-3">
-                <div className="flex items-start gap-2.5">
-                  <i className="ph ph-envelope-simple text-xl text-primary mt-0.5 shrink-0" />
-                  <div>
-                    <h2 className="text-base font-bold text-foreground">Email Settings</h2>
-                    <p className="text-xs text-muted-foreground mt-0.5">Configure primary SMTP mail relay credentials, OTP templates, and live delivery testing.</p>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={saveMutation.isPending}
-                  onClick={handleSave}
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shrink-0"
-                >
-                  <i className={saveMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-floppy-disk"} />
-                  Save Changes
-                </Button>
-              </div>
-              <Card className="p-6 border shadow-xs space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-              <div>
-                <h3 className="font-bold text-base flex items-center gap-2">
-                  <Mail className="size-5 text-primary" /> Primary SMTP Server Configuration
-                </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  All transactional emails, password resets, and user invitations route through this
-                  mail host.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleTestSmtpHandshake}
-                  disabled={isTestingSmtp}
-                  className="gap-1.5 text-xs font-semibold h-9"
-                  title="Probe TCP/TLS socket connection without sending an email"
-                >
-                  <RefreshCw className={cn("size-3.5 text-primary", isTestingSmtp && "animate-spin")} />
-                  {isTestingSmtp ? "Testing Socket..." : "Test SMTP Handshake"}
-                </Button>
-                <Button
-                  onClick={() => setIsTestEmailModalOpen(true)}
-                  className="gap-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 h-9"
-                >
-                  <Send className="size-3.5" /> Send Test Email
-                </Button>
-              </div>
-            </div>
-
-            {/* QUICK CLOUD PROVIDER PRESETS */}
-            <div className="space-y-2 p-3.5 rounded-xl border bg-muted/40">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
-                  <Sparkles className="size-3.5 text-primary" /> Quick Provider Presets
-                </span>
-                <span className="text-[10px] text-muted-foreground uppercase">
-                  Active: {form.smtpProvider || "custom"}
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { id: "sendgrid", label: "SendGrid", host: "smtp.sendgrid.net", port: "587", enc: "tls" },
-                  { id: "mailgun", label: "Mailgun", host: "smtp.mailgun.org", port: "587", enc: "tls" },
-                  { id: "ses", label: "Amazon SES", host: "email-smtp.us-east-1.amazonaws.com", port: "587", enc: "tls" },
-                  { id: "google", label: "Google Workspace", host: "smtp.gmail.com", port: "587", enc: "tls" },
-                  { id: "microsoft365", label: "Microsoft 365", host: "smtp.office365.com", port: "587", enc: "tls" },
-                  { id: "postmark", label: "Postmark", host: "smtp.postmarkapp.com", port: "587", enc: "tls" },
-                  { id: "resend", label: "Resend", host: "smtp.resend.com", port: "587", enc: "tls" },
-                  { id: "brevo", label: "Brevo (Sendinblue)", host: "smtp-relay.brevo.com", port: "587", enc: "tls" },
-                  { id: "custom", label: "Custom SMTP", host: "", port: "587", enc: "tls" },
-                ].map((preset) => (
-                  <Button
-                    key={preset.id}
-                    type="button"
-                    variant={form.smtpProvider === preset.id ? "default" : "outline"}
-                    size="sm"
-                    className="h-7 text-[11px] px-2.5 font-medium"
-                    onClick={() => {
-                      setForm((prev) => ({
-                        ...prev,
-                        smtpProvider: preset.id,
-                        ...(preset.host ? { smtpHost: preset.host } : {}),
-                        smtpPort: preset.port,
-                        smtpEncryption: preset.enc as any,
-                      }));
-                      toast.info(`Switched to ${preset.label} preset`);
-                    }}
-                  >
-                    {preset.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">SMTP Host *</Label>
-                <Input
-                  value={form.smtpHost}
-                  onChange={(e) => setForm({ ...form, smtpHost: e.target.value })}
-                  placeholder="e.g. smtp.mailgun.org"
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">SMTP Port *</Label>
-                <Input
-                  value={form.smtpPort}
-                  onChange={(e) => setForm({ ...form, smtpPort: e.target.value })}
-                  placeholder="587"
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Encryption</Label>
-                <Select
-                  value={form.smtpEncryption}
-                  onValueChange={(val: any) => setForm({ ...form, smtpEncryption: val })}
-                >
-                  <SelectTrigger className="h-10 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="tls">TLS / STARTTLS (Port 587)</SelectItem>
-                    <SelectItem value="ssl">SSL / SMTPS (Port 465)</SelectItem>
-                    <SelectItem value="none">None / Plain (Port 25)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">SMTP Username</Label>
-                <Input
-                  value={form.smtpUser}
-                  onChange={(e) => setForm({ ...form, smtpUser: e.target.value })}
-                  placeholder="postmaster@yourdomain.com or API Key"
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">SMTP Password / API Key Secret</Label>
-                <div className="relative">
-                  <Input
-                    type={showSmtpPassword ? "text" : "password"}
-                    value={form.smtpPass}
-                    onChange={(e) => setForm({ ...form, smtpPass: e.target.value })}
-                    placeholder="••••••••••••"
-                    className="text-xs pr-9"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowSmtpPassword(!showSmtpPassword)}
-                    className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
-                  >
-                    {showSmtpPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-3 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Sender Display Name</Label>
-                <Input
-                  value={form.smtpFromName || "Master HRMS System"}
-                  onChange={(e) => setForm({ ...form, smtpFromName: e.target.value })}
-                  className="text-xs tabular-nums"
-                  placeholder="Master HRMS System"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Sender Email Address (From)</Label>
-                <Input
-                  value={form.smtpFromEmail || `no-reply@${getPlatformBaseDomain()}`}
-                  onChange={(e) => setForm({ ...form, smtpFromEmail: e.target.value })}
-                  className="text-xs"
-                  placeholder={`no-reply@${getPlatformBaseDomain()}`}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Reply-To Email Address</Label>
-                <Input
-                  value={form.smtpReplyTo || `support@${getPlatformBaseDomain()}`}
-                  onChange={(e) => setForm({ ...form, smtpReplyTo: e.target.value })}
-                  className="text-xs"
-                  placeholder={`support@${getPlatformBaseDomain()}`}
-                />
-              </div>
-            </div>
-
-            {/* SECURITY & TLS SETTINGS */}
-            <div className="p-4 rounded-xl border bg-secondary/15 space-y-2">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                    <ShieldCheck className="size-4 text-primary" /> Ignore TLS Certificate Errors (Development / Staging Only)
-                  </div>
-                  <div className="text-[11px] text-muted-foreground leading-relaxed">
-                    Bypass TLS/SSL certificate validation. Keep disabled in production to guarantee tamper-proof encrypted transport.
-                  </div>
-                </div>
-                <Switch
-                  checked={Boolean(form.smtpIgnoreTls)}
-                  onCheckedChange={(checked) => setForm({ ...form, smtpIgnoreTls: checked })}
-                />
-              </div>
-              {form.smtpIgnoreTls && (
-                <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-2">
-                  <AlertTriangle className="size-4 shrink-0" />
-                  <span>
-                    <strong>Security Warning:</strong> Disabling TLS certificate verification exposes credentials and email payloads to Man-in-the-Middle (MitM) inspection. Use only with trusted internal mail relays or staging mock SMTP servers.
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* 2FA EMAIL OTP HTML TEMPLATE SECTION */}
-            <div className="pt-6 border-t space-y-4">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <h4 className="font-bold text-sm flex items-center gap-2 text-foreground">
-                    <ShieldCheck className="size-4 text-primary" />
-                    Two-Factor Authentication (2FA) Email OTP Template
-                  </h4>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Customize the security email template dispatched whenever users log in or verify their identity.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setForm({
-                        ...form,
-                        otpEmailSubject: "{{appName}} — Your Login Verification Code",
-                        otpEmailTemplate: `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f8fafc; padding: 24px; color: #1e293b; margin: 0; }
-    .card { max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 14px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
-    .hdr { background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%); padding: 32px 24px; text-align: center; color: white; }
-    .hdr h2 { margin: 0; font-size: 20px; font-weight: 800; color: #f97316; letter-spacing: -0.5px; }
-    .hdr p { margin: 6px 0 0 0; font-size: 13px; opacity: 0.85; color: #e2e8f0; }
-    .bdy { padding: 32px 24px; }
-    .box { background: #f8fafc; border: 2px dashed #cbd5e1; border-radius: 12px; padding: 20px; text-align: center; margin: 20px 0; }
-    .code { font-family: monospace; font-size: 38px; font-weight: 900; letter-spacing: 8px; color: #ea580c; margin: 0; }
-    .tag { display: inline-block; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 20px; margin-top: 8px; }
-    .ftr { padding: 18px 24px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center; font-size: 11px; color: #94a3b8; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="hdr">
-      <h2>{{appName}}</h2>
-      <p>Secure Login Verification Code</p>
-    </div>
-    <div class="bdy">
-      <p style="font-weight: 600; margin: 0 0 12px 0;">Hello {{userName}},</p>
-      <p style="font-size: 13px; color: #475569; margin: 0 0 20px 0;">We received a sign-in request for your account. Please use the 6-digit verification code below to complete your authentication:</p>
-      <div class="box">
-        <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 6px;">Your 6-Digit OTP Code</div>
-        <div class="code">{{otp}}</div>
-        <div class="tag">Expires in {{expiryMinutes}} minutes</div>
-      </div>
-      <p style="font-size: 12px; color: #64748b; line-height: 1.5; margin: 0;">For your security, never share this code. If you did not make this request, contact your administrator immediately.</p>
-    </div>
-    <div class="ftr">© {{currentYear}} {{appName}}. All rights reserved.</div>
-  </div>
-</body>
-</html>`,
-                      });
-                      toast.info("Reset to default professional HTML template!");
-                    }}
-                    className="text-xs font-semibold h-8 gap-1.5"
-                  >
-                    <RotateCcw className="size-3.5" />
-                    Reset to Default
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => setIsTestEmailModalOpen(true)}
-                    className="gap-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 h-8"
-                  >
-                    <Send className="size-3.5" /> Send Test OTP Email
-                  </Button>
-                </div>
-              </div>
-
-              {/* Subject Line */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Email Subject Line</Label>
-                <Input
-                  value={form.otpEmailSubject || "{{appName}} — Your Login Verification Code"}
-                  onChange={(e) => setForm({ ...form, otpEmailSubject: e.target.value })}
-                  placeholder="{{appName}} — Your Login Verification Code"
-                  className="text-xs"
-                />
-              </div>
-
-              {/* Template Variable Badges */}
-              <div className="space-y-1.5">
-                <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
-                  Available Dynamic Variables (Click to Copy)
-                </span>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {["{{otp}}", "{{userName}}", "{{userEmail}}", "{{appName}}", "{{expiryMinutes}}", "{{currentYear}}"].map((tag) => (
-                    <Badge
-                      key={tag}
-                      variant="outline"
-                      onClick={() => {
-                        navigator.clipboard.writeText(tag);
-                        toast.success(`Copied ${tag} to clipboard!`);
-                      }}
-                      className="cursor-pointer hover:bg-primary/10 hover:border-primary text-[10px] py-1 px-2 border-border/80 text-foreground"
-                    >
-                      {tag}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-
-              {/* Code Editor & Live Preview Grid */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
-                {/* Editor Column */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-semibold flex items-center gap-1.5">
-                      <Terminal className="size-3.5 text-primary" />
-                      HTML Source Code
-                    </Label>
-                    <span className="text-[10px] text-muted-foreground">HTML5 + Inline CSS</span>
-                  </div>
-                  <Textarea
-                    rows={15}
-                    value={form.otpEmailTemplate || `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f8fafc; padding: 24px; color: #1e293b; margin: 0; }
-    .card { max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 14px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
-    .hdr { background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%); padding: 32px 24px; text-align: center; color: white; }
-    .hdr h2 { margin: 0; font-size: 20px; font-weight: 800; color: #f97316; letter-spacing: -0.5px; }
-    .hdr p { margin: 6px 0 0 0; font-size: 13px; opacity: 0.85; color: #e2e8f0; }
-    .bdy { padding: 32px 24px; }
-    .box { background: #f8fafc; border: 2px dashed #cbd5e1; border-radius: 12px; padding: 20px; text-align: center; margin: 20px 0; }
-    .code { font-family: monospace; font-size: 38px; font-weight: 900; letter-spacing: 8px; color: #ea580c; margin: 0; }
-    .tag { display: inline-block; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 20px; margin-top: 8px; }
-    .ftr { padding: 18px 24px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center; font-size: 11px; color: #94a3b8; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="hdr">
-      <h2>{{appName}}</h2>
-      <p>Secure Login Verification Code</p>
-    </div>
-    <div class="bdy">
-      <p style="font-weight: 600; margin: 0 0 12px 0;">Hello {{userName}},</p>
-      <p style="font-size: 13px; color: #475569; margin: 0 0 20px 0;">We received a sign-in request for your account. Please use the 6-digit verification code below to complete your authentication:</p>
-      <div class="box">
-        <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 6px;">Your 6-Digit OTP Code</div>
-        <div class="code">{{otp}}</div>
-        <div class="tag">Expires in {{expiryMinutes}} minutes</div>
-      </div>
-      <p style="font-size: 12px; color: #64748b; line-height: 1.5; margin: 0;">For your security, never share this code. If you did not make this request, contact your administrator immediately.</p>
-    </div>
-    <div class="ftr">© {{currentYear}} {{appName}}. All rights reserved.</div>
-  </div>
-</body>
-</html>`}
-                    onChange={(e) => setForm({ ...form, otpEmailTemplate: e.target.value })}
-                    className="text-xs leading-relaxed bg-background/50 border-border/80 resize-y"
-                    placeholder="Enter custom HTML template..."
-                  />
-                </div>
-
-                {/* Preview Column */}
-                <div className="space-y-1.5 flex flex-col">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-semibold flex items-center gap-1.5">
-                      <Eye className="size-3.5 text-emerald-500" />
-                      Live Inbox Render Preview
-                    </Label>
-                    <Badge variant="secondary"className="text-[10px] py-0 h-4">
-                      Simulated Preview
-                    </Badge>
-                  </div>
-
-                  <div className="flex-1 rounded-xl border border-border/80 bg-slate-100 dark:bg-slate-900/50 p-2 overflow-hidden flex flex-col min-h-[320px]">
-                    <div className="text-[10px] tabular-nums text-muted-foreground px-2 py-1 border-b border-border/40 flex items-center justify-between">
-                      <span className="truncate max-w-[200px]">Subject: {(form.otpEmailSubject || "{{appName}} — Your Login Verification Code").replace("{{appName}}", form.appName || "Master HRMS")}</span>
-                      <span>From: {form.smtpFromName || "Master HRMS"} &lt;{form.smtpFromEmail || `no-reply@${getPlatformBaseDomain()}`}&gt;</span>
-                    </div>
-
-                    <iframe
-                      title="2FA Template Preview"
-                      srcDoc={(form.otpEmailTemplate || `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f8fafc; padding: 24px; color: #1e293b; margin: 0; }
-    .card { max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 14px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
-    .hdr { background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%); padding: 32px 24px; text-align: center; color: white; }
-    .hdr h2 { margin: 0; font-size: 20px; font-weight: 800; color: #f97316; letter-spacing: -0.5px; }
-    .hdr p { margin: 6px 0 0 0; font-size: 13px; opacity: 0.85; color: #e2e8f0; }
-    .bdy { padding: 32px 24px; }
-    .box { background: #f8fafc; border: 2px dashed #cbd5e1; border-radius: 12px; padding: 20px; text-align: center; margin: 20px 0; }
-    .code { font-family: monospace; font-size: 38px; font-weight: 900; letter-spacing: 8px; color: #ea580c; margin: 0; }
-    .tag { display: inline-block; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 20px; margin-top: 8px; }
-    .ftr { padding: 18px 24px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center; font-size: 11px; color: #94a3b8; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="hdr">
-      <h2>{{appName}}</h2>
-      <p>Secure Login Verification Code</p>
-    </div>
-    <div class="bdy">
-      <p style="font-weight: 600; margin: 0 0 12px 0;">Hello {{userName}},</p>
-      <p style="font-size: 13px; color: #475569; margin: 0 0 20px 0;">We received a sign-in request for your account. Please use the 6-digit verification code below to complete your authentication:</p>
-      <div class="box">
-        <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 6px;">Your 6-Digit OTP Code</div>
-        <div class="code">{{otp}}</div>
-        <div class="tag">Expires in {{expiryMinutes}} minutes</div>
-      </div>
-      <p style="font-size: 12px; color: #64748b; line-height: 1.5; margin: 0;">For your security, never share this code. If you did not make this request, contact your administrator immediately.</p>
-    </div>
-    <div class="ftr">© {{currentYear}} {{appName}}. All rights reserved.</div>
-  </div>
-</body>
-</html>`)
-                        .replace(/{{otp}}/g, "482913")
-                        .replace(/{{userName}}/g, "Gowtham Wilsan")
-                        .replace(/{{userEmail}}/g, "gowtham@company.com")
-                        .replace(/{{appName}}/g, form.appName || "Master HRMS")
-                        .replace(/{{expiryMinutes}}/g, "5")
-                        .replace(/{{currentYear}}/g, String(new Date().getFullYear()))}
-                      className="w-full flex-1 border-0 rounded-lg bg-white mt-1"
-                      sandbox="allow-same-origin"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* SMTP Delivery Audit Feed */}
-            <div className="pt-4 border-t space-y-3">
-              <div className="font-bold text-xs flex items-center justify-between">
-                <span>Recent SMTP Delivery Logs</span>
-                <span className="tabular-nums text-[10px] text-muted-foreground">
-                  ({form.smtpLogs?.length || 0} Records)
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                {(form.smtpLogs || []).map((log) => (
-                  <div
-                    key={log.id}
-                    className="p-3 rounded-xl border bg-secondary/10 flex items-center justify-between gap-4 text-xs tabular-nums"
-                  >
-                    <div className="flex items-center gap-3">
-                      {log.status === "delivered" ? (
-                        <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
-                      ) : (
-                        <XCircle className="size-4 text-destructive shrink-0" />
-                      )}
-                      <div>
-                        <div className="font-bold text-foreground">
-                          {log.subject} → {log.recipient}
-                        </div>
-                        <div className="text-[10px] text-muted-foreground mt-0.5">
-                          {log.error_details}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-[10px] text-muted-foreground shrink-0">
-                      {log.timestamp}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </Card>
-            </section>
-
-            {/* SECTION: SMS & WHATSAPP GATEWAYS */}
-            <SmsAndWhatsappCard />
-
-            {/* SECTION: OAUTH 2.0 SETTINGS */}
-            <Card id="settings-section-oauth" className="border border-border/80 rounded-xl bg-card shadow-xs scroll-mt-20">
-              <CardContent className="p-6 space-y-5">
-                <div className="flex items-start justify-between gap-4 border-b border-border/60 pb-4">
-                  <div className="flex items-start gap-2.5">
-                    <i className="ph ph-key text-xl text-primary mt-0.5 shrink-0" />
-                    <div>
-                      <h2 className="text-base font-bold text-foreground">OAuth 2.0 Settings</h2>
-                      <p className="text-xs text-muted-foreground mt-0.5">Configure Google, Apple, LinkedIn, and Facebook OAuth 2.0 social authentication.</p>
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={saveMutation.isPending}
-                    onClick={handleSave}
-                    className="bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shrink-0"
-                  >
-                    <i className={saveMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-floppy-disk"} />
-                    Save Changes
-                  </Button>
-                </div>
-                {/* Top Domain & Callback Base URL Configuration */}
-          <Card className="p-6 border shadow-xs space-y-4 bg-gradient-to-br from-primary/5 via-card to-background border-primary/20">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
-              <div>
-                <h3 className="font-bold text-base flex items-center gap-2">
-                  <Globe className="size-5 text-primary" /> Production Domain & Callback Base URL
-                </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Set your public backend API and frontend URLs. All OAuth provider callback URLs are automatically generated in real time from this domain.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2 shrink-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAutoDetectDomain}
-                  className="gap-1.5 text-xs font-semibold"
-                  title="Auto-detect domain from your browser address bar"
-                >
-                  <RefreshCw className="size-3.5 text-primary" /> Auto-Detect Current Domain
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={copyAllCallbacks}
-                  className="gap-1.5 text-xs font-semibold"
-                  title="Copy all 4 callback URLs to clipboard"
-                >
-                  {copiedKey === "ALL" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                  {copiedKey === "ALL" ? "All Copied!" : "Copy All 4 URLs"}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={handleSave}
-                  className="gap-1.5 text-xs font-semibold"
-                >
-                  <Save className="size-3.5" /> Save Settings
-                </Button>
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Backend API & OAuth Base URL *</Label>
-                <Input
-                  value={form.oauthBaseUrl}
-                  onChange={(e) => setForm({ ...form, oauthBaseUrl: e.target.value })}
-                  placeholder="e.g. https://api.yourdomain.com"
-                  className="text-xs"
-                />
-                <p className="text-[10px] text-muted-foreground">
-                  Where your Express server routes reside (used for OAuth redirect callbacks).
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Frontend Application Base URL *</Label>
-                <Input
-                  value={form.frontendBaseUrl}
-                  onChange={(e) => setForm({ ...form, frontendBaseUrl: e.target.value })}
-                  placeholder="e.g. https://app.yourdomain.com"
-                  className="text-xs"
-                />
-                <p className="text-[10px] text-muted-foreground">
-                  Where users are redirected after successful social authentication.
-                </p>
-              </div>
-            </div>
-          </Card>
-
-          {/* 1. GOOGLE WORKSPACE OAUTH */}
-          <Card className="p-6 border shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="size-9 rounded-xl bg-blue-500/10 grid place-items-center text-blue-600 border border-blue-500/20">
-                  <svg className="size-5 shrink-0" viewBox="0 0 24 24">
-                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
-                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-                  </svg>
-                </div>
-                <div>
-                  <h4 className="font-bold text-sm">Google Workspace & Gmail OAuth 2.0</h4>
-                  <p className="text-[11px] text-muted-foreground">
-                    Allow employees and leads to sign in with Google accounts.
-                  </p>
-                </div>
-              </div>
-              <Switch
-                checked={form.googleEnabled}
-                onCheckedChange={(v) => setForm({ ...form, googleEnabled: v })}
-              />
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Google Client ID *</Label>
-                <Input
-                  value={form.googleClientId}
-                  onChange={(e) => setForm({ ...form, googleClientId: e.target.value })}
-                  placeholder="e.g. 123456789-xxxx.apps.googleusercontent.com"
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Google Client Secret *</Label>
-                <div className="relative">
-                  <Input
-                    type={showGoogleSecret ? "text" : "password"}
-                    value={form.googleClientSecret}
-                    onChange={(e) => setForm({ ...form, googleClientSecret: e.target.value })}
-                    placeholder="GOCSPX-xxxxxxxxxxxxxxxxxxxx"
-                    className="text-xs pr-9"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowGoogleSecret(!showGoogleSecret)}
-                    className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
-                  >
-                    {showGoogleSecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Generated Callback URL with 1-Click Copy */}
-            <div className="space-y-1.5 bg-muted/40 p-3 rounded-xl border">
-              <Label className="text-xs font-semibold flex items-center justify-between">
-                <span>Authorized Redirect URI (Callback URL for Google Cloud Console)</span>
-                <span className="text-[10px] text-primary font-normal">Copy this into Google Cloud</span>
-              </Label>
-              <div className="flex gap-2">
-                <Input
-                  readOnly
-                  value={`${(form.oauthBaseUrl || getDefaultOauthBaseUrl()).replace(/\/+$/, "")}/api/auth/oauth/google/callback`}
-                  className="text-xs bg-background select-all"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="gap-1.5 text-xs shrink-0"
-                  onClick={() =>
-                    copyToClipboard(
-                      `${(form.oauthBaseUrl || getDefaultOauthBaseUrl()).replace(/\/+$/, "")}/api/auth/oauth/google/callback`,
-                      "Google",
-                    )
-                  }
-                >
-                  {copiedKey === "Google" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                  {copiedKey === "Google" ? "Copied" : "Copy URL"}
-                </Button>
-              </div>
-              <p className="text-[10px] text-muted-foreground">
-                In <strong>Google Cloud Console → APIs & Services → Credentials → Authorized redirect URIs</strong>, paste this exact URL.
-              </p>
-            </div>
-          </Card>
-
-          {/* 2. APPLE SIGN IN */}
-          <Card className="p-6 border shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="size-9 rounded-xl bg-foreground/10 grid place-items-center text-foreground border border-border">
-                  <svg className="size-5 fill-current shrink-0" viewBox="0 0 24 24">
-                    <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.37c.61-.75 1.04-1.8 0.92-2.85-.92.04-2.02.62-2.67 1.37-.58.67-1.1 1.74-.96 2.77 1.02.08 2.08-.53 2.71-1.29z"/>
-                  </svg>
-                </div>
-                <div>
-                  <h4 className="font-bold text-sm">Sign in with Apple (iOS / macOS / Web)</h4>
-                  <p className="text-[11px] text-muted-foreground">
-                    Apple ID single sign-on authentication via Apple Developer Services.
-                  </p>
-                </div>
-              </div>
-              <Switch
-                checked={form.appleEnabled}
-                onCheckedChange={(v) => setForm({ ...form, appleEnabled: v })}
-              />
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Apple Services ID (Client ID) *</Label>
-                <Input
-                  value={form.appleClientId}
-                  onChange={(e) => setForm({ ...form, appleClientId: e.target.value })}
-                  placeholder="e.g. com.masterhrms.web.auth"
-                  className="text-xs tabular-nums"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Apple Team ID</Label>
-                <Input
-                  value={form.appleTeamId}
-                  onChange={(e) => setForm({ ...form, appleTeamId: e.target.value })}
-                  placeholder="e.g. ABC123DEFG (10-character Team ID)"
-                  className="text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Apple Key ID</Label>
-                <Input
-                  value={form.appleKeyId}
-                  onChange={(e) => setForm({ ...form, appleKeyId: e.target.value })}
-                  placeholder="e.g. 10-char Key Identifier"
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Private Key (.p8 text)</Label>
-                <div className="relative">
-                  <Input
-                    type={showAppleKey ? "text" : "password"}
-                    value={form.applePrivateKey}
-                    onChange={(e) => setForm({ ...form, applePrivateKey: e.target.value })}
-                    placeholder="Paste Apple .p8 private key text here..."
-                    className="text-xs pr-9"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowAppleKey(!showAppleKey)}
-                    className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
-                  >
-                    {showAppleKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Generated Callback URL */}
-            <div className="space-y-1.5 bg-muted/40 p-3 rounded-xl border">
-              <Label className="text-xs font-semibold flex items-center justify-between">
-                <span>Apple Return URL (Callback URL for Apple Developer Portal)</span>
-                <span className="text-[10px] text-primary font-normal">Copy this into Apple Developer</span>
-              </Label>
-              <div className="flex gap-2">
-                <Input
-                  readOnly
-                  value={`${(form.oauthBaseUrl || getDefaultOauthBaseUrl()).replace(/\/+$/, "")}/api/auth/oauth/apple/callback`}
-                  className="text-xs bg-background select-all"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="gap-1.5 text-xs shrink-0"
-                  onClick={() =>
-                    copyToClipboard(
-                      `${(form.oauthBaseUrl || getDefaultOauthBaseUrl()).replace(/\/+$/, "")}/api/auth/oauth/apple/callback`,
-                      "Apple",
-                    )
-                  }
-                >
-                  {copiedKey === "Apple" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                  {copiedKey === "Apple" ? "Copied" : "Copy URL"}
-                </Button>
-              </div>
-              <p className="text-[10px] text-muted-foreground">
-                In <strong>Apple Developer → Certificates, Identifiers & Profiles → Services IDs → Sign In with Apple → Return URLs</strong>, paste this URL.
-              </p>
-            </div>
-          </Card>
-
-          {/* 3. LINKEDIN OAUTH */}
-          <Card className="p-6 border shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="size-9 rounded-xl bg-[#0A66C2]/10 grid place-items-center text-[#0A66C2] border border-[#0A66C2]/20">
-                  <svg className="size-5 fill-[#0A66C2] shrink-0" viewBox="0 0 24 24">
-                    <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
-                  </svg>
-                </div>
-                <div>
-                  <h4 className="font-bold text-sm">LinkedIn OpenID Connect SSO</h4>
-                  <p className="text-[11px] text-muted-foreground">
-                    Enable corporate professionals and candidates to log in via LinkedIn profiles.
-                  </p>
-                </div>
-              </div>
-              <Switch
-                checked={form.linkedinEnabled}
-                onCheckedChange={(v) => setForm({ ...form, linkedinEnabled: v })}
-              />
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">LinkedIn Client ID *</Label>
-                <Input
-                  value={form.linkedinClientId}
-                  onChange={(e) => setForm({ ...form, linkedinClientId: e.target.value })}
-                  placeholder="e.g. 78xxxxxxxxxxxx"
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">LinkedIn Client Secret *</Label>
-                <div className="relative">
-                  <Input
-                    type={showLinkedinSecret ? "text" : "password"}
-                    value={form.linkedinClientSecret}
-                    onChange={(e) => setForm({ ...form, linkedinClientSecret: e.target.value })}
-                    placeholder="e.g. secret_xxxxxxxxxxxx"
-                    className="text-xs pr-9"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowLinkedinSecret(!showLinkedinSecret)}
-                    className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
-                  >
-                    {showLinkedinSecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Generated Callback URL */}
-            <div className="space-y-1.5 bg-muted/40 p-3 rounded-xl border">
-              <Label className="text-xs font-semibold flex items-center justify-between">
-                <span>LinkedIn Authorized Redirect URL (Callback URL)</span>
-                <span className="text-[10px] text-primary font-normal">Copy this into LinkedIn Developers</span>
-              </Label>
-              <div className="flex gap-2">
-                <Input
-                  readOnly
-                  value={`${(form.oauthBaseUrl || getDefaultOauthBaseUrl()).replace(/\/+$/, "")}/api/auth/oauth/linkedin/callback`}
-                  className="text-xs bg-background select-all"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="gap-1.5 text-xs shrink-0"
-                  onClick={() =>
-                    copyToClipboard(
-                      `${(form.oauthBaseUrl || getDefaultOauthBaseUrl()).replace(/\/+$/, "")}/api/auth/oauth/linkedin/callback`,
-                      "LinkedIn",
-                    )
-                  }
-                >
-                  {copiedKey === "LinkedIn" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                  {copiedKey === "LinkedIn" ? "Copied" : "Copy URL"}
-                </Button>
-              </div>
-              <p className="text-[10px] text-muted-foreground">
-                In <strong>LinkedIn Developer Portal → Your App → Auth → Authorized Redirect URLs</strong>, add this URL.
-              </p>
-            </div>
-          </Card>
-
-          {/* 4. META FACEBOOK OAUTH */}
-          <Card className="p-6 border shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="size-9 rounded-xl bg-[#1877F2]/10 grid place-items-center text-[#1877F2] border border-[#1877F2]/20">
-                  <svg className="size-5 fill-[#1877F2] shrink-0" viewBox="0 0 24 24">
-                    <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-                  </svg>
-                </div>
-                <div>
-                  <h4 className="font-bold text-sm">Meta Facebook Login</h4>
-                  <p className="text-[11px] text-muted-foreground">
-                    Allow users to authenticate using their Facebook identity via Meta Graph API.
-                  </p>
-                </div>
-              </div>
-              <Switch
-                checked={form.facebookEnabled}
-                onCheckedChange={(v) => setForm({ ...form, facebookEnabled: v })}
-              />
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Facebook App ID *</Label>
-                <Input
-                  value={form.facebookAppId}
-                  onChange={(e) => setForm({ ...form, facebookAppId: e.target.value })}
-                  placeholder="e.g. 109876543210987"
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Facebook App Secret *</Label>
-                <div className="relative">
-                  <Input
-                    type={showFacebookSecret ? "text" : "password"}
-                    value={form.facebookAppSecret}
-                    onChange={(e) => setForm({ ...form, facebookAppSecret: e.target.value })}
-                    placeholder="e.g. fb_sec_xxxxxxxxxxxxxxxxxxxx"
-                    className="text-xs pr-9"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowFacebookSecret(!showFacebookSecret)}
-                    className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
-                  >
-                    {showFacebookSecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Generated Callback URL */}
-            <div className="space-y-1.5 bg-muted/40 p-3 rounded-xl border">
-              <Label className="text-xs font-semibold flex items-center justify-between">
-                <span>Valid OAuth Redirect URI (Callback URL for Meta for Developers)</span>
-                <span className="text-[10px] text-primary font-normal">Copy this into Meta Developers</span>
-              </Label>
-              <div className="flex gap-2">
-                <Input
-                  readOnly
-                  value={`${(form.oauthBaseUrl || getDefaultOauthBaseUrl()).replace(/\/+$/, "")}/api/auth/oauth/facebook/callback`}
-                  className="text-xs bg-background select-all"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="gap-1.5 text-xs shrink-0"
-                  onClick={() =>
-                    copyToClipboard(
-                      `${(form.oauthBaseUrl || getDefaultOauthBaseUrl()).replace(/\/+$/, "")}/api/auth/oauth/facebook/callback`,
-                      "Facebook",
-                    )
-                  }
-                >
-                  {copiedKey === "Facebook" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                  {copiedKey === "Facebook" ? "Copied" : "Copy URL"}
-                </Button>
-              </div>
-              <p className="text-[10px] text-muted-foreground">
-                In <strong>Meta for Developers → App Dashboard → Facebook Login → Settings → Valid OAuth Redirect URIs</strong>, paste this URL.
-              </p>
-            </div>
-          </Card>
-                <EnterpriseOAuthProvidersCard />
+                </Link>
               </CardContent>
             </Card>
 
             {/* SECTION: SECURITY, 2FA & ANTI-BOT (TURNSTILE) */}
             <SecurityAndTurnstileCard />
-
-            {/* SECTION: WEBSOCKETS & EVENTS */}
-            <section id="settings-section-pusher" className="scroll-mt-20 space-y-4">
-              <div className="flex items-start justify-between gap-4 border-b border-border/60 pb-3">
-                <div className="flex items-start gap-2.5">
-                  <i className="ph ph-broadcast text-xl text-primary mt-0.5 shrink-0" />
-                  <div>
-                    <h2 className="text-base font-bold text-foreground">WebSockets & Events</h2>
-                    <p className="text-xs text-muted-foreground mt-0.5">Configure Pusher or Soketi credentials for real-time notifications, chat, and attendance updates.</p>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={saveMutation.isPending}
-                  onClick={handleSave}
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shrink-0"
-                >
-                  <i className={saveMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-floppy-disk"} />
-                  Save Changes
-                </Button>
-              </div>
-              <Card className="p-6 border shadow-xs space-y-6">
-            <div className="flex items-center justify-between border-b pb-4">
-              <div>
-                <h3 className="font-bold text-base flex items-center gap-2">
-                  <Radio className="size-5 text-primary" /> Pusher WebSockets Realtime Engine
-                </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Configure live cloud Pusher channels for instant UI notification toasts, calendar sync, and attendance updates.
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className={`text-xs px-2.5 py-0.5 rounded-full font-medium border ${
-                  form.pusherEnabled
-                    ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
-                    : "bg-muted text-muted-foreground border-border"
-                }`}>
-                  {form.pusherEnabled ? "Active & Broadcasting" : "Disabled"}
-                </span>
-                <Switch
-                  checked={form.pusherEnabled}
-                  onCheckedChange={(checked) => setForm({ ...form, pusherEnabled: checked })}
-                />
-              </div>
-            </div>
-
-            {/* Architecture / Information Callout */}
-            <div className="rounded-xl border bg-primary/5 p-4 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
-                <ShieldCheck className="size-4" />
-                <span>Enterprise Realtime Infrastructure</span>
-              </div>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Pusher powers end-to-end WebSocket broadcasting across all employee and admin portals. When active, calendar invites, reminder alerts, payroll notifications, and live punches appear instantly as desktop and UI toasts without browser page refresh.
-              </p>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-5">
-              {/* Field 1: Pusher App ID */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Pusher App ID *</Label>
-                <Input
-                  value={form.pusherAppId}
-                  onChange={(e) => setForm({ ...form, pusherAppId: e.target.value })}
-                  placeholder="e.g. 1789012"
-                  className="text-xs"
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  The numeric application identifier assigned in your Pusher Channels dashboard.
-                </p>
-              </div>
-
-              {/* Field 2: Pusher App Key */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Pusher App Key *</Label>
-                <Input
-                  value={form.pusherKey}
-                  onChange={(e) => setForm({ ...form, pusherKey: e.target.value })}
-                  placeholder="e.g. 4a2b3c4d5e6f7g8h9i0j"
-                  className="text-xs"
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Public application key used by browser clients to establish WebSocket connections.
-                </p>
-              </div>
-
-              {/* Field 3: Pusher App Secret (MISSING FIELD ADDED) */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Pusher App Secret *</Label>
-                <div className="relative">
-                  <Input
-                    type={showPusherSecret ? "text" : "password"}
-                    value={form.pusherSecret}
-                    onChange={(e) => setForm({ ...form, pusherSecret: e.target.value })}
-                    placeholder="•••••••••••••••• (leave blank to keep current)"
-                    className="text-xs pr-9"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPusherSecret(!showPusherSecret)}
-                    className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
-                    title={showPusherSecret ? "Hide secret" : "Show secret"}
-                  >
-                    {showPusherSecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Server-side cryptographic secret for signing private user & tenant channel authorizations.
-                </p>
-              </div>
-
-              {/* Field 4: Pusher Cluster (MISSING FIELD ADDED) */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Pusher Cluster *</Label>
-                <Input
-                  value={form.pusherCluster}
-                  onChange={(e) => setForm({ ...form, pusherCluster: e.target.value })}
-                  placeholder="e.g. ap2"
-                  className="text-xs"
-                />
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[10px] text-muted-foreground">Quick select:</span>
-                  {[
-                    { id: "ap2", label: "ap2 (Mumbai)" },
-                    { id: "mt1", label: "mt1 (US East)" },
-                    { id: "eu", label: "eu (Frankfurt)" },
-                    { id: "ap1", label: "ap1 (Singapore)" },
-                    { id: "us2", label: "us2 (Ohio)" },
-                  ].map((cluster) => (
-                    <button
-                      key={cluster.id}
-                      type="button"
-                      onClick={() => setForm({ ...form, pusherCluster: cluster.id })}
-                      className={`text-[10px] px-2 py-0.5 rounded border transition-colors ${
-                        form.pusherCluster === cluster.id
-                          ? "bg-primary text-primary-foreground border-primary"
-                          : "bg-muted/50 hover:bg-muted border-border text-foreground"
-                      }`}
-                    >
-                      {cluster.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Verification and Protocol Security Footer */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Lock className="size-4 text-emerald-600" />
-                <span>Transport Layer Security (TLS/WSS) enabled over Port 443</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleTestPusher}
-                  disabled={isTestingPusher || !form.pusherAppId || !form.pusherKey}
-                  className="gap-2"
-                >
-                  {isTestingPusher ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Send className="size-4 text-primary" />
-                  )}
-                  {isTestingPusher ? "Testing Connection..." : "Test Pusher Connection"}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleSave}
-                  disabled={saveMutation.isPending}
-                  className="gap-2"
-                >
-                  {saveMutation.isPending ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Save className="size-4" />
-                  )}
-                  Save Pusher Settings
-                </Button>
-              </div>
-            </div>
-          </Card>
-            </section>
-
-            {/* SECTION: FIREBASE PUSH & FCM */}
-            <section id="settings-section-firebase" className="scroll-mt-20 space-y-4">
-              <div className="flex items-start justify-between gap-4 border-b border-border/60 pb-3">
-                <div className="flex items-start gap-2.5">
-                  <i className="ph ph-bell-ringing text-xl text-primary mt-0.5 shrink-0" />
-                  <div>
-                    <h2 className="text-base font-bold text-foreground">Firebase Push & FCM</h2>
-                    <p className="text-xs text-muted-foreground mt-0.5">Configure Firebase Cloud Messaging Web Push VAPID keys, SDK settings, and service account JSON.</p>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={saveMutation.isPending}
-                  onClick={handleSave}
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shrink-0"
-                >
-                  <i className={saveMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-floppy-disk"} />
-                  Save Changes
-                </Button>
-              </div>
-              <Card className="p-6 border shadow-xs space-y-6">
-            <div className="flex items-center justify-between border-b pb-4">
-              <div>
-                <h3 className="font-bold text-base flex items-center gap-2">
-                  <Key className="size-5 text-primary" /> Firebase Push Notifications & FCM Engine
-                </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Configure Firebase Cloud Messaging (FCM), Web Push VAPID keys, and Admin Service Account credentials.
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <span
-                  className={`text-xs px-2.5 py-0.5 rounded-full font-medium border ${
-                    form.firebaseEnabled
-                      ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
-                      : "bg-muted text-muted-foreground border-border"
-                  }`}
-                >
-                  {form.firebaseEnabled ? "Enabled" : "Disabled"}
-                </span>
-                <Switch
-                  checked={form.firebaseEnabled}
-                  onCheckedChange={(checked) => setForm({ ...form, firebaseEnabled: checked })}
-                />
-              </div>
-            </div>
-
-            <div className="rounded-xl border bg-primary/5 p-4 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
-                <ShieldCheck className="size-4" />
-                <span>Encrypted Database Vault + Live Runtime & .env Synchronization</span>
-              </div>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Public SDK keys are served dynamically to web & mobile clients via <code>/api/v1/public/app-config</code> (overriding static build-time env vars). The Service Account JSON is encrypted with AES-256-GCM in PostgreSQL and synchronized to runtime <code>process.env</code> and writable local <code>.env</code> files.
-              </p>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-5">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Firebase Project ID *</Label>
-                <Input
-                  value={form.firebaseProjectId}
-                  onChange={(e) => setForm({ ...form, firebaseProjectId: e.target.value })}
-                  placeholder="e.g. masterhrms-prod"
-                  className="text-xs tabular-nums"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Web API Key *</Label>
-                <Input
-                  value={form.firebaseApiKey}
-                  onChange={(e) => setForm({ ...form, firebaseApiKey: e.target.value })}
-                  placeholder="AIzaSy..."
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Auth Domain</Label>
-                <Input
-                  value={form.firebaseAuthDomain}
-                  onChange={(e) => setForm({ ...form, firebaseAuthDomain: e.target.value })}
-                  placeholder="masterhrms-prod.firebaseapp.com"
-                  className="text-xs tabular-nums"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Storage Bucket</Label>
-                <Input
-                  value={form.firebaseStorageBucket}
-                  onChange={(e) => setForm({ ...form, firebaseStorageBucket: e.target.value })}
-                  placeholder="masterhrms-prod.firebasestorage.app"
-                  className="text-xs tabular-nums"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Messaging Sender ID *</Label>
-                <Input
-                  value={form.firebaseMessagingSenderId}
-                  onChange={(e) => setForm({ ...form, firebaseMessagingSenderId: e.target.value })}
-                  placeholder="e.g. 123456789012"
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Firebase App ID *</Label>
-                <Input
-                  value={form.firebaseAppId}
-                  onChange={(e) => setForm({ ...form, firebaseAppId: e.target.value })}
-                  placeholder="1:123456789012:web:abcdef123456"
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Web Push VAPID Key (Public Certificate)</Label>
-                <Input
-                  value={form.firebaseVapidKey}
-                  onChange={(e) => setForm({ ...form, firebaseVapidKey: e.target.value })}
-                  placeholder="BEl62iUYgUivxIkv69yViEuiBIa..."
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Measurement ID (Optional)</Label>
-                <Input
-                  value={form.firebaseMeasurementId}
-                  onChange={(e) => setForm({ ...form, firebaseMeasurementId: e.target.value })}
-                  placeholder="G-XXXXXXXXXX"
-                  className="text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5 pt-2 border-t">
-              <Label className="text-xs font-semibold">
-                Firebase Admin Service Account JSON (Server-Side Encrypted Secret)
-              </Label>
-              <Textarea
-                value={form.firebaseServiceAccountJson}
-                onChange={(e) => setForm({ ...form, firebaseServiceAccountJson: e.target.value })}
-                placeholder='{"type":"service_account","project_id":"...","private_key":"-----BEGIN PRIVATE KEY-----..."} (leave masked to keep existing secret)'
-                className="text-xs tabular-nums h-28"
-              />
-              <p className="text-[11px] text-muted-foreground">
-                Never exposed to client browsers. Used by backend push dispatchers to sign FCM HTTP v1 tokens.
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Lock className="size-4 text-emerald-600" />
-                <span>AES-256-GCM Secret Vault + Runtime Hot-Reload Active</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleTestFirebase}
-                  disabled={isTestingFirebase || !form.firebaseProjectId || !form.firebaseApiKey}
-                  className="gap-2"
-                >
-                  {isTestingFirebase ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Send className="size-4 text-primary" />
-                  )}
-                  {isTestingFirebase ? "Verifying..." : "Test Firebase Config"}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleSave}
-                  disabled={saveMutation.isPending}
-                  className="gap-2"
-                >
-                  {saveMutation.isPending ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Save className="size-4" />
-                  )}
-                  Save Firebase Settings
-                </Button>
-              </div>
-            </div>
-          </Card>
-            </section>
 
             {/* SECTION: WEBRTC CALLING (TURN / STUN) */}
             <CallingTurnCard />

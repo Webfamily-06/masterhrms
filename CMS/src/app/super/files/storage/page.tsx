@@ -52,7 +52,9 @@ import {
   CalendarClock,
   Layers,
   Gauge,
+  Cloud,
 } from 'lucide-react';
+import { SuperR2StorageTab } from '@/components/storage/SuperR2StorageTab';
 
 const Chart = dynamic(() => import('react-apexcharts'), { ssr: false });
 
@@ -84,6 +86,7 @@ export default function SuperStorageAdministrationPage() {
   const [forecastLookback, setForecastLookback] = useState<number>(30);
   const [quotaTenant, setQuotaTenant] = useState<{ id: string; name: string } | null>(null);
   const [quotaInputGb, setQuotaInputGb] = useState<string>('');
+  const [r2ExplorerTenantId, setR2ExplorerTenantId] = useState<string | null>(null);
 
   // Retention Execution Controls
   const [retentionTenantId, setRetentionTenantId] = useState<string>('');
@@ -534,6 +537,10 @@ export default function SuperStorageAdministrationPage() {
             <HardDrive className="size-3.5" />
             Fleet &amp; Quotas
           </TabsTrigger>
+          <TabsTrigger value="r2" className="text-xs gap-1.5 py-1.5">
+            <Cloud className="size-3.5" />
+            Cloudflare R2 &amp; Dedicated Buckets
+          </TabsTrigger>
           <TabsTrigger value="forecasting" className="text-xs gap-1.5 py-1.5">
             <TrendingUp className="size-3.5" />
             Growth &amp; Watchlist
@@ -709,6 +716,9 @@ export default function SuperStorageAdministrationPage() {
                       Plan / Quota Source
                     </th>
                     <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold p-3">
+                      Dedicated R2 Bucket
+                    </th>
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold p-3">
                       Consumption
                     </th>
                     <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold p-3">
@@ -728,14 +738,14 @@ export default function SuperStorageAdministrationPage() {
                 <tbody className="divide-y divide-border/60">
                   {isLoading ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-muted-foreground">
+                      <td colSpan={8} className="py-12 text-center text-muted-foreground">
                         <Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
                         Loading tenant fleet storage data...
                       </td>
                     </tr>
                   ) : tenantsList.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-muted-foreground">
+                      <td colSpan={8} className="py-12 text-center text-muted-foreground">
                         No tenants match the selected filter criteria.
                       </td>
                     </tr>
@@ -753,6 +763,30 @@ export default function SuperStorageAdministrationPage() {
                               {t.plan}
                             </Badge>
                             <div className="text-[10px] tabular-nums text-muted-foreground mt-0.5">{t.quotaSource}</div>
+                          </td>
+                          <td className="p-3">
+                            <div className="font-mono text-[11px] font-medium text-foreground">
+                              {t.r2BucketName || `masterhrms-${t.slug}`}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground flex items-center gap-1 mt-0.5">
+                              <span>{t.r2Location || 'APAC'}</span>
+                              <span>·</span>
+                              <span
+                                className={
+                                  t.r2Status === 'provisioned'
+                                    ? 'text-emerald-600 font-medium'
+                                    : t.r2Status === 'error'
+                                    ? 'text-rose-600 font-medium'
+                                    : 'text-amber-600 font-medium'
+                                }
+                              >
+                                {t.r2Status === 'provisioned'
+                                  ? 'R2 Live'
+                                  : t.r2Status === 'error'
+                                  ? 'R2 Error'
+                                  : 'R2 Assigned'}
+                              </span>
+                            </div>
                           </td>
                           <td className="p-3 tabular-nums">
                             <div className="font-medium text-foreground">{t.formattedUsed}</div>
@@ -796,6 +830,18 @@ export default function SuperStorageAdministrationPage() {
                           </td>
                           <td className="p-3 pr-4 text-right">
                             <div className="inline-flex items-center gap-1">
+                              <Button
+                                variant="soft"
+                                size="xs"
+                                onClick={() => {
+                                  setR2ExplorerTenantId(t.id);
+                                  setActiveTab('r2');
+                                }}
+                                title="Browse organization's dedicated Cloudflare R2 bucket"
+                              >
+                                <Cloud className="size-3" />
+                                R2 Bucket
+                              </Button>
                               <Button
                                 variant="ghost"
                                 size="xs"
@@ -859,6 +905,14 @@ export default function SuperStorageAdministrationPage() {
               </div>
             )}
           </Card>
+        </TabsContent>
+
+        {/* TAB 1B: CLOUDFLARE R2 MASTER & DEDICATED PER-ORGANIZATION BUCKETS */}
+        <TabsContent value="r2" className="space-y-5">
+          <SuperR2StorageTab
+            initialExplorerTenantId={r2ExplorerTenantId}
+            onExplorerTenantConsumed={() => setR2ExplorerTenantId(null)}
+          />
         </TabsContent>
 
         {/* TAB 2: FLEET GROWTH CHART & EXHAUSTION WATCHLIST */}

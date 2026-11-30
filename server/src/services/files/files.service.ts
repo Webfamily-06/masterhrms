@@ -1234,7 +1234,7 @@ export class FilesService {
       }
     }
 
-    const storageProvider = StorageProviderFactory.getProvider();
+    const storageProvider = await StorageProviderFactory.getProviderForTenant(file.tenantId || null);
     const isFromTrash = file.status === "TRASHED" || !!file.deletedAt;
 
     await prisma.$transaction(async (tx) => {
@@ -1639,6 +1639,7 @@ export class FilesService {
       formattedSize: isFolder ? `${item._count.children} items` : FilesService.formatBytes(item.fileSize),
       url: item.url,
       filePath: item.filePath,
+      storageDisk: item.storageDisk,
       folder: item.folder,
       isFolder,
       parentId: item.parentId,
@@ -1693,7 +1694,10 @@ export class FilesService {
 
     const latestVersion = item.versions?.[0];
     const storageKey = latestVersion?.storageKey || item.filePath;
-    const storageProvider = StorageProviderFactory.getProvider();
+    const isLegacyLocal = String(item.storageDisk || "").toUpperCase() === "LOCAL";
+    const storageProvider = isLegacyLocal
+      ? StorageProviderFactory.getLocalProvider()
+      : await StorageProviderFactory.getProviderForTenant(item.tenantId || null);
     const expiresIn = options.expiresInSeconds || 300;
 
     const signedUrl = await storageProvider.getSignedDownloadUrl(
@@ -1746,7 +1750,10 @@ export class FilesService {
 
     const latestVersion = item.versions?.[0];
     const storageKey = latestVersion?.storageKey || item.filePath;
-    const storageProvider = StorageProviderFactory.getProvider();
+    const isLegacyLocal = String(item.storageDisk || "").toUpperCase() === "LOCAL";
+    const storageProvider = isLegacyLocal
+      ? StorageProviderFactory.getLocalProvider()
+      : await StorageProviderFactory.getProviderForTenant(item.tenantId || null);
     const expiresIn = options.expiresInSeconds || 300;
 
     const signedUrl = await storageProvider.getSignedPreviewUrl(

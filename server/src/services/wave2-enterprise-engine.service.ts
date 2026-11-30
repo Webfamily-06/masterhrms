@@ -164,13 +164,13 @@ export function generateIndiaStatutoryCalendarForMonth(year: number, month1To12:
   // Add quarterly Form 138 / 24Q on quarter-end months (Jun, Sep, Dec, Mar)
   if ([3, 6, 9, 12].includes(month1To12)) {
     const qLabel = month1To12 === 6 ? "Q1" : month1To12 === 9 ? "Q2" : month1To12 === 12 ? "Q3" : "Q4";
-    const dueDay = month1To12 === 3 ? 31 : 31;
-    const qDueMonth = month1To12 === 3 ? 4 : dueMonth; // Q4 due May 31; Q1-Q3 due end of following month
+    const qDueMonth = month1To12 === 3 ? 4 : dueMonth; // Q4 due May 31; Q1-Q3 due end of following month (Jul 31, Oct 31, Jan 31)
+    const lastDayOfDueMonth = new Date(Date.UTC(dueYear, qDueMonth + 1, 0)).getUTCDate();
     tasks.push({
       complianceType: "tds_24q_138",
       title: `Quarterly Salary TDS Statement Form 138 / 24Q (${qLabel} ${year})`,
       periodLabel: `${qLabel} ${year}`,
-      dueDate: new Date(Date.UTC(dueYear, qDueMonth, Math.min(dueDay, 30))),
+      dueDate: new Date(Date.UTC(dueYear, qDueMonth, lastDayOfDueMonth)),
     });
   }
 

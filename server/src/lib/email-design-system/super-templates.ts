@@ -354,7 +354,7 @@ export const UNIVERSAL_SUPER_ADMIN_TEMPLATES: SuperUniversalEmailTemplate[] = [
   {
     id: "et-1",
     name: "Welcome & Workspace Setup Email",
-    subject: "Welcome to MasterHRMS — {{company_name}} Workspace Ready",
+    subject: "Welcome to MasterHRMS — {{company_name}} Account Access & Login Credentials",
     category: "Onboarding",
     variables: [
       "{{tenant_logo_url}}",
@@ -362,31 +362,45 @@ export const UNIVERSAL_SUPER_ADMIN_TEMPLATES: SuperUniversalEmailTemplate[] = [
       "{{admin_name}}",
       "{{plan_name}}",
       "{{login_url}}",
+      "{{login_email}}",
+      "{{username}}",
+      "{{password}}",
       "{{support_email}}",
     ],
     html_body: renderUniversalEmail(
       {
         id: "et-1",
-        subject: "Welcome to MasterHRMS — {{company_name}} Workspace Ready",
+        subject: "Welcome to MasterHRMS — {{company_name}} Account Access & Login Credentials",
         category: "Onboarding",
         heroTitle: "Welcome to MasterHRMS",
         heroSubtitle: "Your workspace for {{company_name}} is ready to launch",
         statusBadge: { label: "Workspace Ready", tone: "success" },
         greeting: "Hello {{admin_name}},",
         messages: [
-          "Your organization workspace for <strong>{{company_name}}</strong> has been provisioned on the <strong>{{plan_name}}</strong> plan. Sign in below to configure departments, invite employees, and launch HR operations.",
+          "Your organization workspace for <strong>{{company_name}}</strong> has been provisioned on the <strong>{{plan_name}}</strong> plan. Use your account access credentials below to sign in, configure departments, invite employees, and launch HR operations.",
         ],
-        detailsTitle: "Workspace Overview",
+        detailsTitle: "Account Access & Login Credentials",
         details: [
           { label: "Organization", value: "{{company_name}}" },
           { label: "Administrator", value: "{{admin_name}}" },
           { label: "Subscribed Plan", value: "{{plan_name}}" },
+          { label: "Account Login URL", value: "{{login_url}}" },
+          { label: "Username / Email ID", value: "{{login_email}}" },
+          { label: "Password", value: "{{password}}", badgeTone: "info" },
         ],
+        reminder: {
+          title: "Keep Your Credentials Secure",
+          message:
+            "Sign in with the Login URL, Email ID, and Password above. For account security, we recommend updating your password right after your first sign-in under Profile & Security.",
+          tone: "info",
+        },
         primaryAction: {
-          label: "Launch Workspace",
+          label: "Sign In to Workspace",
           url: "{{login_url}}",
           tone: "primary",
         },
+        supportingNote:
+          "If the button above does not open, paste your direct login URL in a browser: {{login_url}}",
       },
       TEMPLATE_PLACEHOLDER_BRANDING
     ),

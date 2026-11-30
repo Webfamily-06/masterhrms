@@ -22,10 +22,16 @@ export default function HrPayrollFormsPage() {
   const [auditSearch, setAuditSearch] = useState("");
   const [auditFilter, setAuditFilter] = useState<"all" | "non_compliant" | "fixed_term" | "missing_letter">("all");
 
-  const { data: formsData, isLoading, refetch } = useQuery<any>({
-    queryKey: ["hr-payroll-forms-summary"],
+  const {
+    data: formsData,
+    isLoading,
+    isFetching: isFormsFetching,
+    error: formsError,
+    refetch,
+  } = useQuery<any>({
+    queryKey: ["hr-payroll-forms-summary", year, month],
     queryFn: async () => {
-      const res: any = await api.get("/api/v1/hr/payroll/forms/summary");
+      const res: any = await api.get(`/api/v1/hr/payroll/forms/summary?year=${year}&month=${month}`);
       return res?.data || res || {};
     },
   });
@@ -33,6 +39,8 @@ export default function HrPayrollFormsPage() {
   const {
     data: auditData,
     isLoading: isAuditLoading,
+    isFetching: isAuditFetching,
+    error: auditError,
     refetch: refetchAudit,
   } = useQuery<any>({
     queryKey: ["compliance-labour-codes-wage-audit"],
@@ -74,9 +82,9 @@ export default function HrPayrollFormsPage() {
       if (auditFilter === "missing_letter" && row.hasAppointmentLetter) return false;
       if (!q) return true;
       return (
-        String(row.employeeName).toLowerCase().includes(q) ||
-        String(row.employeeCode).toLowerCase().includes(q) ||
-        String(row.departmentName).toLowerCase().includes(q)
+        String(row.employeeName ?? "").toLowerCase().includes(q) ||
+        String(row.employeeCode ?? "").toLowerCase().includes(q) ||
+        String(row.departmentName ?? "").toLowerCase().includes(q)
       );
     });
   }, [auditEmployees, auditSearch, auditFilter]);
@@ -86,10 +94,10 @@ export default function HrPayrollFormsPage() {
       setDownloadingCode(code);
       const fileName = `${code}_${year}_${String(month).padStart(2, "0")}.xlsx`;
       await api.download(
-        `/api/v1/hr/payroll/forms/${code}/download?year=${year}&month=${month}`,
+        `/api/v1/hr/payroll/forms/${encodeURIComponent(code)}/download?year=${year}&month=${month}`,
         fileName
       );
-      toast.success(`${code} downloaded (Excel in INR)`);
+      toast.success(`${code} downloaded (Excel)`);
     } catch (err: any) {
       toast.error(err?.message || `Failed to download ${code}`);
     } finally {
@@ -98,9 +106,10 @@ export default function HrPayrollFormsPage() {
   };
 
   const isIta2025Period = year > 2026 || (year === 2026 && month >= 4);
+  const loadError = (formsError || auditError) as any;
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Statutory Forms, Returns & Labour Codes Compliance"
         description="Income-tax Act 2025 (Form 130 / Form 138), Legacy FY 2025-26 (Form 16 / 24Q), EPF/ESIC/PT returns, and Four Labour Codes 50% Wage Rule & Fixed-Term Gratuity audit."
@@ -133,41 +142,55 @@ export default function HrPayrollFormsPage() {
             <Button
               variant="outline"
               size="sm"
+              disabled={isFormsFetching || isAuditFetching}
               onClick={() => {
                 refetch();
                 refetchAudit();
               }}
               className="h-9 gap-1.5"
             >
-              <i className="ph ph-arrows-clockwise text-base" />
-              <span>Refresh</span>
+              <i className={`ph ph-arrows-clockwise text-base ${isFormsFetching || isAuditFetching ? "animate-spin" : ""}`} />
+              <span>{isFormsFetching || isAuditFetching ? "Refreshing..." : "Refresh"}</span>
             </Button>
           </div>
         }
       />
 
+      {loadError && (
+        <Alert variant="ghost-danger">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>{loadError?.message || "Failed to load statutory compliance data."}</span>
+            <Button size="xs" variant="outline" onClick={() => { refetch(); refetchAudit(); }}>
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      )}
+
       {/* Statutory Period Triggering-Event Notice */}
-      <Alert variant="info" className="flex items-start gap-3">
-        <i className="ph-duotone ph-scales text-xl text-sky-600 mt-0.5 shrink-0" />
-        <div className="text-xs leading-relaxed">
-          <strong className="text-foreground">
-            Active Regulatory Framework ({SHORT_MONTHS[month - 1]} {year}):
-          </strong>{" "}
-          {isIta2025Period ? (
-            <>
-              Payments on or after <strong>April 1, 2026 (Tax Year 2026-27+)</strong> follow the{" "}
-              <strong>Income-tax Act, 2025</strong> — issue <strong>Form 130</strong> (replaces Form 16) and file{" "}
-              <strong>Form 138</strong> (replaces Form 24Q) under Section 392. All four{" "}
-              <strong>Labour Codes</strong> (50% Wage Rule &amp; 1-Year Fixed-Term Gratuity) are in force since{" "}
-              <strong>Nov 21, 2025</strong>.
-            </>
-          ) : (
-            <>
-              Payments on or before <strong>March 31, 2026 (FY 2025-26)</strong> follow the legacy{" "}
-              <strong>Income-tax Act, 1961</strong> (<strong>Form 16</strong> &amp; <strong>Form 24Q</strong>). Switch
-              to April 2026+ for <strong>Form 130 / Form 138</strong> under the Income-tax Act, 2025.
-            </>
-          )}
+      <Alert variant="ghost-info">
+        <div className="flex items-start gap-2.5 text-xs leading-relaxed">
+          <i className="ph-duotone ph-scales text-lg text-sky-600 mt-0.5 shrink-0" />
+          <div>
+            <strong className="text-foreground">
+              Active Regulatory Framework ({SHORT_MONTHS[month - 1]} {year}):
+            </strong>{" "}
+            {isIta2025Period ? (
+              <>
+                Payments on or after <strong>April 1, 2026 (Tax Year 2026-27+)</strong> follow the{" "}
+                <strong>Income-tax Act, 2025</strong> — issue <strong>Form 130</strong> (replaces Form 16) and file{" "}
+                <strong>Form 138</strong> (replaces Form 24Q) under Section 392. All four{" "}
+                <strong>Labour Codes</strong> (50% Wage Rule &amp; 1-Year Fixed-Term Gratuity) are in force since{" "}
+                <strong>Nov 21, 2025</strong>.
+              </>
+            ) : (
+              <>
+                Payments on or before <strong>March 31, 2026 (FY 2025-26)</strong> follow the legacy{" "}
+                <strong>Income-tax Act, 1961</strong> (<strong>Form 16</strong> &amp; <strong>Form 24Q</strong>). Switch
+                to April 2026+ for <strong>Form 130 / Form 138</strong> under the Income-tax Act, 2025.
+              </>
+            )}
+          </div>
         </div>
       </Alert>
 
@@ -258,8 +281,12 @@ export default function HrPayrollFormsPage() {
           {/* Forms Catalog Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {isLoading ? (
-              <div className="col-span-2 py-12 text-center text-muted-foreground">
+              <div className="col-span-2 py-8 text-center text-muted-foreground text-sm">
                 Loading statutory forms...
+              </div>
+            ) : statutoryForms.length === 0 ? (
+              <div className="col-span-2 py-8 text-center text-muted-foreground text-sm rounded-xl border border-border/80 bg-card">
+                No statutory forms configured for this period.
               </div>
             ) : (
               statutoryForms.map((form: any) => (

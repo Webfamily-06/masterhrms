@@ -28,6 +28,7 @@ import { authCredentialRateLimiter } from "../middleware/security-hardening.midd
 import { recordLoginHistory } from "../services/login-history.service";
 import { checkTenantIpAccess } from "../services/tenant-ip-restriction.service";
 import { createDeviceSession, getActiveSessions, revokeSession, revokeAllSessions, hashRefreshToken, rotateRefreshToken } from "../services/device-session.service";
+import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
 import { provisionTenantWithTrial } from "../lib/tenant-provisioning";
 import {
   resolveHostContext,
@@ -2555,6 +2556,11 @@ authRouter.post("/bootstrap-tenant", requireAuth, async (req: AuthRequest, res: 
       }
       return created;
     });
+    // Auto-assign dedicated Cloudflare R2 bucket for newly bootstrapped organization
+    const r2Storage = await R2TenantStorageService.autoProvisionOnTenantCreate(
+      tenant.id,
+      req.user!.userId
+    );
     const token = generateToken({
       userId: req.user!.userId,
       email: req.user!.email,
@@ -2562,7 +2568,7 @@ authRouter.post("/bootstrap-tenant", requireAuth, async (req: AuthRequest, res: 
       roles: ["hr_admin"],
       sessionId: req.user?.sessionId,
     });
-    return res.json({ success: true, tenant, token });
+    return res.json({ success: true, tenant, r2Storage, token });
   } catch (err: any) {
     return res.status(err instanceof z.ZodError ? 400 : err.status || (err.code === "P2002" ? 409 : 500)).json({ error: err.message || "Internal server error" });
   }

@@ -266,7 +266,7 @@ export async function executeWhatsAppEssIntent(params: {
         `Month-to-Date Present Days: ${presentDays}`;
     } else if (parsed.intent === "payslip_latest") {
       const latest = await db.payslip.findFirst({
-        where: { tenantId, employeeId: employee.id },
+        where: { tenantId, employeeId: employee.id, isPublished: true },
         orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
       });
       if (!latest) {

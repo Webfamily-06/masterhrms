@@ -811,19 +811,38 @@ payrollRouter.post("/salary-assignments", requireAuth, async (req: AuthRequest, 
       },
     });
 
-    // Calculate itemized salary items
+    // Calculate itemized salary items (resolve BASIC first so % of Basic components calculate accurately)
     if (structure && structure.items.length > 0) {
-      for (const item of structure.items) {
+      const activeItems = structure.items.filter((it: any) => it.component?.isActive !== false);
+      const basicItem = activeItems.find((it: any) => {
+        const code = String(it.component?.code || "").toUpperCase();
+        const name = String(it.component?.name || "").trim().toLowerCase();
+        return code === "BASIC" || code === "BASIC_SALARY" || name === "basic" || name === "basic salary";
+      });
+      let resolvedBasic = monthly * 0.5;
+      if (basicItem) {
+        const bCalc = String(basicItem.calculationType || basicItem.component?.calculationType || "fixed").toLowerCase();
+        const bVal = Number(basicItem.value ?? basicItem.component?.defaultValue ?? 0);
+        if (bCalc === "percentage_of_ctc" || bCalc === "pct_ctc") {
+          resolvedBasic = Math.round(((monthly * bVal) / 100) * 100) / 100;
+        } else if (bCalc === "fixed" || bCalc === "fixed_amount") {
+          resolvedBasic = Math.round(bVal * 100) / 100;
+        }
+      }
+
+      for (const item of activeItems) {
+        const calc = String(item.calculationType || item.component?.calculationType || "fixed").toLowerCase().trim();
+        const val = Number(item.value ?? item.component?.defaultValue ?? 0);
         let itemMonthly = 0;
-        if (item.calculationType === "percentage_of_ctc") {
-          itemMonthly = Math.round((monthly * Number(item.value)) / 100 * 100) / 100;
-        } else if (item.calculationType === "percentage_of_basic") {
-          const basic = monthly * 0.50;
-          itemMonthly = Math.round((basic * Number(item.value)) / 100 * 100) / 100;
-        } else if (item.calculationType === "fixed_amount") {
-          itemMonthly = Number(item.value);
+        if (calc === "percentage_of_ctc" || calc === "pct_ctc") {
+          itemMonthly = Math.round(((monthly * val) / 100) * 100) / 100;
+        } else if (calc === "percentage_of_basic" || calc === "percentage" || calc === "pct") {
+          itemMonthly = Math.round(((resolvedBasic * val) / 100) * 100) / 100;
+        } else if (calc === "percentage_of_gross" || calc === "pct_gross") {
+          itemMonthly = Math.round(((monthly * val) / 100) * 100) / 100;
         } else {
-          itemMonthly = Math.round((monthly * 0.10) * 100) / 100;
+          // fixed / fixed_amount
+          itemMonthly = Math.round(val * 100) / 100;
         }
 
         await prisma.employeeSalaryItem.create({
@@ -1318,6 +1337,7 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
         salaryAssignments: {
           where: { isCurrent: true },
           include: {
+            items: { include: { component: true } },
             structure: {
               include: { items: { include: { component: true } } },
             },
@@ -1562,7 +1582,61 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
         prorationFactor,
       };
 
+      const rawAssignItems = Array.isArray((assignment as any)?.items) ? (assignment as any).items : [];
+      const rawStructItems = Array.isArray((assignment as any)?.structure?.items)
+        ? (assignment as any).structure.items
+        : [];
+      const structureComponents =
+        rawAssignItems.length > 0
+          ? rawAssignItems
+              .filter((it: any) => it.component?.isActive !== false)
+              .map((it: any) => {
+                const comp = it.component || {};
+                const calcType = String(comp.calculationType || "fixed").toLowerCase();
+                const isPct = calcType.includes("percent") || calcType === "pct";
+                return {
+                  code: comp.code || "CUSTOM",
+                  name: comp.name || "Component",
+                  type: comp.type || "earning",
+                  calculationType: isPct ? calcType : "fixed",
+                  value: isPct
+                    ? Number(comp.defaultValue ?? it.monthlyAmount ?? 0)
+                    : Number(it.monthlyAmount ?? comp.defaultValue ?? 0),
+                  isTaxable: comp.isTaxable !== false,
+                  isStatutory: Boolean(comp.isStatutory),
+                  isActive: comp.isActive !== false,
+                };
+              })
+          : rawStructItems
+              .filter((si: any) => si.component?.isActive !== false)
+              .map((si: any) => {
+                const comp = si.component || {};
+                return {
+                  code: comp.code || "CUSTOM",
+                  name: comp.name || "Component",
+                  type: comp.type || "earning",
+                  calculationType: si.calculationType || comp.calculationType || "fixed",
+                  value: Number(si.value ?? comp.defaultValue ?? 0),
+                  isTaxable: comp.isTaxable !== false,
+                  isStatutory: Boolean(comp.isStatutory),
+                  isActive: comp.isActive !== false,
+                };
+              });
+
+      const activeDeclaration = emp.taxDeclarations?.[0] as any;
       const breakdown = computeEmployeePayrollBreakdown(empContext, attContext, {
+        structureComponents: structureComponents.length > 0 ? structureComponents : undefined,
+        declarations: activeDeclaration
+          ? {
+              taxRegime: activeDeclaration.taxRegime || emp.taxRegime || "new",
+              houseRentPaid: Number(activeDeclaration.houseRentPaid || 0),
+              section80C: Number(activeDeclaration.section80C || 0),
+              section80D: Number(activeDeclaration.section80D || 0),
+              section80G: Number(activeDeclaration.section80G || 0),
+              homeLoanInterest: Number(activeDeclaration.homeLoanInterest || 0),
+              otherIncome: Number(activeDeclaration.otherIncome || 0),
+            }
+          : undefined,
         reimbursements: totalReimbursements,
         statutoryRules: dbStatutoryRules as any,
         periodMonth,

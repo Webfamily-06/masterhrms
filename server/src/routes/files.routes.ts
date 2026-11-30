@@ -485,7 +485,7 @@ filesRouter.put(
         return res.status(403).json({ error: "Storage key does not match upload file ID." });
       }
 
-      const storageProvider = StorageProviderFactory.getProvider();
+      const storageProvider = StorageProviderFactory.getLocalProvider();
       if (storageProvider instanceof LocalStorageProvider) {
         // 3. Cryptographic HMAC token and expiry verification
         if (!token || !exp || !storageProvider.verifyUploadToken(key, exp, token)) {
@@ -977,7 +977,7 @@ filesRouter.get("/stream", async (req: Request, res: Response) => {
       return res.status(401).json({ error: "Missing required signed URL parameters." });
     }
 
-    const storageProvider = StorageProviderFactory.getProvider();
+    const storageProvider = StorageProviderFactory.getLocalProvider();
     if (storageProvider instanceof LocalStorageProvider) {
       const type = isInline ? "preview" : "download";
       const isValid = storageProvider.verifySignature(type, key, exp, sig);

@@ -16,11 +16,24 @@ import { computeEnpsMetrics } from "../services/engagement-engine.service";
 const HR_ADMIN_ROLES = [
   "super_admin",
   "tenant_admin",
+  "workspace_admin",
+  "admin",
   "company_admin",
   "hr_admin",
   "hr_manager",
   "hr",
   "payroll_admin",
+];
+const VALID_SKILL_CATEGORIES = ["technical", "leadership", "domain", "compliance", "functional", "soft_skills"];
+const VALID_EWA_ACTIONS = ["disburse", "recover", "reject"];
+const VALID_EWA_ADAPTERS = [
+  "sandbox_ewa_imps_v1",
+  "refyne",
+  "salaryse",
+  "razorpayx",
+  "razorpayx_imps",
+  "cashfree_payouts",
+  "manual_neft",
 ];
 
 function requireHrOrAdmin(req: AuthRequest, res: Response, next: any) {
@@ -112,18 +125,29 @@ hrSuccessionSkillsRouter.post("/skills", async (req: AuthRequest, res: Response)
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
     const { name, category = "technical", description, targetLevel = 4 } = req.body;
-    if (!name?.trim()) return res.status(400).json({ error: "Skill name is required." });
+    const cleanName = String(name || "").trim();
+    if (!cleanName) return res.status(400).json({ error: "Skill name is required." });
+    if (!VALID_SKILL_CATEGORIES.includes(String(category))) {
+      return res.status(400).json({ error: "Invalid skill category." });
+    }
+    const parsedTarget = Math.round(Number(targetLevel ?? 4));
+    if (!Number.isFinite(parsedTarget) || parsedTarget < 1 || parsedTarget > 5) {
+      return res.status(400).json({ error: "Target level must be an integer between 1 and 5." });
+    }
     const created = await db.competencySkill.create({
       data: {
         tenantId,
-        name: String(name).trim(),
+        name: cleanName,
         category,
-        description: description || null,
-        targetLevel: Math.min(5, Math.max(1, Number(targetLevel || 4))),
+        description: description ? String(description).trim() : null,
+        targetLevel: parsedTarget,
       },
     });
     return res.status(201).json(created);
   } catch (err: any) {
+    if (err?.code === "P2002") {
+      return res.status(409).json({ error: "A competency skill with this name already exists." });
+    }
     return res.status(500).json({ error: err.message || "Failed to add skill." });
   }
 });
@@ -136,22 +160,38 @@ hrSuccessionSkillsRouter.post("/assessments", async (req: AuthRequest, res: Resp
     const { employeeId, skillId, currentLevel = 3, targetLevel = 4, notes } = req.body;
     if (!employeeId || !skillId) return res.status(400).json({ error: "Employee and skill are required." });
 
+    const parsedCurrent = Math.round(Number(currentLevel));
+    const parsedTarget = Math.round(Number(targetLevel));
+    if (!Number.isFinite(parsedCurrent) || parsedCurrent < 1 || parsedCurrent > 5) {
+      return res.status(400).json({ error: "Current level must be an integer between 1 and 5." });
+    }
+    if (!Number.isFinite(parsedTarget) || parsedTarget < 1 || parsedTarget > 5) {
+      return res.status(400).json({ error: "Target level must be an integer between 1 and 5." });
+    }
+
+    const [emp, skill] = await Promise.all([
+      db.employee.findFirst({ where: { id: String(employeeId), tenantId }, select: { id: true } }),
+      db.competencySkill.findFirst({ where: { id: String(skillId), tenantId }, select: { id: true } }),
+    ]);
+    if (!emp) return res.status(404).json({ error: "Employee not found in this workspace." });
+    if (!skill) return res.status(404).json({ error: "Competency skill not found in this workspace." });
+
     const saved = await db.employeeSkillAssessment.upsert({
-      where: { employeeId_skillId: { employeeId, skillId } },
+      where: { employeeId_skillId: { employeeId: emp.id, skillId: skill.id } },
       create: {
         tenantId,
-        employeeId,
-        skillId,
-        currentLevel: Math.min(5, Math.max(1, Number(currentLevel))),
-        targetLevel: Math.min(5, Math.max(1, Number(targetLevel))),
+        employeeId: emp.id,
+        skillId: skill.id,
+        currentLevel: parsedCurrent,
+        targetLevel: parsedTarget,
         assessedBy: actor,
-        notes: notes || null,
+        notes: notes ? String(notes).trim() : null,
       },
       update: {
-        currentLevel: Math.min(5, Math.max(1, Number(currentLevel))),
-        targetLevel: Math.min(5, Math.max(1, Number(targetLevel))),
+        currentLevel: parsedCurrent,
+        targetLevel: parsedTarget,
         assessedBy: actor,
-        notes: notes ?? undefined,
+        notes: notes !== undefined ? String(notes || "").trim() || null : undefined,
         assessedAt: new Date(),
       },
     });
@@ -166,16 +206,26 @@ hrSuccessionSkillsRouter.post("/critical-roles", async (req: AuthRequest, res: R
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
     const { roleTitle, departmentId, incumbentEmployeeId, criticality = "mission_critical", riskOfLoss = "medium" } = req.body;
-    if (!roleTitle?.trim()) return res.status(400).json({ error: "Critical role title is required." });
+    const cleanTitle = String(roleTitle || "").trim();
+    if (!cleanTitle) return res.status(400).json({ error: "Critical role title is required." });
+
+    if (departmentId) {
+      const dept = await db.department.findFirst({ where: { id: String(departmentId), tenantId }, select: { id: true } });
+      if (!dept) return res.status(404).json({ error: "Selected department not found." });
+    }
+    if (incumbentEmployeeId) {
+      const inc = await db.employee.findFirst({ where: { id: String(incumbentEmployeeId), tenantId }, select: { id: true } });
+      if (!inc) return res.status(404).json({ error: "Selected incumbent employee not found." });
+    }
 
     const created = await db.successionCriticalRole.create({
       data: {
         tenantId,
-        roleTitle: String(roleTitle).trim(),
+        roleTitle: cleanTitle,
         departmentId: departmentId || null,
         incumbentEmployeeId: incumbentEmployeeId || null,
-        criticality,
-        riskOfLoss,
+        criticality: ["mission_critical", "high", "strategic"].includes(String(criticality)) ? criticality : "mission_critical",
+        riskOfLoss: ["low", "medium", "high"].includes(String(riskOfLoss)) ? riskOfLoss : "medium",
       },
     });
     return res.status(201).json(created);
@@ -191,14 +241,33 @@ hrSuccessionSkillsRouter.post("/critical-roles/:roleId/nominate", async (req: Au
     const { candidateEmployeeId, readinessHorizon = "1_2_years", nineBoxCell, developmentPlanNotes } = req.body;
     if (!candidateEmployeeId) return res.status(400).json({ error: "Candidate employee is required." });
 
+    const [role, candidate] = await Promise.all([
+      db.successionCriticalRole.findFirst({ where: { id: req.params.roleId, tenantId } }),
+      db.employee.findFirst({ where: { id: String(candidateEmployeeId), tenantId }, select: { id: true } }),
+    ]);
+    if (!role) return res.status(404).json({ error: "Critical role not found." });
+    if (!candidate) return res.status(404).json({ error: "Candidate employee not found." });
+    if (role.incumbentEmployeeId && role.incumbentEmployeeId === candidate.id) {
+      return res.status(400).json({ error: "The current incumbent cannot be nominated as their own successor." });
+    }
+    const dup = await db.successionNomination.findFirst({
+      where: { tenantId, criticalRoleId: role.id, candidateEmployeeId: candidate.id, status: "active" },
+      select: { id: true },
+    });
+    if (dup) {
+      return res.status(409).json({ error: "This employee is already an active successor nominee for this role." });
+    }
+
     const created = await db.successionNomination.create({
       data: {
         tenantId,
-        criticalRoleId: req.params.roleId,
-        candidateEmployeeId,
-        readinessHorizon,
+        criticalRoleId: role.id,
+        candidateEmployeeId: candidate.id,
+        readinessHorizon: ["ready_now", "1_2_years", "2_3_years"].includes(String(readinessHorizon))
+          ? readinessHorizon
+          : "1_2_years",
         nineBoxCell: nineBoxCell || null,
-        developmentPlanNotes: developmentPlanNotes || null,
+        developmentPlanNotes: developmentPlanNotes ? String(developmentPlanNotes).trim() : null,
       },
     });
     return res.status(201).json(created);
@@ -303,22 +372,38 @@ hrEwaRouter.put("/policy", async (req: AuthRequest, res: Response) => {
       isActive = true,
     } = req.body;
 
+    const parsedMaxPct = Number(maxDrawdownPctOfEarned);
+    const parsedFee = Number(flatConvenienceFeeInr);
+    const parsedMinDays = Math.round(Number(minDaysWorkedRequired));
+    if (!Number.isFinite(parsedMaxPct) || parsedMaxPct < 10 || parsedMaxPct > 80) {
+      return res.status(400).json({ error: "Max drawdown cap must be between 10% and 80% of earned wage." });
+    }
+    if (!Number.isFinite(parsedFee) || parsedFee < 0 || parsedFee > 5000) {
+      return res.status(400).json({ error: "Flat convenience fee must be between 0 and 5,000." });
+    }
+    if (!Number.isFinite(parsedMinDays) || parsedMinDays < 1 || parsedMinDays > 31) {
+      return res.status(400).json({ error: "Minimum worked days required must be an integer between 1 and 31." });
+    }
+    const cleanAdapter = VALID_EWA_ADAPTERS.includes(String(payoutAdapter))
+      ? String(payoutAdapter)
+      : "sandbox_ewa_imps_v1";
+
     const saved = await db.ewaPolicyConfig.upsert({
       where: { tenantId },
       create: {
         tenantId,
-        maxDrawdownPctOfEarned: Number(maxDrawdownPctOfEarned),
-        flatConvenienceFeeInr: Number(flatConvenienceFeeInr),
-        minDaysWorkedRequired: Number(minDaysWorkedRequired),
-        payoutAdapter,
+        maxDrawdownPctOfEarned: parsedMaxPct,
+        flatConvenienceFeeInr: parsedFee,
+        minDaysWorkedRequired: parsedMinDays,
+        payoutAdapter: cleanAdapter,
         autoRecoverInPayroll: Boolean(autoRecoverInPayroll),
         isActive: Boolean(isActive),
       },
       update: {
-        maxDrawdownPctOfEarned: Number(maxDrawdownPctOfEarned),
-        flatConvenienceFeeInr: Number(flatConvenienceFeeInr),
-        minDaysWorkedRequired: Number(minDaysWorkedRequired),
-        payoutAdapter,
+        maxDrawdownPctOfEarned: parsedMaxPct,
+        flatConvenienceFeeInr: parsedFee,
+        minDaysWorkedRequired: parsedMinDays,
+        payoutAdapter: cleanAdapter,
         autoRecoverInPayroll: Boolean(autoRecoverInPayroll),
         isActive: Boolean(isActive),
       },
@@ -334,8 +419,21 @@ hrEwaRouter.post("/requests/:id/action", async (req: AuthRequest, res: Response)
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
     const { action } = req.body; // disburse | recover | reject
+    if (!VALID_EWA_ACTIONS.includes(String(action))) {
+      return res.status(400).json({ error: "Action must be one of: disburse, recover, reject." });
+    }
     const existing = await db.ewaDrawdownRequest.findFirst({ where: { id: req.params.id, tenantId } });
     if (!existing) return res.status(404).json({ error: "EWA drawdown request not found." });
+
+    if (["recovered_in_payroll", "rejected"].includes(existing.status)) {
+      return res.status(400).json({ error: `Cannot perform '${action}' on an already ${existing.status} request.` });
+    }
+    if (action === "disburse" && existing.status !== "requested") {
+      return res.status(400).json({ error: "Only requested drawdowns can be disbursed." });
+    }
+    if (action === "recover" && existing.status !== "disbursed") {
+      return res.status(400).json({ error: "Only disbursed drawdowns can be marked recovered." });
+    }
 
     let data: any = {};
     if (action === "disburse") {
@@ -473,39 +571,66 @@ hrPeopleAnalyticsAiRouter.use(requireAuth, resolveTenantContext, requireAddon("p
 async function buildLivePeopleAnalytics(db: any, tenantId: string) {
   const today = new Date();
   const todayDate = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+  const sixtyDaysAgo = new Date(todayDate.getTime() - 60 * 86400000);
 
-  const [employees, exits, enpsResponses, appraisals, presentToday] = await Promise.all([
-    db.employee.findMany({
-      where: { tenantId, status: { not: "terminated" } },
-      select: {
-        id: true,
-        employeeCode: true,
-        firstName: true,
-        lastName: true,
-        position: true,
-        gender: true,
-        salary: true,
-        joinedAt: true,
-        department: { select: { name: true } },
-      },
-    }),
-    db.employeeExit.count({ where: { tenantId } }),
-    db.engagementSurveyResponse.findMany({ where: { tenantId }, select: { enpsScore: true }, take: 300 }),
-    db.appraisalParticipant.findMany({
-      where: { tenantId },
-      select: { employeeId: true, calibratedRating: true, computedScore: true },
-      orderBy: { createdAt: "desc" },
-      take: 300,
-    }),
-    db.attendance.count({ where: { tenantId, date: todayDate } }),
-  ]);
+  const [employees, exits, enpsResponses, appraisals, presentToday, recentAbsences, salaryAssignments] =
+    await Promise.all([
+      db.employee.findMany({
+        where: { tenantId, status: { not: "terminated" } },
+        select: {
+          id: true,
+          employeeCode: true,
+          firstName: true,
+          lastName: true,
+          position: true,
+          gender: true,
+          salary: true,
+          joinedAt: true,
+          department: { select: { name: true } },
+        },
+      }),
+      db.employeeExit.count({ where: { tenantId } }),
+      db.engagementSurveyResponse.findMany({ where: { tenantId }, select: { enpsScore: true } }),
+      db.appraisalParticipant.findMany({
+        where: { tenantId },
+        select: { employeeId: true, calibratedRating: true, computedWeightedScore: true },
+        orderBy: { createdAt: "desc" },
+      }),
+      db.attendance.count({
+        where: {
+          tenantId,
+          date: todayDate,
+          status: { in: ["present", "late", "half_day", "wfh"] },
+        },
+      }),
+      db.attendance.groupBy({
+        by: ["employeeId"],
+        where: { tenantId, date: { gte: sixtyDaysAgo }, status: "absent" },
+        _count: { id: true },
+      }).catch(() => []),
+      db.employeeSalaryAssignment.findMany({
+        where: { tenantId, isCurrent: true },
+        select: { employeeId: true, ctcMonthly: true, effectiveFrom: true },
+      }).catch(() => []),
+    ]);
 
   const ratingByEmp = new Map<string, number>();
   for (const a of appraisals as any[]) {
     if (!ratingByEmp.has(a.employeeId)) {
-      const r = Number(a.calibratedRating ?? a.computedScore ?? 0);
+      const r = Number(a.calibratedRating ?? a.computedWeightedScore ?? 0);
       if (r > 0) ratingByEmp.set(a.employeeId, r);
     }
+  }
+  const absentsByEmp = new Map<string, number>();
+  for (const row of recentAbsences as any[]) {
+    absentsByEmp.set(row.employeeId, Number(row._count?.id || 0));
+  }
+  const salaryByEmp = new Map<string, { ctcMonthly: number; effectiveFrom: Date | null }>();
+  for (const s of salaryAssignments as any[]) {
+    salaryByEmp.set(s.employeeId, {
+      ctcMonthly: Number(s.ctcMonthly || 0),
+      effectiveFrom: s.effectiveFrom ? new Date(s.effectiveFrom) : null,
+    });
   }
 
   let femaleCount = 0;
@@ -520,7 +645,8 @@ async function buildLivePeopleAnalytics(db: any, tenantId: string) {
     else if (g.startsWith("m")) maleCount++;
     else otherCount++;
 
-    const monthlySal = Number(e.salary || 0);
+    const assignInfo = salaryByEmp.get(e.id);
+    const monthlySal = Number(e.salary || 0) > 0 ? Number(e.salary) : Number(assignInfo?.ctcMonthly || 0);
     monthlyPayrollBurnInr += monthlySal;
     const deptName = e.department?.name || "Unassigned";
     const curDept = deptCounts.get(deptName) || { name: deptName, count: 0, monthlyCost: 0 };
@@ -533,10 +659,16 @@ async function buildLivePeopleAnalytics(db: any, tenantId: string) {
       0,
       (today.getFullYear() - joined.getFullYear()) * 12 + (today.getMonth() - joined.getMonth())
     );
+    const lastRevDate = assignInfo?.effectiveFrom || joined;
+    const monthsSinceLastRevision = Math.max(
+      0,
+      (today.getFullYear() - lastRevDate.getFullYear()) * 12 + (today.getMonth() - lastRevDate.getMonth())
+    );
     const risk = scoreEmployeeFlightRisk({
       tenureMonths,
       lastAppraisalRating: ratingByEmp.get(e.id) ?? null,
-      monthsSinceLastRevision: tenureMonths > 12 ? 15 : tenureMonths,
+      monthsSinceLastRevision,
+      absentDaysLast60d: absentsByEmp.get(e.id) ?? 0,
     });
 
     return {
@@ -569,6 +701,7 @@ async function buildLivePeopleAnalytics(db: any, tenantId: string) {
       attritionCount: exits,
       avgEnps: enps.totalResponses > 0 ? enps.enpsScore : null,
       presentTodayCount: presentToday,
+      topHighRiskNames: highRisk.slice(0, 5).map((r) => `${r.employeeName} (${r.riskScore}/100)`),
     },
     departmentBreakdown: Array.from(deptCounts.values()).sort((a, b) => b.monthlyCost - a.monthlyCost),
     flightRiskWatchlist: flightRiskList.sort((a, b) => b.riskScore - a.riskScore).slice(0, 20),
@@ -592,6 +725,7 @@ hrPeopleAnalyticsAiRouter.post("/ask", async (req: AuthRequest, res: Response) =
     const db = getTenantDb();
     const question = String(req.body.question || "").trim();
     if (!question) return res.status(400).json({ error: "Question is required." });
+    if (question.length > 500) return res.status(400).json({ error: "Question must be 500 characters or fewer." });
 
     const { metrics } = await buildLivePeopleAnalytics(db, tenantId);
     const reply = answerNaturalLanguageHrQuery(question, metrics);

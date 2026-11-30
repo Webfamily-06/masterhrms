@@ -37,8 +37,9 @@ function routeExists(rawPath) {
 const targets = [
   { file: "CMS/src/nav/registry.ts", regex: /path:\s*"(\/[^"]+)"/g },
   { file: "CMS/src/nav/hr-sidebar.ts", regex: /(?:path|to|href):\s*"(\/[^"]+)"/g },
+  { file: "CMS/src/nav/tenant-addons.ts", regex: /(?:path|to|href):\s*"(\/[^"]+)"/g },
   { file: "CMS/src/nav/employee-sidebar.ts", regex: /(?:path|to|href):\s*"(\/[^"]+)"/g },
-  { file: "CMS/src/nav/addon-navigation.ts", regex: /(?:path|to|href):\s*"(\/[^"]+)"/g },
+  { file: "CMS/src/lib/addon-navigation.ts", regex: /(?:route|path|to|href):\s*"(\/[^"]+)"/g },
   { file: "CMS/src/lib/navigation-registry.ts", regex: /"route":\s*"(\/[^"]+)"/g },
   { file: "CMS/src/components/layout/SuperShell.tsx", regex: /(?:path|to|href):\s*"(\/[^"]+)"/g },
   {

@@ -91,7 +91,12 @@ export const SAMPLE_VARS: Record<string, string> = {
   renewal_url: "https://example.com/subscription",
   admin_name: "Sarah Jenkins",
   user_name: "Sarah Jenkins",
-  login_url: "https://example.com/auth",
+  login_url: "https://acme.masterhrms.com/auth",
+  workspace_url: "https://acme.masterhrms.com",
+  login_email: "admin@acmeglobal.com",
+  username: "admin@acmeglobal.com",
+  email: "admin@acmeglobal.com",
+  password: "Welcome@2026#9x",
 
   // Payroll & Onboarding
   employee_name: "Alex Morgan",

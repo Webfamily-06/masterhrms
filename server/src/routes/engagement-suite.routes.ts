@@ -14,11 +14,15 @@ import {
 const HR_ENGAGEMENT_ROLES = [
   "super_admin",
   "tenant_admin",
+  "workspace_admin",
+  "admin",
   "company_admin",
   "hr_admin",
   "hr_manager",
   "hr",
 ];
+const VALID_SURVEY_TYPES = ["enps", "pulse", "onboarding", "onboarding_pulse", "exit", "culture"];
+const VALID_REWARD_CATEGORIES = ["voucher", "perk", "time_off", "merch", "experience", "learning"];
 
 function requireEngagementAdmin(req: AuthRequest, res: Response, next: any) {
   const roles = req.user?.roles || [];
@@ -149,17 +153,26 @@ hrEngagementRouter.get("/overview", async (req: AuthRequest, res: Response) => {
     );
     const celebrations = computeUpcomingCelebrations(employees, new Date(), 30);
 
-    // Strip employee identity for anonymous comments
+    // Strip employee identity AND mask department for k-anonymity (< 3 responses in department)
+    const deptResponseCounts = new Map<string, number>();
+    for (const r of responses as any[]) {
+      const key = r.department?.name || "General";
+      deptResponseCounts.set(key, (deptResponseCounts.get(key) || 0) + 1);
+    }
     const anonymousComments = responses
       .filter((r: any) => r.comment && r.comment.trim())
       .slice(0, 20)
-      .map((r: any) => ({
-        id: r.id,
-        departmentName: r.department?.name || "General",
-        enpsScore: r.enpsScore,
-        comment: r.comment,
-        submittedAt: r.submittedAt,
-      }));
+      .map((r: any) => {
+        const deptName = r.department?.name || "General";
+        const isMasked = (deptResponseCounts.get(deptName) || 0) < 3;
+        return {
+          id: r.id,
+          departmentName: isMasked ? "Anonymous Team (k<3)" : deptName,
+          enpsScore: r.enpsScore,
+          comment: r.comment,
+          submittedAt: r.submittedAt,
+        };
+      });
 
     return res.json({
       enps,
@@ -197,7 +210,13 @@ hrEngagementRouter.post("/surveys", async (req: AuthRequest, res: Response) => {
       minAnonymityCount = 3,
       questionsJson,
     } = req.body;
-    if (!title?.trim()) return res.status(400).json({ error: "Survey title is required." });
+    const cleanTitle = String(title || "").trim();
+    if (!cleanTitle) return res.status(400).json({ error: "Survey title is required." });
+    if (cleanTitle.length > 180) return res.status(400).json({ error: "Survey title must be 180 characters or fewer." });
+    const parsedMinAnon = Math.round(Number(minAnonymityCount ?? 3));
+    if (!Number.isFinite(parsedMinAnon) || parsedMinAnon < 1 || parsedMinAnon > 100) {
+      return res.status(400).json({ error: "Minimum anonymity threshold must be an integer between 1 and 100." });
+    }
 
     const defaultQuestions = [
       { id: "q1", prompt: "My manager provides clear, actionable feedback and supports my growth.", scale: 5 },
@@ -208,11 +227,11 @@ hrEngagementRouter.post("/surveys", async (req: AuthRequest, res: Response) => {
     const created = await db.engagementSurvey.create({
       data: {
         tenantId,
-        title: String(title).trim(),
-        description: description || null,
-        surveyType,
+        title: cleanTitle,
+        description: description ? String(description).trim() : null,
+        surveyType: VALID_SURVEY_TYPES.includes(String(surveyType)) ? surveyType : "enps",
         isAnonymous: Boolean(isAnonymous),
-        minAnonymityCount: Math.max(1, Number(minAnonymityCount || 3)),
+        minAnonymityCount: parsedMinAnon,
         status: "active",
         questionsJson: Array.isArray(questionsJson) && questionsJson.length > 0 ? questionsJson : defaultQuestions,
         startsAt: new Date(),
@@ -277,17 +296,27 @@ hrEngagementRouter.post("/rewards", async (req: AuthRequest, res: Response) => {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
     const { title, description, category = "voucher", pointsCost, stockCount } = req.body;
-    if (!title?.trim() || !Number(pointsCost)) {
-      return res.status(400).json({ error: "Reward title and points cost are required." });
+    const cleanTitle = String(title || "").trim();
+    const parsedPoints = Number(pointsCost);
+    if (!cleanTitle || !Number.isInteger(parsedPoints) || parsedPoints < 10) {
+      return res.status(400).json({ error: "Reward title and an integer points cost (at least 10) are required." });
+    }
+    let parsedStock: number | null = null;
+    if (stockCount != null && stockCount !== "") {
+      const s = Number(stockCount);
+      if (!Number.isInteger(s) || s < 0) {
+        return res.status(400).json({ error: "Stock count must be a non-negative integer." });
+      }
+      parsedStock = s;
     }
     const created = await db.rewardCatalogItem.create({
       data: {
         tenantId,
-        title: String(title).trim(),
-        description: description || null,
-        category,
-        pointsCost: Math.max(10, Number(pointsCost)),
-        stockCount: stockCount != null && stockCount !== "" ? Number(stockCount) : null,
+        title: cleanTitle,
+        description: description ? String(description).trim() : null,
+        category: VALID_REWARD_CATEGORIES.includes(String(category)) ? category : "voucher",
+        pointsCost: parsedPoints,
+        stockCount: parsedStock,
         isActive: true,
       },
     });
@@ -306,12 +335,23 @@ hrEngagementRouter.post("/redemptions/:id/fulfill", async (req: AuthRequest, res
     if (!["fulfilled", "rejected"].includes(status)) {
       return res.status(400).json({ error: "Status must be fulfilled or rejected." });
     }
+    const existing = await db.rewardRedemption.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Reward redemption request not found." });
+    }
+    if (existing.status !== "requested") {
+      return res.status(400).json({ error: `Redemption has already been ${existing.status}.` });
+    }
+
     const code =
       status === "fulfilled"
-        ? fulfillmentCode || `VCHR-${crypto.randomBytes(3).toString("hex").toUpperCase()}`
+        ? String(fulfillmentCode || "").trim() || `VCHR-${crypto.randomBytes(3).toString("hex").toUpperCase()}`
         : null;
-    const updated = await db.rewardRedemption.updateMany({
-      where: { id: req.params.id, tenantId },
+
+    await db.rewardRedemption.update({
+      where: { id: existing.id },
       data: {
         status,
         fulfillmentCode: code,
@@ -319,7 +359,18 @@ hrEngagementRouter.post("/redemptions/:id/fulfill", async (req: AuthRequest, res
         fulfilledAt: new Date(),
       },
     });
-    return res.json({ updatedCount: updated.count, fulfillmentCode: code });
+
+    // Restore stock when rejecting a redemption
+    if (status === "rejected" && existing.rewardItemId) {
+      await db.rewardCatalogItem
+        .updateMany({
+          where: { id: existing.rewardItemId, tenantId, stockCount: { not: null } },
+          data: { stockCount: { increment: 1 } },
+        })
+        .catch(() => {});
+    }
+
+    return res.json({ updatedCount: 1, fulfillmentCode: code });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update redemption." });
   }

@@ -37,7 +37,7 @@ export default function HrCompensationPlanningPage() {
   const [budgetPercent, setBudgetPercent] = useState("10");
   const [linkedAppraisalCycleId, setLinkedAppraisalCycleId] = useState("");
 
-  const { data: cyclesRes, isLoading: cyclesLoading, error: cyclesError } = useQuery<any>({
+  const { data: cyclesRes, isLoading: cyclesLoading, error: cyclesError, refetch: refetchCycles } = useQuery<any>({
     queryKey: ["hr-compensation-cycles"],
     queryFn: async () => {
       const res: any = await api.get("/hr/compensation/cycles");
@@ -46,7 +46,8 @@ export default function HrCompensationPlanningPage() {
     retry: false,
   });
 
-  const addonLocked = (cyclesError as any)?.status === 403 || (cyclesError as any)?.code === "ADDON_REQUIRED";
+  const errCode = (cyclesError as any)?.code || (cyclesError as any)?.data?.code;
+  const addonLocked = errCode === "ADDON_REQUIRED" || errCode === "ADDON_EXPIRED_READ_ONLY";
   const cycles: any[] = Array.isArray(cyclesRes?.cycles) ? cyclesRes.cycles : [];
   const appraisalCycles: any[] = Array.isArray(cyclesRes?.appraisalCycles) ? cyclesRes.appraisalCycles : [];
 
@@ -54,98 +55,154 @@ export default function HrCompensationPlanningPage() {
     if (!selectedCycleId && cycles.length > 0) setSelectedCycleId(cycles[0].id);
   }, [cycles, selectedCycleId]);
 
-  const { data: workbenchRes, isLoading: wbLoading } = useQuery<any>({
+  const { data: workbenchRes, isLoading: wbLoading, error: wbError, refetch: refetchWorkbench } = useQuery<any>({
     queryKey: ["hr-compensation-workbench", selectedCycleId],
     enabled: Boolean(selectedCycleId) && !addonLocked,
     queryFn: async () => {
       const res: any = await api.get(`/hr/compensation/cycles/${selectedCycleId}/workbench`);
       return res?.data || res || {};
     },
+    retry: false,
   });
 
-  const { data: arrearsRes, isLoading: arrearsLoading } = useQuery<any>({
+  const { data: arrearsRes, isLoading: arrearsLoading, error: arrearsError, refetch: refetchArrears } = useQuery<any>({
     queryKey: ["hr-compensation-arrears"],
     enabled: !addonLocked,
     queryFn: async () => {
       const res: any = await api.get("/hr/compensation/arrears");
       return res?.data || res || {};
     },
+    retry: false,
   });
 
   const createCycleMutation = useMutation({
-    mutationFn: async () =>
-      api.post("/hr/compensation/cycles", {
-        name: cycleName,
-        financialYear,
+    mutationFn: async () => {
+      const parsedBudget = budgetPercent.trim() === "" ? 10 : Number(budgetPercent);
+      return api.post("/hr/compensation/cycles", {
+        name: cycleName.trim(),
+        financialYear: financialYear.trim() || "2026-27",
         effectiveDate,
-        totalBudgetPercent: Number(budgetPercent) || 10,
+        totalBudgetPercent: parsedBudget,
         linkedAppraisalCycleId: linkedAppraisalCycleId || undefined,
-      }),
+      });
+    },
     onSuccess: (created: any) => {
-      toast.success("Compensation cycle created");
+      const data = created?.data || created || {};
+      toast.success("Compensation cycle created.");
       setCreateOpen(false);
       setCycleName("");
-      if (created?.id) setSelectedCycleId(created.id);
+      setFinancialYear("2026-27");
+      setEffectiveDate("2026-04-01");
+      setBudgetPercent("10");
+      setLinkedAppraisalCycleId("");
+      if (data?.id) setSelectedCycleId(data.id);
       queryClient.invalidateQueries({ queryKey: ["hr-compensation-cycles"] });
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to create cycle"),
+    onError: (err: any) => toast.error(err?.message || "Failed to create cycle."),
   });
 
   const initMutation = useMutation({
     mutationFn: async (id: string) => api.post(`/hr/compensation/cycles/${id}/initialize`, {}),
-    onSuccess: (res: any) => {
-      toast.success(`Initialized ${res?.proposalsCreated ?? 0} merit proposals and department budgets`);
+    onSuccess: (res: any, id: string) => {
+      const data = res?.data || res || {};
+      toast.success(`Initialized ${data?.proposalsCreated ?? 0} merit proposals and department budgets.`);
       queryClient.invalidateQueries({ queryKey: ["hr-compensation-cycles"] });
-      queryClient.invalidateQueries({ queryKey: ["hr-compensation-workbench", selectedCycleId] });
+      queryClient.invalidateQueries({ queryKey: ["hr-compensation-workbench", id] });
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to initialize cycle"),
+    onError: (err: any) => toast.error(err?.message || "Failed to initialize cycle."),
   });
 
   const updateProposalMutation = useMutation({
     mutationFn: async () =>
       api.put(`/hr/compensation/proposals/${editingProp.id}`, {
         proposedHikePct: Number(editHikePct),
-        lumpSumBonus: Number(editBonus) || 0,
-        exceptionReason: editReason || undefined,
+        lumpSumBonus: editBonus.trim() === "" ? 0 : Number(editBonus),
+        exceptionReason: editReason.trim() || undefined,
       }),
     onSuccess: () => {
-      toast.success("Proposal updated & budget utilization recalculated");
+      toast.success("Proposal updated & budget utilization recalculated.");
       setEditingProp(null);
+      setEditReason("");
       queryClient.invalidateQueries({ queryKey: ["hr-compensation-workbench", selectedCycleId] });
+      queryClient.invalidateQueries({ queryKey: ["hr-compensation-cycles"] });
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to update proposal"),
+    onError: (err: any) => toast.error(err?.message || "Failed to update proposal."),
   });
 
   const approveAllMutation = useMutation({
     mutationFn: async (id: string) => api.post(`/hr/compensation/cycles/${id}/approve-all`, {}),
-    onSuccess: (res: any) => {
-      toast.success(`Finance & HR approved ${res?.approvedCount ?? 0} proposal(s)`);
-      queryClient.invalidateQueries({ queryKey: ["hr-compensation-workbench", selectedCycleId] });
+    onSuccess: (res: any, id: string) => {
+      const data = res?.data || res || {};
+      toast.success(`Finance & HR approved ${data?.approvedCount ?? 0} proposal(s).`);
+      queryClient.invalidateQueries({ queryKey: ["hr-compensation-workbench", id] });
       queryClient.invalidateQueries({ queryKey: ["hr-compensation-cycles"] });
     },
-    onError: (err: any) => toast.error(err?.message || "Approval failed"),
+    onError: (err: any) => toast.error(err?.message || "Approval failed."),
   });
 
   const applyMutation = useMutation({
     mutationFn: async (id: string) => api.post(`/hr/compensation/cycles/${id}/apply`, {}),
-    onSuccess: (res: any) => {
+    onSuccess: (res: any, id: string) => {
+      const data = res?.data || res || {};
       toast.success(
-        `Applied ${res?.appliedCount ?? 0} revision(s) • ${res?.arrearsCreatedCount ?? 0} auto-arrear(s) queued for Payroll`
+        `Applied ${data?.appliedCount ?? 0} revision(s) • ${data?.arrearsCreatedCount ?? 0} auto-arrear(s) queued for Payroll.`
       );
-      queryClient.invalidateQueries({ queryKey: ["hr-compensation-workbench", selectedCycleId] });
+      queryClient.invalidateQueries({ queryKey: ["hr-compensation-workbench", id] });
       queryClient.invalidateQueries({ queryKey: ["hr-compensation-cycles"] });
       queryClient.invalidateQueries({ queryKey: ["hr-compensation-arrears"] });
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to apply cycle"),
+    onError: (err: any) => toast.error(err?.message || "Failed to apply cycle."),
   });
 
   const markArrearPaidMutation = useMutation({
     mutationFn: async (id: string) => api.post(`/hr/compensation/arrears/${id}/mark-paid`, {}),
     onSuccess: () => {
-      toast.success("Arrear entry marked paid");
+      toast.success("Arrear entry marked paid.");
       queryClient.invalidateQueries({ queryKey: ["hr-compensation-arrears"] });
     },
+    onError: (err: any) => toast.error(err?.message || "Failed to mark arrear as paid."),
   });
+
+  const handleCreateCycleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cycleName.trim()) {
+      toast.error("Cycle name is required.");
+      return;
+    }
+    if (!effectiveDate) {
+      toast.error("Effective date is required.");
+      return;
+    }
+    const parsedBudget = Number(budgetPercent);
+    if (!Number.isFinite(parsedBudget) || parsedBudget < 0 || parsedBudget > 100) {
+      toast.error("Org merit budget percentage must be between 0 and 100.");
+      return;
+    }
+    createCycleMutation.mutate();
+  };
+
+  const handleUpdateProposalSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProp) return;
+    const hike = Number(editHikePct);
+    const bonus = editBonus.trim() === "" ? 0 : Number(editBonus);
+    if (!Number.isFinite(hike) || hike < -50 || hike > 200) {
+      toast.error("Proposed hike percentage must be between -50% and 200%.");
+      return;
+    }
+    if (!Number.isFinite(bonus) || bonus < 0) {
+      toast.error("Lump-sum bonus cannot be negative.");
+      return;
+    }
+    const minBand = Number(editingProp.recommendedMinPct ?? 0);
+    const maxBand = Number(editingProp.recommendedMaxPct ?? 100);
+    const outsideBand = hike < minBand || hike > maxBand;
+    if (outsideBand && !editReason.trim()) {
+      toast.error("Justification notes are required when proposing outside the recommended merit band.");
+      return;
+    }
+    updateProposalMutation.mutate();
+  };
 
   const activeCycle = workbenchRes?.cycle || cycles.find((c) => c.id === selectedCycleId) || null;
   const deptBudgets: any[] = Array.isArray(workbenchRes?.departmentBudgets) ? workbenchRes.departmentBudgets : [];
@@ -162,33 +219,35 @@ export default function HrCompensationPlanningPage() {
 
   if (addonLocked) {
     return (
-      <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="w-full space-y-4">
         <PageHeader
           title="Enterprise Compensation & Increment Planning"
           description="Multi-layer department budgets, Rating × Compa-Ratio merit matrix, guardrails, and automatic payroll arrears."
         />
-        <Alert variant="warning" className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <i className="ph-duotone ph-lock-key text-2xl text-amber-600 shrink-0" />
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">
-                Add-on Required: Enterprise Compensation &amp; Increment Cycle (`compensation-planning`)
-              </h3>
-              <p className="text-xs text-muted-foreground mt-1">
-                Activate the <strong>Enterprise Compensation &amp; Increment Cycle</strong> add-on in App Marketplace to unlock multi-layer merit budgets, guardrails, effective-dated revisions, and auto-arrears.
-              </p>
+        <Alert variant="ghost-warning">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+            <div className="flex items-start gap-3">
+              <i className="ph-duotone ph-lock-key text-2xl text-amber-600 shrink-0" />
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  Add-on Required: Enterprise Compensation &amp; Increment Cycle (<code>compensation-planning</code>)
+                </h3>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Activate the <strong>Enterprise Compensation &amp; Increment Cycle</strong> add-on in App Marketplace to unlock multi-layer merit budgets, guardrails, effective-dated revisions, and auto-arrears.
+                </p>
+              </div>
             </div>
+            <Link to="/tenant/addon">
+              <Button variant="primary" size="sm">Open App Marketplace</Button>
+            </Link>
           </div>
-          <Link to="/tenant/addon">
-            <Button variant="primary" size="sm">Open App Marketplace</Button>
-          </Link>
         </Alert>
       </div>
     );
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Enterprise Compensation & Increment Workbench"
         description="Manage department merit budgets, Rating × Compa-Ratio guidelines, approval guardrails, revision letters, and automatic retroactive payroll arrears."
@@ -199,6 +258,17 @@ export default function HrCompensationPlanningPage() {
           </Button>
         }
       />
+
+      {cyclesError && !addonLocked && (
+        <Alert variant="ghost-danger">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+            <span className="text-xs">
+              {(cyclesError as any)?.message || "Failed to load compensation cycles."}
+            </span>
+            <Button size="xs" variant="outline" onClick={() => refetchCycles()}>Retry</Button>
+          </div>
+        </Alert>
+      )}
 
       {/* Tabs */}
       <div className="flex items-center gap-2 border-b border-border/80 pb-2">
@@ -249,10 +319,10 @@ export default function HrCompensationPlanningPage() {
                   )}
                   {["open_for_managers", "pending_hr", "pending_finance"].includes(activeCycle.status) && (
                     <Button size="sm" variant="outline" disabled={approveAllMutation.isPending} onClick={() => approveAllMutation.mutate(activeCycle.id)}>
-                      Approve All (HR + Finance)
+                      {approveAllMutation.isPending ? "Approving..." : "Approve All (HR + Finance)"}
                     </Button>
                   )}
-                  {["open_for_managers", "approved"].includes(activeCycle.status) && summary.approvedCount > 0 && (
+                  {["open_for_managers", "approved"].includes(activeCycle.status) && Number(summary.approvedCount || 0) > 0 && (
                     <Button size="sm" variant="success" disabled={applyMutation.isPending} onClick={() => applyMutation.mutate(activeCycle.id)}>
                       {applyMutation.isPending ? "Applying..." : "Apply to Payroll & Queue Arrears"}
                     </Button>
@@ -261,6 +331,17 @@ export default function HrCompensationPlanningPage() {
               )}
             </CardContent>
           </Card>
+
+          {wbError && (
+            <Alert variant="ghost-danger">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+                <span className="text-xs">
+                  {(wbError as any)?.message || "Failed to load compensation workbench."}
+                </span>
+                <Button size="xs" variant="outline" onClick={() => refetchWorkbench()}>Retry</Button>
+              </div>
+            </Alert>
+          )}
 
           {cyclesLoading ? (
             <div className="py-10 text-center text-sm text-muted-foreground">Loading compensation cycles...</div>
@@ -282,14 +363,14 @@ export default function HrCompensationPlanningPage() {
                 <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
                   <CardContent className="p-4">
                     <div className="text-xs text-muted-foreground">Total Merit Budget ({activeCycle.totalBudgetPercent}%)</div>
-                    <div className="text-xl font-bold mt-1">{formatCurrency(summary.totalBudget || 0)}</div>
-                    <div className="text-xs text-muted-foreground mt-1">Pool: {formatCurrency(summary.totalCurrentPool || 0)}</div>
+                    <div className="text-xl font-bold mt-1">{formatCurrency(Number(summary.totalBudget || 0))}</div>
+                    <div className="text-xs text-muted-foreground mt-1">Pool: {formatCurrency(Number(summary.totalCurrentPool || 0))}</div>
                   </CardContent>
                 </Card>
                 <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
                   <CardContent className="p-4">
                     <div className="text-xs text-muted-foreground">Proposed Annual Increment</div>
-                    <div className="text-xl font-bold text-primary mt-1">{formatCurrency(summary.totalProposedIncrease || 0)}</div>
+                    <div className="text-xl font-bold text-primary mt-1">{formatCurrency(Number(summary.totalProposedIncrease || 0))}</div>
                     <div className="text-xs text-muted-foreground mt-1">Utilization: {summary.utilizationPct || 0}%</div>
                   </CardContent>
                 </Card>
@@ -343,7 +424,7 @@ export default function HrCompensationPlanningPage() {
                 <CardHeader>
                   <CardTitle className="text-base font-semibold">Merit &amp; Increment Worksheet</CardTitle>
                   <CardDescription className="text-xs">
-                    Each proposed revision is checked against the Rating × Compa-Ratio matrix and Wave 0 Code on Wages 50% Rule.
+                    Each proposed revision is checked against the Rating × Compa-Ratio matrix and Code on Wages 50% Rule.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -377,12 +458,12 @@ export default function HrCompensationPlanningPage() {
                                 <div className="font-semibold">{p.appraisalRating ?? "—"} / 5</div>
                                 <div className="text-muted-foreground">CR {p.compaRatio}</div>
                               </td>
-                              <td className="p-3 text-right tabular-nums">{formatCurrency(p.currentAnnualCtc)}</td>
+                              <td className="p-3 text-right tabular-nums">{formatCurrency(Number(p.currentAnnualCtc || 0))}</td>
                               <td className="p-3 text-center text-xs tabular-nums text-muted-foreground">
                                 {p.recommendedMinPct}% – {p.recommendedMaxPct}%
                               </td>
                               <td className="p-3 text-center font-semibold tabular-nums text-primary">{p.proposedHikePct}%</td>
-                              <td className="p-3 text-right font-semibold tabular-nums">{formatCurrency(p.proposedAnnualCtc)}</td>
+                              <td className="p-3 text-right font-semibold tabular-nums">{formatCurrency(Number(p.proposedAnnualCtc || 0))}</td>
                               <td className="p-3">
                                 <div className="flex flex-wrap gap-1">
                                   <Badge variant={p.status === "applied" ? "success" : "soft"} className="capitalize">
@@ -427,7 +508,15 @@ export default function HrCompensationPlanningPage() {
               Pending arrears are automatically picked up by the Payroll Orchestrator during the next Payroll Run.
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-3">
+            {arrearsError && (
+              <Alert variant="ghost-danger">
+                <div className="flex items-center justify-between gap-3 w-full">
+                  <span className="text-xs">{(arrearsError as any)?.message || "Failed to load arrears ledger."}</span>
+                  <Button size="xs" variant="outline" onClick={() => refetchArrears()}>Retry</Button>
+                </div>
+              </Alert>
+            )}
             <div className="overflow-x-auto border border-border/80 rounded-lg">
               <table className="w-full text-sm">
                 <thead>
@@ -466,7 +555,12 @@ export default function HrCompensationPlanningPage() {
                         </td>
                         <td className="p-3 text-right">
                           {a.status !== "paid" && (
-                            <Button size="xs" variant="outline" onClick={() => markArrearPaidMutation.mutate(a.id)}>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={markArrearPaidMutation.isPending}
+                              onClick={() => markArrearPaidMutation.mutate(a.id)}
+                            >
                               Mark Paid
                             </Button>
                           )}
@@ -485,31 +579,32 @@ export default function HrCompensationPlanningPage() {
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader><DialogTitle>Create Compensation &amp; Increment Cycle</DialogTitle></DialogHeader>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              createCycleMutation.mutate();
-            }}
-            className="space-y-4 pt-2"
-          >
+          <form onSubmit={handleCreateCycleSubmit} className="space-y-4 pt-2">
             <div>
-              <label className="text-xs font-semibold block mb-1">Cycle Name</label>
-              <input required value={cycleName} onChange={(e) => setCycleName(e.target.value)} placeholder="e.g. FY 2026-27 Annual Merit Cycle" className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+              <label className="text-xs font-semibold block mb-1">Cycle Name *</label>
+              <input
+                required
+                maxLength={140}
+                value={cycleName}
+                onChange={(e) => setCycleName(e.target.value)}
+                placeholder="e.g. FY 2026-27 Annual Merit Cycle"
+                className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm"
+              />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold block mb-1">Effective Date (Retroactive Triggers Auto-Arrears)</label>
+                <label className="text-xs font-semibold block mb-1">Effective Date *</label>
                 <input required type="date" value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
               </div>
               <div>
-                <label className="text-xs font-semibold block mb-1">Org Merit Budget %</label>
-                <input required type="number" step="0.5" min="0" max="50" value={budgetPercent} onChange={(e) => setBudgetPercent(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                <label className="text-xs font-semibold block mb-1">Org Merit Budget % (0–100) *</label>
+                <input required type="number" step="0.5" min="0" max="100" value={budgetPercent} onChange={(e) => setBudgetPercent(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold block mb-1">Financial Year</label>
-                <input value={financialYear} onChange={(e) => setFinancialYear(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                <label className="text-xs font-semibold block mb-1">Financial Year *</label>
+                <input required maxLength={20} value={financialYear} onChange={(e) => setFinancialYear(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
               </div>
               <div>
                 <label className="text-xs font-semibold block mb-1">Link Appraisal Cycle (Optional)</label>
@@ -523,7 +618,7 @@ export default function HrCompensationPlanningPage() {
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-              <Button type="submit" variant="primary" disabled={createCycleMutation.isPending}>
+              <Button type="submit" variant="primary" disabled={!cycleName.trim() || createCycleMutation.isPending}>
                 {createCycleMutation.isPending ? "Creating..." : "Create Cycle"}
               </Button>
             </DialogFooter>
@@ -536,13 +631,7 @@ export default function HrCompensationPlanningPage() {
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>Adjust Increment Proposal</DialogTitle></DialogHeader>
           {editingProp && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                updateProposalMutation.mutate();
-              }}
-              className="space-y-4 pt-2"
-            >
+            <form onSubmit={handleUpdateProposalSubmit} className="space-y-4 pt-2">
               <div className="rounded-lg bg-muted/40 p-3 text-xs">
                 <div className="font-semibold">{editingProp.employeeName}</div>
                 <div className="text-muted-foreground">
@@ -551,17 +640,23 @@ export default function HrCompensationPlanningPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold block mb-1">Proposed Hike %</label>
-                  <input type="number" step="0.5" min="0" max="100" required value={editHikePct} onChange={(e) => setEditHikePct(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                  <label className="text-xs font-semibold block mb-1">Proposed Hike % *</label>
+                  <input type="number" step="0.5" min="-50" max="200" required value={editHikePct} onChange={(e) => setEditHikePct(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
                 </div>
                 <div>
                   <label className="text-xs font-semibold block mb-1">Lump-Sum Bonus</label>
-                  <input type="number" min="0" value={editBonus} onChange={(e) => setEditBonus(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                  <input type="number" min="0" step="100" value={editBonus} onChange={(e) => setEditBonus(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
                 </div>
               </div>
               <div>
-                <label className="text-xs font-semibold block mb-1">Exception / Justification Notes</label>
-                <textarea rows={2} value={editReason} onChange={(e) => setEditReason(e.target.value)} placeholder="Required if proposing outside merit band..." className="w-full rounded-lg border border-input bg-background p-2.5 text-sm" />
+                <label className="text-xs font-semibold block mb-1">
+                  Exception / Justification Notes
+                  {(Number(editHikePct) < Number(editingProp.recommendedMinPct ?? 0) ||
+                    Number(editHikePct) > Number(editingProp.recommendedMaxPct ?? 100)) && (
+                    <span className="text-amber-600 ml-1">(Required outside merit band)</span>
+                  )}
+                </label>
+                <textarea rows={2} maxLength={500} value={editReason} onChange={(e) => setEditReason(e.target.value)} placeholder="Required if proposing outside merit band..." className="w-full rounded-lg border border-input bg-background p-2.5 text-sm" />
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setEditingProp(null)}>Cancel</Button>

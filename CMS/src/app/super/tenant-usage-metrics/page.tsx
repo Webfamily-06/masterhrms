@@ -1396,7 +1396,7 @@ export default function TenantUsageMetricsPage() {
         {isLoading ? (
           <div className="p-16 flex flex-col items-center justify-center text-slate-500">
             <Loader2 className="w-8 h-8 animate-spin text-primary mb-3" />
-            <p className="text-xs font-medium">Aggregating real-time storage metrics from database...</p>
+            <p className="text-xs font-medium">Loading storage metrics from database...</p>
           </div>
         ) : isError ? (
           <div className="p-12 text-center text-rose-500">

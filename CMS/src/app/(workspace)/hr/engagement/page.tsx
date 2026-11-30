@@ -42,7 +42,7 @@ export default function HrEngagementSuitePage() {
   const [rewardPoints, setRewardPoints] = useState("100");
   const [rewardStock, setRewardStock] = useState("25");
 
-  const { data: overviewRes, isLoading, error } = useQuery<any>({
+  const { data: overviewRes, isLoading, error, refetch } = useQuery<any>({
     queryKey: ["hr-engagement-overview"],
     queryFn: async () => {
       const res: any = await api.get("/hr/engagement/overview");
@@ -51,7 +51,8 @@ export default function HrEngagementSuitePage() {
     retry: false,
   });
 
-  const addonLocked = (error as any)?.status === 403 || (error as any)?.code === "ADDON_REQUIRED";
+  const errCode = (error as any)?.code || (error as any)?.data?.code;
+  const addonLocked = errCode === "ADDON_REQUIRED" || errCode === "ADDON_EXPIRED_READ_ONLY";
   const enps = overviewRes?.enps || { totalResponses: 0, enpsScore: 0, band: "No Data", promoterPct: 0, passivePct: 0, detractorPct: 0 };
   const heatmap: any[] = Array.isArray(overviewRes?.departmentHeatmap) ? overviewRes.departmentHeatmap : [];
   const anonymousComments: any[] = Array.isArray(overviewRes?.anonymousComments) ? overviewRes.anonymousComments : [];
@@ -70,8 +71,8 @@ export default function HrEngagementSuitePage() {
   const createSurveyMut = useMutation({
     mutationFn: async () =>
       api.post("/hr/engagement/surveys", {
-        title: surveyTitle,
-        description: surveyDesc,
+        title: surveyTitle.trim(),
+        description: surveyDesc.trim(),
         surveyType,
         isAnonymous: true,
         minAnonymityCount: 3,
@@ -81,6 +82,7 @@ export default function HrEngagementSuitePage() {
       setSurveyOpen(false);
       setSurveyTitle("");
       setSurveyDesc("");
+      setSurveyType("enps");
       invalidate();
     },
     onError: (err: any) => toast.error(err?.message || "Failed to launch survey."),
@@ -93,12 +95,13 @@ export default function HrEngagementSuitePage() {
       toast.success("Survey status updated.");
       invalidate();
     },
+    onError: (err: any) => toast.error(err?.message || "Failed to update survey status."),
   });
 
   const createPollMut = useMutation({
     mutationFn: async () =>
       api.post("/hr/engagement/polls", {
-        question: pollQuestion,
+        question: pollQuestion.trim(),
         options: pollOptionsText.split("\n").map((s) => s.trim()).filter(Boolean),
         isAnonymous: true,
       }),
@@ -106,6 +109,7 @@ export default function HrEngagementSuitePage() {
       toast.success("Quick poll published to all employees.");
       setPollOpen(false);
       setPollQuestion("");
+      setPollOptionsText("Hybrid (3 days office)\nFull Remote\nFlexible Shift");
       invalidate();
     },
     onError: (err: any) => toast.error(err?.message || "Failed to launch poll."),
@@ -114,15 +118,18 @@ export default function HrEngagementSuitePage() {
   const createRewardMut = useMutation({
     mutationFn: async () =>
       api.post("/hr/engagement/rewards", {
-        title: rewardTitle,
+        title: rewardTitle.trim(),
         category: rewardCategory,
-        pointsCost: Number(rewardPoints),
-        stockCount: rewardStock ? Number(rewardStock) : null,
+        pointsCost: Math.round(Number(rewardPoints)),
+        stockCount: rewardStock.trim() !== "" ? Math.round(Number(rewardStock)) : null,
       }),
     onSuccess: () => {
       toast.success("Reward catalog item added.");
       setRewardOpen(false);
       setRewardTitle("");
+      setRewardCategory("voucher");
+      setRewardPoints("100");
+      setRewardStock("25");
       invalidate();
     },
     onError: (err: any) => toast.error(err?.message || "Failed to create reward item."),
@@ -131,15 +138,64 @@ export default function HrEngagementSuitePage() {
   const fulfillMut = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: "fulfilled" | "rejected" }) =>
       api.post(`/hr/engagement/redemptions/${id}/fulfill`, { status }),
-    onSuccess: (res: any) => {
+    onSuccess: (res: any, vars) => {
       const data = res?.data || res || {};
-      toast.success(data.fulfillmentCode ? `Fulfilled! Code: ${data.fulfillmentCode}` : "Redemption updated.");
+      if (vars.status === "rejected") {
+        toast.success("Redemption rejected and stock restored.");
+      } else {
+        toast.success(data.fulfillmentCode ? `Fulfilled! Code: ${data.fulfillmentCode}` : "Redemption fulfilled.");
+      }
       invalidate();
     },
+    onError: (err: any) => toast.error(err?.message || "Failed to process redemption."),
   });
 
+  const handleSurveySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!surveyTitle.trim()) {
+      toast.error("Survey title is required.");
+      return;
+    }
+    createSurveyMut.mutate();
+  };
+
+  const handlePollSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pollQuestion.trim()) {
+      toast.error("Poll question is required.");
+      return;
+    }
+    const opts = pollOptionsText.split("\n").map((s) => s.trim()).filter(Boolean);
+    if (opts.length < 2) {
+      toast.error("Provide at least 2 poll options (one per line).");
+      return;
+    }
+    createPollMut.mutate();
+  };
+
+  const handleRewardSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rewardTitle.trim()) {
+      toast.error("Reward name is required.");
+      return;
+    }
+    const pts = Number(rewardPoints);
+    if (!Number.isInteger(pts) || pts < 10) {
+      toast.error("Points cost must be a whole number of at least 10.");
+      return;
+    }
+    if (rewardStock.trim() !== "") {
+      const stk = Number(rewardStock);
+      if (!Number.isInteger(stk) || stk < 0) {
+        toast.error("Stock quantity must be a whole number (0 or more).");
+        return;
+      }
+    }
+    createRewardMut.mutate();
+  };
+
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Employee Engagement Suite"
         description="Measure anonymous eNPS & pulse sentiment by department, run company polls, celebrate milestones, and manage peer kudos & rewards."
@@ -164,8 +220,8 @@ export default function HrEngagementSuitePage() {
       />
 
       {addonLocked ? (
-        <Alert variant="warning">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <Alert variant="ghost-warning">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
             <div className="flex items-start gap-2.5">
               <i className="ph ph-lock-key text-lg mt-0.5" />
               <div>
@@ -185,6 +241,15 @@ export default function HrEngagementSuitePage() {
         </Alert>
       ) : (
         <>
+          {error && (
+            <Alert variant="ghost-danger">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+                <span className="text-xs">{(error as any)?.message || "Failed to load engagement analytics."}</span>
+                <Button size="xs" variant="outline" onClick={() => refetch()}>Retry</Button>
+              </div>
+            </Alert>
+          )}
+
           {/* KPI Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
@@ -221,7 +286,7 @@ export default function HrEngagementSuitePage() {
               <CardContent className="p-4 flex items-center justify-between">
                 <div>
                   <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Peer Kudos Awarded</p>
-                  <p className="text-2xl font-bold text-emerald-600 mt-1">{stats.totalKudosPoints.toLocaleString("en-IN")} pts</p>
+                  <p className="text-2xl font-bold text-emerald-600 mt-1">{Number(stats.totalKudosPoints || 0).toLocaleString("en-IN")} pts</p>
                   <p className="text-xs text-muted-foreground mt-0.5">{kudos.length} recognitions shared</p>
                 </div>
                 <div className="h-10 w-10 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
@@ -276,7 +341,7 @@ export default function HrEngagementSuitePage() {
           ) : (
             <>
               {activeTab === "enps" && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                   <Card className="lg:col-span-7 border border-border/80 rounded-xl bg-card shadow-xs">
                     <CardHeader>
                       <CardTitle className="text-base font-semibold">Department Sentiment Heatmap (k-Anonymity Enforced)</CardTitle>
@@ -352,7 +417,7 @@ export default function HrEngagementSuitePage() {
                             <div>
                               <p className="font-semibold text-sm text-foreground">{s.title}</p>
                               <p className="text-[11px] text-muted-foreground">
-                                {s.surveyType.toUpperCase()} • {s._count?.responses || 0} response(s)
+                                {String(s.surveyType || "").toUpperCase()} • {s._count?.responses || 0} response(s)
                               </p>
                             </div>
                             <div className="flex items-center gap-2">
@@ -360,6 +425,7 @@ export default function HrEngagementSuitePage() {
                               <Button
                                 size="xs"
                                 variant="outline"
+                                disabled={toggleSurveyMut.isPending}
                                 onClick={() =>
                                   toggleSurveyMut.mutate({
                                     id: s.id,
@@ -426,7 +492,7 @@ export default function HrEngagementSuitePage() {
               )}
 
               {activeTab === "kudos" && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                   <Card className="lg:col-span-7 border border-border/80 rounded-xl bg-card shadow-xs">
                     <CardHeader>
                       <CardTitle className="text-base font-semibold">Recent Peer Kudos Recognitions</CardTitle>
@@ -484,7 +550,7 @@ export default function HrEngagementSuitePage() {
               )}
 
               {activeTab === "rewards" && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                   <Card className="lg:col-span-5 border border-border/80 rounded-xl bg-card shadow-xs">
                     <CardHeader>
                       <CardTitle className="text-base font-semibold">Reward Catalog</CardTitle>
@@ -498,7 +564,7 @@ export default function HrEngagementSuitePage() {
                             <div>
                               <p className="text-sm font-semibold text-foreground">{r.title}</p>
                               <p className="text-[11px] text-muted-foreground capitalize">
-                                {r.category} {r.stockCount != null ? `• ${r.stockCount} left` : ""}
+                                {String(r.category || "").replace(/_/g, " ")} {r.stockCount != null ? `• ${r.stockCount} left` : ""}
                               </p>
                             </div>
                             <Badge variant="info">{r.pointsCost} pts</Badge>
@@ -543,9 +609,24 @@ export default function HrEngagementSuitePage() {
                                   </td>
                                   <td className="p-2.5 text-right">
                                     {red.status === "requested" && (
-                                      <Button size="xs" variant="success" onClick={() => fulfillMut.mutate({ id: red.id, status: "fulfilled" })}>
-                                        Issue Voucher
-                                      </Button>
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <Button
+                                          size="xs"
+                                          variant="success"
+                                          disabled={fulfillMut.isPending}
+                                          onClick={() => fulfillMut.mutate({ id: red.id, status: "fulfilled" })}
+                                        >
+                                          Issue Voucher
+                                        </Button>
+                                        <Button
+                                          size="xs"
+                                          variant="outline"
+                                          disabled={fulfillMut.isPending}
+                                          onClick={() => fulfillMut.mutate({ id: red.id, status: "rejected" })}
+                                        >
+                                          Reject
+                                        </Button>
+                                      </div>
                                     )}
                                   </td>
                                 </tr>
@@ -567,10 +648,17 @@ export default function HrEngagementSuitePage() {
       <Dialog open={surveyOpen} onOpenChange={setSurveyOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>Launch Anonymous eNPS / Pulse Survey</DialogTitle></DialogHeader>
-          <div className="space-y-3 py-2">
+          <form onSubmit={handleSurveySubmit} className="space-y-3 py-2">
             <div>
-              <label className="text-xs font-medium block mb-1">Survey Title</label>
-              <input value={surveyTitle} onChange={(e) => setSurveyTitle(e.target.value)} placeholder="Q4 2026 Workplace Pulse & eNPS" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              <label className="text-xs font-medium block mb-1">Survey Title *</label>
+              <input
+                required
+                maxLength={180}
+                value={surveyTitle}
+                onChange={(e) => setSurveyTitle(e.target.value)}
+                placeholder="Q4 2026 Workplace Pulse & eNPS"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              />
             </div>
             <div>
               <label className="text-xs font-medium block mb-1">Type</label>
@@ -578,19 +666,27 @@ export default function HrEngagementSuitePage() {
                 <option value="enps">eNPS + 3 Core Pulse Drivers</option>
                 <option value="pulse">Manager Effectiveness Pulse</option>
                 <option value="onboarding_pulse">New Joiner 30/60/90 Pulse</option>
+                <option value="culture">Culture &amp; Belonging Survey</option>
               </select>
             </div>
             <div>
               <label className="text-xs font-medium block mb-1">Description</label>
-              <textarea rows={2} value={surveyDesc} onChange={(e) => setSurveyDesc(e.target.value)} placeholder="Takes 60 seconds. Responses are strictly k-anonymized." className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={surveyDesc}
+                onChange={(e) => setSurveyDesc(e.target.value)}
+                placeholder="Takes 60 seconds. Responses are strictly k-anonymized."
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              />
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setSurveyOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!surveyTitle.trim() || createSurveyMut.isPending} onClick={() => createSurveyMut.mutate()}>
-              Launch Survey
-            </Button>
-          </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setSurveyOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!surveyTitle.trim() || createSurveyMut.isPending}>
+                {createSurveyMut.isPending ? "Launching..." : "Launch Survey"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
@@ -598,22 +694,35 @@ export default function HrEngagementSuitePage() {
       <Dialog open={pollOpen} onOpenChange={setPollOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>Launch Quick Company Poll</DialogTitle></DialogHeader>
-          <div className="space-y-3 py-2">
+          <form onSubmit={handlePollSubmit} className="space-y-3 py-2">
             <div>
-              <label className="text-xs font-medium block mb-1">Poll Question</label>
-              <input value={pollQuestion} onChange={(e) => setPollQuestion(e.target.value)} placeholder="Preferred format for next month's Town Hall?" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              <label className="text-xs font-medium block mb-1">Poll Question *</label>
+              <input
+                required
+                maxLength={240}
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value)}
+                placeholder="Preferred format for next month's Town Hall?"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              />
             </div>
             <div>
-              <label className="text-xs font-medium block mb-1">Options (one per line)</label>
-              <textarea rows={4} value={pollOptionsText} onChange={(e) => setPollOptionsText(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              <label className="text-xs font-medium block mb-1">Options (one per line, minimum 2) *</label>
+              <textarea
+                required
+                rows={4}
+                value={pollOptionsText}
+                onChange={(e) => setPollOptionsText(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              />
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPollOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!pollQuestion.trim() || createPollMut.isPending} onClick={() => createPollMut.mutate()}>
-              Publish Poll
-            </Button>
-          </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setPollOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!pollQuestion.trim() || createPollMut.isPending}>
+                {createPollMut.isPending ? "Publishing..." : "Publish Poll"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
@@ -621,10 +730,17 @@ export default function HrEngagementSuitePage() {
       <Dialog open={rewardOpen} onOpenChange={setRewardOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>Add Reward Catalog Item</DialogTitle></DialogHeader>
-          <div className="space-y-3 py-2">
+          <form onSubmit={handleRewardSubmit} className="space-y-3 py-2">
             <div>
-              <label className="text-xs font-medium block mb-1">Reward Name</label>
-              <input value={rewardTitle} onChange={(e) => setRewardTitle(e.target.value)} placeholder="INR 1,000 Amazon Pay Voucher" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              <label className="text-xs font-medium block mb-1">Reward Name *</label>
+              <input
+                required
+                maxLength={140}
+                value={rewardTitle}
+                onChange={(e) => setRewardTitle(e.target.value)}
+                placeholder="INR 1,000 Amazon Pay Voucher"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              />
             </div>
             <div className="grid grid-cols-3 gap-2.5">
               <div>
@@ -634,24 +750,25 @@ export default function HrEngagementSuitePage() {
                   <option value="time_off">Paid Day Off</option>
                   <option value="experience">Team Lunch</option>
                   <option value="merch">Company Swag</option>
+                  <option value="learning">Learning Stipend</option>
                 </select>
               </div>
               <div>
-                <label className="text-xs font-medium block mb-1">Points Cost</label>
-                <input type="number" value={rewardPoints} onChange={(e) => setRewardPoints(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm" />
+                <label className="text-xs font-medium block mb-1">Points Cost *</label>
+                <input required type="number" min={10} step={1} value={rewardPoints} onChange={(e) => setRewardPoints(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm" />
               </div>
               <div>
                 <label className="text-xs font-medium block mb-1">Stock Qty</label>
-                <input type="number" value={rewardStock} onChange={(e) => setRewardStock(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm" />
+                <input type="number" min={0} step={1} value={rewardStock} onChange={(e) => setRewardStock(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm" />
               </div>
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRewardOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!rewardTitle.trim() || createRewardMut.isPending} onClick={() => createRewardMut.mutate()}>
-              Save Reward
-            </Button>
-          </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRewardOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!rewardTitle.trim() || createRewardMut.isPending}>
+                {createRewardMut.isPending ? "Saving..." : "Save Reward"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

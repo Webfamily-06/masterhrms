@@ -2268,8 +2268,8 @@ html[data-sidebar-style="colored"] body #sidebar.sidebar {
   --muted-foreground: rgba(255, 255, 255, 0.78) !important;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--tenant-brand-color, #10b981) 86%, #0f172a) 0%,
-    color-mix(in srgb, var(--tenant-brand-color, #10b981) 76%, #020617) 100%
+    color-mix(in srgb, var(--primary, var(--tenant-brand-color, #2563eb)) 86%, #0f172a) 0%,
+    color-mix(in srgb, var(--primary, var(--tenant-brand-color, #2563eb)) 76%, #020617) 100%
   ) !important;
   color: #ffffff !important;
   border-color: rgba(255, 255, 255, 0.14) !important;
@@ -2325,7 +2325,7 @@ html[data-sidebar-style="gradient"] body #sidebar.sidebar {
   background: linear-gradient(
     180deg,
     #0f172a 0%,
-    color-mix(in srgb, var(--tenant-brand-color, #10b981) 70%, #0f172a) 100%
+    color-mix(in srgb, var(--primary, var(--tenant-brand-color, #2563eb)) 70%, #0f172a) 100%
   ) !important;
   color: #ffffff !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
@@ -2375,6 +2375,56 @@ html body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header {
   min-height: 64px !important;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent) !important;
   box-shadow: none !important;
+}
+
+/* TOP NAVBAR STYLES: Default (Glass) | Solid | Colored (Brand Accent) | Dark Slate */
+html[data-topbar-style="solid"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header {
+  background-color: var(--card) !important;
+  backdrop-filter: none !important;
+  border-bottom: 1px solid var(--border) !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06) !important;
+}
+html[data-topbar-style="colored"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--primary, #2563eb) 90%, #0f172a) 0%,
+    var(--primary, #2563eb) 100%
+  ) !important;
+  color: #ffffff !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16) !important;
+}
+html[data-topbar-style="colored"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header :is(span, p, i, svg, kbd) {
+  color: #ffffff !important;
+}
+html[data-topbar-style="colored"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header button {
+  background-color: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+}
+html[data-topbar-style="colored"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header button:hover {
+  background-color: rgba(255, 255, 255, 0.24) !important;
+}
+html[data-topbar-style="dark"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header {
+  background-color: #0f172a !important;
+  color: #f8fafc !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18) !important;
+}
+html[data-topbar-style="dark"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header :is(span, p, i, svg, kbd) {
+  color: #f1f5f9 !important;
+}
+html[data-topbar-style="dark"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header button {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+  color: #f8fafc !important;
+}
+html[data-topbar-style="dark"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header button:hover {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+}
+html[data-topbar-style="colored"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header kbd,
+html[data-topbar-style="dark"] body :is(.main-wrapper, .workspace-shell, .super-layout) .navbar-header kbd {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  color: #ffffff !important;
 }
 html[data-sidebar-variant="inset"] body #sidebar.sidebar {
   border-radius: 0 !important;

@@ -10,10 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { toast } from "sonner";
 
 export default function HrClraManagementPage() {
   const queryClient = useQueryClient();
+  const { formatCurrency } = useWorkspaceSettings();
   const [agencyOpen, setAgencyOpen] = useState(false);
   const [workerOpen, setWorkerOpen] = useState(false);
 
@@ -33,7 +35,7 @@ export default function HrClraManagementPage() {
   const [dailyWage, setDailyWage] = useState("600");
   const [daysWorked, setDaysWorked] = useState("26");
 
-  const { data: overviewRes, isLoading, error } = useQuery<any>({
+  const { data: overviewRes, isLoading, error, refetch } = useQuery<any>({
     queryKey: ["hr-clra-management"],
     queryFn: async () => {
       const res: any = await api.get("/hr/clra/overview");
@@ -42,7 +44,8 @@ export default function HrClraManagementPage() {
     retry: false,
   });
 
-  const addonLocked = (error as any)?.status === 403 || (error as any)?.code === "ADDON_REQUIRED";
+  const errCode = (error as any)?.code;
+  const addonLocked = errCode === "ADDON_REQUIRED" || errCode === "ADDON_EXPIRED_READ_ONLY";
   const stats = overviewRes?.stats || { totalAgencies: 0, totalWorkers: 0, nonCompliantWages: 0, expiredGatePasses: 0, expiringLicenses: 0, monthlyContractWageBillInr: 0 };
   const agencies: any[] = Array.isArray(overviewRes?.agencies) ? overviewRes.agencies : [];
   const workers: any[] = Array.isArray(overviewRes?.workers) ? overviewRes.workers : [];
@@ -54,17 +57,21 @@ export default function HrClraManagementPage() {
     mutationFn: async () =>
       api.post("/hr/clra/agencies", {
         establishmentId: estId || undefined,
-        agencyName,
-        contactPerson,
-        phone: agencyPhone,
-        clraLicenseNumber: licenseNo,
-        maxLicensedWorkers: Number(maxWorkers),
+        agencyName: agencyName.trim(),
+        contactPerson: contactPerson.trim(),
+        phone: agencyPhone.trim() || undefined,
+        clraLicenseNumber: licenseNo.trim(),
+        maxLicensedWorkers: Math.round(Number(maxWorkers)),
       }),
     onSuccess: () => {
       toast.success("Contractor agency registered in Form XIII Master.");
       setAgencyOpen(false);
       setAgencyName("");
+      setContactPerson("");
+      setAgencyPhone("");
       setLicenseNo("");
+      setMaxWorkers("50");
+      setEstId("");
       invalidate();
     },
     onError: (err: any) => toast.error(err?.message || "Failed to register agency."),
@@ -74,11 +81,11 @@ export default function HrClraManagementPage() {
     mutationFn: async () =>
       api.post("/hr/clra/workers", {
         contractorAgencyId: workerAgencyId,
-        fullName: workerName,
+        fullName: workerName.trim(),
         skillCategory: skillCat,
         workStateCode: stateCode,
         dailyWageInr: Number(dailyWage),
-        daysWorkedCurrentMonth: Number(daysWorked),
+        daysWorkedCurrentMonth: Math.round(Number(daysWorked)),
       }),
     onSuccess: (res: any) => {
       const data = res?.data || res || {};
@@ -89,13 +96,43 @@ export default function HrClraManagementPage() {
       }
       setWorkerOpen(false);
       setWorkerName("");
+      setDailyWage("600");
+      setDaysWorked("26");
       invalidate();
     },
     onError: (err: any) => toast.error(err?.message || "Failed to register contract worker."),
   });
 
+  const handleAgencySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!agencyName.trim() || !contactPerson.trim() || !licenseNo.trim()) {
+      return toast.error("Agency name, contact person, and CLRA license number are required.");
+    }
+    const maxW = Number(maxWorkers);
+    if (!Number.isInteger(maxW) || maxW < 1) {
+      return toast.error("Max licensed workers must be a positive integer.");
+    }
+    createAgencyMut.mutate();
+  };
+
+  const handleWorkerSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workerAgencyId || !workerName.trim()) {
+      return toast.error("Contractor agency and worker full name are required.");
+    }
+    const wageNum = Number(dailyWage);
+    const daysNum = Number(daysWorked);
+    if (!Number.isFinite(wageNum) || wageNum <= 0) {
+      return toast.error("Paid daily wage must be greater than 0.");
+    }
+    if (!Number.isInteger(daysNum) || daysNum < 0 || daysNum > 31) {
+      return toast.error("Days worked must be a whole number between 0 and 31.");
+    }
+    createWorkerMut.mutate();
+  };
+
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Contract Labour (CLRA) & Principal Employer Compliance"
         description="Manage contractor agency licenses & worker caps, issue plant gate passes, audit daily wages against state statutory minimums, and maintain Form XIII registers."
@@ -116,10 +153,17 @@ export default function HrClraManagementPage() {
       />
 
       {addonLocked ? (
-        <Alert variant="warning">
+        <Alert variant="ghost-warning">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span>Activate the <code>clra-management</code> add-on from the App Marketplace to manage CLRA contractors, gate passes, and minimum wage audits.</span>
             <Link href="/tenant/addon"><Button size="sm" variant="primary">Open Marketplace</Button></Link>
+          </div>
+        </Alert>
+      ) : error ? (
+        <Alert variant="ghost-danger">
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span>{(error as any)?.message || "Failed to load CLRA management register."}</span>
+            <Button size="xs" variant="outline" onClick={() => refetch()}>Retry</Button>
           </div>
         </Alert>
       ) : (
@@ -159,7 +203,7 @@ export default function HrClraManagementPage() {
               <CardContent className="p-4 flex items-center justify-between">
                 <div>
                   <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Est. Monthly Wage Bill</p>
-                  <p className="text-xl font-bold text-emerald-600 mt-1">INR {Number(stats.monthlyContractWageBillInr || 0).toLocaleString("en-IN")}</p>
+                  <p className="text-xl font-bold text-emerald-600 mt-1">{formatCurrency(stats.monthlyContractWageBillInr || 0)}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">Principal employer verification</p>
                 </div>
                 <div className="h-10 w-10 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center"><i className="ph ph-currency-inr text-xl" /></div>
@@ -170,7 +214,7 @@ export default function HrClraManagementPage() {
           {isLoading ? (
             <Card className="border border-border/80 rounded-xl bg-card shadow-xs"><CardContent className="p-8 text-center text-muted-foreground text-sm">Loading CLRA register...</CardContent></Card>
           ) : (
-            <div className="space-y-6">
+            <div className="space-y-4">
               <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
                 <CardHeader><CardTitle className="text-base font-semibold">Contractor Agencies (CLRA Form XII / License Master)</CardTitle></CardHeader>
                 <CardContent>
@@ -219,13 +263,16 @@ export default function HrClraManagementPage() {
                               <td className="p-2.5"><div className="font-semibold">{w.fullName}</div><div className="text-[10px] text-muted-foreground">{w.workerCode} • {w.contractorAgency?.agencyName}</div></td>
                               <td className="p-2.5"><div className="font-mono font-semibold">{w.gatePassNumber}</div><div className="text-[10px] text-muted-foreground">Exp {new Date(w.gatePassValidUntil).toLocaleDateString("en-IN")}</div></td>
                               <td className="p-2.5 capitalize">{String(w.skillCategory).replace("_", " ")} ({w.workStateCode})</td>
-                              <td className="p-2.5 text-right"><strong>INR {Number(w.dailyWageInr)}</strong> / min INR {Number(w.statutoryMinDailyWageInr)}</td>
+                              <td className="p-2.5 text-right"><strong>{formatCurrency(Number(w.dailyWageInr || 0))}</strong> / min {formatCurrency(Number(w.statutoryMinDailyWageInr || 0))}</td>
                               <td className="p-2.5">
-                                {w.audit?.wageCompliant ? (
-                                  <Badge variant="success">Wage Compliant</Badge>
-                                ) : (
-                                  <Badge variant="warning">Shortfall INR {w.audit?.dailyShortfallInr}/day</Badge>
-                                )}
+                                <div className="flex flex-wrap gap-1">
+                                  {w.audit?.wageCompliant ? (
+                                    <Badge variant="success">Wage Compliant</Badge>
+                                  ) : (
+                                    <Badge variant="warning">Shortfall {formatCurrency(Number(w.audit?.dailyShortfallInr || 0))}/day</Badge>
+                                  )}
+                                  {w.audit?.gatePassValid === false && <Badge variant="destructive">Pass Expired</Badge>}
+                                </div>
                               </td>
                             </tr>
                           ))}
@@ -243,63 +290,94 @@ export default function HrClraManagementPage() {
       <Dialog open={agencyOpen} onOpenChange={setAgencyOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>Register CLRA Contractor Agency</DialogTitle></DialogHeader>
-          <div className="space-y-3 py-2">
-            <input value={agencyName} onChange={(e) => setAgencyName(e.target.value)} placeholder="Sri Murugan Industrial Manpower Services" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
-            <div className="grid grid-cols-2 gap-2.5">
-              <input value={contactPerson} onChange={(e) => setContactPerson(e.target.value)} placeholder="Contact Person" className="rounded-lg border border-border bg-background px-3 py-2 text-sm" />
-              <input value={agencyPhone} onChange={(e) => setAgencyPhone(e.target.value)} placeholder="Phone" className="rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+          <form onSubmit={handleAgencySubmit} className="space-y-3 py-2">
+            <div>
+              <label className="text-xs font-medium block mb-1">Agency Name *</label>
+              <input required value={agencyName} onChange={(e) => setAgencyName(e.target.value)} placeholder="Sri Murugan Industrial Manpower Services" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              <input value={licenseNo} onChange={(e) => setLicenseNo(e.target.value.toUpperCase())} placeholder="CLRA-TN-2026-0091" className="rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono" />
-              <input type="number" value={maxWorkers} onChange={(e) => setMaxWorkers(e.target.value)} placeholder="Max Workers" className="rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              <div>
+                <label className="text-xs font-medium block mb-1">Contact Person *</label>
+                <input required value={contactPerson} onChange={(e) => setContactPerson(e.target.value)} placeholder="Contact Person" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label className="text-xs font-medium block mb-1">Phone</label>
+                <input value={agencyPhone} onChange={(e) => setAgencyPhone(e.target.value)} placeholder="+91 98765 43210" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="text-xs font-medium block mb-1">CLRA License Number *</label>
+                <input required value={licenseNo} onChange={(e) => setLicenseNo(e.target.value.toUpperCase())} placeholder="CLRA-TN-2026-0091" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono" />
+              </div>
+              <div>
+                <label className="text-xs font-medium block mb-1">Max Licensed Workers *</label>
+                <input required type="number" min={1} max={100000} step={1} value={maxWorkers} onChange={(e) => setMaxWorkers(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              </div>
             </div>
             {establishments.length > 0 && (
-              <select value={estId} onChange={(e) => setEstId(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
-                <option value="">Link Principal Employer Establishment...</option>
-                {establishments.map((est) => <option key={est.id} value={est.id}>{est.name} ({est.stateCode})</option>)}
-              </select>
+              <div>
+                <label className="text-xs font-medium block mb-1">Principal Employer Establishment</label>
+                <select value={estId} onChange={(e) => setEstId(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
+                  <option value="">Link Principal Employer Establishment...</option>
+                  {establishments.map((est) => <option key={est.id} value={est.id}>{est.name} ({est.stateCode})</option>)}
+                </select>
+              </div>
             )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAgencyOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!agencyName || !contactPerson || !licenseNo || createAgencyMut.isPending} onClick={() => createAgencyMut.mutate()}>Register Agency</Button>
-          </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setAgencyOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!agencyName.trim() || !contactPerson.trim() || !licenseNo.trim() || createAgencyMut.isPending}>Register Agency</Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
       <Dialog open={workerOpen} onOpenChange={setWorkerOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>Enroll Contract Worker &amp; Issue Gate Pass</DialogTitle></DialogHeader>
-          <div className="space-y-3 py-2">
-            <select value={workerAgencyId} onChange={(e) => setWorkerAgencyId(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
-              {agencies.map((a) => <option key={a.id} value={a.id}>{a.agencyName} ({a.clraLicenseNumber})</option>)}
-            </select>
-            <input value={workerName} onChange={(e) => setWorkerName(e.target.value)} placeholder="Worker Full Name" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
-            <div className="grid grid-cols-2 gap-2.5">
-              <select value={skillCat} onChange={(e) => setSkillCat(e.target.value)} className="rounded-lg border border-border bg-background px-3 py-2 text-sm">
-                <option value="unskilled">Unskilled</option>
-                <option value="semi_skilled">Semi-Skilled</option>
-                <option value="skilled">Skilled</option>
-                <option value="highly_skilled">Highly Skilled</option>
-              </select>
-              <select value={stateCode} onChange={(e) => setStateCode(e.target.value)} className="rounded-lg border border-border bg-background px-3 py-2 text-sm">
-                <option value="TN">Tamil Nadu (TN)</option>
-                <option value="MH">Maharashtra (MH)</option>
-                <option value="KA">Karnataka (KA)</option>
-                <option value="DL">Delhi (DL)</option>
-                <option value="GJ">Gujarat (GJ)</option>
-                <option value="TS">Telangana (TS)</option>
+          <form onSubmit={handleWorkerSubmit} className="space-y-3 py-2">
+            <div>
+              <label className="text-xs font-medium block mb-1">Contractor Agency *</label>
+              <select required value={workerAgencyId} onChange={(e) => setWorkerAgencyId(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
+                <option value="">Select contractor agency...</option>
+                {agencies.map((a) => <option key={a.id} value={a.id}>{a.agencyName} ({a.clraLicenseNumber})</option>)}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div><label className="text-xs block mb-1">Paid Daily Wage (INR)</label><input type="number" value={dailyWage} onChange={(e) => setDailyWage(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
-              <div><label className="text-xs block mb-1">Days Worked (Month)</label><input type="number" value={daysWorked} onChange={(e) => setDaysWorked(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
+            <div>
+              <label className="text-xs font-medium block mb-1">Worker Full Name *</label>
+              <input required value={workerName} onChange={(e) => setWorkerName(e.target.value)} placeholder="Worker Full Name" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setWorkerOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!workerAgencyId || !workerName || createWorkerMut.isPending} onClick={() => createWorkerMut.mutate()}>Enroll &amp; Issue Gate Pass</Button>
-          </DialogFooter>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="text-xs font-medium block mb-1">Skill Category</label>
+                <select value={skillCat} onChange={(e) => setSkillCat(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
+                  <option value="unskilled">Unskilled</option>
+                  <option value="semi_skilled">Semi-Skilled</option>
+                  <option value="skilled">Skilled</option>
+                  <option value="highly_skilled">Highly Skilled</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-medium block mb-1">Work State</label>
+                <select value={stateCode} onChange={(e) => setStateCode(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
+                  <option value="TN">Tamil Nadu (TN)</option>
+                  <option value="MH">Maharashtra (MH)</option>
+                  <option value="KA">Karnataka (KA)</option>
+                  <option value="DL">Delhi (DL)</option>
+                  <option value="GJ">Gujarat (GJ)</option>
+                  <option value="TS">Telangana (TS)</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div><label className="text-xs font-medium block mb-1">Paid Daily Wage *</label><input required type="number" min={1} step="0.01" value={dailyWage} onChange={(e) => setDailyWage(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
+              <div><label className="text-xs font-medium block mb-1">Days Worked (Month) *</label><input required type="number" min={0} max={31} step={1} value={daysWorked} onChange={(e) => setDaysWorked(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setWorkerOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!workerAgencyId || !workerName.trim() || createWorkerMut.isPending}>Enroll &amp; Issue Gate Pass</Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

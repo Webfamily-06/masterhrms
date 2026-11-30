@@ -134,7 +134,7 @@ function DedicatedCaseStudiesManager() {
 
     try {
       await persistCategories([...industriesList, cat]);
-      toast.success(`Category/Industry "${cat}" created in real-time!`);
+      toast.success(`Category/Industry "${cat}" created.`);
       setNewCatInput("");
     } catch (err: any) {
       toast.error(err.message || "Failed to create category");
@@ -265,7 +265,7 @@ function DedicatedCaseStudiesManager() {
     onSuccess: () => {
       toast.success(
         editingCaseStudy
-          ? "Case Study updated in real-time!"
+          ? "Case Study updated!"
           : "New Case Study published to public site!",
       );
       qc.invalidateQueries({ queryKey: ["super-dedicated-case-studies"] });

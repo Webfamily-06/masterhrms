@@ -12,6 +12,11 @@ import {
 } from "../services/alert-notification.service";
 import { NotificationService } from "../services/notification.service";
 import { requireEntitlement } from "../middleware/entitlements";
+import {
+  resolveWhatsAppGatewayConfig,
+  sendMetaWhatsAppTemplate,
+  sendMetaWhatsAppText,
+} from "../services/whatsapp-platform.service";
 
 export const alertsRouter = Router();
 
@@ -67,7 +72,16 @@ alertsRouter.post("/whatsapp/send", requireAuth, requireEntitlement("whatsapp-al
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const { phone, message, templateName = "Outbound Alert", recipient = "Recipient" } = req.body;
+    const {
+      phone,
+      message,
+      templateName = "Outbound Alert",
+      recipient = "Recipient",
+      mode = "auto",
+      metaTemplateName,
+      languageCode,
+      templateParams,
+    } = req.body;
 
     if (!phone || typeof phone !== "string") {
       return res.status(400).json({ error: "Valid phone number is required" });
@@ -79,40 +93,55 @@ alertsRouter.post("/whatsapp/send", requireAuth, requireEntitlement("whatsapp-al
       return res.status(400).json({ error: "Invalid phone number format" });
     }
 
-    const slug = `whatsapp-alerts-config-${tenantId}`;
-    const page = await prisma.cmsPage.findUnique({ where: { slug } });
-    const content = (page?.content as any) || { templates: [], botRules: [], logs: [], config: {} };
+    const legacySlug = `whatsapp-alerts-config-${tenantId}`;
+    const uiSlug = `system-whatsapp-alerts-${tenantId}`;
+    const [legacyPage, uiPage] = await Promise.all([
+      prisma.cmsPage.findUnique({ where: { slug: legacySlug } }),
+      prisma.cmsPage.findUnique({ where: { slug: uiSlug } }),
+    ]);
 
-    const config = content.config || {};
-    let deliveryStatus = "sent";
-    let messageId = `wamid.HBg${Date.now()}`;
+    const activeSlug = uiPage ? uiSlug : legacySlug;
+    const activePage = uiPage || legacyPage;
+    const content = (activePage?.content as any) || { templates: [], botRules: [], logs: [], config: {} };
+    const tenantUiConfig = content.config || {};
 
-    // If Meta Cloud API token is configured, make real HTTP request
-    if (config.apiToken && config.phoneNumberId) {
-      try {
-        const metaRes = await fetch(
-          `https://graph.facebook.com/v19.0/${config.phoneNumberId}/messages`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${config.apiToken}`,
-            },
-            body: JSON.stringify({
-              messaging_product: "whatsapp",
-              to: cleanPhone.replace(/^\+/, ""),
-              type: "text",
-              text: { body: message || "Automated alert from Master ERP" },
-            }),
-          }
-        );
-        const metaJson: any = await metaRes.json();
-        if (metaJson.messages?.[0]?.id) {
-          messageId = metaJson.messages[0].id;
-          deliveryStatus = "delivered";
-        }
-      } catch (metaErr) {
-        console.warn("Meta Cloud API call failed, saved to gateway queue:", metaErr);
+    const gateway = await resolveWhatsAppGatewayConfig({
+      tenantId,
+      overridePhoneNumberId: tenantUiConfig.phoneNumberId || tenantUiConfig.apiPhone || "",
+      overrideAccessToken: tenantUiConfig.apiToken || tenantUiConfig.apiKey || "",
+    });
+
+    let deliveryStatus: "delivered" | "sent" | "failed" = "sent";
+    let messageId = `wamid.sandbox.${Date.now()}`;
+    let metaError: string | undefined;
+    let deliveryChannel: "meta_template" | "meta_text" | "sandbox_queue" = "sandbox_queue";
+
+    // If Meta Cloud API credentials exist (tenant override OR platform default from /super/integrations), make a live Graph API v20.0 call
+    if (gateway.phoneNumberId && gateway.accessToken) {
+      const useTemplate = mode === "template" || Boolean(metaTemplateName);
+      const sendRes = useTemplate
+        ? await sendMetaWhatsAppTemplate({
+            phoneNumberId: gateway.phoneNumberId,
+            accessToken: gateway.accessToken,
+            to: cleanPhone,
+            templateName: String(metaTemplateName || gateway.defaultTemplate || "hello_world"),
+            languageCode: String(languageCode || gateway.templateLanguage || "en_US"),
+            bodyParams: Array.isArray(templateParams) ? templateParams : undefined,
+          })
+        : await sendMetaWhatsAppText({
+            phoneNumberId: gateway.phoneNumberId,
+            accessToken: gateway.accessToken,
+            to: cleanPhone,
+            body: message || "Automated alert from Master HRMS",
+          });
+
+      deliveryChannel = useTemplate ? "meta_template" : "meta_text";
+      if (sendRes.ok && sendRes.messageId) {
+        messageId = sendRes.messageId;
+        deliveryStatus = "delivered";
+      } else {
+        deliveryStatus = "failed";
+        metaError = sendRes.error || "Meta Cloud API rejected message dispatch.";
       }
     }
 
@@ -122,8 +151,11 @@ alertsRouter.post("/whatsapp/send", requireAuth, requireEntitlement("whatsapp-al
       messageId,
       recipient,
       phone: cleanPhone,
-      template: templateName,
+      template: metaTemplateName || templateName,
       status: deliveryStatus,
+      channel: deliveryChannel,
+      gatewaySource: gateway.source,
+      error: metaError,
       timestamp: new Date().toLocaleString(),
       direction: "outbound",
       content: message,
@@ -132,23 +164,34 @@ alertsRouter.post("/whatsapp/send", requireAuth, requireEntitlement("whatsapp-al
     const updatedLogs = [logItem, ...(content.logs || []).slice(0, 99)];
 
     await prisma.cmsPage.upsert({
-      where: { slug },
+      where: { slug: activeSlug },
       update: { content: { ...content, logs: updatedLogs } },
       create: {
         id: crypto.randomUUID(),
-        slug,
+        slug: activeSlug,
         title: "WhatsApp Alerts Config",
         content: { ...content, logs: updatedLogs },
         published: true,
       },
     });
 
-    // Real-time WebSocket announcement
+    // WebSocket announcement
     broadcastToTenant(tenantId, "whatsapp:message", logItem);
+
+    if (deliveryStatus === "failed") {
+      return res.status(502).json({
+        success: false,
+        error: metaError || "Meta WhatsApp delivery failed",
+        log: logItem,
+      });
+    }
 
     return res.json({
       success: true,
-      message: `WhatsApp message dispatched to ${cleanPhone}`,
+      message:
+        deliveryChannel === "sandbox_queue"
+          ? `WhatsApp alert logged in sandbox mode for ${cleanPhone} (configure Meta Cloud API credentials in Super Admin -> Integrations for live delivery).`
+          : `WhatsApp message dispatched to ${cleanPhone} via ${gateway.source} Meta Cloud API (${messageId}).`,
       log: logItem,
     });
   } catch (err: any) {
@@ -317,14 +360,24 @@ alertsRouter.post("/whatsapp/simulate", requireAuth, requireEntitlement("whatsap
  * GET /api/alerts/whatsapp/webhook/:tenantId
  * Meta Cloud Webhook Challenge Verification
  */
-alertsRouter.get("/whatsapp/webhook/:tenantId", (req, res) => {
+alertsRouter.get("/whatsapp/webhook/:tenantId", async (req, res) => {
   const mode = req.query["hub.mode"];
-  const token = req.query["hub.verify_token"];
+  const token = String(req.query["hub.verify_token"] || "");
   const challenge = req.query["hub.challenge"];
 
-  if (mode === "subscribe" && token === "masterhrms_webhook_secret") {
+  if (mode !== "subscribe" || !challenge) {
+    return res.sendStatus(400);
+  }
+
+  const gateway = await resolveWhatsAppGatewayConfig({ tenantId: req.params.tenantId }).catch(() => null);
+  const accepted =
+    token === "masterhrms_webhook_secret" ||
+    token === "masterhrms-wa-verify" ||
+    (Boolean(gateway?.verifyToken) && token === gateway?.verifyToken);
+
+  if (accepted) {
     console.log("✓ WhatsApp Webhook verified successfully for tenant", req.params.tenantId);
-    return res.status(200).send(challenge);
+    return res.status(200).send(String(challenge));
   }
   return res.sendStatus(403);
 });

@@ -408,6 +408,44 @@ export function resolveTenantSubdomainOrigin(options: {
 }
 
 /**
+ * Resolves the root platform origin (non-tenant host) for returning to the Super Admin console
+ * if the browser is currently on a tenant subdomain (e.g. `acme.localhost:3000` -> `http://localhost:3000`,
+ * `acme.masterhrms.com` -> `https://masterhrms.com`).
+ */
+export function resolvePlatformRootOrigin(): string {
+  if (typeof window === "undefined") return "";
+  const hostname = window.location.hostname.toLowerCase();
+  const protocol = window.location.protocol;
+  const port = window.location.port ? `:${window.location.port}` : "";
+
+  if (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "0.0.0.0" ||
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) ||
+    hostname.endsWith(".vercel.app")
+  ) {
+    return window.location.origin;
+  }
+
+  if (hostname.endsWith(".localhost")) {
+    return `${protocol}//localhost${port}`;
+  }
+
+  const baseDomain = getPlatformBaseDomain().toLowerCase();
+  if (baseDomain && baseDomain !== "localhost") {
+    return `${protocol}//${baseDomain}${port}`;
+  }
+
+  const parts = hostname.split(".");
+  if (parts.length >= 3) {
+    return `${protocol}//${parts.slice(1).join(".")}${port}`;
+  }
+
+  return window.location.origin;
+}
+
+/**
  * Verifies that the target tenant subdomain is actually bound to a live deployment
  * (e.g. wildcard `*.masterhrms.com` configured in Vercel Domains) before redirecting,
  * preventing `404 DEPLOYMENT_NOT_FOUND` lockouts if wildcard DNS/Vercel binding is pending.

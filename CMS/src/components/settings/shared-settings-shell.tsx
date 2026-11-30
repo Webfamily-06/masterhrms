@@ -1138,7 +1138,7 @@ export function SharedSettingsShell({
                 <>
                   <ProviderCard
                     id="pusher-provider"
-                    title="Pusher WebSockets Realtime"
+                    title="Pusher WebSockets"
                     description="Cloud WebSocket broadcasting with encrypted DB secret vault & runtime .env sync"
                     icon={<Radio className="size-4" />}
                     enabled={form["pusher.enabled"] ?? false}

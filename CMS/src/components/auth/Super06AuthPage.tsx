@@ -1,10 +1,11 @@
-﻿'use client';
+'use client';
 
 import React, { useEffect, useState, useRef, useCallback, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, setToken, clearToken } from '@/src/lib/api';
+import { extractRolesFromToken } from '@/src/lib/auth-navigation';
 import { TurnstileWidget, TurnstileWidgetRef } from '@/src/components/security/turnstile-widget';
 import { toast } from 'sonner';
 import {
@@ -104,7 +105,7 @@ function Super06AuthContent() {
     applyThemeVariables(activeColor);
   }, [branding?.primaryColor, appConfig?.primaryColor]);
 
-  // Redirect immediately if already signed in as super_admin
+  // Redirect immediately if already signed in as super_admin (or auto-restore from active impersonation)
   useEffect(() => {
     (async () => {
       const token =
@@ -112,6 +113,43 @@ function Super06AuthContent() {
           ? localStorage.getItem('hrms_auth_token') || localStorage.getItem('auth_token')
           : null;
       if (token) {
+        const tokenClaims = extractRolesFromToken(token);
+        const impersonationFlag =
+          typeof window !== 'undefined' && localStorage.getItem('hrms_impersonation_active') === 'true';
+
+        if (tokenClaims.isImpersonating || impersonationFlag) {
+          try {
+            const res = await api.post('/super/leave-impersonation');
+            const restored = res?.token || res?.data?.token || localStorage.getItem('hrms_super_admin_backup_token');
+            if (restored) {
+              setToken(restored);
+              localStorage.removeItem('hrms_impersonation_active');
+              localStorage.removeItem('hrms_impersonated_tenant_name');
+              localStorage.removeItem('hrms_impersonated_tenant_slug');
+              localStorage.removeItem('hrms_super_admin_backup_token');
+              localStorage.removeItem('hrms_super_admin_return_origin');
+              localStorage.removeItem('hrms_super_admin_return_path');
+              qc.clear();
+              router.replace('/super/tenants');
+              return;
+            }
+          } catch {
+            const backup = localStorage.getItem('hrms_super_admin_backup_token');
+            if (backup) {
+              setToken(backup);
+              localStorage.removeItem('hrms_impersonation_active');
+              localStorage.removeItem('hrms_impersonated_tenant_name');
+              localStorage.removeItem('hrms_impersonated_tenant_slug');
+              localStorage.removeItem('hrms_super_admin_backup_token');
+              localStorage.removeItem('hrms_super_admin_return_origin');
+              localStorage.removeItem('hrms_super_admin_return_path');
+              qc.clear();
+              router.replace('/super/tenants');
+              return;
+            }
+          }
+        }
+
         try {
           const user = await api.get('/auth/me');
           if (user?.roles?.includes('super_admin')) {
@@ -124,7 +162,7 @@ function Super06AuthContent() {
       }
       setChecking(false);
     })();
-  }, [router]);
+  }, [router, qc]);
 
   const handleTurnstileSuccess = useCallback((t: string) => {
     setTurnstileToken(t);

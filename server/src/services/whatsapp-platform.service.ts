@@ -1,0 +1,299 @@
+import crypto from "crypto";
+import { SettingsService } from "./settings/settings.service";
+
+export interface ResolvedWhatsAppConfig {
+  enabled: boolean;
+  phoneNumberId: string;
+  wabaId: string;
+  accessToken: string;
+  verifyToken: string;
+  appSecret: string;
+  defaultTemplate: string;
+  templateLanguage: string;
+  source: "override" | "tenant" | "platform" | "env" | "none";
+}
+
+export interface MetaWhatsAppSendResult {
+  ok: boolean;
+  messageId?: string;
+  error?: string;
+  statusCode?: number;
+  raw?: any;
+}
+
+const META_GRAPH_VERSION = "v20.0";
+
+/**
+ * Safely extract a raw decrypted secret string (ignoring masked objects like { set: false }).
+ */
+export function extractSecretString(val: any): string {
+  if (!val || typeof val !== "string") return "";
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.includes("••••") || trimmed === "[object Object]") return "";
+  return trimmed;
+}
+
+/**
+ * Normalize a phone number to Meta Cloud API digits-only E.164 format (no leading '+').
+ */
+export function normalizeMetaPhone(phone: string): string {
+  return String(phone || "").replace(/[^\d]/g, "");
+}
+
+/**
+ * Resolve effective Meta WhatsApp Cloud API credentials with Platform fallback:
+ *   explicit overrides -> TENANT settings -> PLATFORM settings -> process.env
+ */
+export async function resolveWhatsAppGatewayConfig(options?: {
+  tenantId?: string;
+  overridePhoneNumberId?: string;
+  overrideAccessToken?: string;
+  overrideVerifyToken?: string;
+}): Promise<ResolvedWhatsAppConfig> {
+  const [platformGroup, tenantGroup] = await Promise.all([
+    SettingsService.getGroup("PLATFORM", null, "messaging", { decryptSecrets: true }).catch(() => null),
+    options?.tenantId
+      ? SettingsService.getGroup("TENANT", options.tenantId, "messaging", { decryptSecrets: true }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const pv = platformGroup?.values || {};
+  const tv = tenantGroup?.values || {};
+
+  const overridePhone = String(options?.overridePhoneNumberId || "").trim();
+  const overrideToken = extractSecretString(options?.overrideAccessToken);
+  const overrideVerify = String(options?.overrideVerifyToken || "").trim();
+
+  const tenantPhone = String(tv["messaging.whatsapp_phone_number_id"] || "").trim();
+  const tenantToken = extractSecretString(tv["messaging.whatsapp_access_token"]);
+
+  const platformPhone = String(pv["messaging.whatsapp_phone_number_id"] || "").trim();
+  const platformToken = extractSecretString(pv["messaging.whatsapp_access_token"]);
+  const platformEnabled = Boolean(pv["messaging.whatsapp_enabled"]);
+
+  const envPhone = String(process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
+  const envToken = extractSecretString(process.env.WHATSAPP_ACCESS_TOKEN);
+
+  let phoneNumberId = "";
+  let accessToken = "";
+  let source: ResolvedWhatsAppConfig["source"] = "none";
+
+  if (overridePhone && overrideToken) {
+    phoneNumberId = overridePhone;
+    accessToken = overrideToken;
+    source = "override";
+  } else if (tenantPhone && tenantToken) {
+    phoneNumberId = tenantPhone;
+    accessToken = tenantToken;
+    source = "tenant";
+  } else if (platformPhone && platformToken) {
+    phoneNumberId = platformPhone;
+    accessToken = platformToken;
+    source = "platform";
+  } else if (envPhone && envToken) {
+    phoneNumberId = envPhone;
+    accessToken = envToken;
+    source = "env";
+  } else {
+    phoneNumberId = overridePhone || tenantPhone || platformPhone || envPhone;
+    accessToken = overrideToken || tenantToken || platformToken || envToken;
+  }
+
+  const verifyToken =
+    overrideVerify ||
+    String(tv["messaging.whatsapp_verify_token"] || "").trim() ||
+    String(pv["messaging.whatsapp_verify_token"] || "").trim() ||
+    String(process.env.WHATSAPP_VERIFY_TOKEN || "").trim() ||
+    "masterhrms-wa-verify";
+
+  const appSecret =
+    extractSecretString(tv["messaging.whatsapp_app_secret"]) ||
+    extractSecretString(pv["messaging.whatsapp_app_secret"]) ||
+    extractSecretString(process.env.WHATSAPP_APP_SECRET);
+
+  const wabaId =
+    String(tv["messaging.whatsapp_business_account_id"] || "").trim() ||
+    String(pv["messaging.whatsapp_business_account_id"] || "").trim();
+
+  const defaultTemplate =
+    String(tv["messaging.whatsapp_default_template"] || "").trim() ||
+    String(pv["messaging.whatsapp_default_template"] || "").trim() ||
+    "hello_world";
+
+  const templateLanguage =
+    String(tv["messaging.whatsapp_template_language"] || "").trim() ||
+    String(pv["messaging.whatsapp_template_language"] || "").trim() ||
+    "en_US";
+
+  const enabled =
+    source === "override" ||
+    Boolean(tv["messaging.whatsapp_enabled"]) ||
+    platformEnabled ||
+    Boolean(envPhone && envToken);
+
+  return {
+    enabled,
+    phoneNumberId,
+    wabaId,
+    accessToken,
+    verifyToken,
+    appSecret,
+    defaultTemplate,
+    templateLanguage,
+    source,
+  };
+}
+
+/**
+ * Optional Meta X-Hub-Signature-256 HMAC verification when appSecret is configured.
+ */
+export function verifyMetaWebhookSignature(rawBody: Buffer | string | undefined, signatureHeader: string | undefined, appSecret: string): boolean {
+  if (!appSecret) return true;
+  if (!signatureHeader || !rawBody) return false;
+  const expected =
+    "sha256=" +
+    crypto
+      .createHmac("sha256", appSecret)
+      .update(typeof rawBody === "string" ? Buffer.from(rawBody, "utf8") : rawBody)
+      .digest("hex");
+  try {
+    return crypto.timingSafeEqual(Buffer.from(signatureHeader), Buffer.from(expected));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Send a free-form WhatsApp session text reply via Meta Cloud API (valid inside 24h customer reply window).
+ */
+export async function sendMetaWhatsAppText(params: {
+  phoneNumberId: string;
+  accessToken: string;
+  to: string;
+  body: string;
+}): Promise<MetaWhatsAppSendResult> {
+  const recipient = normalizeMetaPhone(params.to);
+  if (!recipient || recipient.length < 10) {
+    return { ok: false, error: "Invalid recipient phone number (use E.164 digits, e.g. 919876543210)." };
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(params.phoneNumberId)}/messages`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${params.accessToken}`,
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          recipient_type: "individual",
+          to: recipient,
+          type: "text",
+          text: {
+            preview_url: false,
+            body: String(params.body || "").slice(0, 4096),
+          },
+        }),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timeout);
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        statusCode: res.status,
+        error: data?.error?.message || `Meta WhatsApp API error (HTTP ${res.status})`,
+        raw: data,
+      };
+    }
+    return {
+      ok: true,
+      statusCode: res.status,
+      messageId: data?.messages?.[0]?.id,
+      raw: data,
+    };
+  } catch (err: any) {
+    clearTimeout(timeout);
+    return { ok: false, error: err?.message || "Failed to connect to Meta Graph API." };
+  }
+}
+
+/**
+ * Send a Meta-approved WhatsApp Template message (required for business-initiated messages outside the 24h session window).
+ */
+export async function sendMetaWhatsAppTemplate(params: {
+  phoneNumberId: string;
+  accessToken: string;
+  to: string;
+  templateName: string;
+  languageCode?: string;
+  bodyParams?: string[];
+}): Promise<MetaWhatsAppSendResult> {
+  const recipient = normalizeMetaPhone(params.to);
+  if (!recipient || recipient.length < 10) {
+    return { ok: false, error: "Invalid recipient phone number (use E.164 digits, e.g. 919876543210)." };
+  }
+
+  const templatePayload: any = {
+    name: String(params.templateName || "hello_world").trim(),
+    language: { code: String(params.languageCode || "en_US").trim() || "en_US" },
+  };
+
+  if (Array.isArray(params.bodyParams) && params.bodyParams.length > 0) {
+    templatePayload.components = [
+      {
+        type: "body",
+        parameters: params.bodyParams.map((val) => ({
+          type: "text",
+          text: String(val ?? ""),
+        })),
+      },
+    ];
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(params.phoneNumberId)}/messages`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${params.accessToken}`,
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          recipient_type: "individual",
+          to: recipient,
+          type: "template",
+          template: templatePayload,
+        }),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timeout);
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        statusCode: res.status,
+        error: data?.error?.message || `Meta WhatsApp Template API error (HTTP ${res.status})`,
+        raw: data,
+      };
+    }
+    return {
+      ok: true,
+      statusCode: res.status,
+      messageId: data?.messages?.[0]?.id,
+      raw: data,
+    };
+  } catch (err: any) {
+    clearTimeout(timeout);
+    return { ok: false, error: err?.message || "Failed to connect to Meta Graph API." };
+  }
+}

@@ -7,6 +7,7 @@ import { MailerFactory } from "../services/factories/mailer.factory";
 import { StorageFactory } from "../services/factories/storage.factory";
 import { SmsFactory } from "../services/factories/sms.factory";
 import { OAuthFactory } from "../services/factories/oauth.factory";
+import { extractSecretString, sendMetaWhatsAppTemplate } from "../services/whatsapp-platform.service";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = rawPrisma || proxiedPrisma;
 
@@ -127,6 +128,153 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
     const group = req.params.group;
 
     if (group === "email") {
+      const provider = String(req.body?.provider || "smtp").toLowerCase();
+      const testEmail = String(req.body?.testEmail || "").trim();
+
+      if (provider === "resend") {
+        const emailGroup = await SettingsService.getGroup(scope, scopeId, "email", { decryptSecrets: true }).catch(() => null);
+        const ev = emailGroup?.values || {};
+        const rawKey = req.body?.apiKey || req.body?.["email.resend_api_key"];
+        const apiKey = String(
+          rawKey && !String(rawKey).includes("••••") ? rawKey : ev["email.resend_api_key"] || ""
+        ).trim();
+        const fromName = String(req.body?.fromName || ev["email.resend_from_name"] || "Master HRMS").trim();
+        const fromEmail = String(req.body?.fromEmail || ev["email.resend_from_email"] || "").trim();
+
+        if (!apiKey) {
+          return res.status(400).json({
+            success: false,
+            error: "Enter a Resend API Key (re_...) before testing.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 8000);
+          if (testEmail) {
+            if (!fromEmail) {
+              clearTimeout(timeout);
+              return res.status(400).json({
+                success: false,
+                error: "Enter a verified Resend From Email to dispatch a test email.",
+                latencyMs: Date.now() - startTime,
+              });
+            }
+            const sendRes = await fetch("https://api.resend.com/emails", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+              body: JSON.stringify({
+                from: `${fromName} <${fromEmail}>`,
+                to: [testEmail],
+                subject: "Master HRMS — Resend Test Email",
+                html: `<p>Your <strong>Resend</strong> integration on Master HRMS is verified and delivering mail.</p>`,
+              }),
+              signal: controller.signal,
+            });
+            clearTimeout(timeout);
+            const data: any = await sendRes.json().catch(() => ({}));
+            if (!sendRes.ok) {
+              return res.status(400).json({
+                success: false,
+                error: data?.message || `Resend rejected request (HTTP ${sendRes.status})`,
+                latencyMs: Date.now() - startTime,
+              });
+            }
+            return res.json({
+              success: true,
+              message: `Test email sent via Resend to ${testEmail} (ID: ${data?.id || "ok"})`,
+              latencyMs: Date.now() - startTime,
+            });
+          }
+
+          const domRes = await fetch("https://api.resend.com/domains", {
+            method: "GET",
+            headers: { Authorization: `Bearer ${apiKey}` },
+            signal: controller.signal,
+          });
+          clearTimeout(timeout);
+          const data: any = await domRes.json().catch(() => ({}));
+          if (!domRes.ok) {
+            return res.status(400).json({
+              success: false,
+              error: data?.message || `Resend rejected API key (HTTP ${domRes.status})`,
+              latencyMs: Date.now() - startTime,
+            });
+          }
+          const domainCount = Array.isArray(data?.data) ? data.data.length : 0;
+          return res.json({
+            success: true,
+            message: `Resend API authenticated (${domainCount} verified domain${domainCount === 1 ? "" : "s"} found).`,
+            latencyMs: Date.now() - startTime,
+          });
+        } catch (netErr: any) {
+          return res.status(502).json({
+            success: false,
+            error: `Could not reach api.resend.com: ${netErr?.message || "Network timeout"}`,
+            latencyMs: Date.now() - startTime,
+          });
+        }
+      }
+
+      // SMTP verification (supports inline unsaved credentials + optional test email dispatch)
+      const inlineHost = String(req.body?.host || req.body?.["email.smtp_host"] || "").trim();
+      if (inlineHost) {
+        const emailGroup = await SettingsService.getGroup(scope, scopeId, "email", { decryptSecrets: true }).catch(() => null);
+        const ev = emailGroup?.values || {};
+        const port = Number(req.body?.port || req.body?.["email.smtp_port"] || ev["email.smtp_port"] || 587);
+        const user = String(req.body?.user ?? req.body?.["email.smtp_user"] ?? ev["email.smtp_user"] ?? "").trim();
+        const rawPass = req.body?.pass ?? req.body?.["email.smtp_password"];
+        const pass = String(
+          rawPass && !String(rawPass).includes("••••") ? rawPass : ev["email.smtp_password"] || process.env.SMTP_PASS || ""
+        ).trim();
+        const encryption = String(req.body?.encryption || req.body?.["email.smtp_encryption"] || ev["email.smtp_encryption"] || "tls").toLowerCase();
+        const ignoreTls = Boolean(req.body?.ignoreTls ?? req.body?.["email.ignore_tls"] ?? ev["email.ignore_tls"]);
+        const fromName = String(req.body?.fromName || ev["email.from_name"] || "Master HRMS").trim();
+        const fromEmail = String(req.body?.fromEmail || ev["email.from_email"] || user || "no-reply@masterhrms.com").trim();
+        const nodemailer = (await import("nodemailer")).default;
+        const transporter = nodemailer.createTransport({
+          host: inlineHost,
+          port,
+          secure: encryption === "ssl" || port === 465,
+          auth: user && pass ? { user, pass } : undefined,
+          tls: ignoreTls ? { rejectUnauthorized: false } : {},
+          connectionTimeout: 7000,
+          greetingTimeout: 7000,
+          socketTimeout: 10000,
+        });
+        try {
+          await transporter.verify();
+          if (testEmail) {
+            const sent = await transporter.sendMail({
+              from: `"${fromName}" <${fromEmail}>`,
+              to: testEmail,
+              subject: "Master HRMS — SMTP Verification Email",
+              html: `<p>Your <strong>SMTP</strong> server (<code>${inlineHost}:${port}</code>) is verified and delivering mail.</p>`,
+            });
+            transporter.close();
+            return res.json({
+              success: true,
+              message: `SMTP verified and test email sent to ${testEmail} (${sent.messageId || "sent"}).`,
+              latencyMs: Date.now() - startTime,
+            });
+          }
+          transporter.close();
+          return res.json({
+            success: true,
+            message: `SMTP handshake and authentication to ${inlineHost}:${port} verified successfully.`,
+            latencyMs: Date.now() - startTime,
+          });
+        } catch (smtpErr: any) {
+          transporter.close();
+          const sanitized = String(smtpErr?.message || "SMTP handshake failed").replace(/(pass(word)?\s*[:=]\s*)[^\s&]+/gi, "$1***");
+          return res.status(400).json({
+            success: false,
+            error: sanitized,
+            latencyMs: Date.now() - startTime,
+          });
+        }
+      }
+
       const probe = await MailerFactory.verifyConnection(scope, scopeId);
       const latencyMs = Date.now() - startTime;
       if (!probe.ok) {
@@ -137,6 +285,27 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
           latencyMs,
         });
       }
+      if (testEmail) {
+        const sent = await MailerFactory.sendMail({
+          scope,
+          tenantId: scopeId,
+          to: testEmail,
+          subject: "Master HRMS — SMTP Verification Email",
+          html: `<p>Your <strong>SMTP</strong> server is verified and delivering mail.</p>`,
+        });
+        if (!sent.success) {
+          return res.status(400).json({
+            success: false,
+            error: sent.error || "SMTP verified but test email failed to send.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        return res.json({
+          success: true,
+          message: `SMTP verified and test email sent to ${testEmail}.`,
+          latencyMs: Date.now() - startTime,
+        });
+      }
       return res.json({
         success: true,
         message: probe.message || "SMTP handshake verified successfully",
@@ -145,6 +314,173 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
     }
 
     if (group === "storage") {
+      const requestedProvider = String(req.body?.provider || "").toLowerCase();
+      const storageGroup = await SettingsService.getGroup(scope, scopeId, "storage", { decryptSecrets: true }).catch(() => null);
+      const sv = storageGroup?.values || {};
+
+      if (requestedProvider === "r2") {
+        const { R2StorageProvider, normalizeR2S3Endpoint } = await import("../services/storage/r2-storage.provider");
+        const { DEFAULT_R2_CONFIG } = await import("../services/storage/r2-tenant-storage.service");
+        const accountId = String(req.body?.accountId || sv["storage.r2_account_id"] || DEFAULT_R2_CONFIG.accountId).trim();
+        const bucketName = String(req.body?.bucket || sv["storage.s3_bucket"] || DEFAULT_R2_CONFIG.masterBucket).trim();
+        const endpoint = normalizeR2S3Endpoint(
+          String(req.body?.endpoint || sv["storage.s3_endpoint"] || DEFAULT_R2_CONFIG.s3Endpoint).trim(),
+          accountId
+        );
+        const accessKeyId = String(req.body?.accessKey || sv["storage.s3_access_key"] || process.env.R2_ACCESS_KEY_ID || "").trim();
+        const rawSecret = req.body?.secretKey;
+        const secretAccessKey = String(
+          rawSecret && !String(rawSecret).includes("••••")
+            ? rawSecret
+            : sv["storage.s3_secret_key"] || process.env.R2_SECRET_ACCESS_KEY || ""
+        ).trim();
+        const location = String(req.body?.location || sv["storage.r2_location"] || DEFAULT_R2_CONFIG.location).trim();
+
+        if (!accessKeyId || !secretAccessKey) {
+          return res.status(400).json({
+            success: false,
+            error: "Enter both Cloudflare R2 Access Key ID and Secret Access Key to verify bucket connectivity.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        const r2 = new R2StorageProvider({
+          accountId,
+          endpoint,
+          bucketName,
+          accessKeyId,
+          secretAccessKey,
+          location,
+        });
+        const check = await r2.headBucket(bucketName);
+        if (!check.accessible) {
+          return res.status(400).json({
+            success: false,
+            error: check.error || "Cloudflare R2 bucket handshake failed.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        return res.json({
+          success: true,
+          message: `Cloudflare R2 bucket "${bucketName}" (${location}) verified successfully.`,
+          latencyMs: Date.now() - startTime,
+        });
+      }
+
+      if (requestedProvider === "s3") {
+        const bucket = String(req.body?.bucket || sv["storage.aws_s3_bucket"] || "").trim();
+        const region = String(req.body?.region || sv["storage.aws_s3_region"] || "ap-south-1").trim();
+        const endpoint = String(req.body?.endpoint || sv["storage.aws_s3_endpoint"] || "").trim();
+        const accessKeyId = String(req.body?.accessKey || sv["storage.aws_s3_access_key"] || "").trim();
+        const rawSecret = req.body?.secretKey;
+        const secretAccessKey = String(
+          rawSecret && !String(rawSecret).includes("••••") ? rawSecret : sv["storage.aws_s3_secret_key"] || ""
+        ).trim();
+
+        if (!bucket || !accessKeyId || !secretAccessKey) {
+          return res.status(400).json({
+            success: false,
+            error: "AWS S3 Bucket Name, Access Key ID, and Secret Access Key are required to test.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        try {
+          const { S3Client, HeadBucketCommand } = await import("@aws-sdk/client-s3");
+          const s3 = new S3Client({
+            region,
+            ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
+            credentials: { accessKeyId, secretAccessKey },
+          });
+          await s3.send(new HeadBucketCommand({ Bucket: bucket }));
+          return res.json({
+            success: true,
+            message: `AWS S3 bucket "${bucket}" (${region}) verified via HeadBucket.`,
+            latencyMs: Date.now() - startTime,
+          });
+        } catch (s3Err: any) {
+          return res.status(400).json({
+            success: false,
+            error: `AWS S3 verification failed: ${s3Err?.message || "Access denied or bucket not found"}`,
+            latencyMs: Date.now() - startTime,
+          });
+        }
+      }
+
+      if (requestedProvider === "gcs") {
+        const bucket = String(req.body?.bucket || sv["storage.gcs_bucket"] || "").trim();
+        const projectId = String(req.body?.projectId || sv["storage.gcs_project_id"] || "").trim();
+        const rawJson = req.body?.serviceAccountJson;
+        const saRaw = String(
+          rawJson && !String(rawJson).includes("••••") ? rawJson : sv["storage.gcs_service_account_json"] || ""
+        ).trim();
+
+        if (!bucket || !projectId || !saRaw) {
+          return res.status(400).json({
+            success: false,
+            error: "GCS Bucket Name, GCP Project ID, and Service Account JSON are required to test.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        try {
+          const sa = JSON.parse(saRaw);
+          if (!sa.client_email || !sa.private_key) {
+            return res.status(400).json({
+              success: false,
+              error: "GCS Service Account JSON must include client_email and private_key.",
+              latencyMs: Date.now() - startTime,
+            });
+          }
+          const crypto = await import("crypto");
+          const now = Math.floor(Date.now() / 1000);
+          const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+          const claim = Buffer.from(
+            JSON.stringify({
+              iss: sa.client_email,
+              scope: "https://www.googleapis.com/auth/devstorage.read_only",
+              aud: "https://oauth2.googleapis.com/token",
+              exp: now + 300,
+              iat: now,
+            })
+          ).toString("base64url");
+          const signer = crypto.createSign("RSA-SHA256");
+          signer.update(`${header}.${claim}`);
+          const sig = signer.sign(sa.private_key, "base64url");
+          const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${header}.${claim}.${sig}`,
+          });
+          const tokenData: any = await tokenRes.json().catch(() => ({}));
+          if (!tokenRes.ok || !tokenData.access_token) {
+            return res.status(400).json({
+              success: false,
+              error: `GCS Service Account authentication failed: ${tokenData?.error_description || tokenData?.error || tokenRes.status}`,
+              latencyMs: Date.now() - startTime,
+            });
+          }
+          const bucketRes = await fetch(`https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}`, {
+            headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          });
+          if (!bucketRes.ok) {
+            return res.status(400).json({
+              success: false,
+              error: `Authenticated as ${sa.client_email}, but bucket "${bucket}" returned HTTP ${bucketRes.status}.`,
+              latencyMs: Date.now() - startTime,
+            });
+          }
+          return res.json({
+            success: true,
+            message: `Google Cloud Storage bucket "${bucket}" (${projectId}) verified via ${sa.client_email}.`,
+            latencyMs: Date.now() - startTime,
+          });
+        } catch (gcsErr: any) {
+          return res.status(400).json({
+            success: false,
+            error: `GCS verification failed: ${gcsErr?.message || "Invalid JSON or private key"}`,
+            latencyMs: Date.now() - startTime,
+          });
+        }
+      }
+
       const probe = await StorageFactory.testConnection(scope, scopeId);
       const latencyMs = Date.now() - startTime;
       if (!probe.ok) {
@@ -162,7 +498,123 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
       });
     }
 
-    if (group === "sms") {
+    if (group === "sms" || group === "messaging") {
+      const provider = String(req.body?.provider || (group === "sms" ? "sms" : "sms")).toLowerCase();
+      if (provider === "whatsapp" || provider === "whatsapp-embedded-signup") {
+        const msgGroup = await SettingsService.getGroup(scope, scopeId, "messaging", { decryptSecrets: true }).catch(() => null);
+        const mv = msgGroup?.values || {};
+        const phoneNumberId = String(req.body?.phoneNumberId || mv["messaging.whatsapp_phone_number_id"] || "").trim();
+        const rawToken = req.body?.accessToken;
+        const accessToken =
+          extractSecretString(rawToken) || extractSecretString(mv["messaging.whatsapp_access_token"]);
+        const metaAppId = String(req.body?.metaAppId || mv["messaging.whatsapp_meta_app_id"] || "").trim();
+        const rawAppSecret = req.body?.appSecret;
+        const appSecret =
+          extractSecretString(rawAppSecret) || extractSecretString(mv["messaging.whatsapp_app_secret"]);
+        const embeddedConfigId = String(
+          req.body?.embeddedSignupConfigId || mv["messaging.whatsapp_embedded_signup_config_id"] || ""
+        ).trim();
+        const testPhone = String(req.body?.testPhone || "").trim();
+        const templateName = String(
+          req.body?.defaultTemplate || mv["messaging.whatsapp_default_template"] || "hello_world"
+        ).trim();
+        const languageCode = String(
+          req.body?.templateLanguage || mv["messaging.whatsapp_template_language"] || "en_US"
+        ).trim();
+
+        const hasDirectCreds = Boolean(phoneNumberId && accessToken);
+        const hasEmbeddedAppCreds = Boolean(metaAppId && appSecret);
+
+        if (!hasDirectCreds && !hasEmbeddedAppCreds) {
+          return res.status(400).json({
+            success: false,
+            error: "Enter either (Phone Number ID + Permanent Access Token) or (Meta App ID + Meta App Secret for Embedded Signup) to verify.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+
+        const verifiedParts: string[] = [];
+        try {
+          // 1. Verify Meta Embedded Signup App ID + App Secret when provided
+          if (hasEmbeddedAppCreds) {
+            const appController = new AbortController();
+            const appTimeout = setTimeout(() => appController.abort(), 7000);
+            const appRes = await fetch(
+              `https://graph.facebook.com/v20.0/${encodeURIComponent(metaAppId)}?fields=id,name&access_token=${encodeURIComponent(`${metaAppId}|${appSecret}`)}`,
+              { signal: appController.signal }
+            );
+            clearTimeout(appTimeout);
+            const appData: any = await appRes.json().catch(() => ({}));
+            if (!appRes.ok) {
+              return res.status(400).json({
+                success: false,
+                error: appData?.error?.message || `Meta Embedded Signup App ID/Secret verification failed (HTTP ${appRes.status})`,
+                latencyMs: Date.now() - startTime,
+              });
+            }
+            verifiedParts.push(
+              `Embedded Signup App verified (${appData.name || metaAppId}${embeddedConfigId ? ` · Config ${embeddedConfigId}` : " · Config ID pending"})`
+            );
+          }
+
+          // 2. Verify Platform Phone Number ID + System User Access Token when provided
+          if (hasDirectCreds) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 7000);
+            const waRes = await fetch(
+              `https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}?fields=verified_name,display_phone_number,quality_rating`,
+              {
+                headers: { Authorization: `Bearer ${accessToken}` },
+                signal: controller.signal,
+              }
+            );
+            clearTimeout(timeout);
+            const waData: any = await waRes.json().catch(() => ({}));
+            if (!waRes.ok) {
+              return res.status(400).json({
+                success: false,
+                error: waData?.error?.message || `Meta WhatsApp API rejected token (HTTP ${waRes.status})`,
+                latencyMs: Date.now() - startTime,
+              });
+            }
+
+            const verifiedLabel = waData.verified_name || waData.display_phone_number || phoneNumberId;
+
+            if (testPhone) {
+              const sendRes = await sendMetaWhatsAppTemplate({
+                phoneNumberId,
+                accessToken,
+                to: testPhone,
+                templateName: templateName || "hello_world",
+                languageCode: languageCode || "en_US",
+              });
+              if (!sendRes.ok) {
+                return res.status(400).json({
+                  success: false,
+                  error: `Credentials verified (${verifiedLabel}), but sending template "${templateName}" failed: ${sendRes.error}`,
+                  latencyMs: Date.now() - startTime,
+                });
+              }
+              verifiedParts.push(`Cloud API verified (${verifiedLabel}) and sent "${templateName}" to ${testPhone} (${sendRes.messageId || "ok"})`);
+            } else {
+              verifiedParts.push(`Cloud API verified (${verifiedLabel}${waData.quality_rating ? ` · Quality: ${waData.quality_rating}` : ""})`);
+            }
+          }
+
+          return res.json({
+            success: true,
+            message: verifiedParts.join(" | "),
+            latencyMs: Date.now() - startTime,
+          });
+        } catch (waErr: any) {
+          return res.status(502).json({
+            success: false,
+            error: `Could not reach graph.facebook.com: ${waErr?.message || "Network timeout"}`,
+            latencyMs: Date.now() - startTime,
+          });
+        }
+      }
+
       const tenantForSms = scopeId || "default";
       const probe = await SmsFactory.testConnection(tenantForSms);
       const latencyMs = Date.now() - startTime;
@@ -181,7 +633,7 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
     }
 
     if (group === "oauth") {
-      const provider = req.body?.provider || "google";
+      const provider = String(req.body?.provider || "google").toLowerCase();
       const latencyMs = Date.now() - startTime;
       if (scope !== "PLATFORM") {
         return res.status(403).json({
@@ -190,18 +642,51 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
           latencyMs,
         });
       }
-      const providerConfig = await OAuthFactory.getProviderConfig(provider as any);
-      if (!providerConfig || !providerConfig.clientId) {
+      const oauthGroup = await SettingsService.getGroup("PLATFORM", null, "oauth", { decryptSecrets: true }).catch(() => null);
+      const ov = oauthGroup?.values || {};
+
+      if (provider === "apple") {
+        const clientId = String(req.body?.clientId || ov["oauth.apple_client_id"] || "").trim();
+        const teamId = String(req.body?.teamId || ov["oauth.apple_team_id"] || "").trim();
+        const keyId = String(req.body?.keyId || ov["oauth.apple_key_id"] || "").trim();
+        const rawPriv = req.body?.privateKey;
+        const privateKey = String(
+          rawPriv && !String(rawPriv).includes("••••") ? rawPriv : ov["oauth.apple_private_key"] || ""
+        ).trim();
+        if (!clientId || !teamId || !keyId || !privateKey) {
+          return res.status(400).json({
+            success: false,
+            error: "Apple Sign-In requires Service/Client ID, Team ID, Key ID, and .p8 Private Key.",
+            latencyMs,
+          });
+        }
+        return res.json({
+          success: true,
+          message: `Apple Sign-In configuration validated (${clientId} / Team ${teamId} / Key ${keyId}).`,
+          provider: "apple",
+          latencyMs: Date.now() - startTime,
+        });
+      }
+
+      const idKey = provider === "facebook" ? "oauth.facebook_app_id" : `oauth.${provider}_client_id`;
+      const secretKey = provider === "facebook" ? "oauth.facebook_app_secret" : `oauth.${provider}_client_secret`;
+      const clientId = String(req.body?.clientId || ov[idKey] || "").trim();
+      const rawSecret = req.body?.clientSecret;
+      const clientSecret = String(
+        rawSecret && !String(rawSecret).includes("••••") ? rawSecret : ov[secretKey] || ""
+      ).trim();
+
+      if (!clientId) {
         return res.status(400).json({
           success: false,
-          error: `OAuth provider [${provider}] is not configured or missing Client ID`,
+          error: `OAuth provider [${provider}] is missing Client / App ID`,
           latencyMs,
         });
       }
-      if (!providerConfig.clientSecret) {
+      if (!clientSecret) {
         return res.status(400).json({
           success: false,
-          error: `OAuth provider [${provider}] is missing Client Secret`,
+          error: `OAuth provider [${provider}] is missing Client / App Secret`,
           latencyMs,
         });
       }
@@ -209,10 +694,10 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
       const isValid = OAuthFactory.validateState(sampleState, provider);
       return res.json({
         success: isValid,
-        message: `OAuth provider [${provider}] credentials and CSRF state verified`,
+        message: `OAuth provider [${provider.toUpperCase()}] credentials and CSRF state verified.`,
         provider,
-        clientIdPrefix: providerConfig.clientId.slice(0, 8) + "...",
-        latencyMs,
+        clientIdPrefix: clientId.slice(0, 8) + "...",
+        latencyMs: Date.now() - startTime,
       });
     }
 
@@ -220,6 +705,61 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
       const paymentSettings = await SettingsService.getGroup(scope, scopeId, "payments", { decryptSecrets: true });
       const values = paymentSettings?.values || {};
       const provider = String(req.body?.provider || "razorpay").toLowerCase();
+
+      if (provider === "paypal") {
+        const paypalClientId = String(req.body?.paypalClientId || values["payments.paypal_client_id"] || "").trim();
+        const rawSecret = req.body?.paypalSecret;
+        const paypalSecret = String(
+          rawSecret && !String(rawSecret).includes("••••") ? rawSecret : values["payments.paypal_secret"] || ""
+        ).trim();
+        const paypalMode = String(req.body?.paypalMode || values["payments.paypal_mode"] || "sandbox").toLowerCase();
+        if (!paypalClientId || !paypalSecret) {
+          return res.status(400).json({
+            success: false,
+            error: "Enter both PayPal Client ID and Client Secret to test.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        const endpoint =
+          paypalMode === "live"
+            ? "https://api-m.paypal.com/v1/oauth2/token"
+            : "https://api-m.sandbox.paypal.com/v1/oauth2/token";
+        try {
+          const authHeader = "Basic " + Buffer.from(`${paypalClientId}:${paypalSecret}`).toString("base64");
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 7000);
+          const ppRes = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              Authorization: authHeader,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: "grant_type=client_credentials",
+            signal: controller.signal,
+          });
+          clearTimeout(timeout);
+          if (!ppRes.ok) {
+            return res.status(400).json({
+              success: false,
+              error: `PayPal ${paypalMode} rejected credentials (HTTP ${ppRes.status}). Check Client ID and Secret.`,
+              latencyMs: Date.now() - startTime,
+            });
+          }
+          return res.json({
+            success: true,
+            message: `PayPal ${paypalMode === "live" ? "Live" : "Sandbox"} OAuth token issued successfully (HTTP ${ppRes.status}).`,
+            provider: "paypal",
+            mode: paypalMode,
+            latencyMs: Date.now() - startTime,
+          });
+        } catch (ppErr: any) {
+          return res.status(502).json({
+            success: false,
+            error: `Could not reach PayPal API: ${ppErr?.message || "Network timeout"}`,
+            latencyMs: Date.now() - startTime,
+          });
+        }
+      }
 
       if (provider === "stripe") {
         const rawStripeSecret = req.body?.stripeSecretKey || req.body?.["payments.stripe_secret_key"];

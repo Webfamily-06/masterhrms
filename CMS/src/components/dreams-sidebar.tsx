@@ -12,6 +12,11 @@ import {
 } from "@/lib/addon-navigation";
 import { hrSidebar, filterHRSidebar, HRMenuItem } from "@/nav/hr-sidebar";
 import { employeeSidebar, filterEmployeeSidebar, EmployeeMenuItem, EmployeeMenuSection } from "@/nav/employee-sidebar";
+import {
+  TENANT_HR_ADDON_ITEMS,
+  TENANT_EXTRA_EXTENSION_ITEMS,
+  isTenantAddonHrRoute,
+} from "@/nav/tenant-addons";
 import { cn } from "@/lib/utils";
 
 const EMPLOYEE_SUBMENU_KEY_MAP: Record<string, string> = {
@@ -217,7 +222,7 @@ export function DreamsSidebar({
   onToggleFullView,
 }: DreamsSidebarProps) {
   const { branding, isDark } = useTenantBranding();
-  const { brand: wsBrand } = useWorkspaceSettings();
+  const { brand: wsBrand, tenant: wsTenant } = useWorkspaceSettings();
   const { isEntitled } = useNavigationResolver();
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const [isHovered, setIsHovered] = useState(false);
@@ -361,7 +366,25 @@ export function DreamsSidebar({
     if (currentPath.startsWith("/hr/meetings")) setOpenMenus((p) => ({ ...p, hrMeetings: true }));
     if (currentPath.startsWith("/hr/documents")) setOpenMenus((p) => ({ ...p, hrDocs: true }));
     if (currentPath.startsWith("/hr/chat")) setOpenMenus((p) => ({ ...p, hrAppsChat: true, apps: true }));
-    if (currentPath.startsWith("/addons/planning")) setOpenMenus((p) => ({ ...p, hrPlanning: true }));
+    if (currentPath.startsWith("/addons/planning")) setOpenMenus((p) => ({ ...p, planning: true }));
+    if (currentPath.startsWith("/smart-dashboard")) setOpenMenus((p) => ({ ...p, "smart-dashboard": true }));
+    if (currentPath.startsWith("/smart-reports")) setOpenMenus((p) => ({ ...p, "smart-reports": true }));
+    if (isTenantAddonHrRoute(currentPath) || currentPath === "/okr") {
+      setOpenMenus((p) => ({ ...p, tenantHrAddons: true }));
+    }
+    if (
+      TENANT_EXTRA_EXTENSION_ITEMS.some((i) => currentPath === i.path || currentPath.startsWith(`${i.path}/`)) ||
+      currentPath === "/notice-board" ||
+      currentPath === "/suggestion-box" ||
+      currentPath === "/sms-gateway" ||
+      currentPath === "/support" ||
+      currentPath === "/backup-restore" ||
+      currentPath === "/activity-logs" ||
+      currentPath === "/public-api" ||
+      currentPath === "/marketplace"
+    ) {
+      setOpenMenus((p) => ({ ...p, extensions: true }));
+    }
     if (currentPath.startsWith("/tenant/chat")) setOpenMenus((p) => ({ ...p, tenantChat: true, tenantWorkspace: true }));
     if (currentPath === "/tenant/roles" || currentPath === "/tenant/users") {
       setOpenMenus((p) => ({ ...p, userManagement: true }));
@@ -384,7 +407,10 @@ export function DreamsSidebar({
   const isAdminOrSuper = isSuperAdmin || isTenantAdmin || isHrAdmin;
   const isManager = normalizedRoles.includes("manager") || roleName.includes("manager");
   const isClientOnly = normalizedRoles.includes("client") && !isTenantAdmin && !isHrAdmin && !isSuperAdmin;
-  const isHrRoute = currentPath === "/hr" || currentPath.startsWith("/hr/");
+  const isTenantAddonHrPath = isTenantAddonHrRoute(currentPath);
+  const isHrRoute =
+    (currentPath === "/hr" || currentPath.startsWith("/hr/")) &&
+    !(isTenantAddonHrPath && (isTenantAdmin || isSuperAdmin));
   const isTenantRoute = currentPath === "/tenant" || currentPath.startsWith("/tenant/");
   const isEmployeeRoute = currentPath === "/me" || currentPath.startsWith("/me/");
   const isEmployeeOnly =
@@ -395,7 +421,22 @@ export function DreamsSidebar({
       !isSuperAdmin &&
       !isHrRoute &&
       !isTenantRoute);
-  const isHrView = !isEmployeeRoute && (isHrRoute || (!isTenantRoute && isHrAdmin && !isEmployeeOnly));
+  const isHrView =
+    !isEmployeeRoute &&
+    (isHrRoute || (!isTenantRoute && isHrAdmin && !isTenantAdmin && !isSuperAdmin && !isEmployeeOnly));
+
+  const currentTenantSlug =
+    profile?.tenant?.slug ||
+    (profile as any)?.tenantSlug ||
+    wsTenant?.slug ||
+    (branding?.resolved ? branding.slug : null) ||
+    null;
+  const currentTenantId =
+    profile?.tenant_id ||
+    profile?.tenantId ||
+    profile?.tenant?.id ||
+    wsTenant?.id ||
+    null;
 
   const filteredHrSidebar = useMemo(() => {
     return filterHRSidebar(hrSidebar, {
@@ -404,8 +445,10 @@ export function DreamsSidebar({
       isHrAdmin,
       permissions: profile?.permissions || [],
       isAddonActive: (slug: string) => isEntitled(slug),
+      tenantSlug: currentTenantSlug,
+      tenantId: currentTenantId,
     });
-  }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, isEntitled]);
+  }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, isEntitled, currentTenantSlug, currentTenantId]);
 
   const hasDirectReports = Boolean(
     (profile as any)?.hasDirectReports ||
@@ -999,118 +1042,6 @@ export function DreamsSidebar({
                 </Fragment>
                 );
               })}
-
-              {/* ===================== STANDALONE APPLICATION MODULES (HR VIEW) ===================== */}
-              {(() => {
-                const standaloneModules = resolveStandaloneModules(isEntitled, isAdminOrSuper, currentPath);
-                if (!standaloneModules.length) return null;
-
-                return (
-                  <>
-                    {standaloneModules.map((mod) => (
-                      <React.Fragment key={mod.id}>
-                        <AddonSectionHeading
-                          label={mod.menuTitle}
-                          tag="ADD-ON"
-                          icon={mod.icon || "ph-puzzle-piece"}
-                        />
-                        {mod.navigationMode === "standalone_with_submenu" ? (
-                          <li className="submenu">
-                            <a
-                              href="#"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                toggleSubmenu(mod.key);
-                              }}
-                              className={cn(
-                                "cursor-pointer",
-                                openMenus[mod.key] && "subdrop",
-                                mod.activeRoute && "active"
-                              )}
-                            >
-                              <i className={cn("ph-duotone", mod.icon)}></i>
-                              <span>{mod.label}</span>
-                              <span className="menu-arrow"></span>
-                            </a>
-                            <ul style={{ display: !isMini && openMenus[mod.key] ? "block" : "none" }}>
-                              {mod.children.map((child) => (
-                                <li key={child.id}>
-                                  <Link
-                                    to={child.route}
-                                    onClick={onCloseMobile}
-                                    className={cn(child.isActive && "active")}
-                                  >
-                                    {child.label}
-                                  </Link>
-                                </li>
-                              ))}
-                            </ul>
-                          </li>
-                        ) : (
-                          <li>
-                            <Link
-                              to={mod.routes[0] || "/"}
-                              onClick={onCloseMobile}
-                              className={cn(mod.activeRoute && "active")}
-                            >
-                              <i className={cn("ph-duotone", mod.icon)}></i>
-                              <span>{mod.label}</span>
-                            </Link>
-                          </li>
-                        )}
-                      </React.Fragment>
-                    ))}
-                  </>
-                );
-              })()}
-
-              {/* ===================== EXTENSIONS & ADD-ONS (HR VIEW) ===================== */}
-              {(() => {
-                const extensionItems = resolveExtensionItems(isEntitled, isAdminOrSuper, currentPath);
-                if (!extensionItems.length) return null;
-                const anyActive = extensionItems.some((i) => i.isActive);
-
-                return (
-                  <>
-                    <AddonSectionHeading
-                      label="EXTENSIONS & ADD-ONS"
-                      tag="EXT"
-                      icon="ph-sparkle"
-                    />
-                    <li className="submenu">
-                      <a
-                        href="#"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          toggleSubmenu("extensions");
-                        }}
-                        className={cn(
-                          "cursor-pointer",
-                          openMenus.extensions && "subdrop",
-                          anyActive && "active"
-                        )}
-                      >
-                        <i className="ph-duotone ph-sparkle"></i>
-                        <span>Add-ons & Connectors</span>
-                        <span className="menu-arrow"></span>
-                      </a>
-                      <ul style={{ display: !isMini && openMenus.extensions ? "block" : "none" }}>
-                        {extensionItems.map((item) => (
-                          <li key={item.id}>
-                            <Link
-                              to={item.route}
-                              onClick={onCloseMobile}
-                              className={cn(item.isActive && "active")}
-                            >
-                              {item.label}
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                    </li>
-                  </>
-                );
-              })()}
             </ul>
           ) : (
             <ul>
@@ -2119,11 +2050,128 @@ export function DreamsSidebar({
                 </Link>
               </li>
 
-              {/* Extensions & Connectors */}
+              {/* Standalone Add-on Modules (E-Commerce, Planning, Strategy Studio, Smart Dashboard, Smart Reports, AI Advisor) */}
               {(() => {
-                const extensionItems = resolveExtensionItems(isEntitled, isAdminOrSuper, currentPath);
-                if (!extensionItems.length) return null;
-                const anyActive = extensionItems.some((i) => i.isActive);
+                const standaloneModules = resolveStandaloneModules(isEntitled, isAdminOrSuper, currentPath);
+                if (!standaloneModules.length) return null;
+
+                return standaloneModules.map((mod) =>
+                  mod.navigationMode === "standalone_with_submenu" ? (
+                    <li key={mod.id} className="submenu">
+                      <a
+                        href="#"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          toggleSubmenu(mod.key);
+                        }}
+                        className={cn(
+                          "cursor-pointer",
+                          openMenus[mod.key] && "subdrop",
+                          mod.activeRoute && "active"
+                        )}
+                      >
+                        <i className={cn("ph-duotone", mod.icon)}></i>
+                        <span>{mod.label}</span>
+                        <span className="sidebar-addon-pill">Add-on</span>
+                        <span className="menu-arrow"></span>
+                      </a>
+                      <ul style={{ display: !isMini && openMenus[mod.key] ? "block" : "none" }}>
+                        {mod.children.map((child) => (
+                          <li key={child.id}>
+                            <Link
+                              to={child.route}
+                              onClick={onCloseMobile}
+                              className={cn(child.isActive && "active")}
+                            >
+                              {child.label}
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ) : (
+                    <li key={mod.id}>
+                      <Link
+                        to={mod.routes[0] || "/"}
+                        onClick={onCloseMobile}
+                        className={cn(mod.activeRoute && "active")}
+                      >
+                        <i className={cn("ph-duotone", mod.icon)}></i>
+                        <span>{mod.label}</span>
+                        <span className="sidebar-addon-pill">Add-on</span>
+                      </Link>
+                    </li>
+                  )
+                );
+              })()}
+
+              {/* HR & Workforce Add-ons (Centralized in Tenant Panel) */}
+              {(() => {
+                const hrAddonItems = TENANT_HR_ADDON_ITEMS.filter(
+                  (item) => !item.addonSlug || isEntitled(item.addonSlug)
+                );
+                if (!hrAddonItems.length) return null;
+                const anyActive = hrAddonItems.some(
+                  (i) => currentPath === i.path || currentPath.startsWith(`${i.path}/`)
+                );
+
+                return (
+                  <li className="submenu">
+                    <a
+                      href="#"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        toggleSubmenu("tenantHrAddons");
+                      }}
+                      className={cn(
+                        "cursor-pointer",
+                        openMenus.tenantHrAddons && "subdrop",
+                        anyActive && "active"
+                      )}
+                    >
+                      <i className="ph-duotone ph-users-three"></i>
+                      <span>HR &amp; Workforce Add-ons</span>
+                      <span className="sidebar-addon-pill">{hrAddonItems.length}</span>
+                      <span className="menu-arrow"></span>
+                    </a>
+                    <ul style={{ display: !isMini && openMenus.tenantHrAddons ? "block" : "none" }}>
+                      {hrAddonItems.map((item) => {
+                        const isItemActive =
+                          currentPath === item.path || currentPath.startsWith(`${item.path}/`);
+                        return (
+                          <li key={item.id}>
+                            <Link
+                              to={item.path}
+                              onClick={onCloseMobile}
+                              className={cn(isItemActive && "active")}
+                            >
+                              {item.label}
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </li>
+                );
+              })()}
+
+              {/* Extensions & Connectors (Merged & Deduplicated) */}
+              {(() => {
+                const baseExtensions = resolveExtensionItems(isEntitled, isAdminOrSuper, currentPath);
+                const seenRoutes = new Set(baseExtensions.map((i) => i.route));
+                const extraExtensions = TENANT_EXTRA_EXTENSION_ITEMS.filter(
+                  (item) =>
+                    !seenRoutes.has(item.path) &&
+                    (!item.addonSlug || isEntitled(item.addonSlug))
+                ).map((item) => ({
+                  id: item.id,
+                  label: item.label,
+                  route: item.path,
+                  isActive: currentPath === item.path || currentPath.startsWith(`${item.path}/`),
+                }));
+                const allExtensions = [...baseExtensions, ...extraExtensions];
+                if (!allExtensions.length) return null;
+                const anyActive = allExtensions.some((i) => i.isActive);
 
                 return (
                   <li className="submenu">
@@ -2140,12 +2188,12 @@ export function DreamsSidebar({
                       )}
                     >
                       <i className="ph-duotone ph-sparkle"></i>
-                      <span>Installed Add-ons</span>
-                      <span className="sidebar-addon-pill">{extensionItems.length}</span>
+                      <span>Extensions &amp; Connectors</span>
+                      <span className="sidebar-addon-pill">{allExtensions.length}</span>
                       <span className="menu-arrow"></span>
                     </a>
                     <ul style={{ display: !isMini && openMenus.extensions ? "block" : "none" }}>
-                      {extensionItems.map((item) => (
+                      {allExtensions.map((item) => (
                         <li key={item.id}>
                           <Link
                             to={item.route}
@@ -2275,6 +2323,15 @@ export function DreamsSidebar({
                           className={cn(currentPath === "/tenant/integrations" && "active")}
                         >
                           Integrations Hub
+                        </Link>
+                      </li>
+                      <li>
+                        <Link
+                          to="/tenant/whatsapp-onboarding"
+                          onClick={onCloseMobile}
+                          className={cn(currentPath === "/tenant/whatsapp-onboarding" && "active")}
+                        >
+                          WhatsApp Onboarding
                         </Link>
                       </li>
                       {(isSuperAdmin || isEntitled("biometric-sync")) && (

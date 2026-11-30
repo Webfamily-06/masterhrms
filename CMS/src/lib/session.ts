@@ -30,6 +30,8 @@ export type ProfileWithRoles = {
   activeAddons?: string[];
   allowedDashboards: string[];
   twoFactorEnabled?: boolean;
+  isImpersonating?: boolean;
+  impersonatorEmail?: string | null;
 };
 
 /**
@@ -110,16 +112,19 @@ export function useCurrentProfile(user?: SessionUser | null | undefined) {
   const data = useMemo<ProfileWithRoles | null>(() => {
     if (!rawUser) return null;
     const p = rawUser.profile;
+    const resolvedTenantId = rawUser.tenant_id ?? rawUser.tenantId ?? p?.tenantId ?? null;
+    const resolvedTenant = rawUser.tenant ?? p?.tenant ?? null;
     return {
       id: rawUser.id,
-      tenant_id: p?.tenantId ?? null,
+      tenant_id: resolvedTenantId,
+      tenantId: resolvedTenantId,
       full_name:
         p?.fullName ??
         (rawUser.email ? rawUser.email.split("@")[0] : "User"),
       email: rawUser.email,
       avatar_url: p?.avatarUrl ?? null,
-      tenant: p?.tenant
-        ? { id: p.tenant.id, name: p.tenant.name, slug: p.tenant.slug, timezone: (p.tenant as any).timezone || "Asia/Kolkata" }
+      tenant: resolvedTenant
+        ? { id: resolvedTenant.id, name: resolvedTenant.name, slug: resolvedTenant.slug, timezone: (resolvedTenant as any).timezone || "Asia/Kolkata" }
         : null,
       roles: rawUser.roles ?? [],
       workspaceRole: rawUser.workspaceRole ?? null,
@@ -128,6 +133,8 @@ export function useCurrentProfile(user?: SessionUser | null | undefined) {
       activeAddons: rawUser.activeAddons ?? [],
       allowedDashboards: rawUser.allowedDashboards ?? [],
       twoFactorEnabled: Boolean(rawUser.twoFactorEnabled),
+      isImpersonating: Boolean(rawUser.isImpersonating),
+      impersonatorEmail: rawUser.impersonatorEmail ?? null,
     };
   }, [rawUser]);
 

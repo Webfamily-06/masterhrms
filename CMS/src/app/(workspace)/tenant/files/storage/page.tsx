@@ -24,7 +24,9 @@ import {
   ShieldAlert,
   Edit2,
   ExternalLink,
+  Cloud,
 } from 'lucide-react';
+import { TenantR2BucketTab } from '@/components/storage/TenantR2BucketTab';
 import {
   Dialog,
   DialogContent,
@@ -43,7 +45,7 @@ import RetentionTab from './RetentionTab';
 
 export default function TenantStorageAdministrationPage() {
   const qc = useQueryClient();
-  const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'teams' | 'governance' | 'analytics' | 'reconcile' | 'activity' | 'retention'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'r2' | 'users' | 'teams' | 'governance' | 'analytics' | 'reconcile' | 'activity' | 'retention'>('overview');
   const [isReconciling, setIsReconciling] = useState(false);
   const [editingUser, setEditingUser] = useState<any | null>(null);
   const [overrideQuotaGb, setOverrideQuotaGb] = useState('10');
@@ -63,7 +65,7 @@ export default function TenantStorageAdministrationPage() {
       const tab = urlParams.get('tab');
       if (
         tab &&
-        ['overview', 'users', 'teams', 'governance', 'analytics', 'reconcile', 'activity', 'retention'].includes(tab)
+        ['overview', 'r2', 'users', 'teams', 'governance', 'analytics', 'reconcile', 'activity', 'retention'].includes(tab)
       ) {
         setActiveTab(tab as any);
       }
@@ -314,13 +316,25 @@ export default function TenantStorageAdministrationPage() {
             <HardDrive className="w-6 h-6" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-2xl font-black tracking-tight text-foreground">
                 Organization Storage Administration
               </h1>
               <Badge variant="outline" className="text-xs font-mono">
                 {summary?.tenant?.planName || 'Plan'}
               </Badge>
+              {summary?.r2Storage?.bucketName && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('r2')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-primary/10 text-primary border border-primary/20 hover:bg-primary/15 transition-colors cursor-pointer"
+                  title="Open Dedicated Cloudflare R2 Bucket Explorer"
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>R2: {summary.r2Storage.bucketName}</span>
+                  <span className="opacity-70">({summary.r2Storage.location || 'APAC'})</span>
+                </button>
+              )}
             </div>
             <p className="text-xs text-muted-foreground">
               Monitor cloud storage consumption, manage user allocations, and audit data retention.
@@ -479,10 +493,10 @@ export default function TenantStorageAdministrationPage() {
       </div>
 
       {/* ── Navigation Tabs ── */}
-      <div className="flex items-center gap-1 border-b border-border/60 text-xs font-semibold">
+      <div className="flex items-center gap-1 border-b border-border/60 text-xs font-semibold overflow-x-auto">
         <button
           onClick={() => setActiveTab('overview')}
-          className={`py-2.5 px-4 border-b-2 transition-colors flex items-center gap-2 ${
+          className={`py-2.5 px-4 border-b-2 transition-colors flex items-center gap-2 shrink-0 ${
             activeTab === 'overview'
               ? 'border-primary text-primary'
               : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -490,6 +504,17 @@ export default function TenantStorageAdministrationPage() {
         >
           <PieChart className="w-4 h-4" />
           Storage Overview
+        </button>
+        <button
+          onClick={() => setActiveTab('r2')}
+          className={`py-2.5 px-4 border-b-2 transition-colors flex items-center gap-2 shrink-0 ${
+            activeTab === 'r2'
+              ? 'border-primary text-primary'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Cloud className="w-4 h-4" />
+          Dedicated R2 Bucket
         </button>
         <button
           onClick={() => setActiveTab('retention')}
@@ -1418,6 +1443,9 @@ export default function TenantStorageAdministrationPage() {
           )}
         </div>
       )}
+
+      {/* ── Tab Content 1B: Dedicated Cloudflare R2 Bucket Explorer ── */}
+      {activeTab === 'r2' && <TenantR2BucketTab />}
 
       {/* ── Tab Content 7: Storage Activity Timeline ── */}
       {/* ── Tab Content 8: Retention & Legal Holds ── */}

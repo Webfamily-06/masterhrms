@@ -141,23 +141,43 @@ hrCompensationRouter.post("/cycles", requireCompAdmin, async (req: AuthRequest, 
       guardrailsJson,
     } = req.body;
 
-    if (!name || !effectiveDate) {
+    const cleanName = String(name || "").trim();
+    const cleanFy = String(financialYear || "2026-27").trim() || "2026-27";
+    if (!cleanName || !effectiveDate) {
       return res.status(400).json({ error: "Cycle name and effectiveDate are required." });
+    }
+    const parsedEffDate = new Date(effectiveDate);
+    if (Number.isNaN(parsedEffDate.getTime())) {
+      return res.status(400).json({ error: "Effective date must be a valid date." });
+    }
+    const parsedBudget =
+      totalBudgetPercent !== undefined && totalBudgetPercent !== "" ? Number(totalBudgetPercent) : 10;
+    if (!Number.isFinite(parsedBudget) || parsedBudget < 0 || parsedBudget > 100) {
+      return res.status(400).json({ error: "Total budget percent must be between 0% and 100%." });
+    }
+    if (linkedAppraisalCycleId) {
+      const linked = await db.appraisalCycle.findFirst({
+        where: { id: String(linkedAppraisalCycleId), tenantId },
+        select: { id: true },
+      });
+      if (!linked) return res.status(404).json({ error: "Linked appraisal cycle not found in this workspace." });
     }
 
     const existingCount = await db.compensationCycle.count({ where: { tenantId } });
-    const generatedCode = code?.trim() || `CMP-${financialYear.replace(/[^0-9]/g, "").slice(0, 4)}-${String(existingCount + 1).padStart(3, "0")}`;
+    const generatedCode =
+      code?.trim() ||
+      `CMP-${cleanFy.replace(/[^0-9]/g, "").slice(0, 4) || new Date().getFullYear()}-${String(existingCount + 1).padStart(3, "0")}-${Date.now().toString().slice(-3)}`;
 
     const cycle = await db.compensationCycle.create({
       data: {
         tenantId,
         code: generatedCode,
-        name: String(name).trim(),
-        financialYear,
+        name: cleanName,
+        financialYear: cleanFy,
         linkedAppraisalCycleId: linkedAppraisalCycleId || null,
-        effectiveDate: new Date(effectiveDate),
+        effectiveDate: parsedEffDate,
         currency,
-        totalBudgetPercent: Number(totalBudgetPercent) || 10,
+        totalBudgetPercent: parsedBudget,
         status: "draft",
         meritMatrixJson: meritMatrixJson || DEFAULT_MERIT_MATRIX,
         guardrailsJson: guardrailsJson || {
@@ -449,9 +469,27 @@ hrCompensationRouter.put("/proposals/:id", requireCompAdminOrManager, async (req
       return res.status(400).json({ error: "Cannot edit an already applied salary revision." });
     }
 
-    const proposedHikePct = Number(req.body.proposedHikePct ?? existing.proposedHikePct);
-    const lumpSumBonus = Math.max(0, Number(req.body.lumpSumBonus ?? existing.lumpSumBonus ?? 0));
+    const proposedHikePct =
+      req.body.proposedHikePct !== undefined && req.body.proposedHikePct !== ""
+        ? Number(req.body.proposedHikePct)
+        : Number(existing.proposedHikePct);
+    const lumpSumBonus =
+      req.body.lumpSumBonus !== undefined && req.body.lumpSumBonus !== ""
+        ? Number(req.body.lumpSumBonus)
+        : Number(existing.lumpSumBonus ?? 0);
+    if (!Number.isFinite(proposedHikePct) || proposedHikePct < -50 || proposedHikePct > 200) {
+      return res.status(400).json({ error: "Proposed hike (%) must be a number between -50% and 200%." });
+    }
+    if (!Number.isFinite(lumpSumBonus) || lumpSumBonus < 0) {
+      return res.status(400).json({ error: "Lump-sum bonus must be a non-negative number." });
+    }
     const currentAnnual = Number(existing.currentAnnualCtc || 0);
+    const oldDelta = Math.max(0, Number(existing.proposedAnnualCtc || currentAnnual) - currentAnnual);
+    const deptRemaining = existing.departmentBudget
+      ? Number(existing.departmentBudget.allocatedBudgetAmount || 0) -
+        Number(existing.departmentBudget.utilizedAmount || 0) +
+        oldDelta
+      : undefined;
 
     const guard = evaluateProposalGuardrails({
       currentAnnualCtc: currentAnnual,
@@ -461,8 +499,15 @@ hrCompensationRouter.put("/proposals/:id", requireCompAdminOrManager, async (req
         targetPct: Number(existing.recommendedHikePct || 0),
         maxPct: Number(existing.recommendedMaxPct || 100),
       },
+      departmentRemainingBudget: deptRemaining,
       maxHikeWithoutExceptionPct: (existing.compCycle?.guardrailsJson as any)?.maxHikeWithoutExceptionPct ?? 25,
     });
+
+    if (guard.isGuardrailException && !String(req.body.exceptionReason ?? "").trim() && !String(existing.exceptionReason ?? "").trim()) {
+      return res.status(400).json({
+        error: "An exception justification reason is required when proposing outside the recommended merit band or budget guardrail.",
+      });
+    }
 
     const updated = await db.compensationProposal.update({
       where: { id: existing.id },
@@ -536,10 +581,13 @@ hrCompensationRouter.post("/cycles/:id/approve-all", requireCompAdmin, async (re
     const db = getTenantDb();
     const now = new Date();
 
+    const cycle = await db.compensationCycle.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!cycle) return res.status(404).json({ error: "Compensation cycle not found." });
+
     const resUpdate = await db.compensationProposal.updateMany({
       where: {
         tenantId,
-        compCycleId: req.params.id,
+        compCycleId: cycle.id,
         status: { in: ["draft", "submitted_by_manager", "hr_approved"] },
       },
       data: {
@@ -551,8 +599,12 @@ hrCompensationRouter.post("/cycles/:id/approve-all", requireCompAdmin, async (re
       },
     });
 
+    if (resUpdate.count === 0) {
+      return res.status(400).json({ error: "No pending proposals to approve. Initialize proposals first." });
+    }
+
     await db.compensationCycle.update({
-      where: { id: req.params.id },
+      where: { id: cycle.id },
       data: { status: "approved" },
     });
 
@@ -598,23 +650,49 @@ hrCompensationRouter.post("/cycles/:id/apply", requireCompAdmin, async (req: Aut
       const newMonthly = Number(prop.proposedMonthlyCtc || 0);
       const oldMonthly = Number(prop.currentMonthlyCtc || 0);
 
-      // 1. Close previous current salary assignment
+      // 1. Capture previous current salary assignment (structure + component items) before closing
+      const prevAssignment = await db.employeeSalaryAssignment.findFirst({
+        where: { tenantId, employeeId: prop.employeeId, isCurrent: true },
+        include: { items: { include: { component: true } } },
+        orderBy: { effectiveFrom: "desc" },
+      });
+
       await db.employeeSalaryAssignment.updateMany({
         where: { tenantId, employeeId: prop.employeeId, isCurrent: true },
         data: { isCurrent: false, effectiveTo: dayBeforeEffective },
       });
 
-      // 2. Create effective-dated new salary assignment
+      // 2. Create effective-dated new salary assignment preserving structureId and scaling salary component items
+      const scaleFactor = oldMonthly > 0 ? newMonthly / oldMonthly : 1;
+      const scaledItems =
+        prevAssignment?.items?.length
+          ? prevAssignment.items.map((it: any) => {
+              const comp = it.component;
+              const calcType = String(comp?.calculationType || "fixed").toLowerCase();
+              const isPct = calcType.includes("percent");
+              const nextMonthly = isPct
+                ? Math.round((newMonthly * Number(comp?.defaultValue || 0)) / 100 * 100) / 100
+                : Math.round(Number(it.monthlyAmount || 0) * scaleFactor * 100) / 100;
+              return {
+                componentId: it.componentId,
+                monthlyAmount: nextMonthly,
+                annualAmount: Math.round(nextMonthly * 12 * 100) / 100,
+              };
+            })
+          : [];
+
       const assignment = await db.employeeSalaryAssignment.create({
         data: {
           tenantId,
           employeeId: prop.employeeId,
+          structureId: prevAssignment?.structureId || null,
           ctcAnnual: newAnnual,
           ctcMonthly: newMonthly,
           effectiveFrom: prop.effectiveDate,
           isCurrent: true,
-          taxRegime: prop.employee?.taxRegime || "new",
+          taxRegime: prevAssignment?.taxRegime || prop.employee?.taxRegime || "new",
           remarks: `Applied via Compensation Cycle ${cycle.code} (${prop.proposedHikePct}% increment)`,
+          ...(scaledItems.length > 0 ? { items: { create: scaledItems } } : {}),
         },
       });
 
@@ -746,11 +824,18 @@ hrCompensationRouter.post("/arrears/:id/mark-paid", requireCompAdmin, async (req
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    const updated = await db.payrollArrearEntry.updateMany({
+    const existing = await db.payrollArrearEntry.findFirst({
       where: { id: req.params.id, tenantId },
+    });
+    if (!existing) return res.status(404).json({ error: "Arrear ledger entry not found." });
+    if (existing.status === "paid") {
+      return res.status(400).json({ error: "This arrear entry is already marked as paid." });
+    }
+    await db.payrollArrearEntry.update({
+      where: { id: existing.id },
       data: { status: "paid", paidAt: new Date() },
     });
-    return res.json({ updatedCount: updated.count });
+    return res.json({ updatedCount: 1 });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to mark arrear paid." });
   }

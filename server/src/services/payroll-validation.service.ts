@@ -116,6 +116,9 @@ export class PayrollValidationService {
                 department: { select: { name: true } },
                 salaryAssignments: {
                   orderBy: { effectiveFrom: "desc" },
+                  include: {
+                    items: { select: { id: true } },
+                  },
                 },
               },
             },
@@ -272,18 +275,21 @@ export class PayrollValidationService {
           }
         }
 
-        // Structure Reference
-        if (!currentAssignment.structureId) {
+        // Structure Reference (allow component-based assignments that carry explicit items)
+        const assignmentItems = Array.isArray((currentAssignment as any).items)
+          ? (currentAssignment as any).items
+          : [];
+        if (!currentAssignment.structureId && assignmentItems.length === 0) {
           empFindings.push({
             code: "COMP_MISSING_STRUCTURE",
-            severity: "BLOCKER",
+            severity: "WARNING",
             category: "COMPENSATION",
-            message: `Salary assignment is missing a linked salary structure template.`,
+            message: `Salary assignment is missing a linked salary structure template and has no assigned components.`,
             employeeId: emp.id,
             employeeCode: emp.employeeCode,
             employeeName: fullName,
             field: "structureId",
-            actionableRemediation: "Link an approved salary structure template to the employee's assignment.",
+            actionableRemediation: "Link an approved salary structure template or attach salary components to the employee's assignment.",
           });
         }
       }
@@ -595,6 +601,11 @@ export class PayrollValidationService {
           }
         }
 
+        const existingVariance =
+          existingRun.varianceSummary && typeof existingRun.varianceSummary === "object" && !Array.isArray(existingRun.varianceSummary)
+            ? (existingRun.varianceSummary as Record<string, any>)
+            : {};
+
         const runRecord = await tx.payrollRun.update({
           where: { id: runId },
           data: {
@@ -602,16 +613,19 @@ export class PayrollValidationService {
             approvalStatus: "finalized",
             approvedBy: user.email,
             approvedAt: new Date(),
-            auditLog: {
-              finalizedBy: user.email,
-              finalizedAt: new Date().toISOString(),
-              validationScorecard: {
-                blockers: validation.blockerCount,
-                warnings: validation.warningCount,
-                infos: validation.infoCount,
-                totalEmployees: validation.totalEmployees,
+            varianceSummary: {
+              ...existingVariance,
+              finalizationAudit: {
+                finalizedBy: user.email,
+                finalizedAt: new Date().toISOString(),
+                validationScorecard: {
+                  blockers: validation.blockerCount,
+                  warnings: validation.warningCount,
+                  infos: validation.infoCount,
+                  totalEmployees: validation.totalEmployees,
+                },
+                approvedExceptions: validation.approvedExceptions,
               },
-              approvedExceptions: validation.approvedExceptions,
             },
           },
           include: {

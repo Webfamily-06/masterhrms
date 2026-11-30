@@ -1026,7 +1026,7 @@ export class StorageRetentionService {
 
     broadcastToTenant(tenantId, "retention:job:started", { jobId: job.id });
 
-    const storageProvider = StorageProviderFactory.getProvider();
+    const storageProvider = await StorageProviderFactory.getProviderForTenant(tenantId);
     let deletedCount = 0;
     let deletedBytes = BigInt(0);
     let skippedCount = 0;

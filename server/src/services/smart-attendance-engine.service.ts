@@ -42,7 +42,10 @@ export function evaluateBranchGeofence(input: {
   radiusMeters?: number | null;
   captureMode?: string;
 }): GeofenceEvaluation {
-  const allowedRadiusMeters = Math.max(25, Number(input.radiusMeters ?? 500));
+  const rawRadius = Number(input.radiusMeters ?? 500);
+  const allowedRadiusMeters = Number.isFinite(rawRadius)
+    ? Math.min(50000, Math.max(25, rawRadius))
+    : 500;
 
   if (input.captureMode === "field_gps") {
     return {
@@ -118,6 +121,8 @@ export function compareFaceSignatures(input: {
   enrolledSignature?: string | null;
   enrolledPhotoUrl?: string | null;
   liveSelfieUrl?: string | null;
+  employeeId?: string | null;
+  employeeCode?: string | null;
   thresholdPct?: number;
 }): FaceMatchResult {
   const provider = process.env.FACE_MATCH_PROVIDER || "sandbox_face_v1";
@@ -168,9 +173,13 @@ export function compareFaceSignatures(input: {
     live.startsWith("data:image/jpeg;base64,") ||
     live.startsWith("data:image/png;base64,") ||
     live.startsWith("data:image/webp;base64,");
+  const livePrefix = live.split("|")[0];
+  const enrolledPrefix = input.enrolledPhotoUrl ? String(input.enrolledPhotoUrl).split("|")[0] : "";
+  const kioskMatchesEmployee =
+    Boolean(input.employeeCode && livePrefix.toLowerCase() === `face-kiosk:${String(input.employeeCode).toLowerCase()}`) ||
+    Boolean(input.employeeId && livePrefix.toLowerCase() === `face-kiosk:${String(input.employeeId).toLowerCase()}`);
   const sameProfileHint =
-    input.enrolledPhotoUrl &&
-    live.split("|")[0] === String(input.enrolledPhotoUrl).split("|")[0];
+    (Boolean(enrolledPrefix) && livePrefix === enrolledPrefix) || kioskMatchesEmployee;
 
   if (sameProfileHint) {
     return {

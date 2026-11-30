@@ -13,12 +13,15 @@ import {
 const HR_BENEFITS_ROLES = [
   "super_admin",
   "tenant_admin",
+  "workspace_admin",
+  "admin",
   "company_admin",
   "hr_admin",
   "hr_manager",
   "hr",
   "payroll_admin",
 ];
+const VALID_BENEFIT_PLAN_TYPES = ["gmc_health", "gpa_accident", "gtl_term_life", "corporate_nps"];
 
 function requireBenefitsAdmin(req: AuthRequest, res: Response, next: any) {
   const roles = req.user?.roles || [];
@@ -133,20 +136,47 @@ hrBenefitsRouter.post("/plans", async (req: AuthRequest, res: Response) => {
       maxDependents = 5,
       enrollmentOpenUntil,
     } = req.body;
-    if (!name?.trim()) return res.status(400).json({ error: "Plan name is required." });
+    const cleanName = String(name || "").trim();
+    if (!cleanName) return res.status(400).json({ error: "Plan name is required." });
+    if (!VALID_BENEFIT_PLAN_TYPES.includes(String(planType))) {
+      return res.status(400).json({ error: "Invalid benefit plan type." });
+    }
+    const parsedSum = Number(baseSumInsured);
+    const parsedContrib = Number(employerContributionAnnual);
+    const parsedTopUp = Number(employeeTopUpRatePct);
+    const parsedMaxDep = Math.round(Number(maxDependents));
+    if (!Number.isFinite(parsedSum) || parsedSum < 0) {
+      return res.status(400).json({ error: "Base sum insured must be a non-negative number." });
+    }
+    if (!Number.isFinite(parsedContrib) || parsedContrib < 0) {
+      return res.status(400).json({ error: "Employer annual contribution must be a non-negative number." });
+    }
+    if (!Number.isFinite(parsedTopUp) || parsedTopUp < 0 || parsedTopUp > 100) {
+      return res.status(400).json({ error: "Employee top-up rate (%) must be between 0 and 100." });
+    }
+    if (!Number.isFinite(parsedMaxDep) || parsedMaxDep < 0 || parsedMaxDep > 20) {
+      return res.status(400).json({ error: "Max dependents must be between 0 and 20." });
+    }
+    let parsedOpenUntil: Date | null = null;
+    if (enrollmentOpenUntil) {
+      parsedOpenUntil = new Date(enrollmentOpenUntil);
+      if (Number.isNaN(parsedOpenUntil.getTime())) {
+        return res.status(400).json({ error: "Invalid enrollment open until date." });
+      }
+    }
 
     const created = await db.benefitPlan.create({
       data: {
         tenantId,
-        name: String(name).trim(),
+        name: cleanName,
         planType,
-        insurerName: insurerName || null,
-        policyNumber: policyNumber || null,
-        baseSumInsured: Number(baseSumInsured),
-        employerContributionAnnual: Number(employerContributionAnnual),
-        employeeTopUpRatePct: Number(employeeTopUpRatePct),
-        maxDependents: Number(maxDependents),
-        enrollmentOpenUntil: enrollmentOpenUntil ? new Date(enrollmentOpenUntil) : null,
+        insurerName: insurerName ? String(insurerName).trim() : null,
+        policyNumber: policyNumber ? String(policyNumber).trim() : null,
+        baseSumInsured: parsedSum,
+        employerContributionAnnual: parsedContrib,
+        employeeTopUpRatePct: parsedTopUp,
+        maxDependents: parsedMaxDep,
+        enrollmentOpenUntil: parsedOpenUntil,
       },
     });
     return res.status(201).json(created);
@@ -163,6 +193,9 @@ hrBenefitsRouter.post("/claims/:id/review", async (req: AuthRequest, res: Respon
     if (!["under_review", "approved", "settled", "rejected"].includes(status)) {
       return res.status(400).json({ error: "Invalid claim status." });
     }
+    if (approvedAmount != null && (!Number.isFinite(Number(approvedAmount)) || Number(approvedAmount) < 0)) {
+      return res.status(400).json({ error: "Approved amount must be a non-negative number." });
+    }
     const updated = await db.benefitClaim.updateMany({
       where: { id: req.params.id, tenantId },
       data: {
@@ -171,6 +204,9 @@ hrBenefitsRouter.post("/claims/:id/review", async (req: AuthRequest, res: Respon
         remarks: remarks ?? undefined,
       },
     });
+    if (updated.count === 0) {
+      return res.status(404).json({ error: "Benefit claim not found." });
+    }
     return res.json({ updatedCount: updated.count });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update claim." });
@@ -190,22 +226,41 @@ hrBenefitsRouter.post("/esop-grants", async (req: AuthRequest, res: Response) =>
       vestingMonths = 48,
       cliffMonths = 12,
     } = req.body;
-    if (!employeeId || !Number(totalOptions)) {
-      return res.status(400).json({ error: "Employee and total options are required." });
+    const parsedOptions = Number(totalOptions);
+    const parsedExercise = Number(exercisePriceInr);
+    const parsedFmv = Number(fairMarketValueInr);
+    const parsedVesting = Math.round(Number(vestingMonths));
+    const parsedCliff = Math.round(Number(cliffMonths));
+    if (!employeeId || !Number.isInteger(parsedOptions) || parsedOptions <= 0) {
+      return res.status(400).json({ error: "Employee and a positive integer count of total options are required." });
+    }
+    if (!Number.isFinite(parsedExercise) || parsedExercise < 0 || !Number.isFinite(parsedFmv) || parsedFmv < 0) {
+      return res.status(400).json({ error: "Exercise price and FMV must be non-negative numbers." });
+    }
+    if (!Number.isFinite(parsedVesting) || parsedVesting < 1 || !Number.isFinite(parsedCliff) || parsedCliff < 0 || parsedCliff > parsedVesting) {
+      return res.status(400).json({ error: "Vesting schedule is invalid (cliff must not exceed vesting duration)." });
+    }
+    const parsedGrantDate = grantDate ? new Date(grantDate) : new Date();
+    if (Number.isNaN(parsedGrantDate.getTime())) {
+      return res.status(400).json({ error: "Invalid ESOP grant date." });
+    }
+    const empExists = await db.employee.findFirst({ where: { id: String(employeeId), tenantId }, select: { id: true } });
+    if (!empExists) {
+      return res.status(404).json({ error: "Selected employee not found in this workspace." });
     }
 
     const grantCode = `ESOP-${new Date().getFullYear()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
     const created = await db.esopGrant.create({
       data: {
         tenantId,
-        employeeId,
+        employeeId: empExists.id,
         grantCode,
-        grantDate: grantDate ? new Date(grantDate) : new Date(),
-        totalOptions: Number(totalOptions),
-        exercisePriceInr: Number(exercisePriceInr),
-        fairMarketValueInr: Number(fairMarketValueInr),
-        vestingMonths: Number(vestingMonths),
-        cliffMonths: Number(cliffMonths),
+        grantDate: parsedGrantDate,
+        totalOptions: parsedOptions,
+        exercisePriceInr: parsedExercise,
+        fairMarketValueInr: parsedFmv,
+        vestingMonths: parsedVesting,
+        cliffMonths: parsedCliff,
       },
     });
     return res.status(201).json(created);

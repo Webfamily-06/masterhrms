@@ -142,23 +142,39 @@ hrAppraisalsRouter.post("/cycles", requireHrOnly, async (req: AuthRequest, res: 
       stageConfigJson,
     } = req.body;
 
-    if (!name || !startDate || !endDate) {
+    const cleanName = String(name || "").trim();
+    const cleanFy = String(financialYear || "2026-27").trim() || "2026-27";
+    if (!cleanName || !startDate || !endDate) {
       return res.status(400).json({ error: "Cycle name, startDate, and endDate are required." });
     }
+    const parsedStart = new Date(startDate);
+    const parsedEnd = new Date(endDate);
+    if (Number.isNaN(parsedStart.getTime()) || Number.isNaN(parsedEnd.getTime())) {
+      return res.status(400).json({ error: "Start date and end date must be valid dates." });
+    }
+    if (parsedEnd <= parsedStart) {
+      return res.status(400).json({ error: "Cycle end date must be after the start date." });
+    }
+    const cleanCycleType = ["annual", "half_yearly", "semi_annual", "quarterly", "probation"].includes(String(cycleType))
+      ? String(cycleType)
+      : "annual";
 
     const existingCount = await db.appraisalCycle.count({ where: { tenantId } });
-    const generatedCode = code?.trim() || `APR-${financialYear.replace(/[^0-9]/g, "").slice(0, 4)}-${String(existingCount + 1).padStart(3, "0")}`;
+    const suffix = String(existingCount + 1).padStart(3, "0");
+    const generatedCode =
+      code?.trim() ||
+      `APR-${cleanFy.replace(/[^0-9]/g, "").slice(0, 4) || new Date().getFullYear()}-${suffix}-${Date.now().toString().slice(-3)}`;
 
     const cycle = await db.appraisalCycle.create({
       data: {
         tenantId,
         code: generatedCode,
-        name: String(name).trim(),
-        cycleType,
-        financialYear,
-        description: description || null,
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
+        name: cleanName,
+        cycleType: cleanCycleType,
+        financialYear: cleanFy,
+        description: description ? String(description).trim() : null,
+        startDate: parsedStart,
+        endDate: parsedEnd,
         status: "draft",
         ratingScaleMax: Number(ratingScaleMax) || 5,
         requireCalibration: Boolean(requireCalibration),
@@ -371,6 +387,12 @@ hrAppraisalsRouter.post("/cycles/:id/calibrate", requireHrOnly, async (req: Auth
     const actorId = req.user?.userId || (req.user as any)?.id || "system";
     const db = getTenantDb();
 
+    const cycle = await db.appraisalCycle.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!cycle) return res.status(404).json({ error: "Appraisal cycle not found." });
+    if (cycle.status === "published") {
+      return res.status(400).json({ error: "Cannot re-calibrate ratings after an appraisal cycle has been published." });
+    }
+
     const items = Array.isArray(req.body.calibrations)
       ? req.body.calibrations
       : [req.body];
@@ -383,7 +405,14 @@ hrAppraisalsRouter.post("/cycles/:id/calibrate", requireHrOnly, async (req: Auth
       });
       if (!existing) continue;
 
-      const rating = Math.min(5, Math.max(1, Number(item.calibratedRating ?? existing.computedWeightedScore ?? 3)));
+      const rawRating =
+        item.calibratedRating !== undefined && item.calibratedRating !== ""
+          ? Number(item.calibratedRating)
+          : Number(existing.computedWeightedScore ?? 3);
+      if (!Number.isFinite(rawRating) || rawRating < 1 || rawRating > 5) {
+        return res.status(400).json({ error: "Calibrated rating must be a number between 1.0 and 5.0." });
+      }
+      const rating = Math.round(rawRating * 10) / 10;
       const potential = ["low", "medium", "high"].includes(String(item.potentialRating || "").toLowerCase())
         ? String(item.potentialRating).toLowerCase()
         : existing.potentialRating || "medium";
@@ -395,7 +424,10 @@ hrAppraisalsRouter.post("/cycles/:id/calibrate", requireHrOnly, async (req: Auth
           calibratedRating: rating,
           potentialRating: potential,
           nineBoxCell: nineBox.cellKey,
-          calibrationReason: item.calibrationReason || existing.calibrationReason || null,
+          calibrationReason:
+            item.calibrationReason !== undefined
+              ? String(item.calibrationReason || "").trim() || null
+              : existing.calibrationReason,
           stage: "calibrated",
         },
       });
@@ -501,20 +533,65 @@ hrAppraisalsRouter.post("/continuous-feedback", requireAuth, async (req: AuthReq
     const db = getTenantDb();
     const sender = await resolveCurrentEmployee(db, tenantId, req);
     const { toEmployeeId, fromEmployeeId, type = "praise", visibility = "public", message, tags } = req.body;
+    const cleanMessage = String(message || "").trim();
 
-    const resolvedFrom = sender?.id || fromEmployeeId;
-    if (!resolvedFrom || !toEmployeeId || !message?.trim()) {
+    if (!toEmployeeId || !cleanMessage) {
       return res.status(400).json({ error: "Recipient employee and feedback message are required." });
+    }
+    const validTypes = ["praise", "coaching", "constructive", "one_on_one"];
+    const validVis = ["public", "private_both", "private_manager"];
+    if (!validTypes.includes(String(type))) {
+      return res.status(400).json({ error: "Invalid feedback type." });
+    }
+    if (!validVis.includes(String(visibility))) {
+      return res.status(400).json({ error: "Invalid feedback visibility." });
+    }
+
+    const recipient = await db.employee.findFirst({
+      where: { id: String(toEmployeeId), tenantId },
+      select: { id: true },
+    });
+    if (!recipient) {
+      return res.status(404).json({ error: "Recipient employee not found in this workspace." });
+    }
+
+    const userRoles = req.user?.roles || [];
+    const isAdminSender = userRoles.some((r) =>
+      ["super_admin", "tenant_admin", "workspace_admin", "admin", "hr_admin", "hr_manager", "hr"].includes(r)
+    );
+
+    let resolvedFrom = sender?.id;
+    if (!resolvedFrom && isAdminSender && fromEmployeeId) {
+      const explicitSender = await db.employee.findFirst({
+        where: { id: String(fromEmployeeId), tenantId },
+        select: { id: true },
+      });
+      resolvedFrom = explicitSender?.id;
+    }
+    if (!resolvedFrom && isAdminSender) {
+      // Allow HR/Tenant/Super Admins without a personal Employee profile to attribute via a workspace admin employee or first active peer
+      const fallbackEmp = await db.employee.findFirst({
+        where: { tenantId, id: { not: recipient.id }, status: { not: "terminated" } },
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+      });
+      resolvedFrom = fallbackEmp?.id || recipient.id;
+    }
+    if (!resolvedFrom) {
+      return res.status(400).json({ error: "Your account is not linked to an employee profile in this workspace." });
+    }
+    if (sender?.id && sender.id === recipient.id) {
+      return res.status(400).json({ error: "You cannot submit continuous feedback to yourself." });
     }
 
     const created = await db.continuousFeedback.create({
       data: {
         tenantId,
         fromEmployeeId: resolvedFrom,
-        toEmployeeId,
+        toEmployeeId: recipient.id,
         type,
         visibility,
-        message: String(message).trim(),
+        message: cleanMessage,
         tagsJson: Array.isArray(tags) ? tags : [],
       },
       include: {

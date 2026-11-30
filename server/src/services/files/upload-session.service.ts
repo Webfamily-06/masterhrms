@@ -63,8 +63,8 @@ export class UploadSessionService {
       }
     }
 
-    // 3. Request pre-authorized upload endpoint
-    const storageProvider = StorageProviderFactory.getProvider();
+    // 3. Request pre-authorized upload endpoint (tenant-dedicated Cloudflare R2 bucket when active)
+    const storageProvider = await StorageProviderFactory.getProviderForTenant(tenantId);
     const uploadAuth = await storageProvider.initiateUpload({
       tenantId,
       fileId,
@@ -148,8 +148,9 @@ export class UploadSessionService {
       throw new Error("Upload session has expired. Please initiate a new upload.");
     }
 
-    // Verify storage object
-    const storageProvider = StorageProviderFactory.getProvider();
+    // Verify storage object against this organization's dedicated storage provider
+    const actualSessionTenantId = session.tenantId === "platform" ? null : session.tenantId;
+    const storageProvider = await StorageProviderFactory.getProviderForTenant(actualSessionTenantId);
     const verification = await storageProvider.verifyUpload(session.storageKey, Number(session.sizeBytes));
     if (!verification.exists) {
       throw new Error("File object was not found in storage. Upload may have failed or timed out.");
@@ -176,6 +177,7 @@ export class UploadSessionService {
         data: {
           id: session.fileId,
           tenantId: session.tenantId === "platform" ? null : session.tenantId,
+          storageDisk: storageProvider.providerName.toUpperCase(),
           nameKey,
           fileName: session.name,
           fileSize: Number(session.sizeBytes),
@@ -318,7 +320,7 @@ export class UploadSessionService {
 
     // Clean up partial object from storage if possible
     try {
-      const storageProvider = StorageProviderFactory.getProvider();
+      const storageProvider = await StorageProviderFactory.getProviderForTenant(actualTenantId);
       await storageProvider.deleteObject(session.storageKey);
     } catch {}
 

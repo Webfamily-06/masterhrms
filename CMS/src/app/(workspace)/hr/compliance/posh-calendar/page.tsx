@@ -20,12 +20,13 @@ export default function HrPoshComplianceCalendarPage() {
   const [iccOpen, setIccOpen] = useState(false);
 
   // ICC form
+  const [selectedEmpId, setSelectedEmpId] = useState("");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [iccRole, setIccRole] = useState("presiding_officer");
   const [orgName, setOrgName] = useState("");
 
-  const { data: overviewRes, isLoading, error } = useQuery<any>({
+  const { data: overviewRes, isLoading, error, refetch } = useQuery<any>({
     queryKey: ["hr-posh-compliance"],
     queryFn: async () => {
       const res: any = await api.get("/hr/posh-compliance/overview");
@@ -34,12 +35,14 @@ export default function HrPoshComplianceCalendarPage() {
     retry: false,
   });
 
-  const addonLocked = (error as any)?.status === 403 || (error as any)?.code === "ADDON_REQUIRED";
+  const errCode = (error as any)?.code;
+  const addonLocked = errCode === "ADDON_REQUIRED" || errCode === "ADDON_EXPIRED_READ_ONLY";
   const quorum = overviewRes?.quorum || { isCompliant: false, presidingCount: 0, externalCount: 0, internalCount: 0, gaps: [] };
   const section21 = overviewRes?.section21Report || { calendarYear: new Date().getFullYear(), complaintsReceived: 0, complaintsDisposed: 0, pendingBeyond90Days: 0 };
   const iccMembers: any[] = Array.isArray(overviewRes?.iccMembers) ? overviewRes.iccMembers : [];
   const cases: any[] = Array.isArray(overviewRes?.cases) ? overviewRes.cases : [];
   const calendarTasks: any[] = Array.isArray(overviewRes?.calendarTasks) ? overviewRes.calendarTasks : [];
+  const employees: any[] = Array.isArray(overviewRes?.employees) ? overviewRes.employees : [];
   const stats = overviewRes?.stats || { activeIccMembers: 0, openPoshCases: 0, upcomingFilings: 0, filedTasks: 0 };
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["hr-posh-compliance"] });
@@ -51,6 +54,7 @@ export default function HrPoshComplianceCalendarPage() {
       toast.success(`Generated ${data.createdCount || 0} Indian statutory deadline(s) for current cycle.`);
       invalidate();
     },
+    onError: (err: any) => toast.error(err?.message || "Failed to generate statutory deadlines."),
   });
 
   const markFiledMut = useMutation({
@@ -59,15 +63,26 @@ export default function HrPoshComplianceCalendarPage() {
       toast.success("Statutory return marked filed with challan TRRN reference.");
       invalidate();
     },
+    onError: (err: any) => toast.error(err?.message || "Failed to mark statutory filing completed."),
   });
 
   const addIccMut = useMutation({
-    mutationFn: async () => api.post("/hr/posh-compliance/icc-members", { fullName, email, iccRole, organizationName: orgName }),
+    mutationFn: async () =>
+      api.post("/hr/posh-compliance/icc-members", {
+        employeeId: selectedEmpId || undefined,
+        fullName: fullName.trim(),
+        email: email.trim(),
+        iccRole,
+        organizationName: orgName.trim() || undefined,
+      }),
     onSuccess: () => {
       toast.success("ICC member appointed.");
       setIccOpen(false);
+      setSelectedEmpId("");
       setFullName("");
       setEmail("");
+      setIccRole("presiding_officer");
+      setOrgName("");
       invalidate();
     },
     onError: (err: any) => toast.error(err?.message || "Failed to add ICC member."),
@@ -80,10 +95,21 @@ export default function HrPoshComplianceCalendarPage() {
       toast.success("POSH inquiry stage updated.");
       invalidate();
     },
+    onError: (err: any) => toast.error(err?.message || "Failed to update POSH case."),
   });
 
+  const handleAppointIccSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fullName.trim()) return toast.error("Member full name is required.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return toast.error("Enter a valid email address.");
+    if (iccRole === "external_ngo_member" && !orgName.trim()) {
+      return toast.error("NGO / Legal organization name is required for External NGO Members.");
+    }
+    addIccMut.mutate();
+  };
+
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="POSH / ICC Governance & India Statutory Compliance Calendar"
         description="Track PF, ESIC, TDS u/s 392, PT, and Form 138 due dates alongside POSH Act 2013 ICC quorum, 90-day inquiry SLAs, and Section 21 annual disclosures."
@@ -104,10 +130,17 @@ export default function HrPoshComplianceCalendarPage() {
       />
 
       {addonLocked ? (
-        <Alert variant="warning">
+        <Alert variant="ghost-warning">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span>Activate the <code>posh-compliance</code> add-on from the App Marketplace to unlock POSH ICC tracking and the India Statutory Calendar.</span>
             <Link href="/tenant/addon"><Button size="sm" variant="primary">Open Marketplace</Button></Link>
+          </div>
+        </Alert>
+      ) : error ? (
+        <Alert variant="ghost-danger">
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span>{(error as any)?.message || "Failed to load POSH compliance overview."}</span>
+            <Button size="xs" variant="outline" onClick={() => refetch()}>Retry</Button>
           </div>
         </Alert>
       ) : (
@@ -208,7 +241,7 @@ export default function HrPoshComplianceCalendarPage() {
                                 </td>
                                 <td className="p-2.5 text-right">
                                   {t.status !== "filed" && (
-                                    <Button size="xs" variant="success" onClick={() => markFiledMut.mutate(t.id)}>Mark Filed</Button>
+                                    <Button size="xs" variant="success" disabled={markFiledMut.isPending} onClick={() => markFiledMut.mutate(t.id)}>Mark Filed</Button>
                                   )}
                                 </td>
                               </tr>
@@ -241,13 +274,14 @@ export default function HrPoshComplianceCalendarPage() {
                               <p className="text-xs text-muted-foreground">
                                 Respondent: <strong>{c.respondentName}</strong> • Complainant: {c.isAnonymous ? "Confidential / Anonymous" : `${c.complainant?.firstName || "Employee"} ${c.complainant?.lastName || ""}`}
                               </p>
+                              {c.summary && <p className="text-xs text-foreground/90">{c.summary}</p>}
                             </div>
                             <div className="flex gap-1.5">
-                              {c.status === "received" && (
-                                <Button size="xs" variant="primary" onClick={() => updateCaseMut.mutate({ id: c.id, status: "inquiry_in_progress" })}>Start Inquiry</Button>
+                              {(c.status === "received" || c.status === "reported") && (
+                                <Button size="xs" variant="primary" disabled={updateCaseMut.isPending} onClick={() => updateCaseMut.mutate({ id: c.id, status: "inquiry_in_progress" })}>Start Inquiry</Button>
                               )}
                               {c.status !== "closed" && (
-                                <Button size="xs" variant="success" onClick={() => updateCaseMut.mutate({ id: c.id, status: "closed" })}>Close Case</Button>
+                                <Button size="xs" variant="success" disabled={updateCaseMut.isPending} onClick={() => updateCaseMut.mutate({ id: c.id, status: "closed" })}>Close Case</Button>
                               )}
                             </div>
                           </div>
@@ -262,25 +296,29 @@ export default function HrPoshComplianceCalendarPage() {
                 <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
                   <CardContent className="p-4 space-y-4">
                     {!quorum.isCompliant && (
-                      <Alert variant="warning">
+                      <Alert variant="ghost-warning">
                         <ul className="list-disc pl-4 text-xs space-y-0.5">
                           {(quorum.gaps || []).map((g: string, i: number) => <li key={i}>{g}</li>)}
                         </ul>
                       </Alert>
                     )}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {iccMembers.map((m) => (
-                        <div key={m.id} className="p-3.5 rounded-lg border border-border/80 flex items-center justify-between">
-                          <div>
-                            <p className="font-semibold text-sm text-foreground">{m.fullName}</p>
-                            <p className="text-xs text-muted-foreground">{m.email} {m.organizationName ? `• ${m.organizationName}` : ""}</p>
+                    {iccMembers.length === 0 ? (
+                      <p className="text-xs text-muted-foreground text-center py-6">No ICC committee members appointed yet. Appoint a Presiding Officer, Internal Members, and an External NGO/Legal Member.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {iccMembers.map((m) => (
+                          <div key={m.id} className="p-3.5 rounded-lg border border-border/80 flex items-center justify-between">
+                            <div>
+                              <p className="font-semibold text-sm text-foreground">{m.fullName}</p>
+                              <p className="text-xs text-muted-foreground">{m.email} {m.organizationName ? `• ${m.organizationName}` : ""}</p>
+                            </div>
+                            <Badge variant={m.iccRole === "presiding_officer" ? "purple" : m.iccRole === "external_ngo_member" ? "info" : "soft"}>
+                              {String(m.iccRole).replace(/_/g, " ")}
+                            </Badge>
                           </div>
-                          <Badge variant={m.iccRole === "presiding_officer" ? "purple" : m.iccRole === "external_ngo_member" ? "info" : "soft"}>
-                            {String(m.iccRole).replace(/_/g, " ")}
-                          </Badge>
-                        </div>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
               )}
@@ -292,20 +330,65 @@ export default function HrPoshComplianceCalendarPage() {
       <Dialog open={iccOpen} onOpenChange={setIccOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>Appoint POSH ICC Committee Member</DialogTitle></DialogHeader>
-          <div className="space-y-3 py-2">
-            <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Member Full Name" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email Address" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
-            <select value={iccRole} onChange={(e) => setIccRole(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
-              <option value="presiding_officer">Presiding Officer (Senior Woman Employee)</option>
-              <option value="internal_member">Internal Committee Member</option>
-              <option value="external_ngo_member">External NGO / Legal Member</option>
-            </select>
-            <input value={orgName} onChange={(e) => setOrgName(e.target.value)} placeholder="NGO / Law Firm (for External Member)" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIccOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!fullName || !email || addIccMut.isPending} onClick={() => addIccMut.mutate()}>Appoint Member</Button>
-          </DialogFooter>
+          <form onSubmit={handleAppointIccSubmit} className="space-y-3 py-2">
+            <div>
+              <label className="text-xs font-medium block mb-1">ICC Role</label>
+              <select value={iccRole} onChange={(e) => setIccRole(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
+                <option value="presiding_officer">Presiding Officer (Senior Woman Employee)</option>
+                <option value="internal_member">Internal Committee Member</option>
+                <option value="external_ngo_member">External NGO / Legal Member</option>
+              </select>
+            </div>
+            {iccRole !== "external_ngo_member" && employees.length > 0 && (
+              <div>
+                <label className="text-xs font-medium block mb-1">Pick Existing Employee (Optional)</label>
+                <select
+                  value={selectedEmpId}
+                  onChange={(e) => {
+                    const empId = e.target.value;
+                    setSelectedEmpId(empId);
+                    const found = employees.find((emp) => emp.id === empId);
+                    if (found) {
+                      setFullName(`${found.firstName || ""} ${found.lastName || ""}`.trim());
+                      if (found.email) setEmail(found.email);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                >
+                  <option value="">Manual entry or pick employee...</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.employeeCode} — {emp.firstName} {emp.lastName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div>
+              <label className="text-xs font-medium block mb-1">Member Full Name *</label>
+              <input required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Member Full Name" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="text-xs font-medium block mb-1">Email Address *</label>
+              <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="member@company.com" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="text-xs font-medium block mb-1">
+                NGO / Law Firm {iccRole === "external_ngo_member" ? "*" : "(Optional)"}
+              </label>
+              <input
+                required={iccRole === "external_ngo_member"}
+                value={orgName}
+                onChange={(e) => setOrgName(e.target.value)}
+                placeholder="NGO / Law Firm (for External Member)"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIccOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!fullName.trim() || !email.trim() || addIccMut.isPending}>Appoint Member</Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

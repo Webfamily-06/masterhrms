@@ -880,7 +880,7 @@ export default function SuperDomainsPage() {
                             type="button"
                             variant="ghost"
                             size="icon"
-                            title="Verify DNS in Real-Time"
+                            title="Verify DNS"
                             onClick={() => verifyMutation.mutate(d.id)}
                             disabled={verifyMutation.isPending}
                             className="size-7 text-muted-foreground hover:text-blue-600 hover:bg-blue-500/10"

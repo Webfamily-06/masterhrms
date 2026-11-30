@@ -52,7 +52,7 @@ export default function HrAppraisalCyclesPage() {
 
   useEffect(() => setIsMounted(true), []);
 
-  const { data: cyclesRes, isLoading: cyclesLoading, error: cyclesError } = useQuery<any>({
+  const { data: cyclesRes, isLoading: cyclesLoading, error: cyclesError, refetch: refetchCycles } = useQuery<any>({
     queryKey: ["hr-appraisal-cycles"],
     queryFn: async () => {
       const res: any = await api.get("/hr/appraisals/cycles");
@@ -61,7 +61,8 @@ export default function HrAppraisalCyclesPage() {
     retry: false,
   });
 
-  const addonLocked = (cyclesError as any)?.status === 403 || (cyclesError as any)?.code === "ADDON_REQUIRED";
+  const errCode = (cyclesError as any)?.code || (cyclesError as any)?.data?.code;
+  const addonLocked = errCode === "ADDON_REQUIRED" || errCode === "ADDON_EXPIRED_READ_ONLY";
   const cycles: any[] = Array.isArray(cyclesRes?.cycles) ? cyclesRes.cycles : [];
 
   useEffect(() => {
@@ -70,43 +71,50 @@ export default function HrAppraisalCyclesPage() {
     }
   }, [cycles, selectedCycleId]);
 
-  const { data: analyticsRes, isLoading: analyticsLoading } = useQuery<any>({
+  const { data: analyticsRes, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics } = useQuery<any>({
     queryKey: ["hr-appraisal-analytics", selectedCycleId],
     enabled: Boolean(selectedCycleId) && !addonLocked,
     queryFn: async () => {
       const res: any = await api.get(`/hr/appraisals/cycles/${selectedCycleId}/analytics`);
       return res?.data || res || {};
     },
+    retry: false,
   });
 
   const createCycleMutation = useMutation({
     mutationFn: async () => {
       return api.post("/hr/appraisals/cycles", {
-        name: cycleName,
+        name: cycleName.trim(),
         cycleType,
-        financialYear,
+        financialYear: financialYear.trim() || "2026-27",
         startDate,
         endDate,
       });
     },
     onSuccess: (created: any) => {
-      toast.success("Enterprise appraisal cycle created");
+      const data = created?.data || created || {};
+      toast.success("Enterprise appraisal cycle created.");
       setCreateOpen(false);
       setCycleName("");
-      if (created?.id) setSelectedCycleId(created.id);
+      setCycleType("annual");
+      setFinancialYear("2026-27");
+      setStartDate("2026-04-01");
+      setEndDate("2027-03-31");
+      if (data?.id) setSelectedCycleId(data.id);
       queryClient.invalidateQueries({ queryKey: ["hr-appraisal-cycles"] });
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to create appraisal cycle"),
+    onError: (err: any) => toast.error(err?.message || "Failed to create appraisal cycle."),
   });
 
   const launchMutation = useMutation({
     mutationFn: async (id: string) => api.post(`/hr/appraisals/cycles/${id}/launch`, {}),
-    onSuccess: (res: any) => {
-      toast.success(`Cycle launched — ${res?.enrolledCount ?? 0} active employee(s) enrolled`);
+    onSuccess: (res: any, id: string) => {
+      const data = res?.data || res || {};
+      toast.success(`Cycle launched — ${data?.enrolledCount ?? 0} active employee(s) enrolled.`);
       queryClient.invalidateQueries({ queryKey: ["hr-appraisal-cycles"] });
-      queryClient.invalidateQueries({ queryKey: ["hr-appraisal-analytics", selectedCycleId] });
+      queryClient.invalidateQueries({ queryKey: ["hr-appraisal-analytics", id] });
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to launch cycle"),
+    onError: (err: any) => toast.error(err?.message || "Failed to launch cycle."),
   });
 
   const calibrateMutation = useMutation({
@@ -115,30 +123,60 @@ export default function HrAppraisalCyclesPage() {
         participantId: calibrateTarget.id,
         calibratedRating: Number(calRating),
         potentialRating: calPotential,
-        calibrationReason: calReason,
+        calibrationReason: calReason.trim(),
       });
     },
     onSuccess: () => {
-      toast.success("9-Box & rating calibration saved");
+      toast.success("9-Box & rating calibration saved.");
       setCalibrateTarget(null);
+      setCalReason("");
       queryClient.invalidateQueries({ queryKey: ["hr-appraisal-analytics", selectedCycleId] });
       queryClient.invalidateQueries({ queryKey: ["hr-appraisal-cycles"] });
     },
-    onError: (err: any) => toast.error(err?.message || "Calibration failed"),
+    onError: (err: any) => toast.error(err?.message || "Calibration failed."),
   });
 
   const publishMutation = useMutation({
     mutationFn: async (id: string) => api.post(`/hr/appraisals/cycles/${id}/publish`, {}),
-    onSuccess: (res: any) => {
-      toast.success(`Published final ratings to ${res?.publishedCount ?? 0} employee(s)`);
+    onSuccess: (res: any, id: string) => {
+      const data = res?.data || res || {};
+      toast.success(`Published final ratings to ${data?.publishedCount ?? 0} employee(s).`);
       queryClient.invalidateQueries({ queryKey: ["hr-appraisal-cycles"] });
-      queryClient.invalidateQueries({ queryKey: ["hr-appraisal-analytics", selectedCycleId] });
+      queryClient.invalidateQueries({ queryKey: ["hr-appraisal-analytics", id] });
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to publish ratings"),
+    onError: (err: any) => toast.error(err?.message || "Failed to publish ratings."),
   });
+
+  const handleCreateCycleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cycleName.trim()) {
+      toast.error("Cycle name is required.");
+      return;
+    }
+    if (!financialYear.trim()) {
+      toast.error("Financial year is required.");
+      return;
+    }
+    if (!startDate || !endDate || new Date(endDate) <= new Date(startDate)) {
+      toast.error("End date must be strictly after start date.");
+      return;
+    }
+    createCycleMutation.mutate();
+  };
+
+  const handleCalibrateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const rating = Number(calRating);
+    if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+      toast.error("Calibrated rating must be between 1 and 5.");
+      return;
+    }
+    calibrateMutation.mutate();
+  };
 
   const activeCycle = analyticsRes?.cycle || cycles.find((c) => c.id === selectedCycleId) || null;
   const bellCurve: any[] = Array.isArray(analyticsRes?.bellCurve) ? analyticsRes.bellCurve : [];
+  const hasRatedParticipants = bellCurve.some((b) => Number(b.actualCount || b.actualPct || 0) > 0);
   const nineBoxBuckets: any[] = Array.isArray(analyticsRes?.nineBox) ? analyticsRes.nineBox : [];
   const participants: any[] = Array.isArray(analyticsRes?.participants) ? analyticsRes.participants : [];
 
@@ -153,9 +191,9 @@ export default function HrAppraisalCyclesPage() {
     if (!q) return participants;
     return participants.filter(
       (p) =>
-        String(p.employeeName).toLowerCase().includes(q) ||
-        String(p.employeeCode).toLowerCase().includes(q) ||
-        String(p.departmentName).toLowerCase().includes(q)
+        String(p.employeeName || "").toLowerCase().includes(q) ||
+        String(p.employeeCode || "").toLowerCase().includes(q) ||
+        String(p.departmentName || "").toLowerCase().includes(q)
     );
   }, [participants, searchQuery]);
 
@@ -182,31 +220,35 @@ export default function HrAppraisalCyclesPage() {
 
   if (addonLocked) {
     return (
-      <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="w-full space-y-4">
         <PageHeader
           title="Enterprise Appraisal Cycle Engine"
           description="Multi-stage appraisals (Self, Manager, Skip-Level, 360°), Bell-Curve Calibration & 9-Box Talent Grid."
         />
-        <Alert variant="warning" className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <i className="ph-duotone ph-lock-key text-2xl text-amber-600 shrink-0" />
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Add-on Required: Enterprise Appraisal Cycle Engine (`appraisal-cycles`)</h3>
-              <p className="text-xs text-muted-foreground mt-1">
-                Activate the <strong>Enterprise Appraisal Cycle Engine</strong> add-on in App Marketplace to run 360° appraisals, bell-curve distribution tracking, and 9-box talent calibration.
-              </p>
+        <Alert variant="ghost-warning">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+            <div className="flex items-start gap-3">
+              <i className="ph-duotone ph-lock-key text-2xl text-amber-600 shrink-0" />
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  Add-on Required: Enterprise Appraisal Cycle Engine (<code>appraisal-cycles</code>)
+                </h3>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Activate the <strong>Enterprise Appraisal Cycle Engine</strong> add-on in App Marketplace to run 360° appraisals, bell-curve distribution tracking, and 9-box talent calibration.
+                </p>
+              </div>
             </div>
+            <Link to="/tenant/addon">
+              <Button variant="primary" size="sm">Open App Marketplace</Button>
+            </Link>
           </div>
-          <Link to="/tenant/addon">
-            <Button variant="primary" size="sm">Open App Marketplace</Button>
-          </Link>
         </Alert>
       </div>
     );
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Enterprise Appraisal Cycles & 9-Box Calibration"
         description="Run weighted Self, 360° Peer, Manager, and Skip-Level appraisals with Bell-Curve target variance and 9-Box talent calibration."
@@ -225,6 +267,15 @@ export default function HrAppraisalCyclesPage() {
           </div>
         }
       />
+
+      {cyclesError && !addonLocked && (
+        <Alert variant="ghost-danger">
+          <div className="flex items-center justify-between gap-3 w-full">
+            <span className="text-xs">{(cyclesError as any)?.message || "Failed to load appraisal cycles."}</span>
+            <Button size="xs" variant="outline" onClick={() => refetchCycles()}>Retry</Button>
+          </div>
+        </Alert>
+      )}
 
       {/* Cycle Selector & Actions Bar */}
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
@@ -290,8 +341,17 @@ export default function HrAppraisalCyclesPage() {
         </CardContent>
       </Card>
 
+      {analyticsError && (
+        <Alert variant="ghost-danger">
+          <div className="flex items-center justify-between gap-3 w-full">
+            <span className="text-xs">{(analyticsError as any)?.message || "Failed to load appraisal cycle analytics."}</span>
+            <Button size="xs" variant="outline" onClick={() => refetchAnalytics()}>Retry</Button>
+          </div>
+        </Alert>
+      )}
+
       {cyclesLoading ? (
-        <div className="py-12 text-center text-sm text-muted-foreground">Loading appraisal cycles...</div>
+        <div className="py-10 text-center text-sm text-muted-foreground">Loading appraisal cycles...</div>
       ) : !activeCycle ? (
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
           <CardContent className="p-10 text-center space-y-3">
@@ -308,7 +368,7 @@ export default function HrAppraisalCyclesPage() {
       ) : (
         <>
           {/* Bell Curve + 9-Box Talent Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <Card className="lg:col-span-5 border border-border/80 rounded-xl bg-card shadow-xs">
               <CardHeader className="pb-2">
                 <CardTitle className="text-base font-semibold">Bell-Curve Distribution (Actual vs Target)</CardTitle>
@@ -317,13 +377,13 @@ export default function HrAppraisalCyclesPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                {isMounted && bellCurve.length > 0 ? (
+                {isMounted && bellCurve.length > 0 && hasRatedParticipants ? (
                   <Suspense fallback={<div className="h-60 flex items-center justify-center text-xs text-muted-foreground">Loading chart...</div>}>
                     <Chart options={bellCurveOptions} series={bellCurveSeries} type="bar" height={240} />
                   </Suspense>
                 ) : (
-                  <div className="h-60 flex items-center justify-center text-xs text-muted-foreground">
-                    Launch cycle and collect ratings to view bell-curve distribution.
+                  <div className="h-60 flex items-center justify-center text-center text-xs text-muted-foreground px-4">
+                    Launch cycle and collect or calibrate employee ratings to view bell-curve distribution.
                   </div>
                 )}
               </CardContent>
@@ -384,7 +444,7 @@ export default function HrAppraisalCyclesPage() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search employee or department..."
-                className="h-9 rounded-lg border border-input bg-background px-3 text-sm w-64"
+                className="h-9 rounded-lg border border-input bg-background px-3 text-sm w-full sm:w-64"
               />
             </CardHeader>
             <CardContent>
@@ -433,18 +493,22 @@ export default function HrAppraisalCyclesPage() {
                             <div className="text-muted-foreground capitalize">{String(p.stage).replace(/_/g, " ")}</div>
                           </td>
                           <td className="p-3 text-right">
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              onClick={() => {
-                                setCalibrateTarget(p);
-                                setCalRating(String(p.calibratedRating ?? p.computedWeightedScore ?? p.managerScore ?? 3));
-                                setCalPotential(p.potentialRating || "medium");
-                                setCalReason(p.calibrationReason || "");
-                              }}
-                            >
-                              Calibrate
-                            </Button>
+                            {activeCycle.status !== "published" ? (
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => {
+                                  setCalibrateTarget(p);
+                                  setCalRating(String(p.calibratedRating ?? p.computedWeightedScore ?? p.managerScore ?? 3));
+                                  setCalPotential(p.potentialRating || "medium");
+                                  setCalReason(p.calibrationReason || "");
+                                }}
+                              >
+                                Calibrate
+                              </Button>
+                            ) : (
+                              <Badge variant="soft">Locked</Badge>
+                            )}
                           </td>
                         </tr>
                       ))
@@ -463,17 +527,12 @@ export default function HrAppraisalCyclesPage() {
           <DialogHeader>
             <DialogTitle>Create Enterprise Appraisal Cycle</DialogTitle>
           </DialogHeader>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              createCycleMutation.mutate();
-            }}
-            className="space-y-4 pt-2"
-          >
+          <form onSubmit={handleCreateCycleSubmit} className="space-y-4 pt-2">
             <div>
-              <label className="text-xs font-semibold block mb-1">Cycle Name</label>
+              <label className="text-xs font-semibold block mb-1">Cycle Name *</label>
               <input
                 required
+                maxLength={140}
                 value={cycleName}
                 onChange={(e) => setCycleName(e.target.value)}
                 placeholder="e.g. FY 2026-27 Annual Performance Review"
@@ -491,23 +550,23 @@ export default function HrAppraisalCyclesPage() {
                 </select>
               </div>
               <div>
-                <label className="text-xs font-semibold block mb-1">Financial Year</label>
-                <input value={financialYear} onChange={(e) => setFinancialYear(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                <label className="text-xs font-semibold block mb-1">Financial Year *</label>
+                <input required maxLength={20} value={financialYear} onChange={(e) => setFinancialYear(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold block mb-1">Start Date</label>
+                <label className="text-xs font-semibold block mb-1">Start Date *</label>
                 <input required type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
               </div>
               <div>
-                <label className="text-xs font-semibold block mb-1">End Date</label>
-                <input required type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                <label className="text-xs font-semibold block mb-1">End Date *</label>
+                <input required type="date" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
               </div>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-              <Button type="submit" variant="primary" disabled={createCycleMutation.isPending}>
+              <Button type="submit" variant="primary" disabled={!cycleName.trim() || createCycleMutation.isPending}>
                 {createCycleMutation.isPending ? "Creating..." : "Create Cycle"}
               </Button>
             </DialogFooter>
@@ -522,13 +581,7 @@ export default function HrAppraisalCyclesPage() {
             <DialogTitle>Calibrate 9-Box &amp; Final Rating</DialogTitle>
           </DialogHeader>
           {calibrateTarget && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                calibrateMutation.mutate();
-              }}
-              className="space-y-4 pt-2"
-            >
+            <form onSubmit={handleCalibrateSubmit} className="space-y-4 pt-2">
               <div className="rounded-lg bg-muted/40 p-3 text-xs">
                 <div className="font-semibold text-foreground">{calibrateTarget.employeeName}</div>
                 <div className="text-muted-foreground">
@@ -537,7 +590,7 @@ export default function HrAppraisalCyclesPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold block mb-1">Calibrated Rating (1-5)</label>
+                  <label className="text-xs font-semibold block mb-1">Calibrated Rating (1–5) *</label>
                   <input type="number" step="0.1" min="1" max="5" required value={calRating} onChange={(e) => setCalRating(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
                 </div>
                 <div>
@@ -551,7 +604,7 @@ export default function HrAppraisalCyclesPage() {
               </div>
               <div>
                 <label className="text-xs font-semibold block mb-1">Calibration Notes</label>
-                <textarea rows={3} value={calReason} onChange={(e) => setCalReason(e.target.value)} placeholder="Bell-curve / peer calibration rationale..." className="w-full rounded-lg border border-input bg-background p-2.5 text-sm" />
+                <textarea rows={3} maxLength={500} value={calReason} onChange={(e) => setCalReason(e.target.value)} placeholder="Bell-curve / peer calibration rationale..." className="w-full rounded-lg border border-input bg-background p-2.5 text-sm" />
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setCalibrateTarget(null)}>Cancel</Button>

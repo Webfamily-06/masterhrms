@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useState, useMemo } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,6 +22,7 @@ export default function HrPayrollRunDetailPage() {
   const queryClient = useQueryClient();
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [adminOverride, setAdminOverride] = useState(false);
+  const [viewMode, setViewMode] = useState<"sheet" | "summary">("sheet");
 
   const { data, isLoading } = useQuery<any>({
     queryKey: ["hr-payroll-run-detail", runId],
@@ -63,21 +64,67 @@ export default function HrPayrollRunDetailPage() {
     onError: (err: any) => toast.error(err?.message || "Failed to generate payslips"),
   });
 
+  const run = data?.run;
+  const entries: any[] = useMemo(() => (Array.isArray(data?.entries) ? data.entries : []), [data]);
+
+  const earningColumns: string[] = useMemo(() => {
+    if (Array.isArray(data?.componentColumns?.earnings)) return data.componentColumns.earnings;
+    const set = new Set<string>();
+    for (const e of entries) {
+      for (const item of e.earningsList || []) {
+        if (item?.name) set.add(item.name);
+      }
+    }
+    return Array.from(set);
+  }, [data, entries]);
+
+  const deductionColumns: string[] = useMemo(() => {
+    if (Array.isArray(data?.componentColumns?.deductions)) return data.componentColumns.deductions;
+    const set = new Set<string>();
+    for (const e of entries) {
+      for (const item of e.deductionsList || []) {
+        if (item?.name) set.add(item.name);
+      }
+    }
+    return Array.from(set);
+  }, [data, entries]);
+
+  const columnTotals = useMemo(() => {
+    const totals = {
+      basic: 0,
+      gross: 0,
+      deductions: 0,
+      net: 0,
+      earnings: {} as Record<string, number>,
+      deductionsByComp: {} as Record<string, number>,
+    };
+    for (const entry of entries) {
+      totals.basic += Number(entry.basicSalary || 0);
+      totals.gross += Number(entry.grossPay || 0);
+      totals.deductions += Number(entry.deductions || 0);
+      totals.net += Number(entry.netPay || 0);
+      for (const col of earningColumns) {
+        totals.earnings[col] = (totals.earnings[col] || 0) + Number(entry.earningsMap?.[col] || 0);
+      }
+      for (const col of deductionColumns) {
+        totals.deductionsByComp[col] = (totals.deductionsByComp[col] || 0) + Number(entry.deductionsMap?.[col] || 0);
+      }
+    }
+    return totals;
+  }, [entries, earningColumns, deductionColumns]);
+
   if (isLoading) {
     return (
-      <div className="w-full px-4 py-16 text-center text-muted-foreground">
+      <div className="w-full py-16 text-center text-muted-foreground">
         <i className="ph ph-spinner-gap animate-spin text-2xl mr-2 align-middle" />
         Loading payroll run details...
       </div>
     );
   }
 
-  const run = data?.run;
-  const entries = Array.isArray(data?.entries) ? data.entries : [];
-
   if (!run) {
     return (
-      <div className="w-full px-4 py-16 text-center space-y-3">
+      <div className="w-full py-16 text-center space-y-3">
         <p className="text-muted-foreground">Payroll run not found.</p>
         <Link href="/hr/payroll/runs">
           <Button variant="outline">Back to Payroll Runs</Button>
@@ -90,14 +137,17 @@ export default function HrPayrollRunDetailPage() {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const isSheetView = viewMode === "sheet";
+  const totalCols = isSheetView ? 8 + earningColumns.length + deductionColumns.length : 8;
+
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full space-y-4">
       {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-foreground">{run.title}</h1>
           <p className="text-sm text-muted-foreground">
-            Payroll entries, earnings, and deductions for this run.
+            Dynamic salary sheet driven by configured Salary Components, attendance/LOP, and statutory deductions.
           </p>
         </div>
 
@@ -154,7 +204,7 @@ export default function HrPayrollRunDetailPage() {
 
       {/* 4 KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-border/80 bg-card p-5 shadow-xs flex items-center justify-between gap-3">
+        <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between gap-3">
           <div>
             <div className="text-xs font-medium text-muted-foreground">Total Employees</div>
             <div className="text-2xl font-bold text-foreground mt-1">{run.employeeCount}</div>
@@ -165,7 +215,7 @@ export default function HrPayrollRunDetailPage() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-border/80 bg-card p-5 shadow-xs flex items-center justify-between gap-3">
+        <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-medium text-muted-foreground">Gross Pay</div>
             <div className="text-xl sm:text-2xl font-bold text-foreground mt-1 truncate">
@@ -178,7 +228,7 @@ export default function HrPayrollRunDetailPage() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-border/80 bg-card p-5 shadow-xs flex items-center justify-between gap-3">
+        <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-medium text-muted-foreground">Total Deductions</div>
             <div className="text-xl sm:text-2xl font-bold text-foreground mt-1 truncate">
@@ -191,7 +241,7 @@ export default function HrPayrollRunDetailPage() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-border/80 bg-card p-5 shadow-xs flex items-center justify-between gap-3">
+        <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-medium text-muted-foreground">Net Pay</div>
             <div className="text-xl sm:text-2xl font-bold text-foreground mt-1 truncate">
@@ -230,7 +280,7 @@ export default function HrPayrollRunDetailPage() {
       {/* Pre-Payroll Readiness Checklist & Sync Agent Card */}
       {checklist && (
         <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-border/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="p-4 border-b border-border/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="flex items-start gap-3">
               <div className="h-10 w-10 shrink-0 rounded-xl bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 flex items-center justify-center">
                 <i className="ph ph-robot text-xl" />
@@ -318,63 +368,81 @@ export default function HrPayrollRunDetailPage() {
         </div>
       )}
 
-      {/* Payroll Calculation Reference */}
-      <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 space-y-3">
-        <div className="flex items-center gap-2 text-xs font-bold text-foreground">
-          <i className="ph ph-calculator text-emerald-600 text-base" />
-          <span>Payroll Calculation Reference</span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="rounded-lg border border-border/70 bg-card p-3">
-            <div className="text-xs font-semibold text-foreground">Gross Pay</div>
-            <div className="text-xs text-muted-foreground mt-1">
-              Total Earnings − LOP Deduction − Unpaid Leave + Overtime
-            </div>
-          </div>
-          <div className="rounded-lg border border-border/70 bg-card p-3">
-            <div className="text-xs font-semibold text-foreground">Net Pay</div>
-            <div className="text-xs text-muted-foreground mt-1">
-              Gross Pay − Total Component Deductions
-            </div>
-          </div>
-          <div className="rounded-lg border border-border/70 bg-card p-3">
-            <div className="text-xs font-semibold text-foreground">LOP Deduction</div>
-            <div className="text-xs text-muted-foreground mt-1">
-              (Basic Salary ÷ Working Days) × LOP Days
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Employee Payroll Entries Table */}
+      {/* Employee Payroll Entries / Dynamic Component Salary Sheet */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-border/70">
-          <h2 className="text-base font-bold text-foreground">Employee Payroll Entries</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {entries.length} employee{entries.length === 1 ? "" : "s"} in this payroll run
-          </p>
+        <div className="p-4 border-b border-border/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-foreground">
+              {isSheetView ? "Salary Components Sheet" : "Employee Payroll Entries"}
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {entries.length} employee{entries.length === 1 ? "" : "s"} • {earningColumns.length} earning component{earningColumns.length === 1 ? "" : "s"} • {deductionColumns.length} deduction component{deductionColumns.length === 1 ? "" : "s"}
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 p-1 bg-muted/30">
+            <Button
+              size="xs"
+              variant={viewMode === "sheet" ? "primary" : "ghost"}
+              onClick={() => setViewMode("sheet")}
+            >
+              <i className="ph ph-table mr-1" />
+              Component Sheet
+            </Button>
+            <Button
+              size="xs"
+              variant={viewMode === "summary" ? "primary" : "ghost"}
+              onClick={() => setViewMode("summary")}
+            >
+              <i className="ph ph-list-bullets mr-1" />
+              Summary View
+            </Button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
+          <table className="w-full text-xs text-left">
             <thead>
-              <tr className="bg-muted/50 border-b border-border/80 text-xs font-semibold text-muted-foreground">
-                <th className="py-3 px-4">Employee</th>
-                <th className="py-3 px-3 text-center">Working Days</th>
-                <th className="py-3 px-3 text-center">Present</th>
-                <th className="py-3 px-3 text-center">LOP</th>
-                <th className="py-3 px-3 text-right">Gross Pay</th>
-                <th className="py-3 px-3 text-right">Deductions</th>
-                <th className="py-3 px-3 text-right">Net Pay</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+              <tr className="bg-muted/50 border-b border-border/80 text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">
+                <th className="py-3 px-4 sticky left-0 bg-muted/80 backdrop-blur-xs z-10 min-w-[200px]">Employee</th>
+                {isSheetView ? (
+                  <>
+                    <th className="py-3 px-3 text-center whitespace-nowrap">Days (P/W)</th>
+                    <th className="py-3 px-3 text-center whitespace-nowrap">LOP</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap text-emerald-700">Basic</th>
+                    {earningColumns.map((col) => (
+                      <th key={`eh-${col}`} className="py-3 px-3 text-right whitespace-nowrap text-emerald-700">
+                        {col}
+                      </th>
+                    ))}
+                    <th className="py-3 px-3 text-right whitespace-nowrap bg-emerald-500/5 text-emerald-700">Gross Pay</th>
+                    {deductionColumns.map((col) => (
+                      <th key={`dh-${col}`} className="py-3 px-3 text-right whitespace-nowrap text-rose-700">
+                        {col}
+                      </th>
+                    ))}
+                    <th className="py-3 px-3 text-right whitespace-nowrap bg-rose-500/5 text-rose-700">Total Ded.</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap bg-primary/5 text-primary">Net Pay</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Details</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="py-3 px-3 text-center">Working Days</th>
+                    <th className="py-3 px-3 text-center">Present</th>
+                    <th className="py-3 px-3 text-center">LOP</th>
+                    <th className="py-3 px-3 text-right">Gross Pay</th>
+                    <th className="py-3 px-3 text-right">Deductions</th>
+                    <th className="py-3 px-3 text-right">Net Pay</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/70">
               {entries.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-muted-foreground">
+                  <td colSpan={totalCols} className="py-12 text-center text-muted-foreground text-sm">
                     No entries generated yet. Click &quot;Generate Payslips&quot; above to calculate
-                    payroll for all active employees.
+                    payroll from active Employee Salaries and Salary Components.
                   </td>
                 </tr>
               ) : (
@@ -391,9 +459,9 @@ export default function HrPayrollRunDetailPage() {
                   return (
                     <Fragment key={entry.id}>
                       <tr className="hover:bg-muted/30 transition-colors">
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-3">
-                            <div className="h-9 w-9 shrink-0 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center justify-center text-xs font-semibold overflow-hidden">
+                        <td className="py-3 px-4 sticky left-0 bg-card z-10">
+                          <div className="flex items-center gap-2.5">
+                            <div className="h-8 w-8 shrink-0 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center justify-center text-xs font-semibold overflow-hidden">
                               {emp?.avatarUrl ? (
                                 <img
                                   src={emp.avatarUrl}
@@ -405,81 +473,122 @@ export default function HrPayrollRunDetailPage() {
                               )}
                             </div>
                             <div className="min-w-0">
-                              <div className="font-semibold text-foreground truncate">
-                                {empName}
-                              </div>
-                              <div className="text-xs text-muted-foreground">
-                                Basic: {formatINR(entry.basicSalary)}
+                              <div className="font-semibold text-foreground truncate">{empName}</div>
+                              <div className="text-[11px] text-muted-foreground">
+                                {emp?.employeeCode || "—"} • Basic {formatINR(entry.basicSalary)}
                               </div>
                             </div>
                           </div>
                         </td>
-                        <td className="py-3.5 px-3 text-center font-medium text-foreground">
-                          {entry.workingDays}
-                        </td>
-                        <td className="py-3.5 px-3 text-center font-semibold text-emerald-600">
-                          {Number(entry.presentDays).toFixed(2)}
-                        </td>
-                        <td className="py-3.5 px-3 text-center font-semibold text-rose-600">
-                          {Number(entry.lopDays).toFixed(2)}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-semibold text-emerald-600 whitespace-nowrap">
-                          {formatINR(entry.grossPay)}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-semibold text-rose-600 whitespace-nowrap">
-                          {formatINR(entry.deductions)}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-semibold text-primary whitespace-nowrap">
-                          {formatINR(entry.netPay)}
-                        </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+
+                        {isSheetView ? (
+                          <>
+                            <td className="py-3 px-3 text-center whitespace-nowrap tabular-nums">
+                              <span className="font-semibold text-emerald-600">{Number(entry.presentDays).toFixed(1)}</span>
+                              <span className="text-muted-foreground">/{entry.workingDays}</span>
+                            </td>
+                            <td className="py-3 px-3 text-center font-semibold text-rose-600 tabular-nums">
+                              {Number(entry.lopDays).toFixed(1)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-medium whitespace-nowrap tabular-nums">
+                              {formatINR(entry.basicSalary)}
+                            </td>
+                            {earningColumns.map((col) => (
+                              <td key={`ev-${entry.id}-${col}`} className="py-3 px-3 text-right whitespace-nowrap tabular-nums text-foreground">
+                                {formatINR(Number(entry.earningsMap?.[col] || 0))}
+                              </td>
+                            ))}
+                            <td className="py-3 px-3 text-right font-semibold text-emerald-600 bg-emerald-500/5 whitespace-nowrap tabular-nums">
+                              {formatINR(entry.grossPay)}
+                            </td>
+                            {deductionColumns.map((col) => (
+                              <td key={`dv-${entry.id}-${col}`} className="py-3 px-3 text-right whitespace-nowrap tabular-nums text-rose-600">
+                                {formatINR(Number(entry.deductionsMap?.[col] || 0))}
+                              </td>
+                            ))}
+                            <td className="py-3 px-3 text-right font-semibold text-rose-600 bg-rose-500/5 whitespace-nowrap tabular-nums">
+                              {formatINR(entry.deductions)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-bold text-primary bg-primary/5 whitespace-nowrap tabular-nums">
+                              {formatINR(entry.netPay)}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="py-3 px-3 text-center font-medium text-foreground">
+                              {entry.workingDays}
+                            </td>
+                            <td className="py-3 px-3 text-center font-semibold text-emerald-600">
+                              {Number(entry.presentDays).toFixed(2)}
+                            </td>
+                            <td className="py-3 px-3 text-center font-semibold text-rose-600">
+                              {Number(entry.lopDays).toFixed(2)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-semibold text-emerald-600 whitespace-nowrap">
+                              {formatINR(entry.grossPay)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-semibold text-rose-600 whitespace-nowrap">
+                              {formatINR(entry.deductions)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-semibold text-primary whitespace-nowrap">
+                              {formatINR(entry.netPay)}
+                            </td>
+                          </>
+                        )}
+
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
                           <Button
                             type="button"
                             variant="outline"
-                            size="sm"
+                            size="xs"
                             onClick={() => toggleExpand(entry.id)}
-                            className="h-8 text-xs gap-1"
+                            className="h-7 text-xs gap-1"
                           >
                             <i
                               className={`ph ${
                                 isExpanded ? "ph-caret-up" : "ph-caret-down"
                               } text-xs`}
                             />
-                            <span>{isExpanded ? "Less" : "Details"}</span>
+                            <span>{isExpanded ? "Hide" : "Breakdown"}</span>
                           </Button>
                         </td>
                       </tr>
 
                       {isExpanded && (
                         <tr className="bg-muted/20">
-                          <td colSpan={8} className="p-4 space-y-4">
-                            {/* Earnings & Deductions Cards */}
+                          <td colSpan={totalCols} className="p-4 space-y-3">
+                            {/* Itemized Earnings & Deductions Cards */}
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                               <div className="rounded-xl border border-border/80 border-l-4 border-l-emerald-600 bg-card p-4 space-y-2 text-xs">
                                 <div className="font-bold text-emerald-700 text-sm mb-2">
-                                  Earnings
+                                  Itemized Earnings
                                 </div>
                                 <div className="flex justify-between">
                                   <span className="text-muted-foreground">Basic Salary</span>
-                                  <span className="font-semibold text-foreground">
+                                  <span className="font-semibold text-foreground tabular-nums">
                                     {formatINR(entry.basicSalary)}
                                   </span>
                                 </div>
-                                <div className="flex justify-between">
-                                  <span className="text-muted-foreground">Component Earnings</span>
-                                  <span className="font-semibold text-primary">
-                                    {formatINR(entry.componentEarnings)}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between">
-                                  <span className="text-muted-foreground">Overtime</span>
-                                  <span className="font-semibold text-emerald-600">
-                                    {formatINR(entry.otAmount)}
-                                  </span>
-                                </div>
+                                {(entry.earningsList || []).map((item: any, idx: number) => (
+                                  <div key={`${item.code || item.name}-${idx}`} className="flex justify-between">
+                                    <span className="text-muted-foreground">{item.name}</span>
+                                    <span className="font-semibold text-foreground tabular-nums">
+                                      {formatINR(item.amount)}
+                                    </span>
+                                  </div>
+                                ))}
+                                {Number(entry.otAmount || 0) > 0 &&
+                                  !(entry.earningsList || []).some((e: any) => String(e.code || "").toUpperCase() === "OVERTIME") && (
+                                    <div className="flex justify-between">
+                                      <span className="text-muted-foreground">Overtime ({Number(entry.otHours).toFixed(1)} hrs)</span>
+                                      <span className="font-semibold text-emerald-600 tabular-nums">
+                                        {formatINR(entry.otAmount)}
+                                      </span>
+                                    </div>
+                                  )}
                                 <div className="flex justify-between pt-2 border-t border-border/70 font-bold text-sm">
                                   <span>Gross Pay</span>
-                                  <span className="text-emerald-600">
+                                  <span className="text-emerald-600 tabular-nums">
                                     {formatINR(entry.grossPay)}
                                   </span>
                                 </div>
@@ -487,27 +596,39 @@ export default function HrPayrollRunDetailPage() {
 
                               <div className="rounded-xl border border-border/80 border-l-4 border-l-rose-600 bg-card p-4 space-y-2 text-xs">
                                 <div className="font-bold text-rose-700 text-sm mb-2">
-                                  Deductions
+                                  Itemized Deductions
                                 </div>
-                                <div className="flex justify-between">
-                                  <span className="text-muted-foreground">
-                                    LOP Deduction ({Number(entry.lopDays).toFixed(2)} days)
-                                  </span>
-                                  <span className="font-semibold text-rose-600">
-                                    {formatINR(entry.lopDeduction)}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between">
-                                  <span className="text-muted-foreground">
-                                    Component Deductions
-                                  </span>
-                                  <span className="font-semibold text-rose-600">
-                                    {formatINR(entry.componentDeductions)}
-                                  </span>
-                                </div>
+                                {Number(entry.lopDeduction || 0) > 0 && (
+                                  <div className="flex justify-between">
+                                    <span className="text-muted-foreground">
+                                      LOP Impact ({Number(entry.lopDays).toFixed(2)} days prorated)
+                                    </span>
+                                    <span className="font-semibold text-amber-600 tabular-nums">
+                                      {formatINR(entry.lopDeduction)}
+                                    </span>
+                                  </div>
+                                )}
+                                {(entry.deductionsList || []).length === 0 ? (
+                                  <div className="text-muted-foreground">No deductions applied for this period.</div>
+                                ) : (
+                                  (entry.deductionsList || []).map((item: any, idx: number) => (
+                                    <div key={`${item.code || item.name}-${idx}`} className="flex justify-between">
+                                      <span className="text-muted-foreground">{item.name}</span>
+                                      <span className="font-semibold text-rose-600 tabular-nums">
+                                        {formatINR(item.amount)}
+                                      </span>
+                                    </div>
+                                  ))
+                                )}
                                 <div className="flex justify-between pt-2 border-t border-border/70 font-bold text-sm">
-                                  <span>Net Pay</span>
-                                  <span className="text-rose-600">
+                                  <span>Total Deductions</span>
+                                  <span className="text-rose-600 tabular-nums">
+                                    {formatINR(entry.deductions)}
+                                  </span>
+                                </div>
+                                <div className="flex justify-between pt-1.5 border-t border-dashed border-border/70 font-bold text-sm">
+                                  <span className="text-foreground">Net Take-Home Pay</span>
+                                  <span className="text-primary tabular-nums">
                                     {formatINR(entry.netPay)}
                                   </span>
                                 </div>
@@ -515,48 +636,34 @@ export default function HrPayrollRunDetailPage() {
                             </div>
 
                             {/* Attendance Summary */}
-                            <div className="rounded-xl border border-border/80 bg-card p-4 space-y-3">
+                            <div className="rounded-xl border border-border/80 bg-card p-3.5 space-y-2">
                               <div className="text-xs font-semibold text-muted-foreground">
-                                Attendance Summary
+                                Attendance &amp; Overtime Summary
                               </div>
-                              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center">
-                                <div className="rounded-lg border border-border/70 bg-muted/30 p-2.5">
-                                  <div className="text-[11px] text-muted-foreground">
-                                    Working Days
-                                  </div>
-                                  <div className="text-sm font-bold text-foreground mt-0.5">
-                                    {entry.workingDays}
-                                  </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-center">
+                                <div className="rounded-lg border border-border/70 bg-muted/30 p-2">
+                                  <div className="text-[11px] text-muted-foreground">Working Days</div>
+                                  <div className="text-sm font-bold text-foreground mt-0.5">{entry.workingDays}</div>
                                 </div>
-                                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-2.5">
+                                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-2">
                                   <div className="text-[11px] text-emerald-700">Present Days</div>
-                                  <div className="text-sm font-bold text-emerald-700 mt-0.5">
-                                    {Number(entry.presentDays).toFixed(2)}
-                                  </div>
+                                  <div className="text-sm font-bold text-emerald-700 mt-0.5">{Number(entry.presentDays).toFixed(2)}</div>
                                 </div>
-                                <div className="rounded-lg border border-rose-500/20 bg-rose-500/5 p-2.5">
+                                <div className="rounded-lg border border-rose-500/20 bg-rose-500/5 p-2">
                                   <div className="text-[11px] text-rose-700">LOP Days</div>
-                                  <div className="text-sm font-bold text-rose-700 mt-0.5">
-                                    {Number(entry.lopDays).toFixed(2)}
-                                  </div>
+                                  <div className="text-sm font-bold text-rose-700 mt-0.5">{Number(entry.lopDays).toFixed(2)}</div>
                                 </div>
-                                <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-2.5">
+                                <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-2">
                                   <div className="text-[11px] text-amber-700">Unpaid Leave</div>
-                                  <div className="text-sm font-bold text-amber-700 mt-0.5">
-                                    {Number(entry.unpaidLeave).toFixed(2)}
-                                  </div>
+                                  <div className="text-sm font-bold text-amber-700 mt-0.5">{Number(entry.unpaidLeave).toFixed(2)}</div>
                                 </div>
-                                <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-2.5">
+                                <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-2">
                                   <div className="text-[11px] text-sky-700">OT Hours</div>
-                                  <div className="text-sm font-bold text-sky-700 mt-0.5">
-                                    {Number(entry.otHours).toFixed(2)}
-                                  </div>
+                                  <div className="text-sm font-bold text-sky-700 mt-0.5">{Number(entry.otHours).toFixed(2)}</div>
                                 </div>
-                                <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-2.5">
+                                <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-2">
                                   <div className="text-[11px] text-sky-700">OT Amount</div>
-                                  <div className="text-sm font-bold text-sky-700 mt-0.5">
-                                    {formatINR(entry.otAmount)}
-                                  </div>
+                                  <div className="text-sm font-bold text-sky-700 mt-0.5">{formatINR(entry.otAmount)}</div>
                                 </div>
                               </div>
                             </div>
@@ -568,6 +675,37 @@ export default function HrPayrollRunDetailPage() {
                 })
               )}
             </tbody>
+
+            {entries.length > 0 && isSheetView && (
+              <tfoot>
+                <tr className="bg-muted/60 border-t-2 border-border font-bold text-xs">
+                  <td className="py-3 px-4 sticky left-0 bg-muted/80 z-10">TOTAL ({entries.length} staff)</td>
+                  <td className="py-3 px-3 text-center">—</td>
+                  <td className="py-3 px-3 text-center">—</td>
+                  <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">{formatINR(columnTotals.basic)}</td>
+                  {earningColumns.map((col) => (
+                    <td key={`et-${col}`} className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
+                      {formatINR(columnTotals.earnings[col] || 0)}
+                    </td>
+                  ))}
+                  <td className="py-3 px-3 text-right text-emerald-700 bg-emerald-500/10 whitespace-nowrap tabular-nums">
+                    {formatINR(columnTotals.gross)}
+                  </td>
+                  {deductionColumns.map((col) => (
+                    <td key={`dt-${col}`} className="py-3 px-3 text-right text-rose-700 whitespace-nowrap tabular-nums">
+                      {formatINR(columnTotals.deductionsByComp[col] || 0)}
+                    </td>
+                  ))}
+                  <td className="py-3 px-3 text-right text-rose-700 bg-rose-500/10 whitespace-nowrap tabular-nums">
+                    {formatINR(columnTotals.deductions)}
+                  </td>
+                  <td className="py-3 px-3 text-right text-primary bg-primary/10 whitespace-nowrap tabular-nums">
+                    {formatINR(columnTotals.net)}
+                  </td>
+                  <td className="py-3 px-4" />
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </div>

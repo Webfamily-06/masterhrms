@@ -1879,28 +1879,92 @@ export async function sendWelcomeEmail(options: {
   companyName: string;
   workspaceUrl: string;
   loginUrl: string;
+  loginEmail?: string;
+  username?: string;
+  password?: string;
+  planName?: string;
   trialDays?: number;
   tenantId?: string | null;
   scope?: "PLATFORM" | "TENANT";
 }): Promise<{ success: boolean; messageId?: string; error?: string }> {
-  const { toEmail, userName, companyName, workspaceUrl, loginUrl, trialDays = 14, tenantId, scope = "PLATFORM" } = options;
-  const config = await getDynamicEmailConfig({ scope, tenantId });
-
-  const html = renderWelcomeTemplate({
+  const {
+    toEmail,
     userName,
     companyName,
     workspaceUrl,
     loginUrl,
-    trialDays,
-    options: {
-      appName: config.appName,
-      logoUrl: config.logoUrl,
-      supportEmail: config.smtpFromEmail,
-    },
-  });
+    loginEmail = options.toEmail,
+    username = options.toEmail,
+    password,
+    planName = "Standard Plan",
+    trialDays = 14,
+    tenantId,
+    scope = "PLATFORM",
+  } = options;
+  const config = await getDynamicEmailConfig({ scope, tenantId });
 
-  const subject = `Welcome to MasterHRMS — ${companyName} Workspace Ready!`;
-  const text = `Hello ${userName},\n\nWelcome to MasterHRMS! Your workspace for ${companyName} is ready.\n\nAccess your workspace: ${workspaceUrl || loginUrl}\n\nYour 14-day free trial is active with full access to all features.\n\nBest regards,\nMasterHRMS Team`;
+  const resolvedLoginUrl = loginUrl || `${workspaceUrl.replace(/\/+$/, "")}/auth`;
+  const effectivePassword = password || "(Set during workspace activation)";
+
+  // Prefer customized "et-1" Welcome Email template from CMS when available
+  let subject = `Welcome to MasterHRMS — ${companyName} Account Access & Login Credentials`;
+  let html = "";
+  try {
+    const page = await prisma.cmsPage.findFirst({ where: { slug: "system-email-templates" } });
+    if (page?.content) {
+      const c = typeof page.content === "string" ? JSON.parse(page.content) : (page.content as any);
+      const found = Array.isArray(c.templates) ? c.templates.find((t: any) => t.id === "et-1") : null;
+      if (found?.html_body && String(found.html_body).includes("{{login_email}}")) {
+        const vars: Record<string, string> = {
+          company_name: companyName,
+          admin_name: userName,
+          user_name: userName,
+          plan_name: planName,
+          login_url: resolvedLoginUrl,
+          workspace_url: workspaceUrl || resolvedLoginUrl,
+          login_email: loginEmail,
+          username,
+          email: loginEmail,
+          password: effectivePassword,
+          support_email: config.smtpFromEmail || `support@${getBaseDomain()}`,
+          app_name: config.appName || "MasterHRMS",
+          tenant_logo_url: config.logoUrl || "",
+          platform_logo_url: config.logoUrl || "",
+        };
+        subject = substituteTemplateVariables(found.subject || subject, vars);
+        html = substituteTemplateVariables(found.html_body, vars);
+      }
+    }
+  } catch {
+    // Fall back to canonical renderer below
+  }
+
+  if (!html) {
+    html = renderWelcomeTemplate({
+      userName,
+      companyName,
+      workspaceUrl,
+      loginUrl: resolvedLoginUrl,
+      trialDays,
+      options: {
+        appName: config.appName,
+        logoUrl: config.logoUrl,
+        supportEmail: config.smtpFromEmail,
+      },
+    });
+    const credsBlock = `<div style="margin:20px 0;padding:16px 20px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1;font-family:-apple-system,Segoe UI,Roboto,sans-serif;">
+      <p style="margin:0 0 10px 0;font-size:13px;font-weight:700;color:#0f172a;">Account Access &amp; Login Credentials</p>
+      <table width="100%" style="font-size:13px;color:#334155;">
+        <tr><td style="padding:4px 0;font-weight:600;width:160px;">Login URL:</td><td><a href="${resolvedLoginUrl}" style="color:#0d6efd;">${resolvedLoginUrl}</a></td></tr>
+        <tr><td style="padding:4px 0;font-weight:600;">Username / Email ID:</td><td><strong>${loginEmail}</strong></td></tr>
+        <tr><td style="padding:4px 0;font-weight:600;">Password:</td><td><code style="background:#e2e8f0;padding:2px 6px;border-radius:4px;font-weight:700;">${effectivePassword}</code></td></tr>
+        <tr><td style="padding:4px 0;font-weight:600;">Assigned Plan:</td><td>${planName}</td></tr>
+      </table>
+    </div>`;
+    html = html.includes("</body>") ? html.replace("</body>", `${credsBlock}</body>`) : `${html}${credsBlock}`;
+  }
+
+  const text = `Hello ${userName},\n\nWelcome to MasterHRMS! Your workspace for ${companyName} (${planName}) is ready.\n\nAccount Access Credentials:\n- Login URL: ${resolvedLoginUrl}\n- Username / Email ID: ${loginEmail}\n- Password: ${effectivePassword}\n\nPlease change your password after your first sign-in.\n\nBest regards,\nMasterHRMS Team`;
 
   // Enqueue durably
   await EmailOutboxService.queueEmail({

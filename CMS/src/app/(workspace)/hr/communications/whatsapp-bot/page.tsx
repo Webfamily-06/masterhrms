@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
+import { WhatsAppEmbeddedSignupPlugin } from "@/components/whatsapp/WhatsAppEmbeddedSignupPlugin";
 import { toast } from "sonner";
 
 const QUICK_COMMANDS = [
@@ -35,7 +36,7 @@ export default function HrWhatsappBotPage() {
   const [simMessage, setSimMessage] = useState("");
   const [simReply, setSimReply] = useState<any>(null);
 
-  const { data: overviewRes, isLoading, error } = useQuery<any>({
+  const { data: overviewRes, isLoading, error, refetch } = useQuery<any>({
     queryKey: ["hr-whatsapp-bot-overview"],
     queryFn: async () => {
       const res: any = await api.get("/hr/whatsapp-bot/overview");
@@ -44,11 +45,13 @@ export default function HrWhatsappBotPage() {
     retry: false,
   });
 
-  const addonLocked = (error as any)?.status === 403 || (error as any)?.code === "ADDON_REQUIRED";
+  const errCode = (error as any)?.code || (error as any)?.data?.code;
+  const addonLocked = errCode === "ADDON_REQUIRED" || errCode === "ADDON_EXPIRED_READ_ONLY";
   const config = overviewRes?.config || null;
   const stats = overviewRes?.stats || { totalConversations: 0, processedCount: 0, leaveActions: 0, ticketsCreated: 0 };
   const logs: any[] = Array.isArray(overviewRes?.logs) ? overviewRes.logs : [];
   const employees: any[] = Array.isArray(overviewRes?.employees) ? overviewRes.employees : [];
+  const webhookPath = overviewRes?.webhookUrlPath || "/api/public/whatsapp-ess/webhook";
 
   useEffect(() => {
     if (config) {
@@ -70,9 +73,9 @@ export default function HrWhatsappBotPage() {
     mutationFn: async () =>
       api.put("/hr/whatsapp-bot/config", {
         provider,
-        displayPhone,
-        phoneNumberId,
-        verifyToken,
+        displayPhone: displayPhone.trim(),
+        phoneNumberId: phoneNumberId.trim() || undefined,
+        verifyToken: verifyToken.trim(),
         isActive,
       }),
     onSuccess: () => {
@@ -92,22 +95,49 @@ export default function HrWhatsappBotPage() {
       const data = res?.data || res || {};
       setSimReply(data);
       setSimMessage("");
-      toast.success(`Executed intent: ${data.parsedIntent}`);
+      if (data.executionStatus && data.executionStatus !== "processed") {
+        toast.warning(`Bot responded with status: ${data.executionStatus}`);
+      } else {
+        toast.success(`Executed intent: ${data.parsedIntent}`);
+      }
       queryClient.invalidateQueries({ queryKey: ["hr-whatsapp-bot-overview"] });
     },
     onError: (err: any) => toast.error(err?.message || "Simulation failed."),
   });
 
+  const handleSaveConfigSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (verifyToken.trim().length < 6) {
+      toast.error("Verify token must be at least 6 characters.");
+      return;
+    }
+    if (provider !== "sandbox_whatsapp_v1" && !phoneNumberId.trim()) {
+      toast.error("Phone Number ID is required for live BSP / Meta Cloud API providers.");
+      return;
+    }
+    saveConfigMut.mutate();
+  };
+
+  const copyWebhookPath = async () => {
+    try {
+      const full = typeof window !== "undefined" ? `${window.location.origin}${webhookPath}` : webhookPath;
+      await navigator.clipboard.writeText(full);
+      toast.success("Webhook URL copied to clipboard.");
+    } catch {
+      toast.error("Unable to copy webhook URL.");
+    }
+  };
+
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="WhatsApp Self-Service Bot Console"
         description="Configure Meta Cloud API / BSP webhooks and test conversational leave, attendance, payslip, Form 130, helpdesk, and manager approval flows."
       />
 
       {addonLocked ? (
-        <Alert variant="warning">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <Alert variant="ghost-warning">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
             <div className="flex items-start gap-2.5">
               <i className="ph ph-lock-key text-lg mt-0.5" />
               <div>
@@ -127,6 +157,15 @@ export default function HrWhatsappBotPage() {
         </Alert>
       ) : (
         <>
+          {error && (
+            <Alert variant="ghost-danger">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+                <span className="text-xs">{(error as any)?.message || "Failed to load WhatsApp bot console."}</span>
+                <Button size="xs" variant="outline" onClick={() => refetch()}>Retry</Button>
+              </div>
+            </Alert>
+          )}
+
           {/* KPI Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
@@ -172,8 +211,12 @@ export default function HrWhatsappBotPage() {
               <CardContent className="p-4 flex items-center justify-between">
                 <div>
                   <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Gateway Mode</p>
-                  <p className="text-sm font-bold text-foreground mt-1.5 font-mono">{provider}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{isActive ? "Active & Listening" : "Paused"}</p>
+                  <p className="text-sm font-bold text-foreground mt-1.5 font-mono">
+                    {config?.provider || "sandbox_whatsapp_v1"}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {config?.isActive !== false ? "Active & Listening" : "Paused"}
+                  </p>
                 </div>
                 <div className="h-10 w-10 rounded-lg bg-amber-500/10 text-amber-600 flex items-center justify-center">
                   <i className="ph ph-webhooks-logo text-xl" />
@@ -182,7 +225,15 @@ export default function HrWhatsappBotPage() {
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Meta Embedded Signup Tenant Onboarding Plugin */}
+          <WhatsAppEmbeddedSignupPlugin
+            compact
+            onConnectionChange={() => {
+              queryClient.invalidateQueries({ queryKey: ["hr-whatsapp-bot-overview"] });
+            }}
+          />
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Left: Live Sandbox Simulator */}
             <Card className="lg:col-span-7 border border-border/80 rounded-xl bg-card shadow-xs">
               <CardHeader>
@@ -199,11 +250,15 @@ export default function HrWhatsappBotPage() {
                     onChange={(e) => setSimEmployeeId(e.target.value)}
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
                   >
-                    {employees.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.employeeCode} — {e.firstName} {e.lastName} ({e.phone || "No phone"})
-                      </option>
-                    ))}
+                    {employees.length === 0 ? (
+                      <option value="">No active employees found</option>
+                    ) : (
+                      employees.map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.employeeCode} — {e.firstName} {e.lastName} ({e.phone || "No phone"})
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 
@@ -214,7 +269,7 @@ export default function HrWhatsappBotPage() {
                       type="button"
                       disabled={!simEmployeeId || simulateMut.isPending}
                       onClick={() => simulateMut.mutate(cmd)}
-                      className="px-2.5 py-1 text-[11px] font-mono rounded-md border border-border bg-muted/40 hover:bg-primary/10 hover:text-primary transition-colors"
+                      className="px-2.5 py-1 text-[11px] font-mono rounded-md border border-border bg-muted/40 hover:bg-primary/10 hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {cmd}
                     </button>
@@ -224,9 +279,12 @@ export default function HrWhatsappBotPage() {
                 <div className="flex gap-2">
                   <input
                     value={simMessage}
+                    maxLength={500}
                     onChange={(e) => setSimMessage(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && simMessage.trim() && simEmployeeId) simulateMut.mutate(undefined);
+                      if (e.key === "Enter" && simMessage.trim() && simEmployeeId && !simulateMut.isPending) {
+                        simulateMut.mutate(undefined);
+                      }
                     }}
                     placeholder="Type WhatsApp command (e.g., LEAVE BALANCE or APPROVE A1B2C3D4)..."
                     className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm"
@@ -237,7 +295,7 @@ export default function HrWhatsappBotPage() {
                     onClick={() => simulateMut.mutate(undefined)}
                   >
                     <i className="ph ph-paper-plane-right mr-1.5" />
-                    Send
+                    {simulateMut.isPending ? "Sending..." : "Send"}
                   </Button>
                 </div>
 
@@ -245,7 +303,9 @@ export default function HrWhatsappBotPage() {
                   <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-emerald-700">Bot Reply</span>
-                      <Badge variant="success">Intent: {simReply.parsedIntent}</Badge>
+                      <Badge variant={simReply.executionStatus === "processed" ? "success" : "warning"}>
+                        Intent: {simReply.parsedIntent}
+                      </Badge>
                     </div>
                     <pre className="text-xs whitespace-pre-wrap font-sans text-foreground leading-relaxed">
                       {simReply.replyText}
@@ -260,65 +320,79 @@ export default function HrWhatsappBotPage() {
               <CardHeader>
                 <CardTitle className="text-base font-semibold">BSP / Meta Cloud Webhook Settings</CardTitle>
                 <CardDescription className="text-xs">
-                  Plug in Meta WhatsApp Cloud API, Gupshup, or Twilio credentials whenever ready.
+                  Plug in Meta WhatsApp Cloud API, Gupshup, Interakt, or Twilio credentials whenever ready.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-3">
-                <div>
-                  <label className="text-xs font-medium block mb-1">Provider Adapter</label>
-                  <select
-                    value={provider}
-                    onChange={(e) => setProvider(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                  >
-                    <option value="sandbox_whatsapp_v1">Built-in Sandbox Adapter (sandbox_whatsapp_v1)</option>
-                    <option value="meta_cloud_api">Meta WhatsApp Cloud API</option>
-                    <option value="gupshup">Gupshup BSP</option>
-                    <option value="twilio">Twilio WhatsApp Business</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-xs font-medium block mb-1">Webhook Endpoint Path</label>
-                  <div className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs font-mono text-muted-foreground break-all">
-                    /api/public/whatsapp-ess/webhook
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs font-medium block mb-1">Display Bot Phone</label>
-                  <input
-                    value={displayPhone}
-                    onChange={(e) => setDisplayPhone(e.target.value)}
-                    placeholder="+91 90000 12345"
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
+              <CardContent>
+                <form onSubmit={handleSaveConfigSubmit} className="space-y-3">
                   <div>
-                    <label className="text-xs font-medium block mb-1">Phone Number ID</label>
-                    <input
-                      value={phoneNumberId}
-                      onChange={(e) => setPhoneNumberId(e.target.value)}
-                      placeholder="Meta Phone ID"
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono"
-                    />
+                    <label className="text-xs font-medium block mb-1">Provider Adapter</label>
+                    <select
+                      value={provider}
+                      onChange={(e) => setProvider(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                    >
+                      <option value="sandbox_whatsapp_v1">Built-in Sandbox Adapter (sandbox_whatsapp_v1)</option>
+                      <option value="meta_cloud_api">Meta WhatsApp Cloud API</option>
+                      <option value="gupshup">Gupshup BSP</option>
+                      <option value="interakt">Interakt BSP</option>
+                      <option value="twilio">Twilio WhatsApp Business</option>
+                    </select>
                   </div>
                   <div>
-                    <label className="text-xs font-medium block mb-1">Verify Token</label>
+                    <label className="text-xs font-medium block mb-1">Webhook Endpoint Path</label>
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs font-mono text-muted-foreground break-all">
+                        {webhookPath}
+                      </div>
+                      <Button type="button" size="xs" variant="outline" onClick={copyWebhookPath}>
+                        <i className="ph ph-copy mr-1" />Copy
+                      </Button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium block mb-1">Display Bot Phone</label>
                     <input
-                      value={verifyToken}
-                      onChange={(e) => setVerifyToken(e.target.value)}
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono"
+                      maxLength={40}
+                      value={displayPhone}
+                      onChange={(e) => setDisplayPhone(e.target.value)}
+                      placeholder="+91 90000 12345"
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
                     />
                   </div>
-                </div>
-                <label className="flex items-center gap-2 text-xs pt-1">
-                  <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
-                  Enable automated inbound webhook replies
-                </label>
-                <Button variant="primary" size="sm" disabled={saveConfigMut.isPending} onClick={() => saveConfigMut.mutate()}>
-                  <i className="ph ph-floppy-disk mr-1.5" />
-                  {saveConfigMut.isPending ? "Saving..." : "Save Bot Configuration"}
-                </Button>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="text-xs font-medium block mb-1">
+                        Phone Number ID {provider !== "sandbox_whatsapp_v1" && "*"}
+                      </label>
+                      <input
+                        required={provider !== "sandbox_whatsapp_v1"}
+                        value={phoneNumberId}
+                        onChange={(e) => setPhoneNumberId(e.target.value)}
+                        placeholder="Meta Phone ID"
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium block mb-1">Verify Token *</label>
+                      <input
+                        required
+                        minLength={6}
+                        value={verifyToken}
+                        onChange={(e) => setVerifyToken(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs pt-1">
+                    <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
+                    Enable automated inbound webhook replies
+                  </label>
+                  <Button type="submit" variant="primary" size="sm" disabled={saveConfigMut.isPending}>
+                    <i className="ph ph-floppy-disk mr-1.5" />
+                    {saveConfigMut.isPending ? "Saving..." : "Save Bot Configuration"}
+                  </Button>
+                </form>
               </CardContent>
             </Card>
           </div>

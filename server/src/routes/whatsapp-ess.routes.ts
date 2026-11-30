@@ -9,15 +9,22 @@ import {
   executeWhatsAppEssIntent,
   normalizeIndianPhoneDigits,
 } from "../services/whatsapp-ess-engine.service";
+import {
+  resolveWhatsAppGatewayConfig,
+  sendMetaWhatsAppText,
+} from "../services/whatsapp-platform.service";
 
 const HR_WA_ROLES = [
   "super_admin",
   "tenant_admin",
+  "workspace_admin",
+  "admin",
   "company_admin",
   "hr_admin",
   "hr_manager",
   "hr",
 ];
+const VALID_WA_PROVIDERS = ["sandbox_whatsapp_v1", "meta_cloud_api", "gupshup", "interakt", "twilio"];
 
 function requireWaAdmin(req: AuthRequest, res: Response, next: any) {
   const roles = req.user?.roles || [];
@@ -112,35 +119,49 @@ hrWhatsappBotRouter.put("/config", async (req: AuthRequest, res: Response) => {
       provider = "sandbox_whatsapp_v1",
       phoneNumberId,
       businessAccountId,
-      verifyToken = "masterhrms-wa-verify",
+      verifyToken,
       displayPhone,
       isActive = true,
       enabledIntentsJson,
       welcomeMessage,
     } = req.body;
 
+    if (!VALID_WA_PROVIDERS.includes(String(provider))) {
+      return res.status(400).json({ error: "Invalid WhatsApp gateway provider." });
+    }
+    const cleanVerifyToken = String(verifyToken ?? "").trim();
+    if (cleanVerifyToken.length < 6 || cleanVerifyToken.length > 120) {
+      return res.status(400).json({ error: "Webhook verify token must be between 6 and 120 characters." });
+    }
+    const cleanPhoneNumberId = String(phoneNumberId ?? "").trim() || null;
+    if (provider !== "sandbox_whatsapp_v1" && !cleanPhoneNumberId) {
+      return res.status(400).json({ error: "Phone Number ID is required for live WhatsApp Cloud API providers." });
+    }
+    const cleanDisplayPhone = String(displayPhone ?? "").trim().slice(0, 40) || null;
+    const cleanBusinessId = String(businessAccountId ?? "").trim().slice(0, 120) || null;
+
     const saved = await db.whatsAppBotConfig.upsert({
       where: { tenantId },
       create: {
         tenantId,
         provider,
-        phoneNumberId: phoneNumberId || null,
-        businessAccountId: businessAccountId || null,
-        verifyToken,
-        displayPhone: displayPhone || null,
+        phoneNumberId: cleanPhoneNumberId,
+        businessAccountId: cleanBusinessId,
+        verifyToken: cleanVerifyToken,
+        displayPhone: cleanDisplayPhone,
         isActive: Boolean(isActive),
         enabledIntentsJson: enabledIntentsJson || null,
-        welcomeMessage: welcomeMessage || WHATSAPP_MENU_TEXT,
+        welcomeMessage: welcomeMessage ? String(welcomeMessage).trim() : WHATSAPP_MENU_TEXT,
       },
       update: {
         provider,
-        phoneNumberId: phoneNumberId ?? undefined,
-        businessAccountId: businessAccountId ?? undefined,
-        verifyToken,
-        displayPhone: displayPhone ?? undefined,
+        phoneNumberId: cleanPhoneNumberId,
+        businessAccountId: cleanBusinessId,
+        verifyToken: cleanVerifyToken,
+        displayPhone: cleanDisplayPhone,
         isActive: Boolean(isActive),
         enabledIntentsJson: enabledIntentsJson ?? undefined,
-        welcomeMessage: welcomeMessage ?? undefined,
+        welcomeMessage: welcomeMessage !== undefined ? String(welcomeMessage).trim() || WHATSAPP_MENU_TEXT : undefined,
       },
     });
     return res.json(saved);
@@ -234,6 +255,77 @@ meWhatsappBotRouter.post("/send", async (req: AuthRequest, res: Response) => {
 
 export const publicWhatsappWebhookRouter = Router();
 
+publicWhatsappWebhookRouter.get("/embedded-signup-callback", (req, res: Response) => {
+  const code = typeof req.query.code === "string" ? req.query.code : "";
+  const state = typeof req.query.state === "string" ? req.query.state : "";
+  const error = typeof req.query.error === "string" ? req.query.error : "";
+  const errorDescription =
+    typeof req.query.error_description === "string"
+      ? req.query.error_description
+      : typeof req.query.error_message === "string"
+        ? req.query.error_message
+        : "";
+
+  const payload = JSON.stringify({
+    type: "MASTERHRMS_WA_EMBEDDED_OAUTH",
+    code,
+    state,
+    error,
+    errorDescription,
+  }).replace(/</g, "\\u003c");
+
+  res.setHeader("Cross-Origin-Opener-Policy", "unsafe-none");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'");
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+
+  const heading = error
+    ? "Meta WhatsApp Signup Cancelled or Failed"
+    : code
+      ? "Meta WhatsApp Authorization Received"
+      : "WhatsApp Embedded Signup Callback";
+  const subtext = error
+    ? errorDescription || error
+    : code
+      ? "Sending authorization back to MasterHRMS and closing this window..."
+      : "Waiting for authorization parameters. You can close this window.";
+
+  return res.status(200).send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>WhatsApp Embedded Signup — MasterHRMS</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; }
+    .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 28px 32px; max-width: 440px; width: 100%; box-shadow: 0 10px 25px rgba(15,23,42,.06); text-align: center; }
+    .dot { width: 44px; height: 44px; border-radius: 999px; background: ${error ? "#fee2e2" : "#dcfce7"}; color: ${error ? "#dc2626" : "#16a34a"}; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 20px; margin-bottom: 12px; }
+    h1 { font-size: 16px; margin: 0 0 8px; }
+    p { font-size: 13px; color: #475569; margin: 0; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="dot">${error ? "!" : "OK"}</div>
+    <h1>${heading.replace(/</g, "&lt;")}</h1>
+    <p>${subtext.replace(/</g, "&lt;")}</p>
+  </div>
+  <script>
+    (function () {
+      var data = ${payload};
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(data, "*");
+        }
+      } catch (e) {}
+      setTimeout(function () {
+        try { window.close(); } catch (e) {}
+      }, 650);
+    })();
+  </script>
+</body>
+</html>`);
+});
+
 publicWhatsappWebhookRouter.get("/webhook", async (req, res: Response) => {
   try {
     const mode = req.query["hub.mode"];
@@ -245,8 +337,18 @@ publicWhatsappWebhookRouter.get("/webhook", async (req, res: Response) => {
     }
 
     const db = rawPrisma || prisma;
-    const match = await db.whatsAppBotConfig.findFirst({ where: { verifyToken: token, isActive: true } });
-    if (!match && token !== (process.env.WHATSAPP_VERIFY_TOKEN || "masterhrms-wa-verify")) {
+    const [match, platformWa] = await Promise.all([
+      db.whatsAppBotConfig.findFirst({ where: { verifyToken: token, isActive: true } }),
+      resolveWhatsAppGatewayConfig(),
+    ]);
+
+    const envToken = process.env.WHATSAPP_VERIFY_TOKEN || "masterhrms-wa-verify";
+    const accepted =
+      Boolean(match) ||
+      (Boolean(platformWa.verifyToken) && token === platformWa.verifyToken) ||
+      token === envToken;
+
+    if (!accepted) {
       return res.status(403).send("Forbidden: Invalid verify_token");
     }
 
@@ -260,8 +362,9 @@ publicWhatsappWebhookRouter.post("/webhook", async (req, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     // Support both Meta Cloud API nested webhook format and flat BSP/Sandbox payloads
-    const metaMsg = req.body?.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
-    const phoneNumberId = req.body?.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
+    const metaValue = req.body?.entry?.[0]?.changes?.[0]?.value;
+    const metaMsg = metaValue?.messages?.[0];
+    const phoneNumberId = metaValue?.metadata?.phone_number_id;
     const fromPhone = String(metaMsg?.from || req.body?.from || "").trim();
     const text = String(metaMsg?.text?.body || req.body?.text || "").trim();
 
@@ -269,7 +372,7 @@ publicWhatsappWebhookRouter.post("/webhook", async (req, res: Response) => {
       return res.status(200).json({ status: "ignored", reason: "No message payload present." });
     }
 
-    let config = phoneNumberId
+    const config = phoneNumberId
       ? await db.whatsAppBotConfig.findFirst({ where: { phoneNumberId, isActive: true } })
       : null;
 
@@ -288,10 +391,29 @@ publicWhatsappWebhookRouter.post("/webhook", async (req, res: Response) => {
       (e: any) => normalized10.length === 10 && normalizeIndianPhoneDigits(e.phone) === normalized10
     );
 
+    const dispatchMetaReply = async (tenantIdForCreds: string | undefined, replyBody: string) => {
+      if (!metaMsg || !replyBody) return { attempted: false, ok: false };
+      const gateway = await resolveWhatsAppGatewayConfig({ tenantId: tenantIdForCreds });
+      const activePhoneId = String(phoneNumberId || gateway.phoneNumberId || "").trim();
+      if (!activePhoneId || !gateway.accessToken) {
+        return { attempted: false, ok: false, reason: "missing_meta_credentials" };
+      }
+      const sendRes = await sendMetaWhatsAppText({
+        phoneNumberId: activePhoneId,
+        accessToken: gateway.accessToken,
+        to: fromPhone,
+        body: replyBody,
+      });
+      return { attempted: true, ...sendRes };
+    };
+
     if (!employee) {
+      const unmatchedReply = "Your WhatsApp number is not linked to an active employee profile in MasterHRMS.";
+      const metaDelivery = await dispatchMetaReply(config?.tenantId, unmatchedReply);
       return res.status(200).json({
         status: "unmatched_phone",
-        replyText: "Your WhatsApp number is not linked to an active employee profile in MasterHRMS.",
+        replyText: unmatchedReply,
+        metaDelivery,
       });
     }
 
@@ -304,10 +426,13 @@ publicWhatsappWebhookRouter.post("/webhook", async (req, res: Response) => {
       channel: "meta_webhook",
     });
 
+    const metaDelivery = await dispatchMetaReply(employee.tenantId, result.replyText);
+
     return res.status(200).json({
       status: "ok",
       tenantId: employee.tenantId,
       employeeCode: employee.employeeCode,
+      metaDelivery,
       ...result,
     });
   } catch (err: any) {

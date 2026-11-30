@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -23,8 +24,12 @@ interface SalaryComponentItem {
   code: string;
   description?: string | null;
   type: "earning" | "deduction" | string;
-  calculationType: "fixed" | "percentage" | string;
+  calculationType: "fixed" | "percentage_of_basic" | "percentage_of_ctc" | "percentage_of_gross" | "formula" | string;
   defaultValue: number;
+  isTaxable?: boolean;
+  isStatutory?: boolean;
+  includeInPf?: boolean;
+  includeInEsi?: boolean;
   isActive: boolean;
   status?: string;
 }
@@ -37,12 +42,31 @@ const formatINR = (val: number) =>
     maximumFractionDigits: 2,
   }).format(Number(val) || 0);
 
+const CALC_LABELS: Record<string, string> = {
+  fixed: "Fixed amount",
+  percentage_of_basic: "Of Basic salary",
+  percentage: "Of Basic salary",
+  percentage_of_ctc: "Of Monthly CTC",
+  percentage_of_gross: "Of Gross salary",
+  formula: "Custom formula",
+};
+
+function isPercentCalc(calc?: string): boolean {
+  const v = String(calc || "").toLowerCase();
+  return v.includes("percent") || v === "pct";
+}
+
 const emptyForm = {
   name: "",
+  code: "",
   description: "",
   type: "earning",
   calculationType: "fixed",
   defaultValue: "",
+  isTaxable: true,
+  isStatutory: false,
+  includeInPf: false,
+  includeInEsi: false,
   status: "active",
 };
 
@@ -87,42 +111,41 @@ export default function HrPayrollComponentsPage() {
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["hr-payroll-components"] });
     queryClient.invalidateQueries({ queryKey: ["hr-employee-salaries"] });
+    queryClient.invalidateQueries({ queryKey: ["hr-payroll-run-detail"] });
   };
 
+  const buildPayload = () => ({
+    name: form.name.trim(),
+    code: form.code.trim() ? form.code.trim().toUpperCase().replace(/[^A-Z0-9_]+/g, "_") : undefined,
+    description: form.description.trim(),
+    type: form.type,
+    calculationType: form.calculationType,
+    defaultValue: Number(form.defaultValue) || 0,
+    isTaxable: form.isTaxable,
+    isStatutory: form.isStatutory,
+    includeInPf: form.includeInPf,
+    includeInEsi: form.includeInEsi,
+    status: form.status,
+  });
+
   const createMutation = useMutation({
-    mutationFn: () =>
-      api.post("/api/v1/hr/payroll/components", {
-        name: form.name.trim(),
-        description: form.description.trim(),
-        type: form.type,
-        calculationType: form.calculationType,
-        defaultValue: Number(form.defaultValue) || 0,
-        status: form.status,
-      }),
+    mutationFn: () => api.post("/api/v1/hr/payroll/components", buildPayload()),
     onSuccess: () => {
-      toast.success("Salary component added successfully");
+      toast.success("Salary component added successfully.");
       invalidate();
       resetForm();
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to add component"),
+    onError: (err: any) => toast.error(err?.message || "Failed to add component."),
   });
 
   const updateMutation = useMutation({
-    mutationFn: () =>
-      api.put(`/api/v1/hr/payroll/components/${editingItem!.id}`, {
-        name: form.name.trim(),
-        description: form.description.trim(),
-        type: form.type,
-        calculationType: form.calculationType,
-        defaultValue: Number(form.defaultValue) || 0,
-        status: form.status,
-      }),
+    mutationFn: () => api.put(`/api/v1/hr/payroll/components/${editingItem!.id}`, buildPayload()),
     onSuccess: () => {
-      toast.success("Salary component updated successfully");
+      toast.success("Salary component updated & synced to active employee salaries.");
       invalidate();
       resetForm();
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to update component"),
+    onError: (err: any) => toast.error(err?.message || "Failed to update component."),
   });
 
   const toggleStatusMutation = useMutation({
@@ -131,29 +154,36 @@ export default function HrPayrollComponentsPage() {
         isActive: !item.isActive,
       }),
     onSuccess: (_, item) => {
-      toast.success(
-        `${item.name} marked as ${item.isActive ? "Inactive" : "Active"}`
-      );
+      toast.success(`${item.name} marked as ${item.isActive ? "Inactive" : "Active"}.`);
       invalidate();
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to update status"),
+    onError: (err: any) => toast.error(err?.message || "Failed to update status."),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/api/v1/hr/payroll/components/${id}`),
     onSuccess: () => {
-      toast.success("Salary component deleted successfully");
+      toast.success("Salary component deleted successfully.");
       if (editingItem?.id === deleteTarget?.id) resetForm();
       invalidate();
       setDeleteTarget(null);
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to delete component"),
+    onError: (err: any) => toast.error(err?.message || "Failed to delete component."),
   });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) {
-      toast.error("Component Name is required");
+      toast.error("Component Name is required.");
+      return;
+    }
+    const val = Number(form.defaultValue);
+    if (!Number.isFinite(val) || val < 0) {
+      toast.error("Amount / Percentage must be a non-negative number.");
+      return;
+    }
+    if (isPercentCalc(form.calculationType) && val > 100) {
+      toast.error("Percentage cannot exceed 100%.");
       return;
     }
     if (editingItem) updateMutation.mutate();
@@ -162,13 +192,19 @@ export default function HrPayrollComponentsPage() {
 
   const handleEdit = (item: SalaryComponentItem) => {
     setEditingItem(item);
+    const normalizedCalc =
+      item.calculationType === "percentage" ? "percentage_of_basic" : item.calculationType || "fixed";
     setForm({
       name: item.name || "",
+      code: item.code || "",
       description: item.description || "",
       type: item.type?.toLowerCase() === "deduction" ? "deduction" : "earning",
-      calculationType:
-        item.calculationType?.toLowerCase().includes("percent") ? "percentage" : "fixed",
+      calculationType: normalizedCalc,
       defaultValue: String(item.defaultValue ?? 0),
+      isTaxable: item.isTaxable !== false,
+      isStatutory: Boolean(item.isStatutory),
+      includeInPf: Boolean(item.includeInPf),
+      includeInEsi: Boolean(item.includeInEsi),
       status: item.isActive ? "active" : "inactive",
     });
     if (typeof window !== "undefined") {
@@ -179,88 +215,119 @@ export default function HrPayrollComponentsPage() {
   const isSaving = createMutation.isPending || updateMutation.isPending;
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full space-y-4">
       {/* Header */}
       <div>
         <h1 className="text-xl font-bold tracking-tight text-foreground">Salary Components</h1>
         <p className="text-sm text-muted-foreground">
-          Define earnings and deductions used in payroll calculations.
+          Define earnings and deductions that drive employee salary assignments and dynamic payroll sheets.
         </p>
       </div>
 
       {/* 2-Column Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left Card: Add / Edit Component */}
         <div className="lg:col-span-4 rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
-          <div className="p-5 border-b border-border/70">
+          <div className="p-4 border-b border-border/70">
             <h2 className="text-base font-bold text-foreground">
               {editingItem ? "Edit Component" : "Add New Component"}
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
               {editingItem
-                ? "Update the details of this salary component"
-                : "Fill in the details to create a new salary component"}
+                ? "Changes sync automatically to active employee salary sheets."
+                : "Configure fixed or percentage earnings & deductions for payroll runs."}
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-5 space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="comp-name">
-                Component Name <span className="text-rose-500">*</span>
-              </Label>
-              <Input
-                id="comp-name"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="e.g., Basic Salary, HRA, Tax"
-                required
-              />
+          <form onSubmit={handleSubmit} className="p-4 space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="sm:col-span-2 space-y-1">
+                <Label htmlFor="comp-name">
+                  Component Name <span className="text-rose-500">*</span>
+                </Label>
+                <Input
+                  id="comp-name"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder="e.g., HRA, Conveyance, Canteen"
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="comp-code">Code</Label>
+                <Input
+                  id="comp-code"
+                  value={form.code}
+                  onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
+                  placeholder="AUTO"
+                  className="font-mono text-xs"
+                />
+              </div>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label htmlFor="comp-desc">Description</Label>
               <Textarea
                 id="comp-desc"
-                rows={3}
+                rows={2}
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
                 placeholder="Brief description of the component"
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="comp-type">
-                Type <span className="text-rose-500">*</span>
-              </Label>
-              <select
-                id="comp-type"
-                value={form.type}
-                onChange={(e) => setForm({ ...form, type: e.target.value })}
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                <option value="earning">Earning</option>
-                <option value="deduction">Deduction</option>
-              </select>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <Label htmlFor="comp-type">
+                  Type <span className="text-rose-500">*</span>
+                </Label>
+                <select
+                  id="comp-type"
+                  value={form.type}
+                  onChange={(e) => setForm({ ...form, type: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  <option value="earning">Earning</option>
+                  <option value="deduction">Deduction</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="comp-status">
+                  Status <span className="text-rose-500">*</span>
+                </Label>
+                <select
+                  id="comp-status"
+                  value={form.status}
+                  onChange={(e) => setForm({ ...form, status: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label htmlFor="comp-calc">
-                Calculation Type <span className="text-rose-500">*</span>
+                Calculation Basis <span className="text-rose-500">*</span>
               </Label>
               <select
                 id="comp-calc"
                 value={form.calculationType}
                 onChange={(e) => setForm({ ...form, calculationType: e.target.value })}
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
               >
-                <option value="fixed">Fixed Amount</option>
-                <option value="percentage">Percentage of Basic</option>
+                <option value="fixed">Fixed Monthly Amount (INR)</option>
+                <option value="percentage_of_basic">Percentage of Basic Salary (%)</option>
+                <option value="percentage_of_ctc">Percentage of Monthly CTC (%)</option>
+                <option value="percentage_of_gross">Percentage of Gross Salary (%)</option>
               </select>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label htmlFor="comp-val">
-                {form.calculationType === "percentage" ? "Percentage (%)" : "Fixed Amount (INR)"}{" "}
+                {isPercentCalc(form.calculationType) ? "Percentage (%)" : "Fixed Amount (INR)"}{" "}
                 <span className="text-rose-500">*</span>
               </Label>
               <Input
@@ -268,33 +335,58 @@ export default function HrPayrollComponentsPage() {
                 type="number"
                 step="0.01"
                 min="0"
+                max={isPercentCalc(form.calculationType) ? "100" : undefined}
                 value={form.defaultValue}
                 onChange={(e) => setForm({ ...form, defaultValue: e.target.value })}
-                placeholder={form.calculationType === "percentage" ? "e.g., 12.00" : "0.00"}
+                placeholder={isPercentCalc(form.calculationType) ? "e.g., 40.00" : "0.00"}
                 required
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="comp-status">
-                Status <span className="text-rose-500">*</span>
-              </Label>
-              <select
-                id="comp-status"
-                value={form.status}
-                onChange={(e) => setForm({ ...form, status: e.target.value })}
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
+            <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.isTaxable}
+                  onChange={(e) => setForm({ ...form, isTaxable: e.target.checked })}
+                />
+                <span>Taxable (TDS)</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.isStatutory}
+                  onChange={(e) => setForm({ ...form, isStatutory: e.target.checked })}
+                />
+                <span>Statutory Component</span>
+              </label>
+              {form.type === "earning" && (
+                <>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.includeInPf}
+                      onChange={(e) => setForm({ ...form, includeInPf: e.target.checked })}
+                    />
+                    <span>Include in EPF Wage</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.includeInEsi}
+                      onChange={(e) => setForm({ ...form, includeInEsi: e.target.checked })}
+                    />
+                    <span>Include in ESI Wage</span>
+                  </label>
+                </>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <Button
                 type="submit"
                 disabled={isSaving}
-                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white h-10 font-medium"
+                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white h-9 font-medium"
               >
                 {isSaving
                   ? editingItem
@@ -305,7 +397,7 @@ export default function HrPayrollComponentsPage() {
                   : "Add Component"}
               </Button>
               {editingItem && (
-                <Button type="button" variant="outline" onClick={resetForm} className="h-10">
+                <Button type="button" variant="outline" onClick={resetForm} className="h-9">
                   Cancel
                 </Button>
               )}
@@ -332,13 +424,13 @@ export default function HrPayrollComponentsPage() {
                     setSearchInput(e.target.value);
                     if (e.target.value === "") setAppliedSearch("");
                   }}
-                  placeholder="Search components..."
-                  className="pl-9 h-10 w-full"
+                  placeholder="Search components by name or code..."
+                  className="pl-9 h-9 w-full"
                 />
               </div>
               <Button
                 type="submit"
-                className="bg-emerald-600 hover:bg-emerald-700 text-white h-10 px-5 shrink-0"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white h-9 px-5 shrink-0"
               >
                 Search
               </Button>
@@ -364,7 +456,9 @@ export default function HrPayrollComponentsPage() {
               >
                 <option value="all">All Calculations</option>
                 <option value="fixed">Fixed Amount</option>
-                <option value="percentage">Percentage of Basic</option>
+                <option value="percentage_of_basic">% of Basic</option>
+                <option value="percentage_of_ctc">% of CTC</option>
+                <option value="percentage_of_gross">% of Gross</option>
               </select>
 
               <select
@@ -386,11 +480,11 @@ export default function HrPayrollComponentsPage() {
               <table className="w-full text-sm text-left">
                 <thead>
                   <tr className="bg-muted/50 border-b border-border/80 text-xs font-semibold text-muted-foreground">
-                    <th className="py-3.5 px-4">Component</th>
-                    <th className="py-3.5 px-3 w-28">Type</th>
-                    <th className="py-3.5 px-3 w-40">Amount</th>
-                    <th className="py-3.5 px-3 w-28">Status</th>
-                    <th className="py-3.5 px-4 w-32 text-right">Actions</th>
+                    <th className="py-3 px-4">Component</th>
+                    <th className="py-3 px-3 w-28">Type</th>
+                    <th className="py-3 px-3 w-44">Amount / Basis</th>
+                    <th className="py-3 px-3 w-24">Status</th>
+                    <th className="py-3 px-4 w-32 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -411,7 +505,7 @@ export default function HrPayrollComponentsPage() {
                   ) : (
                     components.map((item) => {
                       const isDeduction = item.type?.toLowerCase() === "deduction";
-                      const isPct = item.calculationType?.toLowerCase().includes("percent");
+                      const isPct = isPercentCalc(item.calculationType);
                       return (
                         <tr
                           key={item.id}
@@ -419,7 +513,7 @@ export default function HrPayrollComponentsPage() {
                             editingItem?.id === item.id ? "bg-emerald-500/5" : ""
                           }`}
                         >
-                          <td className="py-3.5 px-4">
+                          <td className="py-3 px-4">
                             <div className="flex items-start gap-3">
                               <div
                                 className={`h-9 w-9 shrink-0 rounded-lg border flex items-center justify-center mt-0.5 ${
@@ -435,8 +529,18 @@ export default function HrPayrollComponentsPage() {
                                 />
                               </div>
                               <div className="min-w-0">
-                                <div className="font-semibold text-foreground leading-snug">
-                                  {item.name}
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-semibold text-foreground leading-snug">
+                                    {item.name}
+                                  </span>
+                                  {item.code && (
+                                    <Badge variant="soft" className="text-[10px] font-mono">
+                                      {item.code}
+                                    </Badge>
+                                  )}
+                                  {item.includeInPf && <Badge variant="info" className="text-[10px]">PF</Badge>}
+                                  {item.includeInEsi && <Badge variant="info" className="text-[10px]">ESI</Badge>}
+                                  {item.isStatutory && <Badge variant="warning" className="text-[10px]">Statutory</Badge>}
                                 </div>
                                 <div className="text-xs text-muted-foreground mt-0.5 break-words max-w-sm">
                                   {item.description || "No description provided"}
@@ -444,7 +548,7 @@ export default function HrPayrollComponentsPage() {
                               </div>
                             </div>
                           </td>
-                          <td className="py-3.5 px-3 whitespace-nowrap">
+                          <td className="py-3 px-3 whitespace-nowrap">
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
                                 isDeduction
@@ -455,17 +559,17 @@ export default function HrPayrollComponentsPage() {
                               {isDeduction ? "Deduction" : "Earning"}
                             </span>
                           </td>
-                          <td className="py-3.5 px-3 whitespace-nowrap">
+                          <td className="py-3 px-3 whitespace-nowrap">
                             <div className="font-semibold text-foreground">
                               {isPct
                                 ? `${Number(item.defaultValue || 0).toFixed(2)}%`
                                 : formatINR(item.defaultValue)}
                             </div>
                             <div className="text-xs text-muted-foreground">
-                              {isPct ? "Of basic salary" : "Fixed amount"}
+                              {CALC_LABELS[item.calculationType] || "Fixed amount"}
                             </div>
                           </td>
-                          <td className="py-3.5 px-3 whitespace-nowrap">
+                          <td className="py-3 px-3 whitespace-nowrap">
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
                                 item.isActive
@@ -476,7 +580,7 @@ export default function HrPayrollComponentsPage() {
                               {item.isActive ? "Active" : "Inactive"}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                          <td className="py-3 px-4 whitespace-nowrap text-right">
                             <div className="inline-flex items-center justify-end gap-1">
                               <button
                                 type="button"

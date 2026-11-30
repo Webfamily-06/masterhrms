@@ -183,6 +183,7 @@ complianceRouter.get("/labour-codes/wage-audit", requireAuth, async (req: AuthRe
       if (assign?.items?.length) {
         structureSource = "salary_assignment";
         for (const item of assign.items) {
+          if (item.component?.isActive === false) continue;
           if (String(item.component?.type || "").toLowerCase() === "deduction") continue;
           const code = String(item.component?.code || "").toUpperCase();
           const name = String(item.component?.name || "").toUpperCase();
@@ -194,6 +195,9 @@ complianceRouter.get("/labour-codes/wage-audit", requireAuth, async (req: AuthRe
           } else {
             excludedMonthly += amt;
           }
+        }
+        if (basicMonthly === 0 && Number(assign?.ctcMonthly || 0) > 0) {
+          basicMonthly = Number(assign.ctcMonthly);
         }
       } else {
         const monthlyCtc = Number(assign?.ctcMonthly || emp.salary || 0);

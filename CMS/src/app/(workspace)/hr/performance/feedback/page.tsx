@@ -18,7 +18,7 @@ export default function HrContinuousFeedbackPage() {
   const [visibility, setVisibility] = useState("public");
   const [message, setMessage] = useState("");
 
-  const { data: fbRes, isLoading, error } = useQuery<any>({
+  const { data: fbRes, isLoading, error, refetch } = useQuery<any>({
     queryKey: ["hr-continuous-feedback"],
     queryFn: async () => {
       const res: any = await api.get("/hr/appraisals/continuous-feedback");
@@ -27,43 +27,70 @@ export default function HrContinuousFeedbackPage() {
     retry: false,
   });
 
+  const errCode = (error as any)?.code || (error as any)?.data?.code;
+  const addonLocked = errCode === "ADDON_REQUIRED" || errCode === "ADDON_EXPIRED_READ_ONLY";
+
   const { data: empRes } = useQuery<any>({
     queryKey: ["hr-employees-feedback-select"],
+    enabled: !addonLocked,
     queryFn: async () => {
-      const res: any = await api.get("/employees?limit=100");
+      const res: any = await api.get("/employees?status=active&limit=200");
       return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
     },
+    retry: false,
   });
 
   const sendMutation = useMutation({
-    mutationFn: async () => api.post("/hr/appraisals/continuous-feedback", { toEmployeeId, type, visibility, message }),
+    mutationFn: async () =>
+      api.post("/hr/appraisals/continuous-feedback", {
+        toEmployeeId,
+        type,
+        visibility,
+        message: message.trim(),
+      }),
     onSuccess: () => {
-      toast.success("Feedback recorded");
+      toast.success("Feedback recorded.");
       setMessage("");
       setToEmployeeId("");
       queryClient.invalidateQueries({ queryKey: ["hr-continuous-feedback"] });
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to send feedback"),
+    onError: (err: any) => toast.error(err?.message || "Failed to send feedback."),
   });
 
-  const addonLocked = (error as any)?.status === 403 || (error as any)?.code === "ADDON_REQUIRED";
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!toEmployeeId) {
+      toast.error("Please select an employee.");
+      return;
+    }
+    if (!message.trim()) {
+      toast.error("Feedback message cannot be empty.");
+      return;
+    }
+    sendMutation.mutate();
+  };
+
   const feedback: any[] = Array.isArray(fbRes?.feedback) ? fbRes.feedback : [];
   const employees: any[] = Array.isArray(empRes) ? empRes : [];
 
   if (addonLocked) {
     return (
-      <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="w-full space-y-4">
         <PageHeader title="Continuous Feedback & 1:1 Notes" description="Ongoing coaching, praise, and structured 1:1 notes." />
-        <Alert variant="warning" className="flex items-center justify-between gap-4">
-          <div className="text-xs">Requires active <strong>Enterprise Appraisal Cycle Engine (`appraisal-cycles`)</strong> add-on.</div>
-          <Link to="/tenant/addon"><Button size="sm" variant="primary">App Marketplace</Button></Link>
+        <Alert variant="ghost-warning">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+            <div className="text-xs">
+              Requires active <strong>Enterprise Appraisal Cycle Engine (<code>appraisal-cycles</code>)</strong> add-on.
+            </div>
+            <Link to="/tenant/addon"><Button size="sm" variant="primary">App Marketplace</Button></Link>
+          </div>
         </Alert>
       </div>
     );
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Continuous Feedback & 1:1 Coaching Notes"
         description="Capture real-time praise, constructive coaching, and 1:1 check-in summaries that inform appraisal cycles."
@@ -77,19 +104,22 @@ export default function HrContinuousFeedbackPage() {
         }
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card shadow-xs">
+      {error && !addonLocked && (
+        <Alert variant="ghost-danger">
+          <div className="flex items-center justify-between gap-3 w-full">
+            <span className="text-xs">{(error as any)?.message || "Failed to load continuous feedback stream."}</span>
+            <Button size="xs" variant="outline" onClick={() => refetch()}>Retry</Button>
+          </div>
+        </Alert>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card shadow-xs h-fit">
           <CardHeader><CardTitle className="text-base font-semibold">Record Feedback / 1:1 Note</CardTitle></CardHeader>
           <CardContent>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendMutation.mutate();
-              }}
-              className="space-y-3"
-            >
+            <form onSubmit={handleSubmit} className="space-y-3">
               <div>
-                <label className="text-xs font-semibold block mb-1">Employee</label>
+                <label className="text-xs font-semibold block mb-1">Employee *</label>
                 <select required value={toEmployeeId} onChange={(e) => setToEmployeeId(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm">
                   <option value="">Select employee...</option>
                   {employees.map((e: any) => (
@@ -117,10 +147,23 @@ export default function HrContinuousFeedbackPage() {
                 </div>
               </div>
               <div>
-                <label className="text-xs font-semibold block mb-1">Message</label>
-                <textarea required rows={4} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Specific impact, milestone, or coaching action..." className="w-full rounded-lg border border-input bg-background p-2.5 text-sm" />
+                <label className="text-xs font-semibold block mb-1">Message *</label>
+                <textarea
+                  required
+                  maxLength={2000}
+                  rows={4}
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder="Specific impact, milestone, or coaching action..."
+                  className="w-full rounded-lg border border-input bg-background p-2.5 text-sm"
+                />
               </div>
-              <Button type="submit" variant="primary" className="w-full" disabled={sendMutation.isPending}>
+              <Button
+                type="submit"
+                variant="primary"
+                className="w-full"
+                disabled={!toEmployeeId || !message.trim() || sendMutation.isPending}
+              >
                 {sendMutation.isPending ? "Saving..." : "Post Feedback"}
               </Button>
             </form>
@@ -139,16 +182,23 @@ export default function HrContinuousFeedbackPage() {
                 <div key={item.id} className="rounded-lg border border-border/80 p-3.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="text-xs font-semibold text-foreground">
-                      {item.fromEmployee?.firstName} {item.fromEmployee?.lastName}
+                      {item.fromEmployee
+                        ? `${item.fromEmployee.firstName} ${item.fromEmployee.lastName}`
+                        : "HR / Admin"}
                       <span className="text-muted-foreground font-normal"> → </span>
                       {item.toEmployee?.firstName} {item.toEmployee?.lastName}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Badge variant={item.type === "praise" ? "success" : "info"} className="capitalize">
-                        {String(item.type).replace(/_/g, " ")}
+                        {String(item.type || "").replace(/_/g, " ")}
                       </Badge>
+                      {item.visibility && (
+                        <Badge variant="soft" className="capitalize">
+                          {String(item.visibility).replace(/_/g, " ")}
+                        </Badge>
+                      )}
                       <span className="text-[11px] text-muted-foreground">
-                        {new Date(item.createdAt).toLocaleDateString()}
+                        {new Date(item.createdAt).toLocaleDateString("en-IN")}
                       </span>
                     </div>
                   </div>

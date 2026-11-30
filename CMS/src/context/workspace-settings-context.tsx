@@ -39,6 +39,7 @@ export interface WorkspaceBrandConfig {
   layoutMode: "full-width" | "mini" | "hoverview" | "hidden" | "rtl";
   sidebarVariant: "inset" | "floating" | "minimal";
   sidebarStyle: "plain" | "colored" | "gradient";
+  navbarStyle?: "default" | "solid" | "colored" | "dark";
   layoutDirection: "ltr" | "rtl";
   sidebarPosition: "left" | "right";
 }
@@ -185,6 +186,9 @@ export function applyBrandThemeToDom(
   root.setAttribute("data-layout", effectiveLayout);
   root.setAttribute("data-sidebar-variant", brand.sidebarVariant || "inset");
   root.setAttribute("data-sidebar-style", brand.sidebarStyle || "plain");
+  if (brand.navbarStyle) {
+    root.setAttribute("data-topbar-style", brand.navbarStyle);
+  }
 
   if (brand.themeMode) {
     const prefersDark =
@@ -281,10 +285,25 @@ export function WorkspaceSettingsProvider({ children }: { children: React.ReactN
   };
   const tenant = data?.tenant || null;
 
-  // 1. Apply authoritative Tenant Favicon, Title, Brand Accent, Layout Mode, Sidebar Style, Theme Mode & RTL live
+  const isSuperAdminRoute =
+    pathname === "/super" ||
+    pathname.startsWith("/super/") ||
+    pathname === "/super06" ||
+    pathname === "/super-login";
+
+  // 1. Apply authoritative Tenant Favicon, Title, Brand Accent, Layout Mode, Sidebar Style, Navbar Style, Theme Mode & RTL live
+  // IMPORTANT: Never overwrite or lock theme on Super Admin routes or before real tenant brand data loads!
   useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (isSuperAdminRoute) {
+      document.documentElement.removeAttribute("data-tenant-brand-locked");
+      return;
+    }
+    if (!data?.brand) return;
     applyBrandThemeToDom(brand, system.defaultLanguage);
   }, [
+    isSuperAdminRoute,
+    data?.brand,
     brand.favicon,
     brand.titleText,
     brand.themeColor,
@@ -292,6 +311,7 @@ export function WorkspaceSettingsProvider({ children }: { children: React.ReactN
     brand.layoutMode,
     brand.sidebarVariant,
     brand.sidebarStyle,
+    brand.navbarStyle,
     brand.layoutDirection,
     system.defaultLanguage,
   ]);

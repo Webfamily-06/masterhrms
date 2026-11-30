@@ -72,13 +72,23 @@ export function resolveDefaultRoute(
     ? "/hr/payroll/dashboard"
     : "/me/dashboard";
 
-  // If super admin is impersonating a tenant, preserve tenant landing (/hrm-dashboard)
+  // If super admin is impersonating a tenant, preserve requested workspace route or land on /tenant/dashboard
   const isImpersonating =
     options?.isImpersonating ??
     (typeof window !== "undefined" && localStorage.getItem("hrms_impersonation_active") === "true");
 
   if (isImpersonating) {
-    return "/hrm-dashboard";
+    if (
+      redirect &&
+      isSafeRelativeUrl(redirect) &&
+      redirect !== "/" &&
+      !redirect.startsWith("/auth") &&
+      !redirect.startsWith("/login") &&
+      !redirect.startsWith("/super")
+    ) {
+      return redirect;
+    }
+    return "/tenant/dashboard";
   }
 
   // Validate explicit intended redirect path

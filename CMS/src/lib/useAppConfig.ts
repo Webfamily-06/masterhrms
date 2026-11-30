@@ -176,21 +176,56 @@ function computeContrastingForeground(hex: string): string {
   }
 }
 
+export interface PlatformAppearanceConfig {
+  primaryThemeColor?: string;
+  themeMode?: "light" | "dark" | "system";
+  layoutMode?: "full-width" | "mini" | "hoverview" | "hidden" | "rtl";
+  sidebarVariant?: "inset" | "floating" | "minimal";
+  sidebarStyle?: "plain" | "colored" | "gradient";
+  navbarStyle?: "default" | "solid" | "colored" | "dark";
+  layoutDirection?: "ltr" | "rtl";
+}
+
+const PLATFORM_APPEARANCE_STORAGE_KEY = "master_super_appearance_config";
+
+export function readStoredPlatformAppearance(): PlatformAppearanceConfig {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(PLATFORM_APPEARANCE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export function applyThemeVariables(
   primaryHex: string,
-  options?: { respectPersonalOverride?: boolean; isWorkspaceColor?: boolean }
+  options?: { respectPersonalOverride?: boolean; isWorkspaceColor?: boolean; force?: boolean }
 ) {
   if (typeof document === "undefined" || !primaryHex) return;
-  if (document.documentElement.getAttribute("data-tenant-brand-locked") === "true") return;
+  const isSuperRoute =
+    typeof window !== "undefined" && window.location.pathname.startsWith("/super");
+  if (!options?.force && !isSuperRoute && document.documentElement.getAttribute("data-tenant-brand-locked") === "true") {
+    return;
+  }
   try {
+    if (options?.force || isSuperRoute) {
+      document.documentElement.removeAttribute("data-tenant-brand-locked");
+    }
     if (options?.isWorkspaceColor) {
       localStorage.setItem("master_hrms_workspace_primary_color", primaryHex);
     }
-    const personalOverride = options?.respectPersonalOverride ? getActivePersonalPrimaryColor() : null;
+    const personalOverride =
+      !options?.force && options?.respectPersonalOverride ? getActivePersonalPrimaryColor() : null;
     const effectiveHex = personalOverride || primaryHex;
     const foregroundHex = computeContrastingForeground(effectiveHex);
 
     document.documentElement.style.setProperty("--primary", effectiveHex);
+    document.documentElement.style.setProperty("--color-primary", effectiveHex);
+    document.documentElement.style.setProperty("--bs-primary", effectiveHex);
+    document.documentElement.style.setProperty("--tenant-brand-color", effectiveHex);
     document.documentElement.style.setProperty("--primary-foreground", foregroundHex);
     document.documentElement.style.setProperty("--ring", effectiveHex);
     document.documentElement.style.setProperty("--sidebar-primary", effectiveHex);
@@ -200,13 +235,89 @@ export function applyThemeVariables(
     document.documentElement.style.setProperty("--sidebar-submenu-active-item", effectiveHex);
     document.documentElement.style.setProperty(
       "--sidebar-menu-active-bg",
-      `color-mix(in srgb, ${effectiveHex} 12%, transparent)`
+      `color-mix(in srgb, ${effectiveHex} 14%, transparent)`
     );
-    // Also store as --primary-hex for raw hex access in JS
     document.documentElement.style.setProperty("--primary-hex", effectiveHex);
     localStorage.setItem("master_hrms_primary_color", effectiveHex);
   } catch (e) {
     console.error("Failed to apply theme variables:", e);
+  }
+}
+
+export function applyPlatformAppearanceToDom(
+  appearance: PlatformAppearanceConfig,
+  options?: { persist?: boolean }
+) {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  const body = document.body;
+
+  // Release any tenant brand lock on Super Admin routes
+  root.removeAttribute("data-tenant-brand-locked");
+
+  if (appearance.primaryThemeColor && /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(appearance.primaryThemeColor.trim())) {
+    applyThemeVariables(appearance.primaryThemeColor.trim(), { force: true });
+  }
+
+  if (appearance.themeMode) {
+    const prefersDark =
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const useDark =
+      appearance.themeMode === "dark" || (appearance.themeMode === "system" && prefersDark);
+    const themeStr = useDark ? "dark" : "light";
+    root.classList.toggle("dark", useDark);
+    root.setAttribute("data-theme", themeStr);
+    root.setAttribute("data-theme-mode", themeStr);
+    try {
+      window.localStorage.setItem("theme", themeStr);
+      window.localStorage.setItem("theme-mode", themeStr);
+    } catch {}
+    window.dispatchEvent(new CustomEvent("theme-change", { detail: { isDark: useDark } }));
+  }
+
+  if (appearance.layoutMode) {
+    root.setAttribute("data-layout", appearance.layoutMode);
+    if (body) {
+      if (appearance.layoutMode === "hidden") {
+        body.classList.add("full-view", "full-width");
+        body.classList.remove("mini-sidebar", "expand-menu");
+      } else if (appearance.layoutMode === "mini" || appearance.layoutMode === "hoverview") {
+        body.classList.add("mini-sidebar");
+        body.classList.remove("full-view", "full-width");
+      } else {
+        body.classList.remove("mini-sidebar", "expand-menu", "full-view", "full-width");
+      }
+    }
+  }
+
+  if (appearance.sidebarVariant) {
+    root.setAttribute("data-sidebar-variant", appearance.sidebarVariant);
+  }
+
+  if (appearance.sidebarStyle) {
+    root.setAttribute("data-sidebar-style", appearance.sidebarStyle);
+  }
+
+  if (appearance.navbarStyle) {
+    root.setAttribute("data-topbar-style", appearance.navbarStyle);
+  }
+
+  if (appearance.layoutDirection || appearance.layoutMode === "rtl") {
+    const isRtl = appearance.layoutDirection === "rtl" || appearance.layoutMode === "rtl";
+    root.dir = isRtl ? "rtl" : "ltr";
+  }
+
+  if (options?.persist !== false) {
+    try {
+      const prev = readStoredPlatformAppearance();
+      const next = { ...prev, ...appearance };
+      window.localStorage.setItem(PLATFORM_APPEARANCE_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent("platform-appearance-change", { detail: next }));
+    } catch {}
+  } else {
+    window.dispatchEvent(new CustomEvent("platform-appearance-change", { detail: appearance }));
   }
 }
 

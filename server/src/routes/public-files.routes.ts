@@ -109,7 +109,10 @@ publicFilesRouter.post("/link/:token/download", async (req: Request, res: Respon
 
     const latestVersion = file.versions?.[0];
     const storageKey = latestVersion?.storageKey || file.filePath;
-    const storageProvider = StorageProviderFactory.getProvider();
+    const isLegacyLocal = String(file.storageDisk || "").toUpperCase() === "LOCAL";
+    const storageProvider = isLegacyLocal
+      ? StorageProviderFactory.getLocalProvider()
+      : await StorageProviderFactory.getProviderForTenant(file.tenantId || null);
 
     // Short-lived 60-second signed URL for public link download
     const signedUrl = await storageProvider.getSignedDownloadUrl(
@@ -170,7 +173,10 @@ publicFilesRouter.get("/assets/:id", async (req: Request, res: Response) => {
 
     const latestVersion = file.versions?.[0];
     const storageKey = latestVersion?.storageKey || file.filePath;
-    const storageProvider = StorageProviderFactory.getProvider();
+    const isLegacyLocal = String(file.storageDisk || "").toUpperCase() === "LOCAL";
+    const storageProvider = isLegacyLocal
+      ? StorageProviderFactory.getLocalProvider()
+      : await StorageProviderFactory.getProviderForTenant(file.tenantId || null);
 
     const signedUrl = await storageProvider.getSignedPreviewUrl(storageKey, file.mimeType, 3600);
 

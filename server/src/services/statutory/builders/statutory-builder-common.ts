@@ -62,14 +62,54 @@ export const SAFE_EMPLOYEE_SELECT = {
     take: 1,
     select: {
       id: true,
+      structureId: true,
       ctcMonthly: true,
       ctcAnnual: true,
       isCurrent: true,
+      structure: {
+        select: {
+          id: true,
+          name: true,
+          items: {
+            select: {
+              componentId: true,
+              calculationType: true,
+              value: true,
+              component: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  type: true,
+                  calculationType: true,
+                  defaultValue: true,
+                  isTaxable: true,
+                  isStatutory: true,
+                  isActive: true,
+                },
+              },
+            },
+          },
+        },
+      },
       items: {
         select: {
           componentId: true,
           monthlyAmount: true,
           annualAmount: true,
+          component: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              type: true,
+              calculationType: true,
+              defaultValue: true,
+              isTaxable: true,
+              isStatutory: true,
+              isActive: true,
+            },
+          },
         },
       },
     },

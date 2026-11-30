@@ -5,7 +5,9 @@ import {
   sendPaymentRejectionEmail,
   sendCalendarNotificationEmail,
   sendTodoNotificationEmail,
+  sendWelcomeEmail,
 } from "../lib/email";
+import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
 import { Router, Response } from "express";
 import { rawPrisma as prisma } from "../prisma";
 import { requireAuth, requireSuperAdmin, AuthRequest, invalidateAuthCache } from "../middleware/auth";
@@ -21,6 +23,7 @@ import { generateDatabaseBackup, listBackupSnapshots, getBackupFilePath, deleteB
 import { ConfigAuditService } from "../services/config-audit.service";
 import { getLanguagesList, getLanguagePhrases, saveLanguagePhrases, createLanguagePack, deleteLanguagePack, toggleLanguagePackStatus } from "../services/language.service";
 import { handleTenantSuspension, handleTenantReactivation } from "../services/subscription-lifecycle.service";
+import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
 import {
   validateBillableUserCount,
   calculatePlanPricing,
@@ -407,11 +410,12 @@ superRouter.post("/leave-impersonation", requireAuth, async (req: AuthRequest, r
       return res.status(403).json({ error: "Access denied: Original impersonator lacks Super Admin privileges." });
     }
 
-    // Reset profile tenantId to null (Super Admin global mode)
+    // Reset profile tenantId to null (Super Admin global mode) and clear any cached impersonated context
     await prisma.profile.updateMany({
       where: { userId: superAdminUser.id },
       data: { tenantId: null },
     });
+    invalidateAuthCache(superAdminUser.id);
 
     const roles = superAdminUser.roles.map((r: any) => r.role);
     const token = generateToken({
@@ -449,6 +453,7 @@ superRouter.post("/leave-impersonation", requireAuth, async (req: AuthRequest, r
       message: "Exited impersonation. Returned to Super Admin console.",
       token,
       roles: roles.length ? roles : ["super_admin"],
+      returnPath: "/super/tenants",
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to leave impersonation." });
@@ -1095,10 +1100,75 @@ superRouter.get("/tenants/:id", requireAuth, requireSuperAdmin, async (req: Auth
 // POST /api/super/tenants
 superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const { name, slug, logoUrl, logo_url, planId, email, contactEmail, ownerEmail: rawOwnerEmail, ownerPassword, password, ownerName } = req.body;
+    const {
+      name,
+      slug,
+      logoUrl,
+      logo_url,
+      planId,
+      billingCycle: rawBillingCycle,
+      email,
+      contactEmail,
+      ownerEmail: rawOwnerEmail,
+      ownerPassword,
+      password,
+      ownerName,
+      phone: rawPhone,
+      whatsappNumber: rawWhatsappNumber,
+      dialCode: rawDialCode,
+      billingLegalName,
+      billingEmail: rawBillingEmail,
+      gstin: rawGstin,
+      pan: rawPan,
+      country: rawCountry,
+      state: rawState,
+      city: rawCity,
+      pincode: rawPincode,
+      address: rawAddress,
+      currency: rawCurrency,
+      timezone: rawTimezone,
+      sendWelcomeNotifications = true,
+    } = req.body;
+
     if (!name || !name.trim()) {
       return res.status(400).json({ error: "Company name is required." });
     }
+
+    // Mandatory Mobile / WhatsApp Number validation
+    const rawWaInput = String(rawWhatsappNumber || rawPhone || "").trim();
+    const dialPrefix = String(rawDialCode || "").replace(/[^\d+]/g, "");
+    let formattedWhatsappPhone = "";
+    if (rawWaInput.startsWith("+")) {
+      formattedWhatsappPhone = `+${rawWaInput.replace(/\D/g, "")}`;
+    } else if (dialPrefix && rawWaInput) {
+      const cleanDial = dialPrefix.startsWith("+") ? dialPrefix : `+${dialPrefix}`;
+      formattedWhatsappPhone = `${cleanDial}${rawWaInput.replace(/\D/g, "")}`;
+    } else if (rawWaInput) {
+      formattedWhatsappPhone = `+${rawWaInput.replace(/\D/g, "")}`;
+    }
+    const phoneDigitsOnly = formattedWhatsappPhone.replace(/\D/g, "");
+    if (!formattedWhatsappPhone || phoneDigitsOnly.length < 10 || phoneDigitsOnly.length > 15) {
+      return res.status(400).json({
+        error: "A valid Mobile / WhatsApp number (10 to 15 digits including country code) is required for onboarding notifications.",
+      });
+    }
+
+    // Strict numeric Pincode validation when provided
+    const cleanPincode = String(rawPincode || "").trim();
+    if (cleanPincode && !/^\d{4,10}$/.test(cleanPincode)) {
+      return res.status(400).json({ error: "Pincode / Postal Code must contain numbers only (4 to 10 digits)." });
+    }
+
+    const cleanGstin = String(rawGstin || "").trim().toUpperCase();
+    const cleanPan = String(rawPan || "").trim().toUpperCase();
+    const cleanCountry = String(rawCountry || "India").trim();
+    const cleanState = String(rawState || "").trim();
+    const cleanCity = String(rawCity || "").trim();
+    const cleanAddress = String(rawAddress || "").trim();
+    const cleanLegalName = String(billingLegalName || name).trim();
+    const fullFormattedAddress = [cleanAddress, cleanCity, cleanState, cleanPincode, cleanCountry]
+      .filter(Boolean)
+      .join(", ");
 
     const rawSlug = slug || name;
     const finalSlug = rawSlug
@@ -1123,6 +1193,8 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
       resolvedPlan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
     }
 
+    const billingCycle = String(rawBillingCycle || "monthly").toLowerCase() === "annual" ? "annual" : "monthly";
+
     // DEFECT-006: Never synthesize un-loginable *@localhost email; ensure valid TLD domain
     const rawBaseDomain = getBaseDomain();
     const safeEmailDomain = rawBaseDomain.includes(".") ? rawBaseDomain : `${finalSlug}.local`;
@@ -1131,34 +1203,122 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
       return res.status(400).json({ error: "A valid owner email address is required." });
     }
 
+    const billingEmail = String(rawBillingEmail || ownerEmail).trim().toLowerCase();
+    if (!z.string().email().safeParse(billingEmail).success) {
+      return res.status(400).json({ error: "A valid billing email address is required." });
+    }
+
     // DEFECT-004: Support explicit ownerPassword or return generated temporaryPassword once
     const explicitPassword = String(ownerPassword || password || "").trim();
     if (explicitPassword && explicitPassword.length < 8) {
       return res.status(400).json({ error: "Owner password must be at least 8 characters long." });
     }
     const generatedPassword = explicitPassword || `Admin#${crypto.randomBytes(4).toString("hex")}!`;
+    const resolvedOwnerName = String(ownerName || "").trim() || `${name.trim()} Administrator`;
 
     const allDbPerms = await prisma.permission.findMany({ select: { id: true, code: true, module: true } });
 
-    const { createdTenant, createdOwnerUser } = await prisma.$transaction(async (tx: any) => {
+    const { createdTenant, createdOwnerUser, createdCompanyProfile, createdInvoice } = await prisma.$transaction(async (tx: any) => {
       const createdTenant = await tx.tenant.create({
         data: {
           name: name.trim(),
           slug: finalSlug,
           logoUrl: logoUrl?.trim() || logo_url?.trim() || null,
+          phone: formattedWhatsappPhone,
+          address: fullFormattedAddress || null,
+          currency: String(rawCurrency || (cleanCountry === "India" ? "INR" : "USD")).trim().toUpperCase().slice(0, 10),
+          timezone: String(rawTimezone || "Asia/Kolkata").trim(),
         },
       });
 
-      await tx.tenantSubscription.create({
+      // Persist structured Billing & Invoice Company Profile
+      const createdCompanyProfile = await tx.companyProfile.create({
+        data: {
+          tenantId: createdTenant.id,
+          legalName: cleanLegalName,
+          tradeName: name.trim(),
+          phone: formattedWhatsappPhone,
+          email: billingEmail,
+          pan: cleanPan || null,
+          registeredAddress: cleanAddress || null,
+          registeredCity: cleanCity || null,
+          registeredState: cleanState || null,
+          registeredPostalCode: cleanPincode || null,
+          registeredCountry: cleanCountry || "India",
+          billingAddress: cleanAddress || null,
+          billingCity: cleanCity || null,
+          billingState: cleanState || null,
+          billingPostalCode: cleanPincode || null,
+          billingCountry: cleanCountry || "India",
+          sameAsRegistered: true,
+        },
+      });
+
+      if (cleanGstin && cleanGstin.length >= 10) {
+        await tx.gSTRegistration.create({
+          data: {
+            companyProfileId: createdCompanyProfile.id,
+            tenantId: createdTenant.id,
+            gstin: cleanGstin,
+            legalName: cleanLegalName,
+            tradeName: name.trim(),
+            stateCode: /^\d{2}/.test(cleanGstin) ? cleanGstin.slice(0, 2) : "33",
+            isPrimary: true,
+            status: "ACTIVE",
+          },
+        });
+      }
+
+      const createdSubscription = await tx.tenantSubscription.create({
         data: {
           tenantId: createdTenant.id,
           planId: resolvedPlan ? resolvedPlan.id : null,
           status: "active",
-          billingCycle: "monthly",
+          billingCycle,
           maxEmployees: resolvedPlan ? resolvedPlan.maxEmployees : 50,
           maxUsers: resolvedPlan ? resolvedPlan.maxUsers : 10,
         },
       });
+
+      // Auto-generate initial BillingInvoice when a paid subscription plan is assigned
+      let createdInvoice: any = null;
+      if (resolvedPlan) {
+        const basePrice = Number(
+          billingCycle === "annual"
+            ? resolvedPlan.priceAnnual ?? Number(resolvedPlan.priceMonthly || 0) * 12
+            : resolvedPlan.priceMonthly || 0
+        );
+        if (basePrice > 0) {
+          const isIndia = cleanCountry.toLowerCase() === "india";
+          const taxAmount = isIndia ? Number((basePrice * 0.18).toFixed(2)) : 0;
+          const totalAmount = Number((basePrice + taxAmount).toFixed(2));
+          const now = new Date();
+          const periodEnd = new Date(now);
+          if (billingCycle === "annual") {
+            periodEnd.setFullYear(periodEnd.getFullYear() + 1);
+          } else {
+            periodEnd.setMonth(periodEnd.getMonth() + 1);
+          }
+          const invoiceNo = `INV-${now.getFullYear()}-${String(Date.now()).slice(-6)}`;
+          createdInvoice = await tx.billingInvoice.create({
+            data: {
+              tenantId: createdTenant.id,
+              subscriptionId: createdSubscription.id,
+              invoiceNo,
+              subtotalAmount: basePrice,
+              taxAmount,
+              amount: totalAmount,
+              currency: createdTenant.currency || "INR",
+              status: "pending",
+              planId: resolvedPlan.id,
+              billingCycle,
+              paymentMethod: "invoice",
+              periodStart: now,
+              periodEnd,
+            },
+          });
+        }
+      }
 
       // DEFECT-013 & DEFECT-014: Seed tenant-scoped WorkspaceRoles (Workspace Admin, HR Manager, Employee) & RolePermissions
       const adminRole = await tx.workspaceRole.create({
@@ -1227,7 +1387,7 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
           data: {
             userId: ownerUser.id,
             email: ownerEmail,
-            fullName: String(ownerName || "").trim() || `${name.trim()} Administrator`,
+            fullName: resolvedOwnerName,
             tenantId: createdTenant.id,
           },
         });
@@ -1248,18 +1408,91 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
         createdOwnerUser = ownerUser;
       }
 
-      return { createdTenant, createdOwnerUser };
+      return { createdTenant, createdOwnerUser, createdCompanyProfile, createdInvoice };
     });
+
+    // Automatically assign & provision dedicated Cloudflare R2 bucket for this new organization
+    const r2Assignment = await R2TenantStorageService.autoProvisionOnTenantCreate(
+      createdTenant.id,
+      req.user?.userId || "super_admin"
+    );
+
+    const workspaceUrl = getWorkspaceUrl(finalSlug);
+    const loginUrl = `${workspaceUrl.replace(/\/+$/, "")}/auth`;
+    const planDisplayName = resolvedPlan?.name || "Starter Workspace";
+
+    // Dispatch Welcome Email + Welcome WhatsApp (+ Invoice WhatsApp when plan assigned)
+    let welcomeEmailResult: any = { attempted: false };
+    let welcomeWhatsAppResult: any = { attempted: false };
+    let invoiceWhatsAppResult: any = { attempted: false };
+
+    if (sendWelcomeNotifications !== false) {
+      const [emailRes, waRes] = await Promise.all([
+        sendWelcomeEmail({
+          toEmail: ownerEmail,
+          userName: resolvedOwnerName,
+          companyName: name.trim(),
+          workspaceUrl,
+          loginUrl,
+          loginEmail: ownerEmail,
+          username: ownerEmail,
+          password: generatedPassword,
+          planName: planDisplayName,
+          tenantId: createdTenant.id,
+          scope: "PLATFORM",
+        }).catch((e: any) => ({ success: false, error: e?.message })),
+        WhatsAppTemplateService.dispatchEventTemplate({
+          eventKey: "tenant.welcome",
+          toPhone: formattedWhatsappPhone,
+          variables: {
+            admin_name: resolvedOwnerName,
+            company_name: name.trim(),
+            plan_name: planDisplayName,
+            login_url: loginUrl,
+            login_email: ownerEmail,
+            username: ownerEmail,
+            password: generatedPassword,
+          },
+        }),
+      ]);
+      welcomeEmailResult = { attempted: true, ...emailRes };
+      welcomeWhatsAppResult = waRes;
+
+      if (createdInvoice) {
+        invoiceWhatsAppResult = await WhatsAppTemplateService.dispatchEventTemplate({
+          eventKey: "billing.invoice_generated",
+          toPhone: formattedWhatsappPhone,
+          variables: {
+            admin_name: resolvedOwnerName,
+            company_name: name.trim(),
+            plan_name: planDisplayName,
+            invoice_number: createdInvoice.invoiceNo || createdInvoice.id,
+            billing_cycle: billingCycle === "annual" ? "Annual" : "Monthly",
+            total_amount: `${createdInvoice.currency || "INR"} ${Number(createdInvoice.amount).toLocaleString("en-IN")}`,
+            renewal_url: `${workspaceUrl.replace(/\/+$/, "")}/tenant/subscription`,
+          },
+        });
+      }
+    }
 
     return res.status(201).json({
       ...createdTenant,
+      companyProfile: createdCompanyProfile,
+      initialInvoice: createdInvoice || undefined,
+      r2Storage: r2Assignment || undefined,
       ownerCredentials: createdOwnerUser
         ? {
+            loginUrl,
             email: ownerEmail,
-            temporaryPassword: explicitPassword ? undefined : generatedPassword,
+            temporaryPassword: generatedPassword,
             passwordAutoGenerated: !explicitPassword,
           }
         : undefined,
+      notifications: {
+        welcomeEmail: welcomeEmailResult,
+        welcomeWhatsApp: welcomeWhatsAppResult,
+        invoiceWhatsApp: invoiceWhatsAppResult,
+      },
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to create company" });
@@ -1542,6 +1775,17 @@ superRouter.delete("/tenants/:id", requireAuth, requireSuperAdmin, async (req: A
       });
       await tx.userRole.deleteMany({ where: { tenantId: id } });
       await tx.userRoleAssignment.deleteMany({ where: { tenantId: id } });
+      // Remove sales/returns/purchases first so Product FK references in line items never block Tenant cascade delete
+      if (tx.saleReturn?.deleteMany) {
+        await tx.saleReturn.deleteMany({ where: { tenantId: id } });
+      }
+      if (tx.sale?.deleteMany) {
+        await tx.sale.deleteMany({ where: { tenantId: id } });
+      }
+      if (tx.purchase?.deleteMany) {
+        await tx.purchase.deleteMany({ where: { tenantId: id } });
+      }
+      await tx.cmsPage.deleteMany({ where: { slug: { startsWith: `tenant-${id}-` } } });
       // Delete tenant (cascades to all tenant children: subscription, domains, employees, departments, etc.)
       await tx.tenant.delete({ where: { id } });
 

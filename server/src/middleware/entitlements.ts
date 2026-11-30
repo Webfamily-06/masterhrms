@@ -150,7 +150,7 @@ export async function checkTenantEntitlement(
     candidateAddonSlugs.add("razorpay");
     candidateAddonSlugs.add("razorpay-gateway");
   }
-  if (normalized.includes("whatsapp")) {
+  if (normalized === "whatsapp" || normalized === "whatsapp-alerts") {
     candidateAddonSlugs.add("whatsapp");
     candidateAddonSlugs.add("whatsapp-alerts");
   }

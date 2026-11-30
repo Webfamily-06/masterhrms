@@ -3,6 +3,7 @@ import { QuotaService, PLAN_STORAGE_CAPACITIES_GB, DEFAULT_USER_QUOTA_BYTES } fr
 import { FilesService } from "./files.service";
 import { OutboxService } from "../outbox.service";
 import { broadcastToTenant } from "../../socket";
+import { R2TenantStorageService, TenantR2Assignment } from "../storage/r2-tenant-storage.service";
 
 const prisma = rawPrisma || proxiedPrisma;
 
@@ -172,6 +173,15 @@ export class StorageAdminService {
     const quotaMap = new Map<string, bigint>();
     quotaOverrides.forEach((q) => quotaMap.set(q.tenantId, q.quotaBytes));
 
+    // Fetch dedicated Cloudflare R2 assignments for each organization
+    const r2Assignments = await Promise.all(
+      tenants.map((t) => R2TenantStorageService.getTenantR2Assignment(t.id).catch(() => null))
+    );
+    const r2Map = new Map<string, TenantR2Assignment>();
+    r2Assignments.forEach((a) => {
+      if (a) r2Map.set(a.tenantId, a);
+    });
+
     // Calculate aggregated platform totals
     let totalSubscribedStorageBytes = BigInt(0);
     let totalConsumedStorageBytes = BigInt(0);
@@ -239,6 +249,8 @@ export class StorageAdminService {
       const percentUsed = quotaNum > 0 ? Math.min(100, parseFloat(((usedNum / quotaNum) * 100).toFixed(1))) : 0;
       const thresholdState = this.getThresholdLevel(percentUsed);
 
+      const r2 = r2Map.get(t.id);
+
       return {
         id: t.id,
         name: t.name,
@@ -258,6 +270,12 @@ export class StorageAdminService {
         percentUsed,
         thresholdState,
         fileCount,
+        r2BucketName: r2?.bucketName || null,
+        r2IsolationMode: r2?.isolationMode || "dedicated_bucket",
+        r2Location: r2?.location || "APAC",
+        r2Status: r2?.provisionStatus || "assigned_pending_credentials",
+        r2BucketS3Url: r2?.bucketS3Url || null,
+        r2KeyPrefix: r2?.keyPrefix || "",
         createdAt: t.createdAt,
       };
     });
@@ -539,6 +557,8 @@ export class StorageAdminService {
       })
     );
 
+    const r2Storage = await R2TenantStorageService.getTenantR2Assignment(tenantId).catch(() => null);
+
     return {
       tenantId: tenant.id,
       tenant: {
@@ -548,6 +568,7 @@ export class StorageAdminService {
         planName: tenant.subscription?.plan?.name || "Starter",
         status: tenant.subscription?.status || "Active",
       },
+      r2Storage,
       quota: {
         quotaBytes: quotaNum,
         formattedQuota: this.formatBytes(quotaBytes),

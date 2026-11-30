@@ -139,13 +139,18 @@ export function answerNaturalLanguageHrQuery(
     attritionCount: number;
     avgEnps: number | null;
     presentTodayCount: number;
+    topHighRiskNames?: string[];
   }
 ): { intent: string; answer: string } {
   const q = String(query || "").toLowerCase();
   if (/flight|risk|retain|attrition|leave company|quit/.test(q)) {
+    const names =
+      Array.isArray(metrics.topHighRiskNames) && metrics.topHighRiskNames.length > 0
+        ? ` Top watchlist: ${metrics.topHighRiskNames.join(", ")}.`
+        : "";
     return {
       intent: "flight_risk",
-      answer: `${metrics.highFlightRiskCount} active employee(s) are currently flagged as High Flight Risk based on tenure, compensation stagnation, and appraisal signals. Recorded exits in tracking: ${metrics.attritionCount}.`,
+      answer: `${metrics.highFlightRiskCount} active employee(s) are currently flagged as High Flight Risk based on tenure, compensation stagnation, absences, and appraisal signals.${names} Recorded exits in tracking: ${metrics.attritionCount}.`,
     };
   }
   if (/dei|gender|divers|women|female/.test(q)) {

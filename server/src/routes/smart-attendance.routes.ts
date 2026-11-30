@@ -16,6 +16,8 @@ import {
 const HR_ATTENDANCE_ROLES = [
   "super_admin",
   "tenant_admin",
+  "workspace_admin",
+  "admin",
   "company_admin",
   "hr_admin",
   "hr_manager",
@@ -97,6 +99,8 @@ async function executeSmartPunch(params: {
     enrolledSignature: faceProfile?.faceSignatureHash || null,
     enrolledPhotoUrl: faceProfile?.enrolledPhotoUrl || null,
     liveSelfieUrl: params.selfiePhotoUrl || null,
+    employeeId: employee.id,
+    employeeCode: employee.employeeCode,
   });
 
   const risk = evaluateSmartPunchRisk({
@@ -109,7 +113,8 @@ async function executeSmartPunch(params: {
     requireSelfie: params.kiosk ? params.kiosk.requireSelfie : true,
   });
 
-  const punchDate = params.punchTime ? new Date(params.punchTime) : new Date();
+  const parsedPunchDate = params.punchTime ? new Date(params.punchTime) : new Date();
+  const punchDate = Number.isNaN(parsedPunchDate.getTime()) ? new Date() : parsedPunchDate;
   let attendanceId: string | null = null;
   let coreSyncNote: string | null = null;
 
@@ -288,8 +293,12 @@ hrSmartAttendanceRouter.post("/punches/:id/review", async (req: AuthRequest, res
       where: { id: req.params.id, tenantId },
     });
     if (!existing) return res.status(404).json({ error: "Smart punch not found." });
+    if (["approved", "rejected"].includes(existing.verificationStatus)) {
+      return res.status(400).json({ error: `This punch has already been ${existing.verificationStatus}.` });
+    }
 
     let attendanceId = existing.attendanceId;
+    let syncWarning: string | null = null;
     if (decision === "approved" && !attendanceId) {
       try {
         const attRes: any = await AttendanceService.recordPunch(tenantId, existing.employeeId, {
@@ -301,8 +310,8 @@ hrSmartAttendanceRouter.post("/punches/:id/review", async (req: AuthRequest, res
           notes: `[HR Approved Flagged Smart Punch by ${actor}] ${remarks || ""}`.trim(),
         });
         attendanceId = attRes?.id || attRes?.attendance?.id || null;
-      } catch {
-        // Ignore if attendance already exists for this day
+      } catch (syncErr: any) {
+        syncWarning = syncErr?.message || "Core attendance could not be updated automatically.";
       }
     }
 
@@ -316,7 +325,7 @@ hrSmartAttendanceRouter.post("/punches/:id/review", async (req: AuthRequest, res
         flagReason: remarks ? `${existing.flagReason || ""} | HR: ${remarks}`.trim() : existing.flagReason,
       },
     });
-    return res.json(updated);
+    return res.json({ ...updated, syncedToCoreAttendance: Boolean(attendanceId), syncWarning });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to review smart punch." });
   }
@@ -326,19 +335,25 @@ hrSmartAttendanceRouter.post("/kiosks", async (req: AuthRequest, res: Response) 
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    const { name, kioskCode, pin = "1234", branchId, locationLabel, requireSelfie = true, allowOfflineQueue = true } = req.body;
-    if (!name || !kioskCode) {
+    const { name, kioskCode, pin, branchId, locationLabel, requireSelfie = true, allowOfflineQueue = true } = req.body;
+    const cleanName = String(name || "").trim();
+    const cleanCode = String(kioskCode || "").trim().toUpperCase();
+    const cleanPin = String(pin ?? "1234").trim();
+    if (!cleanName || !cleanCode) {
       return res.status(400).json({ error: "Kiosk name and unique kiosk code are required." });
+    }
+    if (!/^\d{4,6}$/.test(cleanPin)) {
+      return res.status(400).json({ error: "Kiosk unlock PIN must be 4 to 6 numeric digits." });
     }
 
     const created = await db.attendanceKioskDevice.create({
       data: {
         tenantId,
         branchId: branchId || null,
-        name: String(name).trim(),
-        kioskCode: String(kioskCode).trim().toUpperCase(),
-        pinHash: hashKioskPin(pin),
-        locationLabel: locationLabel || null,
+        name: cleanName,
+        kioskCode: cleanCode,
+        pinHash: hashKioskPin(cleanPin),
+        locationLabel: locationLabel ? String(locationLabel).trim() : null,
         requireSelfie: Boolean(requireSelfie),
         allowOfflineQueue: Boolean(allowOfflineQueue),
         status: "active",
@@ -349,6 +364,9 @@ hrSmartAttendanceRouter.post("/kiosks", async (req: AuthRequest, res: Response) 
 
     return res.status(201).json({ ...created, pinHash: undefined });
   } catch (err: any) {
+    if (err?.code === "P2002") {
+      return res.status(409).json({ error: "A kiosk terminal with this code already exists." });
+    }
     return res.status(500).json({ error: err.message || "Failed to register kiosk device." });
   }
 });
@@ -364,7 +382,13 @@ hrSmartAttendanceRouter.patch("/kiosks/:id", async (req: AuthRequest, res: Respo
     if (req.body.status && ["active", "inactive"].includes(req.body.status)) data.status = req.body.status;
     if (req.body.requireSelfie !== undefined) data.requireSelfie = Boolean(req.body.requireSelfie);
     if (req.body.allowOfflineQueue !== undefined) data.allowOfflineQueue = Boolean(req.body.allowOfflineQueue);
-    if (req.body.pin) data.pinHash = hashKioskPin(req.body.pin);
+    if (req.body.pin !== undefined && req.body.pin !== "") {
+      const cleanPin = String(req.body.pin).trim();
+      if (!/^\d{4,6}$/.test(cleanPin)) {
+        return res.status(400).json({ error: "Kiosk unlock PIN must be 4 to 6 numeric digits." });
+      }
+      data.pinHash = hashKioskPin(cleanPin);
+    }
 
     const updated = await db.attendanceKioskDevice.update({ where: { id: existing.id }, data });
     return res.json({ ...updated, pinHash: undefined });
@@ -384,14 +408,36 @@ hrSmartAttendanceRouter.post("/kiosks/:id/punch", async (req: AuthRequest, res: 
     if (!kiosk) return res.status(404).json({ error: "Active kiosk terminal not found." });
 
     const { employeeCode, employeeId, punchType = "check_in", selfiePhotoUrl, kioskPin, offlineClientUuid, punchTime } = req.body;
-    if (kioskPin && hashKioskPin(kioskPin) !== kiosk.pinHash) {
-      return res.status(403).json({ error: "Invalid kiosk unlock PIN." });
+    const cleanPin = String(kioskPin ?? "").trim();
+    if (kiosk.pinHash) {
+      if (!cleanPin) {
+        return res.status(403).json({ error: "Kiosk unlock PIN is required to submit a punch." });
+      }
+      if (hashKioskPin(cleanPin) !== kiosk.pinHash) {
+        return res.status(403).json({ error: "Invalid kiosk unlock PIN." });
+      }
+    }
+    if (offlineClientUuid && !kiosk.allowOfflineQueue) {
+      return res.status(403).json({ error: "Offline queue sync is disabled for this kiosk terminal." });
+    }
+    if (kiosk.requireSelfie && !String(selfiePhotoUrl || "").trim()) {
+      return res.status(400).json({ error: "Live selfie capture is required on this kiosk terminal." });
+    }
+    if (punchTime && Number.isNaN(new Date(punchTime).getTime())) {
+      return res.status(400).json({ error: "Invalid punch timestamp." });
+    }
+
+    const cleanCode = String(employeeCode || "").trim();
+    if (!employeeId && !cleanCode) {
+      return res.status(400).json({ error: "Employee code or employee selection is required." });
     }
 
     const employee = await db.employee.findFirst({
       where: {
         tenantId,
-        ...(employeeId ? { id: employeeId } : { employeeCode: String(employeeCode || "").trim() }),
+        ...(employeeId
+          ? { id: String(employeeId) }
+          : { employeeCode: { equals: cleanCode, mode: "insensitive" } }),
       },
       include: {
         branch: { select: { id: true, name: true, latitude: true, longitude: true, geofenceRadius: true } },

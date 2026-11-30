@@ -491,6 +491,19 @@ export class PayrollOrchestratorService {
     let batchTotalNet = new Decimal(0);
     let batchTotalDeductions = new Decimal(0);
 
+    const activeStatutoryRules = await rawPrisma.statutoryRule
+      .findMany({
+        where: {
+          OR: [
+            { tenantId, isActive: true },
+            { isGlobal: true, isActive: true },
+          ],
+          publicationStatus: "published",
+        },
+        orderBy: [{ version: "desc" }, { effectiveFrom: "desc" }],
+      })
+      .catch(() => []);
+
     const calculatedEmployees: any[] = [];
 
     for (const emp of eligibleEmployees) {
@@ -516,13 +529,47 @@ export class PayrollOrchestratorService {
         ? Number(assignment.ctcMonthly)
         : emp.salary || 23200;
 
-      // Extract custom structure components if available
-      const customComponents = assignment?.items?.map((item: any) => ({
-        code: item.component?.code || "BASIC",
-        name: item.component?.name || "Basic Salary",
-        type: item.component?.type || "earning",
-        monthlyAmount: Number(item.amount || 0),
-      }));
+      // Extract custom structure components accurately from employee assignment items or linked structure
+      const rawItems = Array.isArray((assignment as any)?.items) ? (assignment as any).items : [];
+      const rawStructureItems = Array.isArray((assignment as any)?.structure?.items)
+        ? (assignment as any).structure.items
+        : [];
+      const customComponents =
+        rawItems.length > 0
+          ? rawItems
+              .filter((item: any) => item.component?.isActive !== false)
+              .map((item: any) => {
+                const comp = item.component || {};
+                const calcType = String(comp.calculationType || "fixed").toLowerCase();
+                const isPct = calcType.includes("percent") || calcType === "pct";
+                return {
+                  code: comp.code || "CUSTOM",
+                  name: comp.name || "Component",
+                  type: comp.type || "earning",
+                  calculationType: isPct ? calcType : "fixed",
+                  value: isPct
+                    ? Number(comp.defaultValue ?? item.monthlyAmount ?? 0)
+                    : Number(item.monthlyAmount ?? comp.defaultValue ?? 0),
+                  isTaxable: comp.isTaxable !== false,
+                  isStatutory: Boolean(comp.isStatutory),
+                  isActive: comp.isActive !== false,
+                };
+              })
+          : rawStructureItems
+              .filter((si: any) => si.component?.isActive !== false)
+              .map((si: any) => {
+                const comp = si.component || {};
+                return {
+                  code: comp.code || "CUSTOM",
+                  name: comp.name || "Component",
+                  type: comp.type || "earning",
+                  calculationType: si.calculationType || comp.calculationType || "fixed",
+                  value: Number(si.value ?? comp.defaultValue ?? 0),
+                  isTaxable: comp.isTaxable !== false,
+                  isStatutory: Boolean(comp.isStatutory),
+                  isActive: comp.isActive !== false,
+                };
+              });
 
       // Stage 5: Overtime Amount (Factories Act Rate: 2x hourly rate based on basic)
       const basicForOt = baseMonthlyCtc * 0.5;
@@ -549,9 +596,11 @@ export class PayrollOrchestratorService {
           email: emp.rawEmployee.email || `${emp.employeeCode.toLowerCase()}@company.com`,
           baseMonthlyCtc,
           employmentType: (emp.rawEmployee as any).employmentType || "full_time",
+          state: (emp.rawEmployee as any).workStateCode || (emp.rawEmployee as any).state || "MH",
           pfEligible: emp.pfEligible,
           esiEligible: emp.esiEligible,
           ptEligible: (emp.rawEmployee as any).ptEligible ?? true,
+          tdsEligible: (emp.rawEmployee as any).tdsEligible ?? true,
           taxRegime: (emp.taxRegime as any) || "new",
         },
         {
@@ -561,11 +610,12 @@ export class PayrollOrchestratorService {
           halfDays: 0,
           approvedLeaveDays: 0,
           lossOfPayDays: lopDays,
-          prorationFactor: emp.prorationFactor,
+          prorationFactor: monthDays > 0 ? payableDays / monthDays : emp.prorationFactor,
         },
         {
           periodMonth: run.periodMonth,
           periodYear: run.periodYear,
+          statutoryRules: activeStatutoryRules as any,
           structureComponents: customComponents && customComponents.length > 0 ? customComponents : undefined,
           overtimeAmount,
           arrears: pendingArrears.totalArrearAmount,

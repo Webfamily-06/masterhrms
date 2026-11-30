@@ -204,7 +204,7 @@ export default function SuperEnquiriesPage() {
             Contact Us &amp; Demo Enquiries
           </h1>
           <p className="text-xs text-muted-foreground mt-1">
-            Real-time inbound leads submitted from the public Contact Us (`/contact`) and Book Demo
+            Inbound leads submitted from the public Contact Us (`/contact`) and Book Demo
             (`/book-demo`) pages.
           </p>
         </div>

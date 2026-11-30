@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Upload, X, Loader2, Image as ImageIcon, Sun, Moon, Folder, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -34,6 +34,7 @@ interface MediaImageUploaderProps {
   recommendedDims?: string;
   hasCustomOverride?: boolean;
   canRemove?: boolean;
+  dataTestId?: string;
   onUploaded: (media: { id: string; url: string; fileName: string }) => void;
   onRemove?: () => void;
 }
@@ -48,6 +49,7 @@ export function MediaImageUploader({
   recommendedDims = "SVG, PNG or WebP with transparent background",
   hasCustomOverride,
   canRemove,
+  dataTestId,
   onUploaded,
   onRemove,
 }: MediaImageUploaderProps) {
@@ -59,6 +61,12 @@ export function MediaImageUploader({
   const [gallerySearch, setGallerySearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const galleryModalFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!currentUrl) {
+      setLocalPreview(null);
+    }
+  }, [currentUrl]);
 
   const displayUrl = localPreview || currentUrl;
 
@@ -99,12 +107,18 @@ export function MediaImageUploader({
         url: string;
         fileName: string;
       }>("/v1/media/upload", formData);
+      const uploaded = (res as any)?.data || res;
+
+      if (!uploaded?.url) {
+        throw new Error("Upload succeeded but no file URL was returned");
+      }
 
       toast.success(`${label} uploaded and selected`);
+      setLocalPreview(uploaded.url);
       onUploaded({
-        id: res.id,
-        url: res.url,
-        fileName: res.fileName,
+        id: uploaded.id,
+        url: uploaded.url,
+        fileName: uploaded.fileName,
       });
       if (isGalleryOpen) {
         setIsGalleryOpen(false);
@@ -136,26 +150,31 @@ export function MediaImageUploader({
   }
 
   return (
-    <div className="space-y-3 p-4 rounded-xl border bg-card/60 transition-all hover:border-primary/40">
-      <div className="flex items-center justify-between">
-        <div>
-          <h4 className="text-sm font-semibold text-foreground">
+    <div
+      data-testid={dataTestId}
+      className="flex flex-col justify-between gap-3 p-4 rounded-xl border border-border/80 bg-card/60 transition-all hover:border-primary/40 min-w-0 overflow-hidden h-full"
+    >
+      <div className="flex items-start justify-between gap-2 min-w-0">
+        <div className="min-w-0 flex-1">
+          <h4 className="text-sm font-semibold text-foreground leading-snug truncate">
             {label}
           </h4>
           {description && (
-            <p className="text-xs text-muted-foreground mt-0.5">{description}</p>
+            <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed line-clamp-2 min-h-[2.25rem]">
+              {description}
+            </p>
           )}
         </div>
         {currentMediaId && (
-          <span className="text-[10px] font-mono text-muted-foreground">
-            ID: {currentMediaId.substring(0, 8)}...
+          <span className="text-[10px] font-mono text-muted-foreground shrink-0 bg-muted/60 px-1.5 py-0.5 rounded">
+            #{currentMediaId.substring(0, 6)}
           </span>
         )}
       </div>
 
       {/* Interactive Preview Container */}
       <div
-        className={`relative border rounded-lg p-3 min-h-[110px] flex items-center justify-center transition-all ${
+        className={`relative border rounded-lg p-4 h-[116px] w-full flex items-center justify-center overflow-hidden transition-all ${
           isDragOver
             ? "border-primary bg-primary/5"
             : "border-border hover:border-muted-foreground/40"
@@ -174,40 +193,40 @@ export function MediaImageUploader({
         onDrop={handleDrop}
       >
         {displayUrl ? (
-          <div className="relative group max-w-full flex items-center justify-center py-2">
+          <div className="relative group w-full h-full flex items-center justify-center px-6 overflow-hidden">
             <img
               src={displayUrl}
               alt={label}
-              className="max-h-16 max-w-[240px] object-contain transition-transform group-hover:scale-105"
+              className="max-h-14 max-w-full w-auto object-contain transition-transform group-hover:scale-105"
             />
             {isUploading && (
               <div className="absolute inset-0 bg-background/80 backdrop-blur-xs flex items-center justify-center rounded gap-2">
                 <Loader2 className="size-5 animate-spin text-primary" />
-                <span className="text-xs font-medium">Uploading to Media Gallery...</span>
+                <span className="text-xs font-medium">Uploading...</span>
               </div>
             )}
           </div>
         ) : (
           <div
-            className="flex flex-col items-center justify-center py-3 text-center cursor-pointer"
+            className="flex flex-col items-center justify-center py-2 text-center cursor-pointer max-w-full px-2"
             onClick={() => fileInputRef.current?.click()}
           >
-            <div className="size-8 rounded-full bg-muted flex items-center justify-center text-muted-foreground mb-2">
+            <div className="size-8 rounded-full bg-muted flex items-center justify-center text-muted-foreground mb-1.5">
               <Upload className="size-4" />
             </div>
             <p className="text-xs font-medium text-foreground">Click to upload or drag & drop</p>
-            <p className="text-[11px] text-muted-foreground mt-0.5">{recommendedDims}</p>
+            <p className="text-[11px] text-muted-foreground mt-0.5 truncate max-w-full">{recommendedDims}</p>
           </div>
         )}
 
         {/* Backdrop Switcher in corner */}
         {displayUrl && (
-          <div className="absolute top-2 right-2 flex items-center gap-1 bg-background/80 backdrop-blur-md rounded-md p-0.5 border shadow-xs">
+          <div className="absolute top-2 right-2 flex items-center gap-0.5 bg-background/85 backdrop-blur-md rounded-md p-0.5 border shadow-xs z-10">
             <button
               type="button"
               title="Light background"
               onClick={() => setPreviewBg("light")}
-              className={`p-1 rounded ${previewBg === "light" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              className={`p-1 rounded cursor-pointer ${previewBg === "light" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
             >
               <Sun className="size-3" />
             </button>
@@ -215,7 +234,7 @@ export function MediaImageUploader({
               type="button"
               title="Dark background"
               onClick={() => setPreviewBg("dark")}
-              className={`p-1 rounded ${previewBg === "dark" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              className={`p-1 rounded cursor-pointer ${previewBg === "dark" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
             >
               <Moon className="size-3" />
             </button>
@@ -223,25 +242,27 @@ export function MediaImageUploader({
         )}
       </div>
 
-      {/* Action Buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+      {/* Action Buttons — clean flex-wrap with zero horizontal overflow */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 min-w-0">
         <input
           ref={fileInputRef}
+          data-testid={dataTestId ? `${dataTestId}-input` : undefined}
           type="file"
           accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) handleFileSelected(file);
+            e.target.value = "";
           }}
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="text-xs h-8"
+            className="text-xs h-8 px-2.5 shrink-0"
             disabled={isUploading}
             onClick={() => fileInputRef.current?.click()}
           >
@@ -250,18 +271,18 @@ export function MediaImageUploader({
             ) : (
               <Upload className="size-3.5 mr-1.5" />
             )}
-            {displayUrl ? "Upload & Replace" : "Upload Image"}
+            {displayUrl ? "Replace" : "Upload"}
           </Button>
 
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="text-xs h-8"
+            className="text-xs h-8 px-2.5 shrink-0"
             onClick={() => setIsGalleryOpen(true)}
           >
             <Folder className="size-3.5 mr-1.5" />
-            Select from Media Gallery
+            Gallery
           </Button>
         </div>
 
@@ -270,7 +291,7 @@ export function MediaImageUploader({
             type="button"
             variant="ghost"
             size="sm"
-            className="text-xs h-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+            className="text-xs h-8 px-2 text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
             onClick={() => {
               setLocalPreview(null);
               onRemove();

@@ -225,9 +225,12 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
 
     if (searchToken) {
       setToken(searchToken);
+      const { roles, isImpersonating } = extractRolesFromToken(searchToken);
+      if (isImpersonating) {
+        localStorage.setItem('hrms_impersonation_active', 'true');
+      }
       qc.invalidateQueries({ queryKey: ['current-session-user'] });
       toast.success(`Successfully signed in${searchProvider ? ` with ${searchProvider.toUpperCase()}` : ''}!`);
-      const { roles, isImpersonating } = extractRolesFromToken(searchToken);
       const targetRoute = resolveDefaultRoute(roles, redirect, { isImpersonating });
       window.location.href = targetRoute;
       return;
@@ -567,31 +570,31 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
             {isMfaStep
               ? 'Two-Factor Authentication'
               : mode === 'forgot'
-              ? 'Forgot Password'
-              : mode === 'reset'
-              ? 'Reset Password'
-              : mode === 'verify'
-              ? 'Verify Email'
-              : mode === 'signup'
-              ? 'Create Account'
-              : resolvedTenantName
-              ? `Welcome to ${resolvedTenantName}`
-              : 'Welcome Back!'}
+                ? 'Forgot Password'
+                : mode === 'reset'
+                  ? 'Reset Password'
+                  : mode === 'verify'
+                    ? 'Verify Email'
+                    : mode === 'signup'
+                      ? 'Create Account'
+                      : resolvedTenantName
+                        ? `Welcome to ${resolvedTenantName}`
+                        : 'Welcome Back!'}
           </h1>
           <p className="text-sm text-default mb-0">
             {isMfaStep
               ? 'Enter your 6-digit authenticator or recovery code'
               : mode === 'forgot'
-              ? 'Enter your account email to receive reset code'
-              : mode === 'reset'
-              ? 'Enter the code and set your new password'
-              : mode === 'verify'
-              ? 'Enter the 6-digit confirmation code'
-              : mode === 'signup'
-              ? 'Sign up for your workspace account'
-              : resolvedTenantName
-              ? `Sign in to your ${resolvedTenantName} workspace`
-              : 'Sign in to your account'}
+                ? 'Enter your account email to receive reset code'
+                : mode === 'reset'
+                  ? 'Enter the code and set your new password'
+                  : mode === 'verify'
+                    ? 'Enter the 6-digit confirmation code'
+                    : mode === 'signup'
+                      ? 'Sign up for your workspace account'
+                      : resolvedTenantName
+                        ? `Sign in to your ${resolvedTenantName} workspace`
+                        : 'Sign in to your account'}
           </p>
         </div>
 

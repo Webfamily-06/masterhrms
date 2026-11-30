@@ -15,6 +15,7 @@ export type HRMenuItem = {
   children?: HRMenuItem[];
   permission?: string;
   addonSlug?: string;
+  defaultTenantOnly?: boolean;
 };
 
 export type HRRouteVisibility =
@@ -88,7 +89,6 @@ export const hrSidebar: HRMenuItem[] = [
       },
       HR_TODO_NAV_GROUP,
       { label: "Notes & Scratchpad", path: "/apps/notes", icon: "ph-note-pencil", permission: "hrm.dashboard.view" },
-      { label: "All Apps Catalog", path: "/apps/integrations/all-apps", icon: "ph-storefront", permission: "hrm.dashboard.view" },
     ],
   },
 
@@ -129,8 +129,6 @@ export const hrSidebar: HRMenuItem[] = [
         icon: "ph-clock",
         permission: "hrm.attendance.view",
         children: [
-          { label: "Smart Attendance & Selfie", path: "/hr/attendance/smart", permission: "hrm.attendance.view", addonSlug: "smart-attendance" },
-          { label: "Shop-Floor Kiosk Mode", path: "/hr/attendance/kiosk", permission: "hrm.attendance.view", addonSlug: "smart-attendance" },
           { label: "Attendance Records", path: "/hr/attendance/records", permission: "hrm.attendance.view" },
           { label: "Timesheet", path: "/hr/attendance/timesheets", permission: "hrm.attendance.view" },
           { label: "Attendance Regularizations", path: "/hr/attendance/regularizations", permission: "hrm.attendance.view" },
@@ -163,12 +161,10 @@ export const hrSidebar: HRMenuItem[] = [
         permission: "hrm.recruitment.view",
         children: [
           { label: "Recruitment Dashboard", path: "/hr/recruitment/dashboard", permission: "hrm.recruitment.view" },
-          { label: "Workforce Planning", path: "/hr/workforce-planning", permission: "hrm.recruitment.view", addonSlug: "workforce-planning" },
           { label: "Job Postings", path: "/hr/recruitment/job-postings", permission: "hrm.recruitment.view" },
           { label: "Candidates", path: "/hr/recruitment/candidates", permission: "hrm.recruitment.view" },
           { label: "Interviews", path: "/hr/recruitment/interviews", permission: "hrm.recruitment.view" },
           { label: "Offers", path: "/hr/recruitment/offers", permission: "hrm.recruitment.view" },
-          { label: "Pre-boarding & KYC/BGV", path: "/hr/recruitment/preboarding", permission: "hrm.recruitment.view", addonSlug: "preboarding-bgv" },
           { label: "Candidate Onboarding", path: "/hr/recruitment/candidate-onboarding", permission: "hrm.recruitment.view" },
           { label: "Candidate Assessments", path: "/hr/recruitment/assessments", permission: "hrm.recruitment.view" },
           { label: "Onboarding Checklists", path: "/hr/recruitment/onboarding-checklists", permission: "hrm.recruitment.view" },
@@ -193,7 +189,6 @@ export const hrSidebar: HRMenuItem[] = [
           { label: "Transfers", path: "/hr/lifecycle/transfers", permission: "hrm.employees.view" },
           { label: "Warnings", path: "/hr/lifecycle/warnings", permission: "hrm.employees.view" },
           { label: "Resignations", path: "/hr/lifecycle/resignations", permission: "hrm.employees.view" },
-          { label: "Exit 2.0 & Alumni", path: "/hr/lifecycle/exit-intelligence", permission: "hrm.employees.view", addonSlug: "exit-intelligence" },
           { label: "Terminations", path: "/hr/lifecycle/terminations", permission: "hrm.employees.view" },
           { label: "Trips", path: "/hr/lifecycle/trips", permission: "hrm.employees.view" },
           { label: "Complaints", path: "/hr/lifecycle/complaints", permission: "hrm.employees.view" },
@@ -204,9 +199,6 @@ export const hrSidebar: HRMenuItem[] = [
         icon: "ph-trend-up",
         permission: "hrm.performance.view",
         children: [
-          { label: "Appraisal Cycles", path: "/hr/performance/appraisals", permission: "hrm.performance.view", addonSlug: "appraisal-cycles" },
-          { label: "Continuous Feedback", path: "/hr/performance/feedback", permission: "hrm.performance.view", addonSlug: "appraisal-cycles" },
-          { label: "Succession & Skills", path: "/hr/talent/succession-skills", permission: "hrm.performance.view", addonSlug: "succession-skills" },
           { label: "Employee Reviews", path: "/hr/performance/reviews", permission: "hrm.performance.view" },
           { label: "Employee Goals", path: "/hr/performance/goals", permission: "hrm.performance.view" },
           { label: "Review Cycles", path: "/hr/performance/cycles", permission: "hrm.performance.view" },
@@ -240,9 +232,6 @@ export const hrSidebar: HRMenuItem[] = [
         permission: "hrm.payroll.view",
         children: [
           { label: "Payroll Dashboard", path: "/hr/payroll/dashboard", permission: "hrm.payroll.view" },
-          { label: "Compensation Planning", path: "/hr/payroll/compensation", permission: "hrm.payroll.view", addonSlug: "compensation-planning" },
-          { label: "Earned Wage Access (EWA)", path: "/hr/payroll/ewa", permission: "hrm.payroll.view", addonSlug: "earned-wage-access" },
-          { label: "Benefits, NPS & ESOP", path: "/hr/benefits", permission: "hrm.payroll.view", addonSlug: "benefits-admin" },
           { label: "Salary Components", path: "/hr/payroll/components", permission: "hrm.payroll.view" },
           { label: "Employee Salaries", path: "/hr/payroll/employee-salaries", permission: "hrm.payroll.view" },
           { label: "Reimbursements & Loans", path: "/hr/payroll/reimbursements-loans", permission: "hrm.payroll.view" },
@@ -252,8 +241,6 @@ export const hrSidebar: HRMenuItem[] = [
           { label: "Client Billing & Invoices", path: "/hr/payroll/billing", permission: "hrm.payroll.view" },
           { label: "Statutory Registers", path: "/hr/payroll/statutory-registers", permission: "hrm.payroll.view" },
           { label: "Statutory Forms", path: "/hr/payroll/forms", permission: "hrm.payroll.view" },
-          { label: "POSH & Statutory Calendar", path: "/hr/compliance/posh-calendar", permission: "hrm.payroll.view", addonSlug: "posh-compliance" },
-          { label: "Contract Labour (CLRA)", path: "/hr/compliance/clra", permission: "hrm.payroll.view", addonSlug: "clra-management" },
         ],
       },
       {
@@ -293,20 +280,6 @@ export const hrSidebar: HRMenuItem[] = [
         permission: "hrm.dashboard.view",
       },
       {
-        label: "WhatsApp ESS Bot",
-        path: "/hr/communications/whatsapp-bot",
-        icon: "ph-whatsapp-logo",
-        addonSlug: "whatsapp-ess-bot",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Engagement Suite",
-        path: "/hr/engagement",
-        icon: "ph-heart-half",
-        addonSlug: "engagement-suite",
-        permission: "hrm.dashboard.view",
-      },
-      {
         label: "Document & Contracts",
         icon: "ph-file-text",
         permission: "hrm.dashboard.view",
@@ -329,7 +302,6 @@ export const hrSidebar: HRMenuItem[] = [
     icon: "chart-no-axes-combined",
     permission: "analytics.dashboard.view",
     children: [
-      { label: "People Analytics & AI", path: "/hr/analytics/people-ai", icon: "ph-sparkle", permission: "analytics.reports.view", addonSlug: "people-analytics-ai" },
       { label: "Headcount", path: "/hr/reports/headcount", icon: "ph-chart-bar", permission: "analytics.reports.view" },
       { label: "Attrition", path: "/hr/reports/attrition", icon: "ph-user-minus", permission: "analytics.reports.view" },
       { label: "Attendance", path: "/hr/reports/attendance", icon: "ph-clock", permission: "analytics.reports.view" },
@@ -343,272 +315,7 @@ export const hrSidebar: HRMenuItem[] = [
     ],
   },
 
-  // ─── 07. Add-ons & Integrations ───────────────────────────────────────────
-  {
-    label: "Add-ons & Integrations",
-    icon: "puzzle",
-    children: [
-      {
-        label: "App Marketplace",
-        path: "/tenant/addon",
-        icon: "ph-storefront",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Installed Add-ons",
-        path: "/subscription",
-        icon: "ph-puzzle-piece",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Strategy Studio",
-        path: "/strategy-studio",
-        icon: "ph-compass",
-        addonSlug: "swot",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Smart Reports",
-        path: "/smart-reports",
-        icon: "ph-file-text",
-        addonSlug: "smart-reports",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Strategic Planning",
-        path: "/addons/planning/dashboard",
-        icon: "ph-target",
-        addonSlug: "planning",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Challenges",
-        path: "/addons/planning/challenges",
-        icon: "ph-lightning",
-        addonSlug: "planning",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Initiative Charters",
-        path: "/addons/planning/charters",
-        icon: "ph-scroll",
-        addonSlug: "planning",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Planning Kanban",
-        path: "/addons/planning/charters/kanban",
-        icon: "ph-kanban",
-        addonSlug: "planning",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "OKRs",
-        path: "/okr",
-        icon: "ph-compass",
-        addonSlug: "okr-performance",
-        permission: "hrm.performance.view",
-      },
-      {
-        label: "Appraisal Cycles",
-        path: "/hr/performance/appraisals",
-        icon: "ph-medal",
-        addonSlug: "appraisal-cycles",
-        permission: "hrm.performance.view",
-      },
-      {
-        label: "Compensation Planning",
-        path: "/hr/payroll/compensation",
-        icon: "ph-trend-up",
-        addonSlug: "compensation-planning",
-        permission: "hrm.payroll.view",
-      },
-      {
-        label: "Pre-boarding & KYC/BGV",
-        path: "/hr/recruitment/preboarding",
-        icon: "ph-identification-card",
-        addonSlug: "preboarding-bgv",
-        permission: "hrm.recruitment.view",
-      },
-      {
-        label: "Smart Attendance & Kiosk",
-        path: "/hr/attendance/smart",
-        icon: "ph-scan-smiley",
-        addonSlug: "smart-attendance",
-        permission: "hrm.attendance.view",
-      },
-      {
-        label: "WhatsApp ESS Bot",
-        path: "/hr/communications/whatsapp-bot",
-        icon: "ph-whatsapp-logo",
-        addonSlug: "whatsapp-ess-bot",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Engagement Suite",
-        path: "/hr/engagement",
-        icon: "ph-heart-half",
-        addonSlug: "engagement-suite",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Benefits & ESOP",
-        path: "/hr/benefits",
-        icon: "ph-shield-plus",
-        addonSlug: "benefits-admin",
-        permission: "hrm.payroll.view",
-      },
-      {
-        label: "POSH & Compliance Calendar",
-        path: "/hr/compliance/posh-calendar",
-        icon: "ph-scales",
-        addonSlug: "posh-compliance",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Workforce Planning",
-        path: "/hr/workforce-planning",
-        icon: "ph-users-four",
-        addonSlug: "workforce-planning",
-        permission: "hrm.recruitment.view",
-      },
-      {
-        label: "Exit 2.0 & Alumni",
-        path: "/hr/lifecycle/exit-intelligence",
-        icon: "ph-arrows-counter-clockwise",
-        addonSlug: "exit-intelligence",
-        permission: "hrm.employees.view",
-      },
-      {
-        label: "Contract Labour (CLRA)",
-        path: "/hr/compliance/clra",
-        icon: "ph-hard-hat",
-        addonSlug: "clra-management",
-        permission: "hrm.employees.view",
-      },
-      {
-        label: "Succession & Skills",
-        path: "/hr/talent/succession-skills",
-        icon: "ph-crown",
-        addonSlug: "succession-skills",
-        permission: "hrm.performance.view",
-      },
-      {
-        label: "Earned Wage Access (EWA)",
-        path: "/hr/payroll/ewa",
-        icon: "ph-lightning",
-        addonSlug: "earned-wage-access",
-        permission: "hrm.payroll.view",
-      },
-      {
-        label: "People Analytics & AI",
-        path: "/hr/analytics/people-ai",
-        icon: "ph-sparkle",
-        addonSlug: "people-analytics-ai",
-        permission: "analytics.reports.view",
-      },
-      {
-        label: "Enterprise Integrations",
-        path: "/hr/integrations/enterprise",
-        icon: "ph-plugs-connected",
-        addonSlug: "enterprise-integrations",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Plant Operations",
-        path: "/hr/plant-operations",
-        icon: "ph-factory",
-        addonSlug: "plant-operations",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Learning Analytics",
-        path: "/learning-analytics",
-        icon: "ph-chart-pie-slice",
-        addonSlug: "learning-lms",
-        permission: "hrm.training.view",
-      },
-      {
-        label: "Biometric Sync",
-        path: "/biometric-sync",
-        icon: "ph-fingerprint",
-        addonSlug: "biometric-sync",
-        permission: "hrm.attendance.view",
-      },
-      {
-        label: "Notice Board",
-        path: "/notice-board",
-        icon: "ph-megaphone",
-        addonSlug: "notice-board",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "AI Assistant Usage",
-        path: "/addons/ai-assistant/usage",
-        icon: "ph-robot",
-        addonSlug: "ai-assistant",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "AI Document Generator",
-        path: "/addons/ai-document/generate",
-        icon: "ph-file-arrow-up",
-        addonSlug: "ai-document",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Webhook Endpoints",
-        path: "/addons/webhook/endpoints",
-        icon: "ph-webhooks-logo",
-        addonSlug: "webhook",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Suggestion Box",
-        path: "/suggestion-box",
-        icon: "ph-lightbulb",
-        addonSlug: "suggestion-box",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Call History",
-        path: "/call-history",
-        icon: "ph-phone-call",
-        addonSlug: "twilio-sms",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Custom Fields",
-        path: "/custom-fields",
-        icon: "ph-sliders-horizontal",
-        addonSlug: "custom-fields",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "SMS Gateway",
-        path: "/sms-gateway",
-        icon: "ph-chats-circle",
-        addonSlug: "sms-gateway",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Support Tickets",
-        path: "/support",
-        icon: "ph-lifebuoy",
-        addonSlug: "support",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Contracts Management",
-        path: "/hr/documents/contracts",
-        icon: "ph-file-lock",
-        addonSlug: "contracts",
-        permission: "hrm.dashboard.view",
-      },
-    ],
-  },
-
-  // ─── 08. Settings & System ───────────────────────────────────────────────
+  // ─── 07. Settings & System ───────────────────────────────────────────────
   {
     label: "Settings & System",
     icon: "gear",
@@ -629,20 +336,19 @@ export const hrSidebar: HRMenuItem[] = [
           { label: "Workspace Branding", path: "/hr/settings?tab=workspace-branding", permission: "hrm.dashboard.view" },
           { label: "Company Profile", path: "/hr/settings?tab=company-profile", permission: "hrm.dashboard.view" },
           { label: "Custom Domain", path: "/settings/custom-domain", permission: "hrm.dashboard.view" },
-          { label: "Dynamic Custom Fields", path: "/custom-fields", permission: "hrm.dashboard.view" },
           { label: "Users & Roles", path: "/users", permission: "hrm.dashboard.view" },
           { label: "Email Accounts", path: "/settings/email-accounts", permission: "hrm.dashboard.view" },
-          { label: "Subscription & Billing", path: "/subscription", permission: "hrm.dashboard.view" },
         ],
       },
     ],
   },
 
-  // ─── 09. Additional HR Tools (Secondary Pages) ───────────────────────────
+  // ─── 09. Additional HR Tools (Secondary Pages — Default Tenant Only) ────
   {
     label: "Additional HR Tools",
     icon: "ph-dots-three-circle",
     permission: "hrm.dashboard.view",
+    defaultTenantOnly: true,
     children: [
       { label: "Manager Changes", path: "/hr/organization/manager-changes", permission: "hrm.employees.view" },
       { label: "Certificate Branding", path: "/hr/organization/certificate-branding", permission: "hrm.employees.view" },
@@ -708,6 +414,8 @@ export function filterHRSidebar(
     permissions?: string[];
     activeAddonSlugs?: string[];
     isAddonActive?: (slug: string) => boolean;
+    tenantSlug?: string | null;
+    tenantId?: string | null;
   }
 ): HRMenuItem[] {
   const {
@@ -717,14 +425,27 @@ export function filterHRSidebar(
     permissions = [],
     activeAddonSlugs = [],
     isAddonActive,
+    tenantSlug,
+    tenantId,
   } = context;
 
-  // Preserve full items if Super Admin or Workspace Admin and no add-on filtering requested
-  if ((isSuperAdmin || isWorkspaceAdmin) && !isAddonActive && activeAddonSlugs.length === 0) {
+  const normalizedSlug = (tenantSlug || "").trim().toLowerCase();
+  const normalizedId = (tenantId || "").trim().toLowerCase();
+  const isDefaultTenant =
+    normalizedSlug === "default-tenant" ||
+    normalizedId === "tenant-default-001" ||
+    normalizedId === "default-tenant";
+
+  // Preserve full items if Super Admin or Workspace Admin on default-tenant and no add-on filtering requested
+  if (isDefaultTenant && (isSuperAdmin || isWorkspaceAdmin) && !isAddonActive && activeAddonSlugs.length === 0) {
     return items;
   }
 
   function isItemAllowed(item: HRMenuItem): boolean {
+    if (item.defaultTenantOnly && !isDefaultTenant) {
+      return false;
+    }
+
     if (item.addonSlug) {
       if (isAddonActive) {
         if (!isAddonActive(item.addonSlug)) return false;

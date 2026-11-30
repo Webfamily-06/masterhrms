@@ -6,6 +6,9 @@ import { QuotaGovernanceService } from "../services/files/quota-governance.servi
 import { StorageForecastService } from "../services/files/storage-forecast.service";
 import { StorageRetentionService } from "../services/files/storage-retention.service";
 import { StorageMigrationService } from "../services/files/storage-migration.service";
+import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
+import { StorageProviderFactory } from "../services/storage/storage-provider.factory";
+import { StorageFactory } from "../services/factories/storage.factory";
 import { superAuditMiddleware } from "../lib/super-audit";
 
 export const superStorageRouter = Router();
@@ -412,6 +415,268 @@ superStorageRouter.get(
     } catch (err: any) {
       console.error("[Super Storage Migrate Status Error]:", err);
       return res.status(500).json({ error: err.message || "Failed to retrieve migration status." });
+    }
+  }
+);
+
+// ============================================================================
+// CLOUDFLARE R2 MASTER & DEDICATED PER-ORGANIZATION BUCKET GOVERNANCE
+// ============================================================================
+
+/**
+ * GET /api/v1/super/storage/r2/config
+ * Returns Super Admin master Cloudflare R2 configuration (masked secrets)
+ * and all organizations' dedicated R2 bucket assignments.
+ */
+superStorageRouter.get(
+  "/r2/config",
+  requireAuth,
+  requireSuperAdmin,
+  async (_req: AuthRequest, res: Response) => {
+    try {
+      const [config, tenants] = await Promise.all([
+        R2TenantStorageService.getPlatformR2Config({ includeSecrets: false }),
+        R2TenantStorageService.listAllTenantR2Assignments(),
+      ]);
+      return res.json({
+        success: true,
+        config,
+        tenants,
+        summary: {
+          totalOrganizations: tenants.length,
+          provisionedCount: tenants.filter((t) => t.provisionStatus === "provisioned").length,
+          pendingCredentialsCount: tenants.filter((t) => t.provisionStatus === "assigned_pending_credentials").length,
+          pendingRemoteCreateCount: tenants.filter((t) => t.provisionStatus === "pending_remote_create").length,
+          errorCount: tenants.filter((t) => t.provisionStatus === "error").length,
+        },
+      });
+    } catch (err: any) {
+      console.error("[Super Storage R2 Config GET Error]:", err);
+      return res.status(500).json({ error: err.message || "Failed to retrieve Cloudflare R2 configuration." });
+    }
+  }
+);
+
+/**
+ * PUT /api/v1/super/storage/r2/config
+ * Saves Super Admin master Cloudflare R2 configuration with AES-256-GCM secret encryption.
+ */
+superStorageRouter.put(
+  "/r2/config",
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const updated = await R2TenantStorageService.savePlatformR2Config(req.body || {}, {
+        userId: req.user?.userId || req.user?.id || "super_admin",
+        ipAddress: req.ip,
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+
+      StorageProviderFactory.invalidate();
+      StorageFactory.invalidate();
+
+      return res.json({
+        success: true,
+        config: updated,
+        message: "Cloudflare R2 master storage configuration saved.",
+      });
+    } catch (err: any) {
+      console.error("[Super Storage R2 Config PUT Error]:", err);
+      return res.status(400).json({ error: err.message || "Failed to update Cloudflare R2 configuration." });
+    }
+  }
+);
+
+/**
+ * POST /api/v1/super/storage/r2/test
+ * Runs a live HeadBucket + ListBuckets connectivity test against Cloudflare R2.
+ */
+superStorageRouter.post(
+  "/r2/test",
+  requireAuth,
+  requireSuperAdmin,
+  async (_req: AuthRequest, res: Response) => {
+    try {
+      const result = await R2TenantStorageService.testPlatformR2Connection();
+      return res.json({ success: result.ok, ...result });
+    } catch (err: any) {
+      console.error("[Super Storage R2 Test Error]:", err);
+      return res.status(500).json({ error: err.message || "Cloudflare R2 connection test failed." });
+    }
+  }
+);
+
+/**
+ * POST /api/v1/super/storage/r2/provision-all
+ * Assigns and provisions dedicated Cloudflare R2 buckets for every organization.
+ */
+superStorageRouter.post(
+  "/r2/provision-all",
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await R2TenantStorageService.provisionAllTenantsDedicatedBuckets({
+        actorId: req.user?.userId || req.user?.id || "super_admin",
+        createRemoteBucket: req.body?.createRemoteBucket !== false,
+      });
+      StorageProviderFactory.invalidate();
+      StorageFactory.invalidate();
+      return res.json({ success: true, ...result });
+    } catch (err: any) {
+      console.error("[Super Storage R2 Provision All Error]:", err);
+      return res.status(500).json({ error: err.message || "Failed to provision dedicated R2 buckets." });
+    }
+  }
+);
+
+/**
+ * POST /api/v1/super/storage/r2/tenants/:id/provision
+ * Assigns, overrides, or provisions a dedicated Cloudflare R2 bucket for a specific organization.
+ */
+superStorageRouter.post(
+  "/r2/tenants/:id/provision",
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { id } = req.params;
+      const { bucketName, isolationMode, location, createRemoteBucket } = req.body || {};
+      const result = await R2TenantStorageService.provisionTenantDedicatedBucket(id, {
+        bucketName: bucketName ? String(bucketName).trim() : undefined,
+        isolationMode:
+          isolationMode === "dedicated_prefix" || isolationMode === "dedicated_bucket"
+            ? isolationMode
+            : undefined,
+        location: location ? String(location).trim().toUpperCase() : undefined,
+        createRemoteBucket: createRemoteBucket !== false,
+        actorId: req.user?.userId || req.user?.id || "super_admin",
+      });
+
+      StorageProviderFactory.invalidate(id);
+      StorageFactory.invalidate("TENANT", id);
+
+      return res.json({ success: true, ...result });
+    } catch (err: any) {
+      console.error("[Super Storage R2 Tenant Provision Error]:", err);
+      return res.status(400).json({ error: err.message || "Failed to provision organization R2 bucket." });
+    }
+  }
+);
+
+/**
+ * GET /api/v1/super/storage/r2/objects
+ * Dedicated R2 Bucket Object Explorer for either Super Admin master bucket (`tenantId` omitted)
+ * or a specific organization's dedicated R2 bucket (`?tenantId=<id>`).
+ */
+superStorageRouter.get(
+  "/r2/objects",
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantIdRaw = req.query.tenantId ? String(req.query.tenantId).trim() : "";
+      const tenantId = tenantIdRaw && tenantIdRaw !== "platform" && tenantIdRaw !== "master" ? tenantIdRaw : null;
+      const prefix = req.query.prefix ? String(req.query.prefix) : "";
+      const search = req.query.search ? String(req.query.search) : "";
+      const maxKeys = req.query.maxKeys ? Number(req.query.maxKeys) : 100;
+      const continuationToken = req.query.continuationToken ? String(req.query.continuationToken) : undefined;
+
+      const listing = await R2TenantStorageService.listObjectsForScope(tenantId, {
+        prefix,
+        search,
+        maxKeys,
+        continuationToken,
+      });
+
+      return res.json({ success: true, ...listing });
+    } catch (err: any) {
+      console.error("[Super Storage R2 Objects Error]:", err);
+      return res.status(500).json({ error: err.message || "Failed to list Cloudflare R2 bucket objects." });
+    }
+  }
+);
+
+/**
+ * GET /api/v1/super/storage/r2/objects/signed-url
+ * Generates a short-lived signed preview/download URL for an R2 object.
+ */
+superStorageRouter.get(
+  "/r2/objects/signed-url",
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantIdRaw = req.query.tenantId ? String(req.query.tenantId).trim() : "";
+      const tenantId = tenantIdRaw && tenantIdRaw !== "platform" && tenantIdRaw !== "master" ? tenantIdRaw : null;
+      const key = req.query.key ? String(req.query.key) : "";
+      const mode = req.query.mode === "preview" ? "preview" : "download";
+
+      if (!key) {
+        return res.status(400).json({ error: "Object key is required." });
+      }
+
+      const signed = await R2TenantStorageService.getSignedObjectUrlForScope(tenantId, key, mode, 300);
+      return res.json({ success: true, ...signed });
+    } catch (err: any) {
+      console.error("[Super Storage R2 Signed URL Error]:", err);
+      return res.status(400).json({ error: err.message || "Failed to generate signed R2 URL." });
+    }
+  }
+);
+
+/**
+ * POST /api/v1/super/storage/r2/objects/test-upload
+ * Writes a small verification file into either the master R2 bucket or a tenant's dedicated R2 bucket.
+ */
+superStorageRouter.post(
+  "/r2/objects/test-upload",
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantIdRaw = req.body?.tenantId ? String(req.body.tenantId).trim() : "";
+      const tenantId = tenantIdRaw && tenantIdRaw !== "platform" && tenantIdRaw !== "master" ? tenantIdRaw : null;
+      const provider = await R2TenantStorageService.getProviderForScope(tenantId);
+      if (!provider) {
+        return res.status(400).json({
+          error: "Cloudflare R2 credentials are not configured yet. Save Access Key ID & Secret Access Key first.",
+        });
+      }
+
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const key = `diagnostics/r2-healthcheck-${stamp}.json`;
+      const payload = Buffer.from(
+        JSON.stringify(
+          {
+            service: "MasterHRMS",
+            scope: tenantId ? `tenant:${tenantId}` : "platform:master",
+            bucketName: provider.bucketName,
+            location: provider.location,
+            verifiedAt: new Date().toISOString(),
+            actorId: req.user?.userId || "super_admin",
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
+
+      await provider.uploadBuffer(key, payload, "application/json");
+      const verified = await provider.verifyUpload(key);
+
+      return res.json({
+        success: true,
+        bucketName: provider.bucketName,
+        key: provider.resolveObjectKey(key),
+        sizeBytes: verified.sizeBytes || payload.length,
+        etag: verified.checksum || null,
+        message: `Uploaded & verified live object in Cloudflare R2 bucket "${provider.bucketName}".`,
+      });
+    } catch (err: any) {
+      console.error("[Super Storage R2 Test Upload Error]:", err);
+      return res.status(500).json({ error: err.message || "Failed to write test object to Cloudflare R2." });
     }
   }
 );

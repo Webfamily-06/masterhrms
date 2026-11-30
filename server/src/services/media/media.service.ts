@@ -6,6 +6,7 @@ import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 const prisma = rawPrisma || proxiedPrisma;
 import { computeSha256 } from "../storage/integrity-hasher";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { R2TenantStorageService } from "../storage/r2-tenant-storage.service";
 
 let supabaseMediaClient: SupabaseClient | null = null;
 function getSupabaseMediaClient(): { client: SupabaseClient; bucket: string } | null {
@@ -420,9 +421,21 @@ export class MediaService {
       }
     }
 
-    // Mirror to Supabase Storage when configured (ensures Vercel serverless durability across lambdas)
+    // Primary Cloud Target: Dedicated Cloudflare R2 bucket for this organization (or Super Admin master bucket)
     let storageDisk = "LOCAL";
-    const supa = Date.now() >= supabaseStorageSkipUntil ? getSupabaseMediaClient() : null;
+    try {
+      const r2Provider = await R2TenantStorageService.getProviderForScope(options.tenantId || null);
+      if (r2Provider) {
+        const r2Key = `media/${relativeFilePath}`;
+        await r2Provider.uploadBuffer(r2Key, buffer, validation.mimeType);
+        storageDisk = "R2";
+      }
+    } catch (r2Err: any) {
+      console.warn("⚠️ [MediaService] Dedicated Cloudflare R2 mirror warning:", r2Err?.message);
+    }
+
+    // Secondary Mirror: Supabase Storage when configured and R2 not active
+    const supa = storageDisk !== "R2" && Date.now() >= supabaseStorageSkipUntil ? getSupabaseMediaClient() : null;
     if (supa) {
       try {
         const storageKey = `media/${options.tenantId || "global"}/${relativeFilePath}`;
@@ -506,6 +519,22 @@ export class MediaService {
     mediaId?: string
   ): Promise<Buffer | null> {
     const cleanRel = String(relativeFilePath || "").replace(/^[/\\]+/, "");
+
+    // 1. Check dedicated Cloudflare R2 bucket first when active
+    if (cleanRel) {
+      try {
+        const r2Provider = await R2TenantStorageService.getProviderForScope(tenantId || null);
+        if (r2Provider) {
+          const r2Buf =
+            (await r2Provider.getObjectBuffer(`media/${cleanRel}`)) ||
+            (await r2Provider.getObjectBuffer(cleanRel));
+          if (r2Buf) {
+            return r2Buf;
+          }
+        }
+      } catch {}
+    }
+
     const supa = getSupabaseMediaClient();
     if (supa && cleanRel) {
       try {

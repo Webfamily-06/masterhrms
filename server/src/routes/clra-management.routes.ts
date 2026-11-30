@@ -9,7 +9,17 @@ import {
   evaluateClraWorkerCompliance,
 } from "../services/wave2-enterprise-engine.service";
 
-const HR_CLRA_ROLES = ["super_admin", "tenant_admin", "company_admin", "hr_admin", "hr_manager", "hr"];
+const HR_CLRA_ROLES = [
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "admin",
+  "company_admin",
+  "hr_admin",
+  "hr_manager",
+  "hr",
+];
+const VALID_CLRA_SKILLS = ["unskilled", "semi_skilled", "skilled", "highly_skilled"];
 
 function requireClraAdmin(req: AuthRequest, res: Response, next: any) {
   const roles = req.user?.roles || [];
@@ -111,6 +121,17 @@ hrClraRouter.post("/agencies", async (req: AuthRequest, res: Response) => {
     if (!agencyName?.trim() || !contactPerson?.trim() || !clraLicenseNumber?.trim()) {
       return res.status(400).json({ error: "Agency name, contact person, and CLRA license number are required." });
     }
+    const parsedMaxWorkers = Math.round(Number(maxLicensedWorkers));
+    if (!Number.isFinite(parsedMaxWorkers) || parsedMaxWorkers < 1 || parsedMaxWorkers > 100000) {
+      return res.status(400).json({ error: "Licensed worker cap must be a positive integer (1 to 100,000)." });
+    }
+    let parsedValidUntil = new Date(Date.now() + 365 * 86400000);
+    if (licenseValidUntil) {
+      parsedValidUntil = new Date(licenseValidUntil);
+      if (Number.isNaN(parsedValidUntil.getTime())) {
+        return res.status(400).json({ error: "Invalid CLRA license expiry date." });
+      }
+    }
 
     const created = await db.contractorAgency.create({
       data: {
@@ -119,13 +140,13 @@ hrClraRouter.post("/agencies", async (req: AuthRequest, res: Response) => {
         agencyName: String(agencyName).trim(),
         contactPerson: String(contactPerson).trim(),
         phone: String(phone || "—").trim(),
-        email: email || null,
-        gstin: gstin || null,
+        email: email ? String(email).trim().toLowerCase() : null,
+        gstin: gstin ? String(gstin).trim().toUpperCase() : null,
         clraLicenseNumber: String(clraLicenseNumber).trim().toUpperCase(),
-        licenseValidUntil: licenseValidUntil ? new Date(licenseValidUntil) : new Date(Date.now() + 365 * 86400000),
-        maxLicensedWorkers: Math.max(1, Number(maxLicensedWorkers)),
-        epfSubCode: epfSubCode || null,
-        esicSubCode: esicSubCode || null,
+        licenseValidUntil: parsedValidUntil,
+        maxLicensedWorkers: parsedMaxWorkers,
+        epfSubCode: epfSubCode ? String(epfSubCode).trim() : null,
+        esicSubCode: esicSubCode ? String(esicSubCode).trim() : null,
       },
     });
     return res.status(201).json(created);
@@ -151,8 +172,16 @@ hrClraRouter.post("/workers", async (req: AuthRequest, res: Response) => {
       daysWorkedCurrentMonth = 26,
     } = req.body;
 
-    if (!contractorAgencyId || !fullName?.trim() || !Number(dailyWageInr)) {
-      return res.status(400).json({ error: "Contractor agency, worker full name, and daily wage are required." });
+    const parsedWage = Number(dailyWageInr);
+    const parsedDays = Math.round(Number(daysWorkedCurrentMonth ?? 0));
+    if (!contractorAgencyId || !fullName?.trim() || !Number.isFinite(parsedWage) || parsedWage <= 0) {
+      return res.status(400).json({ error: "Contractor agency, worker full name, and a positive daily wage are required." });
+    }
+    if (!Number.isFinite(parsedDays) || parsedDays < 0 || parsedDays > 31) {
+      return res.status(400).json({ error: "Days worked must be a whole number between 0 and 31." });
+    }
+    if (!VALID_CLRA_SKILLS.includes(String(skillCategory))) {
+      return res.status(400).json({ error: "Invalid skill category selected." });
     }
 
     const agency = await db.contractorAgency.findFirst({
@@ -169,9 +198,12 @@ hrClraRouter.post("/workers", async (req: AuthRequest, res: Response) => {
     const passExpiry = gatePassValidUntil
       ? new Date(gatePassValidUntil)
       : new Date(Date.now() + 180 * 86400000);
+    if (Number.isNaN(passExpiry.getTime())) {
+      return res.status(400).json({ error: "Invalid gate pass validity date." });
+    }
 
     const audit = evaluateClraWorkerCompliance({
-      dailyWageInr: Number(dailyWageInr),
+      dailyWageInr: parsedWage,
       workStateCode,
       skillCategory,
       gatePassValidUntil: passExpiry,
@@ -187,16 +219,16 @@ hrClraRouter.post("/workers", async (req: AuthRequest, res: Response) => {
         establishmentId: establishmentId || agency.establishmentId || null,
         workerCode,
         fullName: String(fullName).trim(),
-        phone: phone || null,
+        phone: phone ? String(phone).trim() : null,
         aadhaarMasked: aadhaarMasked || null,
         skillCategory,
         workStateCode: String(workStateCode).toUpperCase(),
-        dailyWageInr: Number(dailyWageInr),
+        dailyWageInr: parsedWage,
         statutoryMinDailyWageInr: audit.statutoryMinDailyWageInr,
         wageCompliant: audit.wageCompliant,
         gatePassNumber,
         gatePassValidUntil: passExpiry,
-        daysWorkedCurrentMonth: Math.max(0, Math.min(31, Number(daysWorkedCurrentMonth || 0))),
+        daysWorkedCurrentMonth: parsedDays,
       },
     });
     return res.status(201).json({ worker: created, audit });
@@ -214,6 +246,14 @@ hrClraRouter.post("/workers/:id/attendance", async (req: AuthRequest, res: Respo
     if (!worker) return res.status(404).json({ error: "Contract worker not found." });
 
     const nextWage = dailyWageInr != null ? Number(dailyWageInr) : Number(worker.dailyWageInr);
+    if (!Number.isFinite(nextWage) || nextWage <= 0) {
+      return res.status(400).json({ error: "Daily wage must be a positive number." });
+    }
+    const nextDays =
+      daysWorkedCurrentMonth != null ? Math.round(Number(daysWorkedCurrentMonth)) : worker.daysWorkedCurrentMonth;
+    if (!Number.isFinite(nextDays) || nextDays < 0 || nextDays > 31) {
+      return res.status(400).json({ error: "Days worked must be between 0 and 31." });
+    }
     const audit = evaluateClraWorkerCompliance({
       dailyWageInr: nextWage,
       workStateCode: worker.workStateCode,
@@ -224,10 +264,7 @@ hrClraRouter.post("/workers/:id/attendance", async (req: AuthRequest, res: Respo
     const updated = await db.contractWorker.update({
       where: { id: worker.id },
       data: {
-        daysWorkedCurrentMonth:
-          daysWorkedCurrentMonth != null
-            ? Math.max(0, Math.min(31, Number(daysWorkedCurrentMonth)))
-            : worker.daysWorkedCurrentMonth,
+        daysWorkedCurrentMonth: nextDays,
         dailyWageInr: nextWage,
         statutoryMinDailyWageInr: audit.statutoryMinDailyWageInr,
         wageCompliant: audit.wageCompliant,

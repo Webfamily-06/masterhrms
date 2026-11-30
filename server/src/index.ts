@@ -114,6 +114,8 @@ import { hrCompensationRouter, meCompensationRouter } from "./routes/compensatio
 import { hrPreboardingRouter, publicPreboardingRouter } from "./routes/preboarding-bgv.routes";
 import { hrSmartAttendanceRouter, meSmartAttendanceRouter } from "./routes/smart-attendance.routes";
 import { hrWhatsappBotRouter, meWhatsappBotRouter, publicWhatsappWebhookRouter } from "./routes/whatsapp-ess.routes";
+import { whatsappEmbeddedSignupRouter } from "./routes/whatsapp-embedded-signup.routes";
+import { superWhatsappTemplatesRouter } from "./routes/super-whatsapp-templates.routes";
 import { hrEngagementRouter, meEngagementRouter } from "./routes/engagement-suite.routes";
 import { hrBenefitsRouter, meBenefitsRouter } from "./routes/benefits-admin.routes";
 import { hrPoshComplianceRouter, mePoshRouter } from "./routes/posh-compliance.routes";
@@ -726,6 +728,7 @@ app.use("/api/staffing", contractBillingRouter);
 app.use("/api/payroll/billing", contractBillingRouter);
 app.use("/api/invoices", invoicesRouter);
 app.use("/api/crm", crmRouter);
+app.use(["/api/super/whatsapp-templates", "/api/v1/super/whatsapp-templates"], superWhatsappTemplatesRouter);
 app.use("/api/v1/super", superRouter);
 app.use("/api/super", superRouter);
 app.use("/api/addons", addonsRouter);
@@ -741,6 +744,7 @@ app.use(["/api/me/smart-attendance", "/api/v1/me/smart-attendance"], meSmartAtte
 app.use(["/api/hr/whatsapp-bot", "/api/v1/hr/whatsapp-bot"], hrWhatsappBotRouter);
 app.use(["/api/me/whatsapp-bot", "/api/v1/me/whatsapp-bot"], meWhatsappBotRouter);
 app.use(["/api/public/whatsapp-ess", "/api/v1/public/whatsapp-ess"], publicWhatsappWebhookRouter);
+app.use(["/api/whatsapp/embedded-signup", "/api/v1/whatsapp/embedded-signup"], whatsappEmbeddedSignupRouter);
 app.use(["/api/hr/engagement", "/api/v1/hr/engagement"], hrEngagementRouter);
 app.use(["/api/me/engagement", "/api/v1/me/engagement"], meEngagementRouter);
 app.use(["/api/hr/benefits", "/api/v1/hr/benefits"], hrBenefitsRouter);

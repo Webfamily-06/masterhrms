@@ -232,7 +232,7 @@ function LanguageEditorPage() {
             </Badge>
           </div>
           <p className="text-muted-foreground text-sm mt-1">
-            Manage UI labels, system terminology, and localized string dictionaries with real-time MySQL persistence.
+            Manage UI labels, system terminology, and localized string dictionaries across the platform.
           </p>
         </div>
 

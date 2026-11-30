@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useEffect, useState, Fragment } from 'react';
+import React, { useEffect, useState, useRef, Fragment } from 'react';
 import { Link, useNavigate, useRouterState } from '@/src/lib/router-compat';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSession, useCurrentProfile } from '@/src/lib/session';
-import { api, clearToken } from '@/src/lib/api';
+import { api, clearToken, setToken, getAuthToken } from '@/src/lib/api';
+import { extractRolesFromToken } from '@/src/lib/auth-navigation';
 import { Badge } from '@/src/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/src/components/ui/avatar';
 import { ThemeToggle } from '@/src/components/theme-toggle';
@@ -29,70 +31,121 @@ import { WorkspaceUnavailableView } from '@/src/components/workspace-unavailable
 import { NotFoundView } from '@/src/components/error-pages/not-found-view';
 import { ForbiddenView } from '@/src/components/error-pages/forbidden-view';
 import { isTenantWorkspaceHost } from '@/src/lib/platform-domain';
-import { useAppConfig } from '@/src/lib/useAppConfig';
+import { useAppConfig, applyPlatformAppearanceToDom, readStoredPlatformAppearance } from '@/src/lib/useAppConfig';
 import { useThemeMode } from '@/src/lib/theme';
+
+type SuperNavChild = {
+  to: string;
+  label: string;
+  iconClass?: string;
+  exact?: boolean;
+};
 
 type SuperNavItem = {
   to: string;
   label: string;
   iconClass: string;
   group: string;
-  children?: Array<{ to: string; label: string; iconClass?: string }>;
+  exact?: boolean;
+  children?: SuperNavChild[];
 };
 
 const ALL_SUPER_SEARCH_ITEMS: SuperNavItem[] = [
-  // ── Core Orchestration
-  { to: '/super', label: 'Dashboard', iconClass: 'ph-gauge', group: 'Core Orchestration' },
-  { to: '/super/tenants', label: 'Tenant Workspaces', iconClass: 'ph-buildings', group: 'Core Orchestration' },
-  { to: '/super/tenant-usage-metrics', label: 'Tenant Usage Metrics', iconClass: 'ph-chart-bar', group: 'Core Orchestration' },
-  { to: '/super/plans', label: 'Subscription Plans', iconClass: 'ph-credit-card', group: 'Core Orchestration' },
-  { to: '/super/coupons', label: 'Discount Coupons', iconClass: 'ph-tag', group: 'Core Orchestration' },
-  { to: '/super/referrals', label: 'Referral Program', iconClass: 'ph-gift', group: 'Core Orchestration' },
-  { to: '/super/transactions', label: 'Purchase Transactions', iconClass: 'ph-receipt', group: 'Core Orchestration' },
-  { to: '/super/users', label: 'Platform Users', iconClass: 'ph-users-three', group: 'Core Orchestration' },
-  { to: '/super/roles', label: 'Roles & RBAC Matrix', iconClass: 'ph-shield-check', group: 'Core Orchestration' },
-  { to: '/super/compliance', label: 'Statutory Compliance', iconClass: 'ph-scales', group: 'Core Orchestration' },
+  // ── Overview
+  { to: '/super', label: 'Dashboard', iconClass: 'ph-gauge', group: 'Overview', exact: true },
+  { to: '/super/analytics', label: 'Platform Analytics', iconClass: 'ph-chart-line-up', group: 'Overview' },
 
-  // ── Extensions & Add-ons
-  { to: '/super/marketplace', label: 'Addons Marketplace', iconClass: 'ph-storefront', group: 'Extensions & Add-ons' },
-  { to: '/super/integrations', label: 'App Integrations', iconClass: 'ph-plugs-connected', group: 'Extensions & Add-ons' },
-  { to: '/super/domains', label: 'Custom Domains', iconClass: 'ph-globe-hemisphere-west', group: 'Extensions & Add-ons' },
-  { to: '/super/domains/documentation', label: 'Domain Documentation', iconClass: 'ph-book-bookmark', group: 'Extensions & Add-ons' },
+  // ── Tenants & Billing
+  { to: '/super/tenants', label: 'Tenant Workspaces', iconClass: 'ph-buildings', group: 'Tenants & Billing' },
+  { to: '/super/tenant-usage-metrics', label: 'Tenant Usage Metrics', iconClass: 'ph-chart-bar', group: 'Tenants & Billing' },
+  {
+    to: '/super/plans',
+    label: 'Billing & Plans',
+    iconClass: 'ph-credit-card',
+    group: 'Tenants & Billing',
+    children: [
+      { to: '/super/plans', label: 'Subscription Plans', exact: true },
+      { to: '/super/transactions', label: 'Purchase Transactions' },
+      { to: '/super/coupons', label: 'Discount Coupons' },
+      { to: '/super/referrals', label: 'Referral Program' },
+    ],
+  },
+  {
+    to: '/super/users',
+    label: 'Access & Compliance',
+    iconClass: 'ph-shield-check',
+    group: 'Tenants & Billing',
+    children: [
+      { to: '/super/users', label: 'Platform Users' },
+      { to: '/super/roles', label: 'Roles & RBAC Matrix' },
+      { to: '/super/compliance', label: 'Statutory Compliance' },
+    ],
+  },
 
-  // ── CMS & Public Website
-  { to: '/super/cms', label: 'Pages Manager', iconClass: 'ph-article', group: 'CMS' },
+  // ── CMS & Website
+  { to: '/super/cms', label: 'Pages Manager', iconClass: 'ph-article', group: 'CMS & Website' },
   {
     to: '/super/blogs',
     label: 'Blog Studio',
     iconClass: 'ph-book-open',
-    group: 'CMS',
+    group: 'CMS & Website',
     children: [
-      { to: '/super/blogs', label: 'All Blog Articles', iconClass: 'ph-article' },
-      { to: '/super/blogs/new', label: 'Create New Blog (RTE)', iconClass: 'ph-note-pencil' },
-      { to: '/super/blogs/categories', label: 'Categories', iconClass: 'ph-folders' },
-      { to: '/super/blogs/tags', label: 'Tags', iconClass: 'ph-tag' },
+      { to: '/super/blogs', label: 'All Blog Articles', exact: true },
+      { to: '/super/blogs/new', label: 'Create New Blog' },
+      { to: '/super/blogs/categories', label: 'Categories' },
+      { to: '/super/blogs/tags', label: 'Tags' },
     ],
   },
-  { to: '/super/enquiries', label: 'Contact & Demo Enquiries', iconClass: 'ph-envelope-open', group: 'CMS' },
-  { to: '/super/case-studies', label: 'Case Studies', iconClass: 'ph-briefcase', group: 'CMS' },
-  { to: '/super/files', label: 'Media & File Manager', iconClass: 'ph-folder-notch-open', group: 'CMS' },
+  { to: '/super/enquiries', label: 'Contact & Demo Enquiries', iconClass: 'ph-envelope-open', group: 'CMS & Website' },
+  { to: '/super/case-studies', label: 'Case Studies', iconClass: 'ph-briefcase', group: 'CMS & Website' },
+  { to: '/super/files', label: 'Media & File Manager', iconClass: 'ph-folder-open', group: 'CMS & Website', exact: true },
 
-  // ── Communications & Support Tickets
-  { to: '/super/support', label: 'Support Desk', iconClass: 'ph-lifebuoy', group: 'Communications' },
-  { to: '/super/agents', label: 'Support Agents', iconClass: 'ph-headset', group: 'Communications' },
-  { to: '/super/sla-policies', label: 'SLA Policies', iconClass: 'ph-shield-check', group: 'Communications' },
-  { to: '/super/escalation-rules', label: 'Escalation Rules', iconClass: 'ph-warning-octagon', group: 'Communications' },
-  { to: '/super/email-templates', label: 'Email Templates', iconClass: 'ph-envelope', group: 'Communications' },
-  { to: '/super/notifications', label: 'Broadcast Alerts', iconClass: 'ph-bell', group: 'Communications' },
+  // ── Extensions & Domains
+  { to: '/super/marketplace', label: 'Addons Marketplace', iconClass: 'ph-storefront', group: 'Extensions & Domains' },
+  { to: '/super/integrations', label: 'App Integrations', iconClass: 'ph-plugs-connected', group: 'Extensions & Domains' },
+  {
+    to: '/super/domains',
+    label: 'Custom Domains',
+    iconClass: 'ph-globe-hemisphere-west',
+    group: 'Extensions & Domains',
+    children: [
+      { to: '/super/domains', label: 'Domain Manager', exact: true },
+      { to: '/super/domains/documentation', label: 'Domain Documentation' },
+    ],
+  },
+
+  // ── Support & Communications
+  {
+    to: '/super/support',
+    label: 'Support Desk',
+    iconClass: 'ph-lifebuoy',
+    group: 'Support & Communications',
+    children: [
+      { to: '/super/support', label: 'Support Tickets', exact: true },
+      { to: '/super/agents', label: 'Support Agents' },
+      { to: '/super/sla-policies', label: 'SLA Policies' },
+      { to: '/super/escalation-rules', label: 'Escalation Rules' },
+    ],
+  },
+  { to: '/super/email-templates', label: 'Email Templates', iconClass: 'ph-envelope', group: 'Support & Communications' },
+  { to: '/super/whatsapp-templates', label: 'WhatsApp Templates', iconClass: 'ph-whatsapp-logo', group: 'Support & Communications' },
+  { to: '/super/notifications', label: 'Broadcast Alerts', iconClass: 'ph-bell', group: 'Support & Communications' },
 
   // ── System Controls
   { to: '/super/settings', label: 'Platform Settings', iconClass: 'ph-gear', group: 'System Controls' },
-  { to: '/super/analytics', label: 'Platform Analytics', iconClass: 'ph-chart-line-up', group: 'System Controls' },
-  { to: '/super/audit-logs', label: 'Audit Logs', iconClass: 'ph-scroll', group: 'System Controls' },
-  { to: '/super/languages', label: 'Localization (i18n)', iconClass: 'ph-globe', group: 'System Controls' },
-  { to: '/super/files/storage', label: 'Storage Governance', iconClass: 'ph-hard-drive', group: 'System Controls' },
-  { to: '/super/backup', label: 'Database Backups', iconClass: 'ph-database', group: 'System Controls' },
-  { to: '/super/developer', label: 'Developer Portal', iconClass: 'ph-terminal-window', group: 'System Controls' },
+  { to: '/super/files/storage', label: 'Storage & R2 Buckets', iconClass: 'ph-hard-drive', group: 'System Controls' },
+  {
+    to: '/super/audit-logs',
+    label: 'System Operations',
+    iconClass: 'ph-terminal-window',
+    group: 'System Controls',
+    children: [
+      { to: '/super/audit-logs', label: 'Audit Logs' },
+      { to: '/super/languages', label: 'Localization (i18n)' },
+      { to: '/super/backup', label: 'Database Backups' },
+      { to: '/super/developer', label: 'Developer Portal' },
+    ],
+  },
 
   // ── UI & Design System (Super Admin Only)
   {
@@ -172,6 +225,34 @@ const ALL_SUPER_SEARCH_ITEMS: SuperNavItem[] = [
   },
 ];
 
+const SUPER_SIDEBAR_GROUP_ORDER = [
+  'Overview',
+  'Tenants & Billing',
+  'CMS & Website',
+  'Extensions & Domains',
+  'Support & Communications',
+  'System Controls',
+  'UI & Design System',
+];
+
+function isSuperChildPathMatch(
+  currentPath: string,
+  child: SuperNavChild,
+  siblings: SuperNavChild[]
+): boolean {
+  const cleanPath = currentPath.split('?')[0];
+  if (cleanPath === child.to) return true;
+  if (child.exact) return false;
+  const hasExactSiblingMatch = siblings.some((s) => cleanPath === s.to);
+  if (hasExactSiblingMatch) return false;
+  return cleanPath.startsWith(`${child.to}/`);
+}
+
+function isSuperParentChildActive(currentPath: string, item: SuperNavItem): boolean {
+  if (!item.children || item.children.length === 0) return false;
+  return item.children.some((c) => isSuperChildPathMatch(currentPath, c, item.children!));
+}
+
 function SuperSidebar({
   profile,
   collapsed,
@@ -194,15 +275,45 @@ function SuperSidebar({
   const path = useRouterState({ select: (r: any) => r.location.pathname });
   const [isHovered, setIsHovered] = useState(false);
   const [ignoreHover, setIgnoreHover] = useState(false);
-  const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({ 'Blog Studio': true });
+  const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({});
   const { appConfig } = useAppConfig();
   const { isDark } = useThemeMode();
+  const [sidebarStyle, setSidebarStyle] = useState<string>('plain');
+
+  useEffect(() => {
+    const syncStyle = () => {
+      if (typeof document !== 'undefined') {
+        setSidebarStyle(document.documentElement.getAttribute('data-sidebar-style') || 'plain');
+      }
+    };
+    syncStyle();
+    window.addEventListener('platform-appearance-change', syncStyle);
+    const obs = new MutationObserver(syncStyle);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-sidebar-style'] });
+    return () => {
+      window.removeEventListener('platform-appearance-change', syncStyle);
+      obs.disconnect();
+    };
+  }, []);
+
+  // Auto-expand only the submenu owning the active route (matches DreamsSidebar behavior)
+  useEffect(() => {
+    const activeParent = ALL_SUPER_SEARCH_ITEMS.find((item) =>
+      isSuperParentChildActive(path, item)
+    );
+    if (activeParent) {
+      setOpenMenus((prev) =>
+        prev[activeParent.label] ? prev : { ...prev, [activeParent.label]: true }
+      );
+    }
+  }, [path]);
 
   const toggleSubmenu = (label: string) => {
     setOpenMenus((prev) => ({ ...prev, [label]: !prev[label] }));
   };
 
-  const activeLogo = isDark
+  const useDarkSurfaceLogo = isDark || sidebarStyle === 'colored' || sidebarStyle === 'gradient';
+  const activeLogo = useDarkSurfaceLogo
     ? (appConfig?.logoDarkUrl || '/white-logo.webp')
     : (appConfig?.logoLightUrl || '/logo.webp');
 
@@ -218,20 +329,28 @@ function SuperSidebar({
     onToggleCollapse();
   };
 
-  const groups = [
-    { title: 'Core Orchestration', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'Core Orchestration') },
-    { title: 'Extensions & Add-ons', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'Extensions & Add-ons') },
-    { title: 'CMS', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'CMS') },
-    { title: 'Communications', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'Communications') },
-    { title: 'System Controls', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'System Controls') },
-    { title: 'UI & Design System', items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === 'UI & Design System') },
-  ];
+  const groups = SUPER_SIDEBAR_GROUP_ORDER.map((title) => ({
+    title,
+    items: ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === title),
+  }));
 
   return (
     <aside
-      className="sidebar border-r border-border/70 bg-card/95 backdrop-blur-md shadow-2xs"
+      className={cn(
+        'sidebar border-r border-border/70 bg-card/95 backdrop-blur-md shadow-2xs',
+        mobileOpen && 'opened'
+      )}
       id="sidebar"
       data-lenis-prevent="true"
+      data-lenis-prevent-wheel="true"
+      data-lenis-prevent-touch="true"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100dvh',
+        maxHeight: '100dvh',
+        overflow: 'hidden',
+      }}
       onMouseEnter={() => {
         if (collapsed && !ignoreHover) {
           setIsHovered(true);
@@ -246,18 +365,18 @@ function SuperSidebar({
         }
       }}
     >
-      {/* Sidebar Logo Header */}
-      <div className={cn('sidebar-logo flex items-center h-14 border-b border-border/70 gap-2 bg-card/40', isMini ? 'justify-center px-2' : 'px-3 sm:px-4')}>
+      {/* Sidebar Logo Header (matches DreamsSidebar height & spacing) */}
+      <div className={cn('sidebar-logo flex items-center h-16 border-b border-border/70 gap-2 bg-card/40', isMini ? 'justify-center px-2' : 'px-3')}>
         {isMini ? (
           <Link
             to="/super"
-            className="flex items-center justify-center size-9 rounded-xl hover:bg-muted/70 transition-colors"
+            className="flex items-center justify-center size-10 rounded-xl hover:bg-muted/70 transition-colors"
             title={appConfig?.appName || 'Super Admin Root Console'}
           >
             <img
               src={appConfig?.faviconUrl || '/favicon.webp'}
               alt={appConfig?.appName || 'Root Console'}
-              className="size-7 object-contain"
+              className="size-8 object-contain"
               onError={(e) => { (e.target as HTMLImageElement).src = '/favicon.webp'; }}
             />
           </Link>
@@ -265,13 +384,13 @@ function SuperSidebar({
           <>
             <Link
               to="/super"
-              className="brand-logo logo flex items-center gap-2 flex-1 min-w-0 overflow-hidden"
+              className="brand-logo logo flex items-center gap-2 flex-1 min-w-0 overflow-hidden py-1"
               onClick={onCloseMobile}
             >
               <img
                 src={activeLogo}
                 alt={appConfig?.appName || 'Master Platform'}
-                className="h-8 max-h-8 w-auto object-contain"
+                className="h-10 max-h-10 w-auto max-w-[180px] object-contain object-left"
                 onError={(e) => { (e.target as HTMLImageElement).src = isDark ? '/white-logo.webp' : '/logo.webp'; }}
               />
             </Link>
@@ -308,11 +427,15 @@ function SuperSidebar({
       <div
         className="sidebar-inner custom-scrollbar"
         data-lenis-prevent="true"
+        data-lenis-prevent-wheel="true"
+        data-lenis-prevent-touch="true"
+        onWheel={(e) => e.stopPropagation()}
         style={{
+          position: 'relative',
           overflowY: 'auto',
           overflowX: 'hidden',
-          height: 'calc(100% - 56px)',
-          maxHeight: 'calc(100vh - 56px)',
+          height: 'calc(100dvh - 64px)',
+          maxHeight: 'calc(100dvh - 64px)',
           minHeight: 0,
           flex: '1 1 0%',
           overscrollBehaviorY: 'contain',
@@ -336,61 +459,56 @@ function SuperSidebar({
                 {group.items.map((item) => {
                   const hasChildren = Boolean(item.children && item.children.length > 0);
                   const isAnyChildActive = hasChildren
-                    ? item.children!.some((c) => path === c.to || (c.to !== '/super/plans' && path.startsWith(c.to)))
+                    ? isSuperParentChildActive(path, item)
                     : false;
-                  const isExactOnly = item.to === '/super' || item.to === '/super/files' || item.to === '/super/domains';
+                  const cleanPath = path.split('?')[0];
                   const isActive = hasChildren
                     ? isAnyChildActive
-                    : isExactOnly
-                      ? path === item.to
-                      : path === item.to || path.startsWith(`${item.to}/`);
+                    : item.exact
+                      ? cleanPath === item.to
+                      : cleanPath === item.to || cleanPath.startsWith(`${item.to}/`);
 
                   if (hasChildren) {
-                    const isExpanded = Boolean(openMenus[item.label] || isAnyChildActive);
+                    const isOpen = Boolean(openMenus[item.label]);
                     return (
-                      <li key={item.to} className={cn('submenu-parent', isAnyChildActive && 'active')}>
-                        <button
-                          type="button"
-                          onClick={() => toggleSubmenu(item.label)}
+                      <li key={item.label} className="submenu">
+                        <a
+                          href="#"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            toggleSubmenu(item.label);
+                          }}
                           className={cn(
-                            'w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-md transition-colors select-none cursor-pointer',
-                            isAnyChildActive
-                              ? 'bg-primary/10 text-primary font-bold dark:bg-primary/20'
-                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                            'cursor-pointer',
+                            isOpen && 'subdrop',
+                            isAnyChildActive && 'active'
                           )}
+                          title={item.label}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <i className={cn('ph-duotone text-base', item.iconClass)}></i>
-                            <span className="truncate">{item.label}</span>
-                          </div>
-                          <i className={cn('ph-bold ph-caret-down text-[10px] opacity-70 transition-transform duration-200', isExpanded && 'rotate-180')}></i>
-                        </button>
-                        {isExpanded && (
-                          <ul className="pl-6 pt-1 pb-1 space-y-0.5">
-                            {item.children!.map((child) => {
-                              const isChildActive = child.to === '/super/plans' || child.to === '/super/blogs'
-                                ? path === child.to
-                                : path.startsWith(child.to);
-                              return (
-                                <li key={child.to}>
-                                  <Link
-                                    to={child.to}
-                                    onClick={onCloseMobile}
-                                    className={cn(
-                                      'flex items-center gap-2 px-2.5 py-1 text-xs rounded transition-colors',
-                                      isChildActive
-                                        ? 'text-primary font-bold bg-primary/10 dark:bg-primary/20'
-                                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/50 dark:hover:bg-slate-800/40'
-                                    )}
-                                  >
-                                    {child.iconClass && <i className={cn('ph-duotone text-xs', child.iconClass)}></i>}
-                                    <span>{child.label}</span>
-                                  </Link>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        )}
+                          <i className={cn('ph-duotone', item.iconClass)}></i>
+                          <span>{item.label}</span>
+                          <span className="menu-arrow"></span>
+                        </a>
+                        <ul style={{ display: !isMini && isOpen ? 'block' : 'none' }}>
+                          {item.children!.map((child) => {
+                            const isChildActive = isSuperChildPathMatch(
+                              path,
+                              child,
+                              item.children!
+                            );
+                            return (
+                              <li key={child.to}>
+                                <Link
+                                  to={child.to}
+                                  onClick={onCloseMobile}
+                                  className={cn(isChildActive && 'active')}
+                                >
+                                  <span className="truncate flex-1">{child.label}</span>
+                                </Link>
+                              </li>
+                            );
+                          })}
+                        </ul>
                       </li>
                     );
                   }
@@ -475,8 +593,44 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const { appConfig } = useAppConfig();
   const { isDark } = useThemeMode();
+
+  // Hydrate client mount + restore Super Admin Platform Appearance (color, navbar, sidebar style/variant, layout mode)
+  useEffect(() => {
+    setMounted(true);
+    const stored = readStoredPlatformAppearance();
+    if (Object.keys(stored).length > 0) {
+      applyPlatformAppearanceToDom(stored, { persist: false });
+      if (stored.layoutMode === 'hidden') {
+        setFullView(true);
+        setCollapsed(false);
+      } else if (stored.layoutMode === 'mini' || stored.layoutMode === 'hoverview') {
+        setFullView(false);
+        setCollapsed(true);
+      } else if (stored.layoutMode === 'full-width' || stored.layoutMode === 'rtl') {
+        setFullView(false);
+        setCollapsed(false);
+      }
+    }
+    const handleAppearance = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail) return;
+      if (detail.layoutMode === 'hidden') {
+        setFullView(true);
+        setCollapsed(false);
+      } else if (detail.layoutMode === 'mini' || detail.layoutMode === 'hoverview') {
+        setFullView(false);
+        setCollapsed(true);
+      } else if (detail.layoutMode === 'full-width' || detail.layoutMode === 'rtl') {
+        setFullView(false);
+        setCollapsed(false);
+      }
+    };
+    window.addEventListener('platform-appearance-change', handleAppearance);
+    return () => window.removeEventListener('platform-appearance-change', handleAppearance);
+  }, []);
 
   const activeLogo = isDark
     ? (appConfig?.logoDarkUrl || '/white-logo.webp')
@@ -566,9 +720,63 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  const qc = useQueryClient();
   const isTenantHost = typeof window !== 'undefined' && isTenantWorkspaceHost();
-  const hasToken = typeof window !== 'undefined' && !!(localStorage.getItem('hrms_auth_token') || localStorage.getItem('auth_token'));
+  const currentToken = typeof window !== 'undefined' ? getAuthToken() : '';
+  const hasToken = Boolean(currentToken);
   const isSuperAdmin = profile?.roles?.includes('super_admin');
+  const isImpersonatingSession = Boolean(
+    profile?.isImpersonating ||
+      extractRolesFromToken(currentToken).isImpersonating ||
+      (typeof window !== 'undefined' && localStorage.getItem('hrms_impersonation_active') === 'true')
+  );
+  const [restoringSuper, setRestoringSuper] = useState(false);
+  const restoreAttemptedRef = useRef(false);
+
+  // If a Super Admin navigates back to /super/* (e.g. browser Back button or direct URL)
+  // while impersonating a tenant, automatically restore the Super Admin session instead of showing 403/login.
+  useEffect(() => {
+    if (isTenantHost || !hasToken || isSuperAdmin || !isImpersonatingSession) return;
+    if (restoreAttemptedRef.current) return;
+    restoreAttemptedRef.current = true;
+    setRestoringSuper(true);
+
+    (async () => {
+      const clearImpersonationKeys = () => {
+        localStorage.removeItem('hrms_impersonation_active');
+        localStorage.removeItem('hrms_impersonated_tenant_name');
+        localStorage.removeItem('hrms_impersonated_tenant_slug');
+        localStorage.removeItem('hrms_super_admin_backup_token');
+        localStorage.removeItem('hrms_super_admin_return_origin');
+        localStorage.removeItem('hrms_super_admin_return_path');
+      };
+
+      try {
+        const res = await api.post('/super/leave-impersonation');
+        const restored =
+          res?.token || res?.data?.token || localStorage.getItem('hrms_super_admin_backup_token');
+        if (restored) {
+          setToken(restored);
+          clearImpersonationKeys();
+          qc.clear();
+          await reloadProfile();
+          setRestoringSuper(false);
+          return;
+        }
+      } catch {
+        const backup = localStorage.getItem('hrms_super_admin_backup_token');
+        if (backup) {
+          setToken(backup);
+          clearImpersonationKeys();
+          qc.clear();
+          await reloadProfile();
+          setRestoringSuper(false);
+          return;
+        }
+      }
+      setRestoringSuper(false);
+    })();
+  }, [isTenantHost, hasToken, isSuperAdmin, isImpersonatingSession, qc, reloadProfile]);
 
   useEffect(() => {
     if (!isTenantHost && !hasToken) {
@@ -580,17 +788,22 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
     return <NotFoundView />;
   }
 
-  if (!hasToken) {
+  if (!mounted || !hasToken || restoringSuper || (!isSuperAdmin && isImpersonatingSession && !restoreAttemptedRef.current)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-background">
         <Loader2 className="size-8 animate-spin text-primary" />
+        {mounted && restoringSuper && (
+          <p className="text-xs font-semibold text-muted-foreground">
+            Restoring Super Admin session...
+          </p>
+        )}
       </div>
     );
   }
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-background">
         <Loader2 className="size-8 animate-spin text-primary" />
       </div>
     );
@@ -632,12 +845,37 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
     .join('')
     .toUpperCase();
 
-  const currentItem = ALL_SUPER_SEARCH_ITEMS
+  const flattenedSearchItems = ALL_SUPER_SEARCH_ITEMS.flatMap((item) =>
+    item.children && item.children.length > 0
+      ? item.children.map((child) => ({
+          to: child.to,
+          label: `${item.label} — ${child.label}`,
+          shortLabel: child.label,
+          iconClass: child.iconClass || item.iconClass,
+          group: item.group,
+          exact: child.exact,
+        }))
+      : [
+          {
+            to: item.to,
+            label: item.label,
+            shortLabel: item.label,
+            iconClass: item.iconClass,
+            group: item.group,
+            exact: item.exact,
+          },
+        ]
+  );
+
+  const cleanCurrentPath = path.split('?')[0];
+  const currentItem = flattenedSearchItems
     .filter((item) =>
-      item.to === '/super' ? path === '/super' : path === item.to || path.startsWith(`${item.to}/`)
+      item.exact
+        ? cleanCurrentPath === item.to
+        : cleanCurrentPath === item.to || cleanCurrentPath.startsWith(`${item.to}/`)
     )
     .sort((a, b) => b.to.length - a.to.length)[0];
-  const currentTitle = currentItem?.label || 'Command Center';
+  const currentTitle = currentItem?.shortLabel || 'Command Center';
 
   return (
     <div
@@ -838,14 +1076,14 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
         <CommandInput placeholder="Search Super Admin console..." />
         <CommandList className="max-h-[380px]">
           <CommandEmpty>No matching tools found.</CommandEmpty>
-          {['Core Orchestration', 'Extensions & Add-ons', 'CMS', 'Communications', 'System Controls'].map((group) => {
-            const items = ALL_SUPER_SEARCH_ITEMS.filter((i) => i.group === group);
+          {SUPER_SIDEBAR_GROUP_ORDER.filter((g) => g !== 'UI & Design System').map((group) => {
+            const items = flattenedSearchItems.filter((i) => i.group === group);
             if (!items.length) return null;
             return (
               <CommandGroup key={group} heading={group}>
                 {items.map((item) => (
                   <CommandItem
-                    key={item.to}
+                    key={`${item.group}-${item.to}`}
                     onSelect={() => {
                       setSearchOpen(false);
                       navigate({ to: item.to });

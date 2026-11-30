@@ -291,6 +291,43 @@ export class MailerFactory {
   static async sendMail(options: MailerSendOptions): Promise<{ success: boolean; messageId?: string; error?: string }> {
     try {
       const scope = options.scope || "PLATFORM";
+      const emailGroup = await SettingsService.getGroup(scope, options.tenantId || null, "email", {
+        decryptSecrets: true,
+      }).catch(() => null);
+      const ev = emailGroup?.values || {};
+      const providerType = String(ev["email.provider_type"] || "smtp").toLowerCase();
+
+      // Native Resend HTTPS API dispatch when Resend is the active email driver
+      if (providerType === "resend") {
+        const resendKey = String(ev["email.resend_api_key"] || process.env.RESEND_API_KEY || "").trim();
+        if (!resendKey) {
+          return { success: false, error: "Resend API key is not configured." };
+        }
+        const fromName = options.fromName || String(ev["email.resend_from_name"] || ev["email.from_name"] || "Master HRMS").trim();
+        const fromEmail = options.fromEmail || String(ev["email.resend_from_email"] || ev["email.from_email"] || `notifications@${getBaseDomain()}`).trim();
+        const replyTo = options.replyTo || String(ev["email.resend_reply_to"] || ev["email.reply_to"] || "").trim() || undefined;
+        const resendRes = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from: `${fromName} <${fromEmail}>`,
+            to: Array.isArray(options.to) ? options.to : [options.to],
+            subject: options.subject,
+            html: options.html,
+            text: options.text,
+            ...(replyTo ? { reply_to: replyTo } : {}),
+          }),
+        });
+        const rJson: any = await resendRes.json().catch(() => ({}));
+        if (!resendRes.ok) {
+          return { success: false, error: rJson?.message || `Resend API rejected request (HTTP ${resendRes.status})` };
+        }
+        return { success: true, messageId: rJson?.id || "resend-dispatched" };
+      }
+
       const transporter = await this.getTransporter(scope, options.tenantId);
       const settings = await this.resolveSettings(scope, options.tenantId);
 

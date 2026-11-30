@@ -231,9 +231,12 @@ export function TenantSystemSettingsConsole({
     layoutMode: "full-width",
     sidebarVariant: "inset",
     sidebarStyle: "plain",
+    navbarStyle: "default",
     layoutDirection: "ltr",
     sidebarPosition: "left",
   });
+  const brandRef = useRef(brand);
+  brandRef.current = brand;
 
   const [showSmtpPassword, setShowSmtpPassword] = useState(false);
 
@@ -527,11 +530,14 @@ export function TenantSystemSettingsConsole({
     );
   }
 
-  // Clicking options updates local state + Live Preview ONLY; actual workspace applies after clicking Save Changes
+  // Clicking options updates local state AND previews live on DOM immediately; Save Changes persists to DB
   const updateBrandLive = (
     updater: (prev: typeof brand) => typeof brand
   ) => {
-    setBrand((prev) => updater(prev));
+    const next = updater(brandRef.current);
+    brandRef.current = next;
+    setBrand(next);
+    applyBrandThemeToDom(next as any, system.defaultLanguage);
   };
 
   const selectedCountry = getCountryByCode(company.country);
@@ -1554,6 +1560,35 @@ export function TenantSystemSettingsConsole({
                                       )}
                                     >
                                       <span>{s.label}</span>
+                                      {active && <i className="ph ph-check text-xs" />}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            <div className="space-y-1.5">
+                              <p className="text-[11px] font-medium text-muted-foreground">Top Navbar Style</p>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                {[
+                                  { value: "default", label: "Glass" },
+                                  { value: "solid", label: "Solid" },
+                                  { value: "colored", label: "Colored" },
+                                  { value: "dark", label: "Dark" },
+                                ].map((n) => {
+                                  const active = (brand.navbarStyle || "default") === n.value;
+                                  return (
+                                    <button
+                                      key={n.value}
+                                      type="button"
+                                      onClick={() => updateBrandLive((p) => ({ ...p, navbarStyle: n.value }))}
+                                      className={cn(
+                                        "h-9 px-3 rounded-lg border text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer",
+                                        active
+                                          ? "bg-primary text-primary-foreground border-primary"
+                                          : "bg-background text-foreground border-border hover:bg-muted/50"
+                                      )}
+                                    >
+                                      <span>{n.label}</span>
                                       {active && <i className="ph ph-check text-xs" />}
                                     </button>
                                   );

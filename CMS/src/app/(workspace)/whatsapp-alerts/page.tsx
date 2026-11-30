@@ -27,6 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { PlanGuard } from "@/components/plan-guard";
+import { WhatsAppEmbeddedSignupPlugin } from "@/components/whatsapp/WhatsAppEmbeddedSignupPlugin";
 import { toast } from "sonner";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import {
@@ -224,7 +225,7 @@ function WhatsAppAlertsPage() {
 
   function toggleTemplate(id: string, val: boolean) {
     const updated = templates.map((t) => (t.id === id ? { ...t, enabled: val } : t));
-    persist.mutate({ templates, botRules, logs: updated, config });
+    persist.mutate({ templates: updated, botRules, logs, config });
   }
 
   function deleteTemplate(id: string) {
@@ -295,7 +296,7 @@ function WhatsAppAlertsPage() {
     }
   }
 
-  const webhookUrl = `${typeof window !== "undefined" ? window.location.origin : ""}/api/v1/whatsapp/webhook/${tenantId}`;
+  const webhookUrl = `${typeof window !== "undefined" ? window.location.origin : ""}/api/public/whatsapp-ess/webhook`;
 
   return (
     <PlanGuard moduleName="WhatsApp Alerts & Reminders" requiredPlan="starter">
@@ -324,7 +325,7 @@ function WhatsAppAlertsPage() {
               <Bell className="size-3.5" /> Delivery Logs ({logs.length})
             </TabsTrigger>
             <TabsTrigger value="config" className="gap-1.5 text-xs">
-              <Settings2 className="size-3.5" /> API Credentials
+              <Settings2 className="size-3.5" /> Meta Onboarding &amp; API
             </TabsTrigger>
           </TabsList>
 
@@ -614,7 +615,14 @@ function WhatsAppAlertsPage() {
           </TabsContent>
 
           {/* API CONFIG TAB */}
-          <TabsContent value="config" className="mt-4 max-w-xl space-y-5">
+          <TabsContent value="config" className="mt-4 space-y-5">
+            <WhatsAppEmbeddedSignupPlugin
+              compact
+              onConnectionChange={() => {
+                qc.invalidateQueries({ queryKey: ["whatsapp-alerts", tenantId] });
+              }}
+            />
+            <div className="max-w-xl space-y-5">
             <Card className="p-5 space-y-4 border">
               <CardHeader className="p-0 pb-3 border-b">
                 <CardTitle className="text-sm font-bold flex items-center gap-2">
@@ -683,6 +691,7 @@ function WhatsAppAlertsPage() {
                 </Button>
               </div>
             </Card>
+            </div>
           </TabsContent>
         </Tabs>
 

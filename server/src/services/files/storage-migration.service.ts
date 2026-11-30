@@ -84,8 +84,7 @@ export class StorageMigrationService {
     }
 
     const batchSize = options.batchSize || 50;
-    const provider = await StorageProviderFactory.getProvider();
-    const isLocalProvider = provider.providerName === "local";
+    const defaultProvider = await StorageProviderFactory.getProviderForTenant(options.tenantId || null);
 
     const jobId = `mig-${Date.now()}`;
     this.activeTelemetry = {
@@ -126,6 +125,10 @@ export class StorageMigrationService {
         this.activeTelemetry.processedCount++;
 
         try {
+          // Resolve each organization's dedicated Cloudflare R2 bucket (or platform master bucket)
+          const provider = await StorageProviderFactory.getProviderForTenant(file.tenantId || null);
+          const isLocalProvider = provider.providerName === "local";
+
           // If the active provider is local, mark processed as verified
           if (isLocalProvider) {
             this.activeTelemetry.skippedCount++;
@@ -151,30 +154,36 @@ export class StorageMigrationService {
             continue;
           }
 
-          const targetStorageKey = buildStorageKey(file.tenantId || "platform", file.id, 1);
+          const targetStorageKey = buildStorageKey(file.tenantId || null, file.id, 1);
 
-          // Upload buffer to remote object storage
-          if ("uploadBuffer" in provider) {
-            await (provider as any).uploadBuffer(targetStorageKey, buffer, file.mimeType);
+          // Upload buffer to remote dedicated R2 / object storage
+          if ("uploadBuffer" in provider && provider.uploadBuffer) {
+            await provider.uploadBuffer(targetStorageKey, buffer, file.mimeType);
           }
 
           // Generate signed or CDN URL
           let targetUrl = file.url;
           try {
-            targetUrl = await provider.getSignedDownloadUrl(targetStorageKey, file.fileName, 86400 * 30);
+            targetUrl = await provider.getSignedDownloadUrl(targetStorageKey, file.fileName, 86400 * 7);
           } catch {
             targetUrl = `/api/v1/files/nodes/${file.id}/download`;
           }
 
-          // Atomically update database record
+          // Atomically update database record (including filePath so downloads target the migrated key)
           await prisma.mediaFile.update({
             where: { id: file.id },
             data: {
               storageDisk: provider.providerName.toUpperCase(),
+              filePath: targetStorageKey,
               url: targetUrl,
               checksumSha: computedHash,
             },
           });
+
+          await prisma.fileVersion.updateMany({
+            where: { fileId: file.id, isCurrent: true },
+            data: { storageKey: targetStorageKey, checksum: computedHash },
+          }).catch(() => null);
 
           this.activeTelemetry.migratedCount++;
           this.activeTelemetry.migratedBytes += Number(file.fileSize);
@@ -186,6 +195,7 @@ export class StorageMigrationService {
           });
         }
       }
+      void defaultProvider;
 
       this.activeTelemetry.completedAt = new Date();
 

@@ -13,7 +13,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { Mail, Code, Eye, Save, RefreshCw, Loader2, Send } from "lucide-react";
+import Link from "next/link";
+import { Mail, Code, Eye, Save, RefreshCw, Loader2, Send, RotateCcw } from "lucide-react";
 import { UNIVERSAL_SUPER_ADMIN_TEMPLATES } from "@/lib/super-universal-templates";
 import { substituteUniversalEmailVars } from "@/lib/email-design-system";
 import { useAppConfig } from "@/lib/useAppConfig";
@@ -44,7 +45,12 @@ const SAMPLE_VARS: Record<string, string> = {
   renewal_url: "https://example.com/subscription",
   admin_name: "Sarah Jenkins",
   user_name: "Sarah Jenkins",
-  login_url: "https://example.com/auth",
+  login_url: "https://acme.masterhrms.com/auth",
+  workspace_url: "https://acme.masterhrms.com",
+  login_email: "admin@acmeglobal.com",
+  username: "admin@acmeglobal.com",
+  email: "admin@acmeglobal.com",
+  password: "Welcome@2026#9x",
   employee_name: "Alex Morgan",
   month: "September 2026",
   net_pay: "$5,420.00",
@@ -1209,7 +1215,18 @@ function EmailTemplatesAdmin() {
           );
           const merged: EmailTemplate[] = [];
           for (const def of SUPER_DEFAULT_TEMPLATES) {
-            merged.push(fetchedMap.get(def.id) || def);
+            const saved = fetchedMap.get(def.id);
+            // Automatically upgrade legacy et-1 Welcome Email if it does not yet contain account access credentials
+            if (
+              def.id === "et-1" &&
+              saved &&
+              (!String(saved.html_body || "").includes("{{login_email}}") ||
+                !String(saved.html_body || "").includes("{{password}}"))
+            ) {
+              merged.push(def);
+            } else {
+              merged.push(saved || def);
+            }
             fetchedMap.delete(def.id);
           }
           // append custom ones
@@ -1323,6 +1340,26 @@ function EmailTemplatesAdmin() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <Link href="/super/whatsapp-templates">
+            <Button variant="outline" size="sm" className="gap-2 border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10">
+              <i className="ph ph-whatsapp-logo text-base" /> WhatsApp Templates
+            </Button>
+          </Link>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const def = SUPER_DEFAULT_TEMPLATES.find((d) => d.id === current.id);
+              if (!def) return toast.info("No system default available for this custom template.");
+              const updated = list.map((t) => (t.id === current.id ? def : t));
+              saveMutation.mutate(updated);
+            }}
+            className="gap-2"
+          >
+            <RotateCcw className="size-3.5" /> Reset Default
+          </Button>
+
           <Button variant="outline" size="sm" onClick={() => refetch()} className="gap-2">
             <RefreshCw className="size-4" /> Refresh
           </Button>

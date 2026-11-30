@@ -13,8 +13,30 @@ export interface UploadAuthorization {
   storageKey: string;
   headers?: Record<string, string>;
   expiresAt: Date;
-  provider: "supabase" | "local";
+  provider: "r2" | "supabase" | "local";
   token?: string;
+  bucketName?: string;
+}
+
+export interface StorageObjectItem {
+  key: string;
+  relativeKey: string;
+  name: string;
+  sizeBytes: number;
+  lastModified: string | null;
+  etag?: string | null;
+  isFolder: boolean;
+}
+
+export interface StorageObjectListResult {
+  bucketName: string;
+  prefix: string;
+  folders: StorageObjectItem[];
+  objects: StorageObjectItem[];
+  totalObjects: number;
+  totalBytes: number;
+  isTruncated: boolean;
+  nextContinuationToken?: string | null;
 }
 
 export interface VerifyUploadResult {
@@ -63,6 +85,21 @@ export interface IStorageProvider {
    * Direct server-side upload of a Buffer (used for migration, local dev, or fallback).
    */
   uploadBuffer?(storageKey: string, buffer: Buffer, mimeType: string): Promise<boolean>;
+
+  /**
+   * Direct server-side download of an object as a Buffer.
+   */
+  getObjectBuffer?(storageKey: string): Promise<Buffer | null>;
+
+  /**
+   * Lists objects and virtual folders inside the configured bucket / tenant prefix.
+   */
+  listObjects?(options?: {
+    prefix?: string;
+    search?: string;
+    maxKeys?: number;
+    continuationToken?: string;
+  }): Promise<StorageObjectListResult>;
 }
 
 /**

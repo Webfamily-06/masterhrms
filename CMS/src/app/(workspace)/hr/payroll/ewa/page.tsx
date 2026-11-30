@@ -9,16 +9,20 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { toast } from "sonner";
 
 export default function HrEwaPage() {
   const queryClient = useQueryClient();
+  const { formatCurrency } = useWorkspaceSettings();
   const [maxPct, setMaxPct] = useState("50");
   const [flatFee, setFlatFee] = useState("49");
   const [minDays, setMinDays] = useState("5");
   const [adapter, setAdapter] = useState("sandbox_ewa_imps_v1");
+  const [autoRecover, setAutoRecover] = useState(true);
+  const [isActive, setIsActive] = useState(true);
 
-  const { data: resData, isLoading, error } = useQuery<any>({
+  const { data: resData, isLoading, error, refetch } = useQuery<any>({
     queryKey: ["hr-ewa-overview"],
     queryFn: async () => {
       const res: any = await api.get("/hr/ewa/overview");
@@ -27,7 +31,8 @@ export default function HrEwaPage() {
     retry: false,
   });
 
-  const addonLocked = (error as any)?.status === 403 || (error as any)?.code === "ADDON_REQUIRED";
+  const errCode = (error as any)?.code;
+  const addonLocked = errCode === "ADDON_REQUIRED" || errCode === "ADDON_EXPIRED_READ_ONLY";
   const policy = resData?.policy || null;
   const stats = resData?.stats || { totalRequests: 0, disbursedAmountInr: 0, pendingRecoveryInr: 0, pendingApprovalCount: 0 };
   const requests: any[] = Array.isArray(resData?.requests) ? resData.requests : [];
@@ -38,6 +43,8 @@ export default function HrEwaPage() {
       setFlatFee(String(policy.flatConvenienceFeeInr ?? 49));
       setMinDays(String(policy.minDaysWorkedRequired ?? 5));
       setAdapter(policy.payoutAdapter || "sandbox_ewa_imps_v1");
+      setAutoRecover(policy.autoRecoverInPayroll !== false);
+      setIsActive(policy.isActive !== false);
     }
   }, [policy]);
 
@@ -48,13 +55,16 @@ export default function HrEwaPage() {
       api.put("/hr/ewa/policy", {
         maxDrawdownPctOfEarned: Number(maxPct),
         flatConvenienceFeeInr: Number(flatFee),
-        minDaysWorkedRequired: Number(minDays),
+        minDaysWorkedRequired: Math.round(Number(minDays)),
         payoutAdapter: adapter,
+        autoRecoverInPayroll: autoRecover,
+        isActive,
       }),
     onSuccess: () => {
       toast.success("Earned Wage Access policy saved.");
       invalidate();
     },
+    onError: (err: any) => toast.error(err?.message || "Failed to save EWA policy."),
   });
 
   const actionMut = useMutation({
@@ -64,20 +74,45 @@ export default function HrEwaPage() {
       toast.success("EWA ledger updated.");
       invalidate();
     },
+    onError: (err: any) => toast.error(err?.message || "Failed to process EWA action."),
   });
 
+  const handleSavePolicy = (e: React.FormEvent) => {
+    e.preventDefault();
+    const pctNum = Number(maxPct);
+    const feeNum = Number(flatFee);
+    const daysNum = Number(minDays);
+    if (!Number.isFinite(pctNum) || pctNum < 10 || pctNum > 80) {
+      return toast.error("Max drawdown cap must be between 10% and 80%.");
+    }
+    if (!Number.isFinite(feeNum) || feeNum < 0 || feeNum > 5000) {
+      return toast.error("Flat convenience fee must be between 0 and 5,000.");
+    }
+    if (!Number.isInteger(daysNum) || daysNum < 1 || daysNum > 31) {
+      return toast.error("Minimum days worked must be a whole number between 1 and 31.");
+    }
+    savePolicyMut.mutate();
+  };
+
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Earned Wage Access (EWA) Administration"
         description="Configure zero-interest accrued salary drawdown caps, partner IMPS adapters (Refyne/SalarySe/Sandbox), and track automatic monthly payroll recovery."
       />
 
       {addonLocked ? (
-        <Alert variant="warning">
+        <Alert variant="ghost-warning">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span>Activate the <code>earned-wage-access</code> add-on from the App Marketplace to offer on-demand earned salary access.</span>
             <Link href="/tenant/addon"><Button size="sm" variant="primary">Open Marketplace</Button></Link>
+          </div>
+        </Alert>
+      ) : error ? (
+        <Alert variant="ghost-danger">
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span>{(error as any)?.message || "Failed to load EWA overview."}</span>
+            <Button size="xs" variant="outline" onClick={() => refetch()}>Retry</Button>
           </div>
         </Alert>
       ) : (
@@ -86,46 +121,58 @@ export default function HrEwaPage() {
             <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
               <CardContent className="p-4">
                 <p className="text-xs text-muted-foreground uppercase">Total Disbursed</p>
-                <p className="text-2xl font-bold text-primary mt-1">INR {stats.disbursedAmountInr.toLocaleString("en-IN")}</p>
+                <p className="text-2xl font-bold text-primary mt-1">{formatCurrency(Number(stats.disbursedAmountInr || 0))}</p>
               </CardContent>
             </Card>
             <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
               <CardContent className="p-4">
                 <p className="text-xs text-muted-foreground uppercase">Pending Payroll Recovery</p>
-                <p className="text-2xl font-bold text-amber-600 mt-1">INR {stats.pendingRecoveryInr.toLocaleString("en-IN")}</p>
+                <p className="text-2xl font-bold text-amber-600 mt-1">{formatCurrency(Number(stats.pendingRecoveryInr || 0))}</p>
               </CardContent>
             </Card>
             <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
               <CardContent className="p-4">
-                <p className="text-xs text-muted-foreground uppercase">Drawdown Cap</p>
-                <p className="text-2xl font-bold text-foreground mt-1">{maxPct}%</p>
+                <p className="text-xs text-muted-foreground uppercase">Saved Drawdown Cap</p>
+                <p className="text-2xl font-bold text-foreground mt-1">{Number(policy?.maxDrawdownPctOfEarned ?? 50)}%</p>
               </CardContent>
             </Card>
             <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
               <CardContent className="p-4">
-                <p className="text-xs text-muted-foreground uppercase">Drawdown Count</p>
+                <p className="text-xs text-muted-foreground uppercase">Requests ({stats.pendingApprovalCount || 0} Pending)</p>
                 <p className="text-2xl font-bold text-foreground mt-1">{stats.totalRequests}</p>
               </CardContent>
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card shadow-xs h-fit">
               <CardHeader><CardTitle className="text-base font-semibold">EWA Policy Guardrails</CardTitle></CardHeader>
-              <CardContent className="space-y-3">
-                <div><label className="text-xs block mb-1">Max Drawdown % of Accrued Salary</label><input type="number" value={maxPct} onChange={(e) => setMaxPct(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
-                <div><label className="text-xs block mb-1">Flat Convenience Fee (INR)</label><input type="number" value={flatFee} onChange={(e) => setFlatFee(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
-                <div><label className="text-xs block mb-1">Minimum Days Worked</label><input type="number" value={minDays} onChange={(e) => setMinDays(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
-                <div>
-                  <label className="text-xs block mb-1">Payout Partner Adapter</label>
-                  <select value={adapter} onChange={(e) => setAdapter(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
-                    <option value="sandbox_ewa_imps_v1">Sandbox Instant IMPS (sandbox_ewa_imps_v1)</option>
-                    <option value="refyne">Refyne India API</option>
-                    <option value="salaryse">SalarySe Partner API</option>
-                    <option value="razorpayx">RazorpayX Payouts</option>
-                  </select>
-                </div>
-                <Button size="sm" variant="primary" disabled={savePolicyMut.isPending} onClick={() => savePolicyMut.mutate()}>Save Policy</Button>
+              <CardContent>
+                <form onSubmit={handleSavePolicy} className="space-y-3">
+                  <div><label className="text-xs font-medium block mb-1">Max Drawdown % of Accrued Salary (10–80%)</label><input required type="number" min={10} max={80} step="1" value={maxPct} onChange={(e) => setMaxPct(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
+                  <div><label className="text-xs font-medium block mb-1">Flat Convenience Fee</label><input required type="number" min={0} max={5000} step="1" value={flatFee} onChange={(e) => setFlatFee(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
+                  <div><label className="text-xs font-medium block mb-1">Minimum Days Worked (1–31)</label><input required type="number" min={1} max={31} step={1} value={minDays} onChange={(e) => setMinDays(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
+                  <div>
+                    <label className="text-xs font-medium block mb-1">Payout Partner Adapter</label>
+                    <select value={adapter} onChange={(e) => setAdapter(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
+                      <option value="sandbox_ewa_imps_v1">Sandbox Instant IMPS (sandbox_ewa_imps_v1)</option>
+                      <option value="refyne">Refyne India API</option>
+                      <option value="salaryse">SalarySe Partner API</option>
+                      <option value="razorpayx">RazorpayX Payouts</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1.5 pt-1 text-xs">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={autoRecover} onChange={(e) => setAutoRecover(e.target.checked)} />
+                      <span>Auto-recover disbursed advances in payroll</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
+                      <span>Enable EWA program for employees</span>
+                    </label>
+                  </div>
+                  <Button type="submit" size="sm" variant="primary" disabled={savePolicyMut.isPending}>Save Policy</Button>
+                </form>
               </CardContent>
             </Card>
 
@@ -154,11 +201,22 @@ export default function HrEwaPage() {
                         {requests.map((r) => (
                           <tr key={r.id} className="border-b border-border/60 hover:bg-muted/40">
                             <td className="p-2.5"><div className="font-semibold">{r.employee?.firstName} {r.employee?.lastName}</div><div className="text-[10px] font-mono text-muted-foreground">{r.requestCode}</div></td>
-                            <td className="p-2.5 text-right"><strong>INR {Number(r.requestedAmountInr).toLocaleString("en-IN")}</strong><div className="text-[10px] text-muted-foreground">Net INR {Number(r.netDisbursedInr).toLocaleString("en-IN")}</div></td>
-                            <td className="p-2.5"><Badge variant={r.status === "recovered_in_payroll" ? "success" : "info"}>{String(r.status).replace(/_/g, " ")}</Badge>{r.payoutUtr && <div className="text-[10px] font-mono text-muted-foreground mt-0.5">{r.payoutUtr}</div>}</td>
-                            <td className="p-2.5 text-right">
+                            <td className="p-2.5 text-right"><strong>{formatCurrency(Number(r.requestedAmountInr || 0))}</strong><div className="text-[10px] text-muted-foreground">Net {formatCurrency(Number(r.netDisbursedInr || 0))}</div></td>
+                            <td className="p-2.5">
+                              <Badge variant={r.status === "recovered_in_payroll" ? "success" : r.status === "rejected" ? "destructive" : r.status === "requested" ? "warning" : "info"}>
+                                {String(r.status).replace(/_/g, " ")}
+                              </Badge>
+                              {r.payoutUtr && <div className="text-[10px] font-mono text-muted-foreground mt-0.5">{r.payoutUtr}</div>}
+                            </td>
+                            <td className="p-2.5 text-right space-x-1">
+                              {r.status === "requested" && (
+                                <>
+                                  <Button size="xs" variant="primary" disabled={actionMut.isPending} onClick={() => actionMut.mutate({ id: r.id, action: "disburse" })}>Disburse</Button>
+                                  <Button size="xs" variant="outline" disabled={actionMut.isPending} onClick={() => actionMut.mutate({ id: r.id, action: "reject" })}>Reject</Button>
+                                </>
+                              )}
                               {r.status === "disbursed" && (
-                                <Button size="xs" variant="success" onClick={() => actionMut.mutate({ id: r.id, action: "recover" })}>Mark Recovered</Button>
+                                <Button size="xs" variant="success" disabled={actionMut.isPending} onClick={() => actionMut.mutate({ id: r.id, action: "recover" })}>Mark Recovered</Button>
                               )}
                             </td>
                           </tr>

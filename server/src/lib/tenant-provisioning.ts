@@ -1,6 +1,7 @@
 import { prisma, rawPrisma } from "../prisma";
 import crypto from "crypto";
 import { OutboxService } from "../services/outbox.service";
+import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
 
 export interface ProvisionTenantInput {
   name: string;
@@ -229,6 +230,9 @@ export async function provisionTenantWithTrial(input: ProvisionTenantInput) {
   } catch (evtErr: any) {
     console.warn("[provisionTenantWithTrial] Outbox event create warning:", evtErr.message);
   }
+
+  // 8b. Automatically assign & provision dedicated Cloudflare R2 bucket for this organization
+  await R2TenantStorageService.autoProvisionOnTenantCreate(tenant.id, input.userId);
 
   return {
     tenant,

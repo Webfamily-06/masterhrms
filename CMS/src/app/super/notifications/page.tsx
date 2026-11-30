@@ -832,7 +832,7 @@ export default function SuperNotificationsPage() {
               {editingBroadcast ? "Edit Platform Broadcast Alert" : "Create Platform Broadcast Alert"}
             </DialogTitle>
             <DialogDescription>
-              Configure a real-time alert banner delivered to matching workspaces inside the application shell.
+              Configure an alert banner delivered to matching workspaces inside the application shell.
             </DialogDescription>
           </DialogHeader>
 

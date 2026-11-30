@@ -39,12 +39,13 @@ export default function HrSmartAttendancePage() {
   const [kioskBranchId, setKioskBranchId] = useState("");
   const [kioskLocation, setKioskLocation] = useState("");
   const [requireSelfie, setRequireSelfie] = useState(true);
+  const [allowOfflineQueue, setAllowOfflineQueue] = useState(true);
 
   // HR Face Enrollment modal state
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [enrollEmpId, setEnrollEmpId] = useState("");
 
-  const { data: overviewRes, isLoading, error } = useQuery<any>({
+  const { data: overviewRes, isLoading, error, refetch } = useQuery<any>({
     queryKey: ["hr-smart-attendance-overview"],
     queryFn: async () => {
       const res: any = await api.get("/hr/smart-attendance/overview");
@@ -53,7 +54,8 @@ export default function HrSmartAttendancePage() {
     retry: false,
   });
 
-  const addonLocked = (error as any)?.status === 403 || (error as any)?.code === "ADDON_REQUIRED";
+  const errCode = (error as any)?.code || (error as any)?.data?.code;
+  const addonLocked = errCode === "ADDON_REQUIRED" || errCode === "ADDON_EXPIRED_READ_ONLY";
   const stats = overviewRes?.stats || {
     todayPunches: 0,
     totalPunches: 0,
@@ -74,13 +76,19 @@ export default function HrSmartAttendancePage() {
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["hr-smart-attendance-overview"] });
+    queryClient.invalidateQueries({ queryKey: ["hr-smart-attendance-kiosks-mode"] });
   };
 
   const reviewPunchMut = useMutation({
     mutationFn: async ({ id, decision }: { id: string; decision: "approved" | "rejected" }) =>
       api.post(`/hr/smart-attendance/punches/${id}/review`, { decision }),
-    onSuccess: (_, vars) => {
-      toast.success(`Punch ${vars.decision} and synced.`);
+    onSuccess: (res: any, vars) => {
+      const data = res?.data || res || {};
+      if (data?.syncWarning) {
+        toast.warning(data.syncWarning);
+      } else {
+        toast.success(`Punch ${vars.decision} and synced.`);
+      }
       invalidate();
     },
     onError: (err: any) => toast.error(err?.message || "Failed to review punch."),
@@ -89,19 +97,24 @@ export default function HrSmartAttendancePage() {
   const createKioskMut = useMutation({
     mutationFn: async () =>
       api.post("/hr/smart-attendance/kiosks", {
-        name: kioskName,
-        kioskCode,
-        pin: kioskPin,
+        name: kioskName.trim(),
+        kioskCode: kioskCode.trim().toUpperCase(),
+        pin: kioskPin.trim(),
         branchId: kioskBranchId || undefined,
-        locationLabel: kioskLocation || undefined,
+        locationLabel: kioskLocation.trim() || undefined,
         requireSelfie,
+        allowOfflineQueue,
       }),
     onSuccess: () => {
       toast.success("Shop-floor Kiosk terminal registered.");
       setKioskOpen(false);
       setKioskName("");
       setKioskCode("");
+      setKioskPin("1234");
+      setKioskBranchId("");
       setKioskLocation("");
+      setRequireSelfie(true);
+      setAllowOfflineQueue(true);
       invalidate();
     },
     onError: (err: any) => toast.error(err?.message || "Failed to register kiosk."),
@@ -131,8 +144,30 @@ export default function HrSmartAttendancePage() {
     onError: (err: any) => toast.error(err?.message || "Failed to enroll face profile."),
   });
 
+  const handleKioskSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!kioskName.trim() || !kioskCode.trim()) {
+      toast.error("Terminal name and unique kiosk code are required.");
+      return;
+    }
+    if (!/^\d{4,6}$/.test(kioskPin.trim())) {
+      toast.error("Unlock PIN must be 4 to 6 digits.");
+      return;
+    }
+    createKioskMut.mutate();
+  };
+
+  const handleEnrollSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!enrollEmpId) {
+      toast.error("Please select an employee to enroll.");
+      return;
+    }
+    enrollFaceMut.mutate();
+  };
+
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Smart Attendance Command Center"
         description="Monitor selfie face-match check-ins, branch geofence compliance, field-force GPS visits, and shared shop-floor kiosk terminals."
@@ -140,16 +175,16 @@ export default function HrSmartAttendancePage() {
           !addonLocked && (
             <div className="flex flex-wrap gap-2">
               <Link href="/hr/attendance/kiosk">
-                <Button variant="outline">
+                <Button variant="outline" size="sm">
                   <i className="ph ph-device-tablet-camera mr-1.5" />
                   Launch Kiosk Mode
                 </Button>
               </Link>
-              <Button variant="outline" onClick={() => setEnrollOpen(true)}>
+              <Button variant="outline" size="sm" onClick={() => setEnrollOpen(true)}>
                 <i className="ph ph-scan-smiley mr-1.5" />
                 Enroll Face
               </Button>
-              <Button variant="primary" onClick={() => setKioskOpen(true)}>
+              <Button variant="primary" size="sm" onClick={() => setKioskOpen(true)}>
                 <i className="ph ph-plus mr-1.5" />
                 Add Kiosk Terminal
               </Button>
@@ -159,8 +194,8 @@ export default function HrSmartAttendancePage() {
       />
 
       {addonLocked ? (
-        <Alert variant="warning">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <Alert variant="ghost-warning">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
             <div className="flex items-start gap-2.5">
               <i className="ph ph-lock-key text-lg mt-0.5" />
               <div>
@@ -180,6 +215,15 @@ export default function HrSmartAttendancePage() {
         </Alert>
       ) : (
         <>
+          {error && (
+            <Alert variant="ghost-danger">
+              <div className="flex items-center justify-between gap-3 w-full">
+                <span className="text-xs">{(error as any)?.message || "Failed to load smart attendance telemetry."}</span>
+                <Button size="xs" variant="outline" onClick={() => refetch()}>Retry</Button>
+              </div>
+            </Alert>
+          )}
+
           {/* KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
@@ -338,7 +382,7 @@ export default function HrSmartAttendancePage() {
                                         : "soft"
                                     }
                                   >
-                                    {p.faceMatchStatus} {p.faceMatchScore ? `(${Number(p.faceMatchScore).toFixed(1)}%)` : ""}
+                                    {p.faceMatchStatus} {p.faceMatchScore != null ? `(${Number(p.faceMatchScore).toFixed(1)}%)` : ""}
                                   </Badge>
                                 </td>
                                 <td className="p-3">
@@ -364,6 +408,7 @@ export default function HrSmartAttendancePage() {
                                       <Button
                                         size="xs"
                                         variant="success"
+                                        disabled={reviewPunchMut.isPending}
                                         onClick={() => reviewPunchMut.mutate({ id: p.id, decision: "approved" })}
                                       >
                                         Approve
@@ -371,6 +416,7 @@ export default function HrSmartAttendancePage() {
                                       <Button
                                         size="xs"
                                         variant="outline"
+                                        disabled={reviewPunchMut.isPending}
                                         onClick={() => reviewPunchMut.mutate({ id: p.id, decision: "rejected" })}
                                       >
                                         Reject
@@ -456,7 +502,7 @@ export default function HrSmartAttendancePage() {
                         {kiosks.map((k) => (
                           <div key={k.id} className="p-4 rounded-xl border border-border/80 flex items-start justify-between gap-3">
                             <div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-semibold text-sm text-foreground">{k.name}</span>
                                 <Badge variant="soft">{k.kioskCode}</Badge>
                                 <Badge variant={k.status === "active" ? "success" : "warning"}>{k.status}</Badge>
@@ -471,6 +517,7 @@ export default function HrSmartAttendancePage() {
                             <Button
                               size="xs"
                               variant="outline"
+                              disabled={toggleKioskMut.isPending}
                               onClick={() =>
                                 toggleKioskMut.mutate({
                                   id: k.id,
@@ -508,7 +555,9 @@ export default function HrSmartAttendancePage() {
                                 {fp.employee?.employeeCode} • {fp.provider}
                               </p>
                             </div>
-                            <Badge variant="success">Active</Badge>
+                            <Badge variant={fp.status === "revoked" || fp.status === "inactive" ? "warning" : "success"} className="capitalize">
+                              {fp.status || "active"}
+                            </Badge>
                           </div>
                         ))}
                       </div>
@@ -527,47 +576,61 @@ export default function HrSmartAttendancePage() {
           <DialogHeader>
             <DialogTitle>Register Shop-Floor Kiosk Terminal</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
+          <form onSubmit={handleKioskSubmit} className="space-y-3 py-2">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-medium block mb-1">Terminal Name</label>
-                <input value={kioskName} onChange={(e) => setKioskName(e.target.value)} placeholder="Plant A Main Gate" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+                <label className="text-xs font-medium block mb-1">Terminal Name *</label>
+                <input required maxLength={120} value={kioskName} onChange={(e) => setKioskName(e.target.value)} placeholder="Plant A Main Gate" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
               </div>
               <div>
-                <label className="text-xs font-medium block mb-1">Unique Kiosk Code</label>
-                <input value={kioskCode} onChange={(e) => setKioskCode(e.target.value.toUpperCase())} placeholder="KIOSK-GATE-01" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono" />
+                <label className="text-xs font-medium block mb-1">Unique Kiosk Code *</label>
+                <input required maxLength={40} value={kioskCode} onChange={(e) => setKioskCode(e.target.value.toUpperCase())} placeholder="KIOSK-GATE-01" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono" />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-medium block mb-1">Assigned Branch</label>
                 <select value={kioskBranchId} onChange={(e) => setKioskBranchId(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
-                  <option value="">Select branch...</option>
+                  <option value="">All Branches</option>
                   {branches.map((b) => (
                     <option key={b.id} value={b.id}>{b.name}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="text-xs font-medium block mb-1">Unlock PIN (4–6 digits)</label>
-                <input type="password" value={kioskPin} onChange={(e) => setKioskPin(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono" />
+                <label className="text-xs font-medium block mb-1">Unlock PIN (4–6 digits) *</label>
+                <input
+                  required
+                  type="password"
+                  inputMode="numeric"
+                  pattern="\d{4,6}"
+                  minLength={4}
+                  maxLength={6}
+                  value={kioskPin}
+                  onChange={(e) => setKioskPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono"
+                />
               </div>
             </div>
             <div>
               <label className="text-xs font-medium block mb-1">Physical Location Label</label>
-              <input value={kioskLocation} onChange={(e) => setKioskLocation(e.target.value)} placeholder="Assembly Floor Entrance" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+              <input maxLength={120} value={kioskLocation} onChange={(e) => setKioskLocation(e.target.value)} placeholder="Assembly Floor Entrance" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
             </div>
             <label className="flex items-center gap-2 text-xs">
               <input type="checkbox" checked={requireSelfie} onChange={(e) => setRequireSelfie(e.target.checked)} />
               Require live selfie verification on every kiosk punch
             </label>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setKioskOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!kioskName || !kioskCode || createKioskMut.isPending} onClick={() => createKioskMut.mutate()}>
-              {createKioskMut.isPending ? "Registering..." : "Register Kiosk"}
-            </Button>
-          </DialogFooter>
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={allowOfflineQueue} onChange={(e) => setAllowOfflineQueue(e.target.checked)} />
+              Allow offline buffer queue syncing when network drops
+            </label>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setKioskOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!kioskName.trim() || !kioskCode.trim() || createKioskMut.isPending}>
+                {createKioskMut.isPending ? "Registering..." : "Register Kiosk"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
@@ -577,10 +640,10 @@ export default function HrSmartAttendancePage() {
           <DialogHeader>
             <DialogTitle>Enroll Employee Reference Face Profile</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
+          <form onSubmit={handleEnrollSubmit} className="space-y-3 py-2">
             <div>
-              <label className="text-xs font-medium block mb-1">Employee</label>
-              <select value={enrollEmpId} onChange={(e) => setEnrollEmpId(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
+              <label className="text-xs font-medium block mb-1">Employee *</label>
+              <select required value={enrollEmpId} onChange={(e) => setEnrollEmpId(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
                 <option value="">Select employee...</option>
                 {employees.map((e) => (
                   <option key={e.id} value={e.id}>
@@ -592,13 +655,13 @@ export default function HrSmartAttendancePage() {
             <p className="text-xs text-muted-foreground">
               Creates a deterministic baseline descriptor via <code>sandbox_face_v1</code> so selfie punches from web/mobile or shop-floor kiosks verify instantly.
             </p>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEnrollOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!enrollEmpId || enrollFaceMut.isPending} onClick={() => enrollFaceMut.mutate()}>
-              {enrollFaceMut.isPending ? "Enrolling..." : "Enroll Baseline"}
-            </Button>
-          </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setEnrollOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!enrollEmpId || enrollFaceMut.isPending}>
+                {enrollFaceMut.isPending ? "Enrolling..." : "Enroll Baseline"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

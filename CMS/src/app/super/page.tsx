@@ -512,7 +512,7 @@ export default function SuperDashboard() {
     <div className="w-full min-w-0 space-y-5">
       <PageHeader
         title="Super Admin Dashboard"
-        description={`Welcome back, ${adminGreetingName}. Real-time platform telemetry across tenants, subscriptions, billing, and support requests.`}
+        description={`Welcome back, ${adminGreetingName}. Platform overview across tenants, subscriptions, billing, and support requests.`}
         icon={<i className="ph-duotone ph-squares-four text-2xl" />}
         badge={
           <Badge variant="soft" className="text-[11px]">
