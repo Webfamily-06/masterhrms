@@ -404,44 +404,6 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     autoSendEnabled: true,
   },
   {
-    id: "PASSWORD_RESET",
-    emailTemplateId: "PASSWORD_RESET",
-    eventKey: "security.password_reset",
-    eventLabel: "Password Reset Security Request",
-    name: "Password Reset Request",
-    metaTemplateName: "password_reset_request",
-    category: "Security",
-    metaCategory: "UTILITY",
-    language: "en_US",
-    headerFormat: "TEXT",
-    headerText: "Account Security Notice",
-    bodyText: [
-      `Hello {{1}},`,
-      ``,
-      `A password update request was logged for your {{2}} workspace account.`,
-      ``,
-      `Request Details:`,
-      `Security Portal: {{3}}`,
-      `Request Window: {{4}} minutes`,
-      ``,
-      `Please review your registered email to complete the update. If you did not initiate this change, please contact your workspace administrator.`,
-    ].join("\n"),
-    footerText: "MasterHRMS Account Security",
-    buttonText: "Open Security Portal",
-    buttonUrl: "https://www.masterhrms.com/auth",
-    variableMappings: [
-      { index: 1, varKey: "user_name", label: "User Name", sample: "Sarah Jenkins" },
-      { index: 2, varKey: "company_name", label: "Company Name", sample: "Acme Global Solutions" },
-      { index: 3, varKey: "reset_url", label: "Security Portal URL", sample: "https://acme.masterhrms.com/auth" },
-      { index: 4, varKey: "expiry_minutes", label: "Expiry Minutes", sample: "60" },
-    ],
-    metaTemplateId: null,
-    metaStatus: "DRAFT",
-    metaRejectionReason: null,
-    lastSyncedAt: null,
-    autoSendEnabled: true,
-  },
-  {
     id: "storage-over-usage",
     emailTemplateId: "storage-over-usage",
     eventKey: "storage.over_usage",
@@ -844,6 +806,10 @@ export class WhatsAppTemplateService {
       savedMap.delete(def.id);
     }
     for (const custom of savedMap.values()) {
+      // Password Reset is Email-only per Meta WhatsApp Utility policy — never resurface legacy saved entry
+      if (custom.id === "PASSWORD_RESET" || custom.eventKey === "security.password_reset" || custom.metaTemplateName === "password_reset_request") {
+        continue;
+      }
       merged.push({ ...custom, headerFormat: resolveHeaderFormat(custom) });
     }
     return merged;

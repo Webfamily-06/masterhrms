@@ -181,7 +181,6 @@ const AVAILABLE_EVENT_MAPPINGS = [
   { key: "tenant.suspended", label: "Tenant Account Suspended" },
   { key: "tenant.reactivated", label: "Tenant Account Reactivated" },
   { key: "subscription.renewed", label: "Subscription Renewed & Receipt (PDF)" },
-  { key: "security.password_reset", label: "Password Reset Security Request" },
 ];
 
 const AVAILABLE_HRMS_VAR_KEYS = [
@@ -281,7 +280,7 @@ export default function SuperWhatsAppTemplatesPage() {
   const current = list.find((t) => t.id === selectedId) || list[0];
 
   const categories = useMemo(() => {
-    return Array.from(new Set(["All", "Onboarding", "Billing", "Subscription", "Storage", "Security", ...list.map((t) => t.category)]));
+    return Array.from(new Set(["All", "Onboarding", "Billing", "Subscription", "Storage", ...list.map((t) => t.category)]));
   }, [list]);
 
   const filteredList = useMemo(() => {
