@@ -233,6 +233,7 @@ export default function SuperWhatsAppTemplatesPage() {
   const [selectedId, setSelectedId] = useState<string>("et-1");
   const [localTemplates, setLocalTemplates] = useState<PlatformWhatsAppTemplate[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [metaEditedIds, setMetaEditedIds] = useState<Record<string, boolean>>({});
 
   // Action states
   const [isPushing, setIsPushing] = useState(false);
@@ -301,6 +302,22 @@ export default function SuperWhatsAppTemplatesPage() {
   const updateCurrent = (patch: Partial<PlatformWhatsAppTemplate>) => {
     if (!current) return;
     setDirty(true);
+    const metaFields: Array<keyof PlatformWhatsAppTemplate> = [
+      "metaTemplateName",
+      "metaCategory",
+      "language",
+      "headerFormat",
+      "headerText",
+      "sampleDocumentFilename",
+      "bodyText",
+      "footerText",
+      "buttonText",
+      "buttonUrl",
+      "variableMappings",
+    ];
+    if (metaFields.some((k) => k in patch)) {
+      setMetaEditedIds((prev) => ({ ...prev, [current.id]: true }));
+    }
     setLocalTemplates((prev) => prev.map((t) => (t.id === current.id ? { ...t, ...patch } : t)));
   };
 
@@ -340,6 +357,11 @@ export default function SuperWhatsAppTemplatesPage() {
       }
       const res: any = await api.post(`/super/whatsapp-templates/${current.id}/push-meta`, {});
       const payload = res?.data || res || {};
+      setMetaEditedIds((prev) => {
+        const next = { ...prev };
+        delete next[current.id];
+        return next;
+      });
       toast.success(payload.message || "Template pushed to Meta for approval.");
       await qc.invalidateQueries({ queryKey: ["super-whatsapp-templates"] });
       await refetch();
@@ -358,6 +380,7 @@ export default function SuperWhatsAppTemplatesPage() {
       if (Array.isArray(payload.templates)) {
         setLocalTemplates(payload.templates);
         setDirty(false);
+        setMetaEditedIds({});
       }
       toast.success(payload.message || "Synced Meta approval statuses.");
       await qc.invalidateQueries({ queryKey: ["super-whatsapp-templates"] });
@@ -376,6 +399,7 @@ export default function SuperWhatsAppTemplatesPage() {
       if (Array.isArray(payload.templates)) {
         setLocalTemplates(payload.templates);
         setDirty(false);
+        setMetaEditedIds({});
       }
       toast.success(payload.message || "Upgraded all templates to Meta-compliant Utility defaults with Invoice PDF headers.");
       await qc.invalidateQueries({ queryKey: ["super-whatsapp-templates"] });
@@ -669,30 +693,64 @@ export default function SuperWhatsAppTemplatesPage() {
                     <Button
                       type="button"
                       size="sm"
-                      variant="outline"
+                      variant={current.metaStatus === "APPROVED" && !metaEditedIds[current.id] ? "primary" : "outline"}
                       data-testid="wa-template-test-btn"
                       onClick={() => setTestModalOpen(true)}
-                      className="h-8 text-xs gap-1.5"
+                      className={
+                        current.metaStatus === "APPROVED" && !metaEditedIds[current.id]
+                          ? "h-8 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                          : "h-8 text-xs gap-1.5"
+                      }
                     >
                       <Send className="size-3.5" /> Send Test
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="primary"
-                      data-testid="wa-template-push-meta-btn"
-                      disabled={isPushing || currentCompliance.errors.length > 0}
-                      onClick={handlePushToMeta}
-                      className="h-8 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
-                      title={
-                        currentCompliance.errors.length > 0
-                          ? "Fix Meta compliance errors below before pushing"
-                          : "Push or resubmit template directly to Meta WABA"
-                      }
-                    >
-                      {isPushing ? <Loader2 className="size-3.5 animate-spin" /> : <UploadCloud className="size-3.5" />}
-                      {current.metaStatus === "REJECTED" ? "Resubmit to Meta" : "Push to Meta for Approval"}
-                    </Button>
+
+                    {current.metaStatus === "APPROVED" && !metaEditedIds[current.id] ? (
+                      <div
+                        data-testid="wa-template-approved-pill"
+                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
+                        title="Approved on Meta WABA and ready for automated live dispatch. Edit template copy to push an update."
+                      >
+                        <CheckCircle2 className="size-3.5 text-emerald-600" />
+                        <span>Approved on Meta</span>
+                      </div>
+                    ) : current.metaStatus === "PENDING" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid="wa-template-pending-sync-btn"
+                        disabled={isSyncingMeta}
+                        onClick={handleSyncFromMeta}
+                        className="h-8 text-xs gap-1.5 border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+                        title="Currently under Meta review. Click to refresh live approval status."
+                      >
+                        <RefreshCw className={`size-3.5 ${isSyncingMeta ? "animate-spin" : ""}`} />
+                        In Meta Review
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        data-testid="wa-template-push-meta-btn"
+                        disabled={isPushing || currentCompliance.errors.length > 0}
+                        onClick={handlePushToMeta}
+                        className="h-8 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                        title={
+                          currentCompliance.errors.length > 0
+                            ? "Fix Meta compliance errors below before pushing"
+                            : "Push or resubmit template directly to Meta WABA"
+                        }
+                      >
+                        {isPushing ? <Loader2 className="size-3.5 animate-spin" /> : <UploadCloud className="size-3.5" />}
+                        {current.metaStatus === "APPROVED"
+                          ? "Push Update to Meta"
+                          : current.metaStatus === "REJECTED" || current.metaStatus === "PAUSED"
+                            ? "Resubmit to Meta"
+                            : "Push to Meta for Approval"}
+                      </Button>
+                    )}
                   </div>
                 </div>
 
