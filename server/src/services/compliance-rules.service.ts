@@ -28,7 +28,8 @@ export interface FormComplianceResult {
     | "EMPLOYER_REGISTER"
     | "EMPLOYEE_EVENT"
     | "CONDITIONAL_CLAIM"
-    | "LEGACY_TRANSITIONAL";
+    | "LEGACY_TRANSITIONAL"
+    | "LEGACY_SUPERSEDED";
   status:
     | "APPLICABLE"
     | "NOT_APPLICABLE"

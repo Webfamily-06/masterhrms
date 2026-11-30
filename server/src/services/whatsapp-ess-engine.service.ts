@@ -283,10 +283,12 @@ export async function executeWhatsAppEssIntent(params: {
       }
     } else if (parsed.intent === "tax_form") {
       const now = new Date();
-      const fw = resolveIncomeTaxActFramework(now);
+      const fyStart = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+      const fyLabel = `${fyStart}-${String(fyStart + 1).slice(-2)}`;
+      const fw = resolveIncomeTaxActFramework(fyLabel);
       replyText =
-        `Statutory TDS Certificate (${fw.actName} — ${fw.taxYearLabel}):\n` +
-        `Active Form: ${fw.salaryTdsCertificateForm} (${fw.tdsSection}) | Quarterly Return: ${fw.quarterlyTdsReturnForm}\n` +
+        `Statutory TDS Certificate (${fw.actTitle} — ${fw.taxYearLabel}):\n` +
+        `Active Form: ${fw.salaryCertificateNumber} (${fw.certificateSection}) | Quarterly Return: ${fw.quarterlyReturnNumber} (${fw.withholdingSection})\n` +
         `Download from Employee Portal: /me/payroll/payslips`;
     } else if (parsed.intent === "create_ticket") {
       const ticketCode = `TKT-WA-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;

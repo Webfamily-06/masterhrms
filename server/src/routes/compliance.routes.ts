@@ -153,14 +153,14 @@ complianceRouter.get("/labour-codes/wage-audit", requireAuth, async (req: AuthRe
             { title: { contains: "offer", mode: "insensitive" } },
           ],
         },
-        select: { employeeId: true, createdAt: true },
+        select: { employeeId: true, issuedAt: true },
       }).catch(() => []),
     ]);
 
     const letterByEmp = new Map<string, Date>();
     for (const l of appointmentLetters as any[]) {
       if (l.employeeId && !letterByEmp.has(l.employeeId)) {
-        letterByEmp.set(l.employeeId, l.createdAt);
+        letterByEmp.set(l.employeeId, l.issuedAt);
       }
     }
 
