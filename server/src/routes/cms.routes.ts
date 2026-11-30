@@ -7,6 +7,34 @@ import { syncSubscriptionPlans } from "../services/workspace-policy.service";
 import { SettingsService } from "../services/settings/settings.service";
 import { AUTHORITATIVE_LEGAL_DOCS } from "../services/legal-docs.service";
 import { getAuthoritativeTemplates, mergeWithPersistedTemplates } from "../lib/email-templates-registry";
+import { getCanonicalPublicOrigin } from "../services/whatsapp-embedded-signup.service";
+
+const PLATFORM_URL_KEYS = [
+  "oauthBaseUrl",
+  "frontendBaseUrl",
+  "googleCallbackUrl",
+  "appleCallbackUrl",
+  "facebookCallbackUrl",
+  "linkedinCallbackUrl",
+  "githubCallbackUrl",
+  "microsoftCallbackUrl",
+  "slackCallbackUrl",
+] as const;
+
+function sanitizeProductionLoopbackUrls<T extends Record<string, any>>(content: T): T {
+  if (process.env.NODE_ENV !== "production" || !content || typeof content !== "object") {
+    return content;
+  }
+  const canonicalOrigin = getCanonicalPublicOrigin();
+  const next: Record<string, any> = { ...content };
+  for (const key of PLATFORM_URL_KEYS) {
+    const val = next[key];
+    if (typeof val === "string" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(val.trim())) {
+      next[key] = val.trim().replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, canonicalOrigin);
+    }
+  }
+  return next as T;
+}
 
 export const cmsRouter = Router();
 
@@ -814,7 +842,7 @@ cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
           console.error("Failed to overlay email onto system-platform-settings:", emailErr);
         }
 
-        page.content = content;
+        page.content = sanitizeProductionLoopbackUrls(content);
       } catch (brandingErr) {
         console.error("Failed to overlay authoritative branding onto system-platform-settings:", brandingErr);
       }
@@ -1002,7 +1030,7 @@ cmsRouter.put(["/pages/:slug", "/page/:slug"], requireAuth, async (req: AuthRequ
           }
         }
       }
-      content = mergedContent;
+      content = sanitizeProductionLoopbackUrls(mergedContent);
     }
 
     const page = await prisma.cmsPage.upsert({

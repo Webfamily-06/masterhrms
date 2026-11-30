@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { getCanonicalPublicOrigin } from "@/lib/platform-domain";
 import { usePermissions } from "@/lib/permissions";
@@ -109,6 +109,12 @@ export interface WhatsAppEmbeddedSignupPluginProps {
   onOpenEmbeddedConfig?: () => void;
   /** Callback fired after successful Embedded Signup, manual connect, sync, or disconnect */
   onConnectionChange?: () => void;
+  /** Callback fired when live Embedded Signup config & connection state loads */
+  onStatusLoaded?: (info: {
+    platformReady: boolean;
+    connected: boolean;
+    mode: "embedded_signup" | "manual_token" | "sandbox";
+  }) => void;
   /** Compact spacing for embedding inside multi-section pages */
   compact?: boolean;
 }
@@ -128,12 +134,14 @@ export function WhatsAppEmbeddedSignupPlugin({
   hideModeSwitch = false,
   onOpenEmbeddedConfig,
   onConnectionChange,
+  onStatusLoaded,
   compact = false,
 }: WhatsAppEmbeddedSignupPluginProps) {
-  const qc = useQueryClient();
   const { isSuperAdmin } = usePermissions();
 
   const [integrationMode, setIntegrationMode] = useState<"embedded" | "manual">(defaultMode);
+  const [showEmbeddedSetup, setShowEmbeddedSetup] = useState(false);
+  const [showManualForm, setShowManualForm] = useState(false);
   const [sdkLoaded, setSdkLoaded] = useState(false);
   const [sdkError, setSdkError] = useState<string | null>(null);
   const [isLaunching, setIsLaunching] = useState(false);
@@ -174,10 +182,21 @@ export function WhatsAppEmbeddedSignupPlugin({
       return res?.data || res;
     },
     retry: false,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   });
 
   const platform = data?.platform;
   const connection = data?.connection;
+
+  useEffect(() => {
+    if (!platform || !connection || !onStatusLoaded) return;
+    onStatusLoaded({
+      platformReady: Boolean(platform.ready),
+      connected: Boolean(connection.connected),
+      mode: connection.mode,
+    });
+  }, [platform?.ready, connection?.connected, connection?.mode, onStatusLoaded]);
 
   useEffect(() => {
     if (platform?.defaultTemplate) {
@@ -227,8 +246,8 @@ export function WhatsAppEmbeddedSignupPlugin({
 
         const successMsg = payload.message || "WhatsApp Business Account connected successfully.";
         setStatusBanner({ type: "success", text: successMsg });
+        setShowEmbeddedSetup(false);
         toast.success(successMsg);
-        await qc.invalidateQueries({ queryKey });
         await refetch();
         onConnectionChange?.();
       } catch (err: any) {
@@ -240,7 +259,7 @@ export function WhatsAppEmbeddedSignupPlugin({
         setIsLaunching(false);
       }
     },
-    [onConnectionChange, qc, queryKey, refetch, registrationPin, scope]
+    [onConnectionChange, refetch, registrationPin, scope]
   );
 
   // Listen for BOTH Meta JS SDK WA_EMBEDDED_SIGNUP messages AND our OAuth Dialog Popup callback message
@@ -479,7 +498,7 @@ export function WhatsAppEmbeddedSignupPlugin({
       toast.success(payload.message || "WhatsApp Business Account connected.");
       setStatusBanner({ type: "success", text: payload.message || "WhatsApp Business Account connected." });
       setManualToken("");
-      await qc.invalidateQueries({ queryKey });
+      setShowManualForm(false);
       await refetch();
       onConnectionChange?.();
     } catch (err: any) {
@@ -498,7 +517,6 @@ export function WhatsAppEmbeddedSignupPlugin({
       const payload = res?.data || res || {};
       toast.success(payload.message || "WhatsApp account and templates synced.");
       setStatusBanner({ type: "success", text: payload.message || "Account synced." });
-      await qc.invalidateQueries({ queryKey });
       await refetch();
       onConnectionChange?.();
     } catch (err: any) {
@@ -542,7 +560,8 @@ export function WhatsAppEmbeddedSignupPlugin({
       toast.success(payload.message || "WhatsApp Business Account disconnected.");
       setStatusBanner({ type: "info", text: payload.message || "Disconnected." });
       setLastSteps([]);
-      await qc.invalidateQueries({ queryKey });
+      setShowEmbeddedSetup(false);
+      setShowManualForm(false);
       await refetch();
       onConnectionChange?.();
     } catch (err: any) {
@@ -579,37 +598,12 @@ export function WhatsAppEmbeddedSignupPlugin({
         </Alert>
       ) : (
         <>
-          {/* DEDICATED 2-BUTTON MODE SELECTOR: Manual Integration vs Using Embedded Signup */}
+          {/* DEDICATED 2-BUTTON MODE SELECTOR: Embedded Signup (1st) vs Manual Integration (2nd) */}
           {!hideModeSwitch && (
             <div
               data-testid="whatsapp-mode-switcher"
               className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-1.5 rounded-xl border border-border/80 bg-muted/30"
             >
-              <button
-                type="button"
-                data-testid="whatsapp-mode-manual"
-                onClick={() => setIntegrationMode("manual")}
-                className={`flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-left transition-all border ${
-                  integrationMode === "manual"
-                    ? "bg-background border-primary/40 shadow-xs text-foreground"
-                    : "border-transparent text-muted-foreground hover:text-foreground hover:bg-background/50"
-                }`}
-              >
-                <div
-                  className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${
-                    integrationMode === "manual" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
-                  }`}
-                >
-                  <KeyRound className="size-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold leading-tight">Manual Integration</p>
-                  <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-                    Enter Phone Number ID, WABA ID &amp; System Token
-                  </p>
-                </div>
-              </button>
-
               <button
                 type="button"
                 data-testid="whatsapp-mode-embedded"
@@ -632,12 +626,57 @@ export function WhatsAppEmbeddedSignupPlugin({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <p className="text-xs font-bold leading-tight">Using Embedded Signup</p>
-                    <Badge variant={platform?.ready ? "success" : "warning"} className="text-[9px] px-1.5 py-0">
-                      {platform?.ready ? "Ready" : "Setup"}
+                    <Badge
+                      variant={
+                        connection?.connected && connection.mode === "embedded_signup"
+                          ? "success"
+                          : platform?.ready
+                            ? "success"
+                            : "warning"
+                      }
+                      className="text-[9px] px-1.5 py-0"
+                    >
+                      {connection?.connected && connection.mode === "embedded_signup"
+                        ? "Connected"
+                        : platform?.ready
+                          ? "Ready"
+                          : "Setup"}
                     </Badge>
                   </div>
                   <p className="text-[11px] text-muted-foreground truncate mt-0.5">
                     One-click Meta popup using configured Tech Provider App
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                data-testid="whatsapp-mode-manual"
+                onClick={() => setIntegrationMode("manual")}
+                className={`flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-left transition-all border ${
+                  integrationMode === "manual"
+                    ? "bg-background border-primary/40 shadow-xs text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground hover:bg-background/50"
+                }`}
+              >
+                <div
+                  className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${
+                    integrationMode === "manual" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
+                  }`}
+                >
+                  <KeyRound className="size-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-bold leading-tight">Manual Integration</p>
+                    {connection?.connected && connection.mode === "manual_token" && (
+                      <Badge variant="success" className="text-[9px] px-1.5 py-0">
+                        Connected
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                    Enter Phone Number ID, WABA ID &amp; System Token
                   </p>
                 </div>
               </button>
@@ -677,11 +716,37 @@ export function WhatsAppEmbeddedSignupPlugin({
                     {connection.mode === "embedded_signup" ? "Embedded Signup" : "Manual Token"}
                   </Badge>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <Button type="button" size="xs" variant="outline" disabled={isSyncing} onClick={handleSync} className="gap-1">
                     <RefreshCw className={`size-3 ${isSyncing ? "animate-spin" : ""}`} />
                     Sync WABA
                   </Button>
+                  {integrationMode === "embedded" && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      data-testid="toggle-whatsapp-reconnect-panel"
+                      onClick={() => setShowEmbeddedSetup((v) => !v)}
+                      className="gap-1"
+                    >
+                      <PlugZap className="size-3" />
+                      {showEmbeddedSetup ? "Hide Setup" : "Reconnect / Switch"}
+                    </Button>
+                  )}
+                  {integrationMode === "manual" && connection.mode === "manual_token" && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      data-testid="toggle-whatsapp-manual-form"
+                      onClick={() => setShowManualForm((v) => !v)}
+                      className="gap-1"
+                    >
+                      <KeyRound className="size-3" />
+                      {showManualForm ? "Hide Config" : "Edit Credentials"}
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     size="xs"
@@ -781,11 +846,13 @@ export function WhatsAppEmbeddedSignupPlugin({
             </div>
           )}
 
-          {/* MODE A: USING EMBEDDED SIGNUP */}
+          {/* MODE A: USING EMBEDDED SIGNUP (setup wizard hidden once connected unless user clicks "Reconnect / Switch") */}
           {integrationMode === "embedded" && (
             <div data-testid="whatsapp-embedded-panel" className="space-y-3.5">
-              {/* 4-Step Progress Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              {(!connection?.connected || showEmbeddedSetup) && (
+                <>
+                  {/* 4-Step Progress Strip */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
                 {[
                   { idx: 1, title: "1. Meta App Config", desc: platform?.ready ? `App ${platform.appId}` : "App ID & Config ID" },
                   { idx: 2, title: "2. Meta Popup Auth", desc: isHttpsSecure ? "HTTPS JS SDK" : "Production OAuth" },
@@ -965,11 +1032,22 @@ export function WhatsAppEmbeddedSignupPlugin({
 
                 {sdkError && <p className="text-[11px] text-amber-600">{sdkError}</p>}
               </div>
+                </>
+              )}
 
               {/* Step-by-step execution trace */}
               {lastSteps.length > 0 && (
                 <div className="rounded-lg border border-border/70 bg-muted/15 p-3 space-y-1.5">
-                  <p className="text-xs font-bold text-foreground">Onboarding Execution Log</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-foreground">Onboarding Execution Log</p>
+                    <button
+                      type="button"
+                      onClick={() => setLastSteps([])}
+                      className="text-[11px] text-muted-foreground hover:text-foreground"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
                   {lastSteps.map((st) => (
                     <div key={st.key} className="flex items-start gap-2 text-xs">
                       {st.ok ? (
@@ -988,8 +1066,8 @@ export function WhatsAppEmbeddedSignupPlugin({
             </div>
           )}
 
-          {/* MODE B: MANUAL INTEGRATION */}
-          {integrationMode === "manual" && (
+          {/* MODE B: MANUAL INTEGRATION (collapsed once connected via manual_token unless user clicks "Edit Credentials") */}
+          {integrationMode === "manual" && (!connection?.connected || connection.mode !== "manual_token" || showManualForm) && (
             <form
               data-testid="whatsapp-manual-panel"
               onSubmit={handleManualConnect}
@@ -1102,7 +1180,7 @@ export function WhatsAppEmbeddedSignupPlugin({
                 </Badge>
               </div>
               <CardDescription className="text-xs mt-0.5">
-                Choose Manual Integration (direct Phone Number ID &amp; token) or one-click Meta Embedded Signup using the platform Tech Provider app.
+                Connect in one click via Meta Embedded Signup or configure manually using your Phone Number ID &amp; System Token.
               </CardDescription>
             </div>
           </div>

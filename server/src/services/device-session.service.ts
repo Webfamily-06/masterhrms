@@ -178,9 +178,24 @@ export async function getActiveSessions(userId: string, tenantId?: string) {
   });
 }
 
+const TOUCH_THROTTLE_MS = 60_000;
+const lastTouchedMap = new Map<string, number>();
+
 export async function touchSession(sessionId: string): Promise<void> {
+  const now = Date.now();
+  const prev = lastTouchedMap.get(sessionId);
+  if (prev && now - prev < TOUCH_THROTTLE_MS) {
+    return;
+  }
+  if (lastTouchedMap.size > 2000) {
+    for (const [k, ts] of lastTouchedMap) {
+      if (now - ts >= TOUCH_THROTTLE_MS) lastTouchedMap.delete(k);
+    }
+  }
+  lastTouchedMap.set(sessionId, now);
+
   await prisma.deviceSession.updateMany({
     where: { id: sessionId, revoked: false },
-    data: { lastActiveAt: new Date() },
+    data: { lastActiveAt: new Date(now) },
   }).catch(() => {});
 }

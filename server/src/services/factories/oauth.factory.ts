@@ -59,6 +59,7 @@ export interface ResolvedPlatformOAuthConfig {
 export class OAuthFactory {
   private static cachedConfig: ResolvedPlatformOAuthConfig | null = null;
   private static activeStates = new Map<string, { createdAt: number; provider: string }>();
+  private static loggedLoopbackWarnings = new Set<string>();
 
   /**
    * Compute fingerprint to detect configuration changes
@@ -138,7 +139,11 @@ export class OAuthFactory {
         if (c.oauthBaseUrl) {
           const clean = String(c.oauthBaseUrl).replace(/\/+$/, "");
           if (isProd && (clean.includes("localhost") || clean.includes("127.0.0.1"))) {
-            console.warn(`[Security Warning] Configured oauthBaseUrl '${clean}' is a loopback address in production. Keeping: ${oauthBaseUrl}`);
+            const warnKey = `oauthBaseUrl:${clean}`;
+            if (!this.loggedLoopbackWarnings.has(warnKey)) {
+              this.loggedLoopbackWarnings.add(warnKey);
+              console.warn(`[Security Warning] Configured oauthBaseUrl '${clean}' is a loopback address in production. Keeping: ${oauthBaseUrl}`);
+            }
           } else {
             oauthBaseUrl = clean;
           }
@@ -146,7 +151,11 @@ export class OAuthFactory {
         if (c.frontendBaseUrl) {
           const clean = String(c.frontendBaseUrl).replace(/\/+$/, "");
           if (isProd && (clean.includes("localhost") || clean.includes("127.0.0.1"))) {
-            console.warn(`[Security Warning] Configured frontendBaseUrl '${clean}' is a loopback address in production. Keeping: ${frontendBaseUrl}`);
+            const warnKey = `frontendBaseUrl:${clean}`;
+            if (!this.loggedLoopbackWarnings.has(warnKey)) {
+              this.loggedLoopbackWarnings.add(warnKey);
+              console.warn(`[Security Warning] Configured frontendBaseUrl '${clean}' is a loopback address in production. Keeping: ${frontendBaseUrl}`);
+            }
           } else {
             frontendBaseUrl = clean;
           }

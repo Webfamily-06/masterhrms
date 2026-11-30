@@ -79,6 +79,26 @@ function resolveScopeAndId(
 }
 
 /**
+ * GET /api/v1/settings/:scope/batch?groups=email,payments,storage,messaging,oauth,pusher,firebase
+ * Read multiple setting groups in a single batched DB round-trip (secrets masked as { set: true })
+ */
+settingsRouter.get("/:scope/batch", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope);
+    const rawGroups = String(req.query.groups || "");
+    const groupsList = rawGroups
+      .split(",")
+      .map((g) => g.trim())
+      .filter(Boolean);
+
+    const groups = await SettingsService.getGroupsBatch(scope, scopeId, groupsList);
+    return res.json({ scope, groups });
+  } catch (err: any) {
+    return res.status(err.status || 400).json({ error: err.message || "Failed to fetch settings batch" });
+  }
+});
+
+/**
  * GET /api/v1/settings/:scope/:group
  * Read settings for a group (secrets masked as { set: true })
  */

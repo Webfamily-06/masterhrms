@@ -505,6 +505,83 @@ export class SettingsService {
   }
 
   /**
+   * Fetch multiple setting groups in a single batched DB query (masked secrets).
+   * Eliminates parallel N-request connection pool spikes in Super Admin Integrations Studio.
+   */
+  static async getGroupsBatch(
+    scope: SettingScopeType,
+    scopeId: string | null | undefined,
+    groups: string[]
+  ): Promise<Record<string, { values: Record<string, any>; version: number }>> {
+    const uniqueGroups = Array.from(
+      new Set(groups.map((g) => String(g || "").trim().toLowerCase()).filter(Boolean))
+    ).slice(0, 20);
+
+    const result: Record<string, { values: Record<string, any>; version: number }> = {};
+    if (uniqueGroups.length === 0) return result;
+
+    const normScopeId = normalizeScopeId(scope, scopeId);
+
+    // 1. Seed registry defaults for each requested group
+    for (const group of uniqueGroups) {
+      const defs = getGroupDefinitions(group);
+      const values: Record<string, any> = {};
+      for (const def of defs) {
+        values[def.key] = def.default;
+      }
+      result[group] = { values, version: 1 };
+    }
+
+    // 2. For TENANT scope, load PLATFORM fallbacks in one single query
+    if (scope === "TENANT") {
+      const platformScopeId = normalizeScopeId("PLATFORM", null);
+      const platformRows = await prisma.setting.findMany({
+        where: {
+          scope: "PLATFORM",
+          OR: [{ scopeId: platformScopeId }, { scopeId: null }, { scopeId: "global" }],
+          group: { in: uniqueGroups },
+        },
+        include: { secret: true },
+      });
+      for (const pRow of platformRows) {
+        const bucket = result[pRow.group];
+        if (!bucket) continue;
+        bucket.version = Math.max(bucket.version, pRow.version);
+        if (pRow.isSecret) {
+          bucket.values[pRow.key] = { isSecret: true, set: !!pRow.secret };
+        } else if (pRow.valueJson !== null && pRow.valueJson !== undefined) {
+          bucket.values[pRow.key] = pRow.valueJson;
+        }
+      }
+    }
+
+    // 3. Load all requested groups for target scope in ONE single query
+    const rows = await prisma.setting.findMany({
+      where: {
+        scope,
+        ...(scope === "PLATFORM"
+          ? { OR: [{ scopeId: normScopeId }, { scopeId: null }, { scopeId: "global" }] }
+          : { scopeId: normScopeId }),
+        group: { in: uniqueGroups },
+      },
+      include: { secret: true },
+    });
+
+    for (const row of rows) {
+      const bucket = result[row.group];
+      if (!bucket) continue;
+      bucket.version = Math.max(bucket.version, row.version);
+      if (row.isSecret) {
+        bucket.values[row.key] = { isSecret: true, set: !!row.secret };
+      } else if (row.valueJson !== null && row.valueJson !== undefined) {
+        bucket.values[row.key] = row.valueJson;
+      }
+    }
+
+    return result;
+  }
+
+  /**
    * Save a group of settings atomically with validation, secret encryption,
    * audit logging, cache invalidation, and realtime broadcast.
    */
