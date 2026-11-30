@@ -2551,13 +2551,17 @@ employeeSelfServiceRouter.get("/organization/announcements", async (req: Employe
 
   try {
     const now = new Date();
+    const andFilters: any[] = [
+      {
+        OR: [
+          { targetType: "all_company" },
+          ...(departmentId ? [{ targetType: "department", targetDepartmentId: departmentId }] : []),
+          ...(branchId ? [{ targetType: "branch", targetBranchId: branchId }] : []),
+        ],
+      },
+    ];
     const where: any = {
       tenantId,
-      OR: [
-        { targetType: "all_company" },
-        ...(departmentId ? [{ targetType: "department", targetDepartmentId: departmentId }] : []),
-        ...(branchId ? [{ targetType: "branch", targetBranchId: branchId }] : []),
-      ],
     };
 
     if (tab === "high_priority") {
@@ -2569,10 +2573,12 @@ employeeSelfServiceRouter.get("/organization/announcements", async (req: Employe
       where.publishDate = { lte: now };
       where.isPinned = true;
     } else if (tab === "upcoming") {
-      where.OR = [
-        { status: "scheduled" },
-        { publishDate: { gt: now } },
-      ];
+      andFilters.push({
+        OR: [
+          { status: "scheduled" },
+          { publishDate: { gt: now } },
+        ],
+      });
     } else {
       // "all" - standard active published feed
       where.status = "published";
@@ -2580,24 +2586,26 @@ employeeSelfServiceRouter.get("/organization/announcements", async (req: Employe
     }
 
     if (category && category !== "all") {
-      where.OR = [
-        { category: String(category) },
-        { categoryId: String(category) },
-      ];
+      andFilters.push({
+        OR: [
+          { category: String(category) },
+          { categoryId: String(category) },
+        ],
+      });
     }
 
     if (search) {
       const q = String(search);
-      where.AND = [
-        {
-          OR: [
-            { title: { contains: q, mode: "insensitive" } },
-            { summary: { contains: q, mode: "insensitive" } },
-            { content: { contains: q, mode: "insensitive" } },
-          ],
-        },
-      ];
+      andFilters.push({
+        OR: [
+          { title: { contains: q, mode: "insensitive" } },
+          { summary: { contains: q, mode: "insensitive" } },
+          { content: { contains: q, mode: "insensitive" } },
+        ],
+      });
     }
+
+    where.AND = andFilters;
 
     const announcements = await db.announcement.findMany({
       where,
@@ -2647,6 +2655,14 @@ employeeSelfServiceRouter.post("/organization/announcements/:id/view", async (re
   const announcementId = req.params.id;
 
   try {
+    const owned = await db.announcement.findFirst({
+      where: { id: announcementId, tenantId },
+      select: { id: true },
+    });
+    if (!owned) {
+      return res.status(404).json({ error: "Announcement not found in your organization." });
+    }
+
     await db.announcementView.upsert({
       where: {
         announcementId_employeeId: {
@@ -2666,8 +2682,8 @@ employeeSelfServiceRouter.post("/organization/announcements/:id/view", async (re
       },
     });
 
-    await db.announcement.update({
-      where: { id: announcementId },
+    await db.announcement.updateMany({
+      where: { id: announcementId, tenantId },
       data: { viewCount: { increment: 1 } },
     });
 
@@ -2688,6 +2704,14 @@ employeeSelfServiceRouter.post("/organization/announcements/:id/acknowledge", as
   const announcementId = req.params.id;
 
   try {
+    const owned = await db.announcement.findFirst({
+      where: { id: announcementId, tenantId },
+      select: { id: true },
+    });
+    if (!owned) {
+      return res.status(404).json({ error: "Announcement not found in your organization." });
+    }
+
     const existing = await db.announcementAcknowledgement.findUnique({
       where: {
         announcementId_employeeId: {

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useCurrentProfile, useSession } from "@/lib/session";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 
 interface ActiveBroadcast {
@@ -68,6 +69,9 @@ function mapSeverityToAlertConfig(severity: ActiveBroadcast["severity"]) {
 export function PlatformBroadcastBanner() {
   const [mounted, setMounted] = React.useState(false);
   const [dismissedIds, setDismissedIds] = React.useState<string[]>([]);
+  const { user } = useSession();
+  const { data: profile } = useCurrentProfile(user);
+  const tenantId = profile?.tenant_id || profile?.tenantId || null;
 
   React.useEffect(() => {
     setMounted(true);
@@ -75,7 +79,8 @@ export function PlatformBroadcastBanner() {
   }, []);
 
   const { data: broadcasts = [] } = useQuery<ActiveBroadcast[]>({
-    queryKey: ["platform-active-broadcasts"],
+    queryKey: ["platform-active-broadcasts", tenantId],
+    enabled: Boolean(user?.id),
     staleTime: 5 * 60 * 1000,
     retry: false,
     refetchOnWindowFocus: false,

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { getPlatformBaseDomain } from "@/lib/platform-domain";
+import { getCanonicalPublicOrigin } from "@/lib/platform-domain";
 import { usePermissions } from "@/lib/permissions";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -54,8 +54,11 @@ interface EmbeddedSignupConfigResponse {
     configId: string;
     hasAppSecret: boolean;
     graphVersion: string;
+    publicOrigin?: string;
     webhookPath: string;
     oauthCallbackPath: string;
+    webhookUrl?: string;
+    oauthCallbackUrl?: string;
     verifyToken: string;
     defaultTemplate: string;
     templateLanguage: string;
@@ -110,13 +113,12 @@ export interface WhatsAppEmbeddedSignupPluginProps {
   compact?: boolean;
 }
 
-function getBackendApiOrigin(): string {
-  if (typeof window === "undefined") return "";
-  const host = window.location.hostname;
-  if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost")) {
-    return "http://localhost:4000";
+function getProductionOrigin(serverOrigin?: string): string {
+  const fromServer = String(serverOrigin || "").trim().replace(/\/+$/, "");
+  if (fromServer.startsWith("https://") && !fromServer.includes("localhost") && !fromServer.includes("127.0.0.1")) {
+    return fromServer;
   }
-  return `${window.location.protocol}//api.${getPlatformBaseDomain()}`;
+  return getCanonicalPublicOrigin();
 }
 
 export function WhatsAppEmbeddedSignupPlugin({
@@ -193,9 +195,12 @@ export function WhatsAppEmbeddedSignupPlugin({
   }, [connection?.phoneNumberId, connection?.wabaId, manualPhoneId, manualWabaId]);
 
   const isHttpsSecure = typeof window !== "undefined" && window.location.protocol === "https:";
-  const backendOrigin = getBackendApiOrigin();
-  const fullWebhookUrl = `${backendOrigin}${platform?.webhookPath || "/api/public/whatsapp-ess/webhook"}`;
-  const fullOAuthCallbackUrl = `${backendOrigin}${platform?.oauthCallbackPath || "/api/public/whatsapp-ess/embedded-signup-callback"}`;
+  const productionOrigin = getProductionOrigin(platform?.publicOrigin);
+  const fullWebhookUrl =
+    platform?.webhookUrl || `${productionOrigin}${platform?.webhookPath || "/api/public/whatsapp-ess/webhook"}`;
+  const fullOAuthCallbackUrl =
+    platform?.oauthCallbackUrl ||
+    `${productionOrigin}${platform?.oauthCallbackPath || "/api/public/whatsapp-ess/embedded-signup-callback"}`;
 
   const completeSignupOnServer = useCallback(
     async (payloadArgs: { code: string; redirectUri?: string; flowMode: "js_sdk" | "oauth_dialog" }) => {
@@ -783,7 +788,7 @@ export function WhatsAppEmbeddedSignupPlugin({
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
                 {[
                   { idx: 1, title: "1. Meta App Config", desc: platform?.ready ? `App ${platform.appId}` : "App ID & Config ID" },
-                  { idx: 2, title: "2. Meta Popup Auth", desc: isHttpsSecure ? "HTTPS JS SDK" : "Localhost OAuth" },
+                  { idx: 2, title: "2. Meta Popup Auth", desc: isHttpsSecure ? "HTTPS JS SDK" : "Production OAuth" },
                   { idx: 3, title: "3. WABA & Webhook", desc: "Auto-subscribe" },
                   { idx: 4, title: "4. Live Gateway", desc: "Templates & ESS ready" },
                 ].map((s) => {
@@ -869,7 +874,7 @@ export function WhatsAppEmbeddedSignupPlugin({
                           : `Connect ${scope === "PLATFORM" ? "Platform" : "Workspace"} WhatsApp via Meta`}
                       </p>
                       <Badge variant={isHttpsSecure ? "success" : "info"} className="text-[10px]">
-                        {isHttpsSecure ? "Production HTTPS · JS SDK" : "Localhost · OAuth Dialog Popup"}
+                        {isHttpsSecure ? "Production HTTPS · JS SDK" : "Production HTTPS · OAuth Callback"}
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground leading-relaxed">
@@ -930,7 +935,7 @@ export function WhatsAppEmbeddedSignupPlugin({
                   </div>
                   <div className="space-y-1">
                     <Label className="text-[11px] font-semibold text-foreground">
-                      {isHttpsSecure ? "Auto-Subscribed Webhook Endpoint" : "Localhost OAuth Redirect URI (Add in Meta App)"}
+                      {isHttpsSecure ? "Production Webhook Endpoint" : "Production OAuth Redirect URI (.env Configured)"}
                     </Label>
                     <div className="flex items-center gap-1.5">
                       <Input
@@ -948,7 +953,7 @@ export function WhatsAppEmbeddedSignupPlugin({
                           copyValue(
                             "cb",
                             isHttpsSecure ? fullWebhookUrl : fullOAuthCallbackUrl,
-                            isHttpsSecure ? "Webhook URL" : "OAuth Redirect URI"
+                            isHttpsSecure ? "Production Webhook URL" : "Production OAuth Redirect URI"
                           )
                         }
                       >

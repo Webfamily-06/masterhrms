@@ -25,10 +25,15 @@ export function isWorkspaceAdminUser(profile: ProfileWithRoles | null | undefine
 
 export function isHrAdminUser(profile: ProfileWithRoles | null | undefined): boolean {
   if (!profile) return false;
+  const roles = (profile.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+  const roleName = String(profile.workspaceRole?.name || "").toLowerCase().replace(/[-_ ]/g, "");
   return Boolean(
-    profile.roles?.includes("hr_admin") ||
-    profile.roles?.includes("hr") ||
-    profile.roles?.includes("hr_manager")
+    roles.some((r) => ["hradmin", "hr", "hrmanager", "hradministrator", "hrexecutive", "humanresources"].includes(r)) ||
+    roleName === "hr" ||
+    roleName.includes("hrmanager") ||
+    roleName.includes("hradmin") ||
+    roleName.includes("humanresources") ||
+    roleName.includes("peopleops")
   );
 }
 

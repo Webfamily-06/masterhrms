@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useCurrentProfile, useSession } from "@/lib/session";
 import { toast } from "sonner";
 import { Link } from "@/src/lib/router-compat";
 import { Badge } from "@/components/ui/badge";
@@ -59,12 +60,16 @@ interface AnnouncementItem {
 
 export function EmployeeAnnouncementsWidget() {
   const qc = useQueryClient();
+  const { user } = useSession();
+  const { data: profile } = useCurrentProfile(user);
+  const tenantId = profile?.tenant_id || profile?.tenantId || null;
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<AnnouncementItem | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [ackComments, setAckComments] = useState("");
 
   const { data: responseData, isLoading } = useQuery({
-    queryKey: ["my-announcements", "widget"],
+    queryKey: ["my-announcements", "widget", tenantId],
+    enabled: Boolean(tenantId),
     queryFn: async () => {
       try {
         const res = await api.get("/me/organization/announcements", {

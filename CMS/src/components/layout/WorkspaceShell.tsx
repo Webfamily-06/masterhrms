@@ -47,7 +47,7 @@ import { WorkspaceUnavailableView } from "@/components/workspace-unavailable-vie
 import { useAppConfig } from "@/lib/useAppConfig";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { AccessDenied } from "@/components/access-denied";
-import { isSuperAdminUser, isSharedRoute, isPlatformOnlyRoute, isWorkspaceAdminUser, isModuleAllowed, hasPermission } from "@/lib/permissions";
+import { isSuperAdminUser, isSharedRoute, isPlatformOnlyRoute, isWorkspaceAdminUser, isHrAdminUser, isModuleAllowed, hasPermission } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SuspendedAccountView } from "@/components/subscription/suspended-account-view";
@@ -352,17 +352,17 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const userRoles = profile?.roles || [];
   const isSuperAdmin = isSuperAdminUser(profile);
   const isWorkspaceAdmin = isWorkspaceAdminUser(profile);
+  const isHrAdmin = isHrAdminUser(profile);
   const normalizedUserRoles = userRoles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
   const isTenantAdmin = isWorkspaceAdmin || normalizedUserRoles.some((r) => ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r));
-  const isAdminOrSuper = isSuperAdmin || isWorkspaceAdmin || userRoles.some((r) =>
-    ["admin", "super_admin", "tenant_admin", "hr_admin"].includes(r)
+  const isAdminOrSuper = isSuperAdmin || isWorkspaceAdmin || isHrAdmin || userRoles.some((r) =>
+    ["admin", "super_admin", "tenant_admin", "hr_admin", "hr_manager", "hr"].includes(r)
   );
   const isManager = userRoles.includes("manager");
   const isRecruiter = normalizedUserRoles.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
   const isPayrollRole = normalizedUserRoles.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
   const isClientOnly = userRoles.includes("client") && !isAdminOrSuper;
   const isEmployeeOnly = (userRoles.includes("employee") || isManager) && !isAdminOrSuper && !isRecruiter && !isPayrollRole;
-  const isHrAdmin = userRoles.some((r) => ["hr_admin", "hr"].includes(r));
 
   const enabledModules = profile?.enabledModules || (profile as any)?.tenant?.enabledModules || [];
 

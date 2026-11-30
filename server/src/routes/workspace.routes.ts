@@ -989,6 +989,20 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
 
     const passwordHash = await bcrypt.hash(initialPassword, 10);
 
+    // Resolve target WorkspaceRole before creating user so legacy UserRole stays in sync (prevents DEFECT-019 split-brain)
+    const targetWorkspaceRole = roleId
+      ? await prisma.workspaceRole.findFirst({ where: { id: roleId, tenantId } })
+      : null;
+    const roleNameLower = String(targetWorkspaceRole?.name || "").toLowerCase().trim();
+    const resolvedLegacyRole: "hr_admin" | "manager" | "employee" =
+      legacyRole === "hr_admin" ||
+      ["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner", "hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops"].includes(roleNameLower)
+        ? "hr_admin"
+        : legacyRole === "manager" ||
+          ["manager", "team lead", "department head", "department manager"].includes(roleNameLower)
+        ? "manager"
+        : "employee";
+
     // Create User, Profile, and default UserRole atomically
     const newUser = await prisma.user.create({
       data: {
@@ -1007,7 +1021,7 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
           : {
               roles: {
                 create: {
-                  role: (legacyRole === "hr_admin" || legacyRole === "manager") ? legacyRole : "employee",
+                  role: resolvedLegacyRole,
                   tenantId,
                 },
               },
@@ -1019,19 +1033,14 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
     });
 
     // If custom workspace role specified, assign it
-    if (roleId) {
-      const role = await prisma.workspaceRole.findFirst({
-        where: { id: roleId, tenantId },
+    if (targetWorkspaceRole) {
+      await prisma.userRoleAssignment.create({
+        data: {
+          userId: newUser.id,
+          tenantId,
+          roleId: targetWorkspaceRole.id,
+        },
       });
-      if (role) {
-        await prisma.userRoleAssignment.create({
-          data: {
-            userId: newUser.id,
-            tenantId,
-            roleId: role.id,
-          },
-        });
-      }
     }
 
     // If employee specified, map it
@@ -1137,6 +1146,24 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
           update: { roleId },
           create: { userId, tenantId, roleId },
         });
+        // Keep legacy UserRole synchronized with WorkspaceRole so login/JWT immediately reflects HR Manager / Admin
+        try {
+          const roleNameLower = String(role.name || "").toLowerCase().trim();
+          const syncedLegacyRole: "hr_admin" | "manager" | "employee" =
+            ["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner", "hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops"].includes(roleNameLower)
+              ? "hr_admin"
+              : ["manager", "team lead", "department head", "department manager"].includes(roleNameLower)
+              ? "manager"
+              : "employee";
+          await prisma.userRole.deleteMany({
+            where: { userId, tenantId, role: { not: "super_admin" } },
+          });
+          await prisma.userRole.create({
+            data: { userId, tenantId, role: syncedLegacyRole },
+          });
+        } catch (syncErr: any) {
+          console.warn("[workspace/users/update] Legacy role sync warning:", syncErr?.message || syncErr);
+        }
       }
     }
 

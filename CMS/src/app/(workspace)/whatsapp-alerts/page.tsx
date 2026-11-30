@@ -3,6 +3,7 @@ import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { getCanonicalPublicOrigin } from "@/lib/platform-domain";
 import { useSession, useCurrentProfile } from "@/lib/session";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -296,7 +297,7 @@ function WhatsAppAlertsPage() {
     }
   }
 
-  const webhookUrl = `${typeof window !== "undefined" ? window.location.origin : ""}/api/public/whatsapp-ess/webhook`;
+  const webhookUrl = `${getCanonicalPublicOrigin()}/api/public/whatsapp-ess/webhook`;
 
   return (
     <PlanGuard moduleName="WhatsApp Alerts & Reminders" requiredPlan="starter">

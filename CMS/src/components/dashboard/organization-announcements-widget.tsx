@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useCurrentProfile, useSession } from "@/lib/session";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,12 +66,16 @@ export function OrganizationAnnouncementsWidget({
   compact?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const { user } = useSession();
+  const { data: profile } = useCurrentProfile(user);
+  const tenantId = profile?.tenant_id || profile?.tenantId || null;
   const [selectedAnn, setSelectedAnn] = useState<DashboardAnnouncement | null>(null);
   const [responseText, setResponseText] = useState("");
   const [acknowledgedIds, setAcknowledgedIds] = useState<Record<string, boolean>>({});
 
   const { data: announcements = [], isLoading } = useQuery<DashboardAnnouncement[]>({
-    queryKey: ["dashboard-company-announcements"],
+    queryKey: ["dashboard-company-announcements", tenantId],
+    enabled: Boolean(tenantId),
     queryFn: async () => {
       try {
         const res = await api.get("/hr/organization/announcements", {

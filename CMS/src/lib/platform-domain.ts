@@ -446,6 +446,60 @@ export function resolvePlatformRootOrigin(): string {
 }
 
 /**
+ * Resolves the canonical, zero-redirect HTTPS production origin for external provider
+ * callbacks (Meta Webhooks, WhatsApp Embedded Signup OAuth Redirect URI, OAuth callbacks).
+ *
+ * Strictly governed by `.env` (`NEXT_PUBLIC_APP_URL`) and NEVER emits `localhost`, `127.0.0.1`,
+ * non-existent `api.*` subdomains, or apex domains that 308-redirect to `www.`.
+ */
+export function getCanonicalPublicOrigin(): string {
+  const candidates = [
+    typeof process !== "undefined" ? process.env?.NEXT_PUBLIC_APP_URL : "",
+    typeof process !== "undefined" ? process.env?.NEXT_PUBLIC_PUBLIC_URL : "",
+    typeof process !== "undefined" ? process.env?.NEXT_PUBLIC_PRODUCTION_URL : "",
+    typeof process !== "undefined" ? process.env?.NEXT_PUBLIC_PLATFORM_DOMAIN : "",
+  ];
+
+  for (const raw of candidates) {
+    const cleaned = String(raw || "").trim().replace(/\/+$/, "");
+    if (!cleaned) continue;
+    try {
+      const parsed = new URL(cleaned.startsWith("http") ? cleaned : `https://${cleaned}`);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host === "0.0.0.0" ||
+        host.endsWith(".localhost") ||
+        host.startsWith("api.")
+      ) {
+        continue;
+      }
+      const canonicalHost = host === "masterhrms.com" ? "www.masterhrms.com" : host;
+      return `https://${canonicalHost}`;
+    } catch {
+      continue;
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname.toLowerCase();
+    if (
+      host &&
+      host !== "localhost" &&
+      host !== "127.0.0.1" &&
+      !host.endsWith(".localhost") &&
+      !host.startsWith("api.")
+    ) {
+      const canonicalHost = host === "masterhrms.com" ? "www.masterhrms.com" : host;
+      return `https://${canonicalHost}`;
+    }
+  }
+
+  return "https://www.masterhrms.com";
+}
+
+/**
  * Verifies that the target tenant subdomain is actually bound to a live deployment
  * (e.g. wildcard `*.masterhrms.com` configured in Vercel Domains) before redirecting,
  * preventing `404 DEPLOYMENT_NOT_FOUND` lockouts if wildcard DNS/Vercel binding is pending.

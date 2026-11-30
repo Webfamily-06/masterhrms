@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { getCanonicalPublicOrigin } from "@/lib/platform-domain";
 import { Link } from "@/src/lib/router-compat";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,7 @@ export default function HrWhatsappBotPage() {
   const logs: any[] = Array.isArray(overviewRes?.logs) ? overviewRes.logs : [];
   const employees: any[] = Array.isArray(overviewRes?.employees) ? overviewRes.employees : [];
   const webhookPath = overviewRes?.webhookUrlPath || "/api/public/whatsapp-ess/webhook";
+  const fullWebhookUrl = overviewRes?.webhookUrl || `${getCanonicalPublicOrigin()}${webhookPath}`;
 
   useEffect(() => {
     if (config) {
@@ -120,9 +122,8 @@ export default function HrWhatsappBotPage() {
 
   const copyWebhookPath = async () => {
     try {
-      const full = typeof window !== "undefined" ? `${window.location.origin}${webhookPath}` : webhookPath;
-      await navigator.clipboard.writeText(full);
-      toast.success("Webhook URL copied to clipboard.");
+      await navigator.clipboard.writeText(fullWebhookUrl);
+      toast.success("Production Webhook URL copied to clipboard.");
     } catch {
       toast.error("Unable to copy webhook URL.");
     }
@@ -340,10 +341,10 @@ export default function HrWhatsappBotPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="text-xs font-medium block mb-1">Webhook Endpoint Path</label>
+                    <label className="text-xs font-medium block mb-1">Production Webhook Callback URL (.env Configured)</label>
                     <div className="flex items-center gap-2">
                       <div className="flex-1 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs font-mono text-muted-foreground break-all">
-                        {webhookPath}
+                        {fullWebhookUrl}
                       </div>
                       <Button type="button" size="xs" variant="outline" onClick={copyWebhookPath}>
                         <i className="ph ph-copy mr-1" />Copy

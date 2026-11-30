@@ -269,9 +269,17 @@ export function showBackgroundOsNotification(
   } catch {}
 }
 
-function loadInitialNotifications(): RealtimeNotification[] {
+let activeNotificationScopeKey = "";
+
+function getNotificationStorageKey(tenantId?: string | null, userId?: string | null): string {
+  if (!tenantId && !userId) return "";
+  return `master_hrms_live_notifications:${tenantId || "platform"}:${userId || "anon"}`;
+}
+
+function loadInitialNotifications(scopeKey?: string): RealtimeNotification[] {
+  if (!scopeKey || typeof window === "undefined") return [];
   try {
-    const stored = localStorage.getItem("master_hrms_live_notifications");
+    const stored = localStorage.getItem(scopeKey);
     if (!stored) return [];
     const parsed = JSON.parse(stored);
     if (!Array.isArray(parsed)) return [];
@@ -294,7 +302,7 @@ function loadInitialNotifications(): RealtimeNotification[] {
   }
 }
 
-memoryNotifications = loadInitialNotifications();
+memoryNotifications = [];
 
 function broadcastNotifications(items: RealtimeNotification[]) {
   // Deduplicate array by stable ID while preserving order
@@ -308,30 +316,34 @@ function broadcastNotifications(items: RealtimeNotification[]) {
   }
 
   memoryNotifications = uniqueItems.slice(0, 50);
-  try {
-    localStorage.setItem(
-      "master_hrms_live_notifications",
-      JSON.stringify(memoryNotifications)
-    );
-  } catch {
-    // ignore quota error
+  if (activeNotificationScopeKey && typeof window !== "undefined") {
+    try {
+      localStorage.setItem(
+        activeNotificationScopeKey,
+        JSON.stringify(memoryNotifications)
+      );
+    } catch {
+      // ignore quota error
+    }
   }
   subscribers.forEach((fn) => fn(memoryNotifications));
 }
 
 // REM-013 (DEFECT-005): Module-level deduplication for initial notifications & Pusher config
 let lastNotifFetchTs = 0;
+let lastNotifScopeKey = "";
 let inflightNotifFetch: Promise<any> | null = null;
 let cachedPusherConfig: { ts: number; data: any } | null = null;
 let inflightPusherConfig: Promise<any> | null = null;
 
-function fetchSharedNotificationsDedup(): Promise<any> {
+function fetchSharedNotificationsDedup(scopeKey: string): Promise<any> {
   const now = Date.now();
-  if (inflightNotifFetch) return inflightNotifFetch;
-  if (now - lastNotifFetchTs < 15000 && memoryNotifications.length > 0) {
+  if (inflightNotifFetch && lastNotifScopeKey === scopeKey) return inflightNotifFetch;
+  if (lastNotifScopeKey === scopeKey && now - lastNotifFetchTs < 15000 && memoryNotifications.length > 0) {
     return Promise.resolve({ notifications: [] });
   }
   lastNotifFetchTs = now;
+  lastNotifScopeKey = scopeKey;
   inflightNotifFetch = api
     .get<any>("/shared/notifications", { params: { limit: 30 } })
     .finally(() => {
@@ -378,44 +390,47 @@ export function useRealtimeSocket() {
     };
   }, []);
 
-  // Fetch initial notifications from API on mount
+  // Fetch initial notifications from API strictly scoped to active (tenantId, userId)
   useEffect(() => {
-    if (!tenantId) return;
+    const scopeKey = getNotificationStorageKey(tenantId, user?.id);
+    if (!tenantId || !scopeKey) {
+      activeNotificationScopeKey = "";
+      memoryNotifications = [];
+      subscribers.forEach((fn) => fn([]));
+      return;
+    }
 
-    fetchSharedNotificationsDedup()
+    // Clear stale cross-tenant notifications immediately on workspace/user switch
+    if (activeNotificationScopeKey !== scopeKey) {
+      activeNotificationScopeKey = scopeKey;
+      memoryNotifications = loadInitialNotifications(scopeKey);
+      subscribers.forEach((fn) => fn(memoryNotifications));
+    }
+
+    fetchSharedNotificationsDedup(scopeKey)
       .then((res) => {
+        if (activeNotificationScopeKey !== scopeKey) return;
         const serverList = res?.notifications || [];
-        if (!Array.isArray(serverList) || serverList.length === 0) return;
+        if (!Array.isArray(serverList)) return;
 
-        const serverItems: RealtimeNotification[] = serverList.map((n: any) => ({
-          id: n.id,
-          title: n.title,
-          description: n.body || n.description || "",
-          type: normalizeNotificationType(n.module || n.type),
-          timestamp: n.createdAt || n.timestamp || new Date().toISOString(),
-          read: Boolean(n.readAt),
-          linkTo: n.linkTo,
-        }));
+        const serverItems: RealtimeNotification[] = serverList
+          .filter((n: any) => !n.tenantId || n.tenantId === tenantId)
+          .map((n: any) => ({
+            id: n.id,
+            title: n.title,
+            description: n.body || n.description || "",
+            type: normalizeNotificationType(n.module || n.type),
+            timestamp: n.createdAt || n.timestamp || new Date().toISOString(),
+            read: Boolean(n.readAt),
+            linkTo: n.linkTo,
+          }));
 
-        const map = new Map<string, RealtimeNotification>();
-        for (const item of serverItems) {
-          map.set(item.id, item);
-        }
-        for (const item of memoryNotifications) {
-          if (!map.has(item.id)) {
-            map.set(item.id, item);
-          }
-        }
-
-        const merged = Array.from(map.values()).sort(
-          (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-        );
-        broadcastNotifications(merged);
+        broadcastNotifications(serverItems);
       })
       .catch(() => {
-        // Fallback to local storage
+        // Fallback to tenant-scoped local storage
       });
-  }, [tenantId]);
+  }, [tenantId, user?.id]);
 
   useEffect(() => {
     const socket = getSocketClient();
@@ -506,6 +521,10 @@ export function useRealtimeSocket() {
 
     function onNotification(notif: any) {
       if (!notif) return;
+      // Strict multi-tenant guard: drop any alert belonging to a different organization
+      if (notif.tenantId && tenantId && notif.tenantId !== tenantId) {
+        return;
+      }
 
       const stableId =
         notif.id ||
@@ -614,11 +633,19 @@ export function useRealtimeSocket() {
       );
     }
 
+    function onAnnouncementPublished(data: any) {
+      if (data?.tenantId && tenantId && data.tenantId !== tenantId) return;
+      qc.invalidateQueries({ queryKey: ["dashboard-company-announcements", tenantId] });
+      qc.invalidateQueries({ queryKey: ["my-announcements", "widget", tenantId] });
+      qc.invalidateQueries({ queryKey: ["announcements-list", tenantId] });
+    }
+
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("punch:new", onNewPunch);
     socket.on("leave:updated", onLeaveUpdated);
     socket.on("notification:new", onNotification);
+    socket.on("announcement:published", onAnnouncementPublished);
     socket.on("call:incoming", onIncomingCallBgAlert);
     socket.on("group-call:incoming", onIncomingGroupCallBgAlert);
     socket.on("chat:message", onChatMessageBgAlert);
@@ -768,6 +795,7 @@ export function useRealtimeSocket() {
       socket.off("punch:new", onNewPunch);
       socket.off("leave:updated", onLeaveUpdated);
       socket.off("notification:new", onNotification);
+      socket.off("announcement:published", onAnnouncementPublished);
       socket.off("call:incoming", onIncomingCallBgAlert);
       socket.off("group-call:incoming", onIncomingGroupCallBgAlert);
       socket.off("chat:message", onChatMessageBgAlert);

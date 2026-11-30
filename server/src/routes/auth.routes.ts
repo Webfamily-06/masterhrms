@@ -58,11 +58,18 @@ export async function resolveEffectiveUserRoles(
   user: { id: string; email: string; roles: any[]; profile?: { fullName?: string | null; tenantId?: string | null } | null },
   tenantId?: string | null
 ): Promise<string[]> {
-  const baseRoles = (user.roles || []).map((r: any) => String(r.role || r));
+  const effectiveTenantId = tenantId || user.profile?.tenantId || null;
+  const baseRoles = (user.roles || [])
+    .filter((r: any) => !r?.tenantId || r?.role === "super_admin" || !effectiveTenantId || r.tenantId === effectiveTenantId)
+    .map((r: any) => String(r.role || r));
   if (baseRoles.includes("super_admin")) return baseRoles;
 
   let isWorkspaceAdmin = false;
-  const effectiveTenantId = tenantId || user.profile?.tenantId;
+  let isHrManager = false;
+  let isPayrollRole = false;
+  let isRecruiterRole = false;
+  let isManagerRole = false;
+
   if (effectiveTenantId) {
     const assignment = await prisma.userRoleAssignment.findUnique({
       where: {
@@ -71,23 +78,73 @@ export async function resolveEffectiveUserRoles(
           tenantId: effectiveTenantId,
         },
       },
-      include: { role: true },
+      include: {
+        role: {
+          include: {
+            permissions: {
+              include: { permission: { select: { code: true } } },
+            },
+          },
+        },
+      },
     });
-    const roleName = assignment?.role?.name?.toLowerCase();
-    if (roleName === "workspace admin" || roleName === "tenant admin" || roleName === "admin") {
-      isWorkspaceAdmin = true;
+
+    if (assignment?.role && assignment.role.isActive !== false) {
+      const roleName = String(assignment.role.name || "").toLowerCase().trim();
+      const permCodes = (assignment.role.permissions || []).map((rp: any) => String(rp?.permission?.code || ""));
+
+      if (["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner"].includes(roleName)) {
+        isWorkspaceAdmin = true;
+      } else if (
+        ["hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops", "hr"].includes(roleName) ||
+        permCodes.includes("hrm.employees.create") ||
+        permCodes.includes("hrm.leave.approve")
+      ) {
+        isHrManager = true;
+      } else if (["payroll manager", "payroll admin", "payroll officer", "finance & payroll", "finance payroll"].includes(roleName)) {
+        isPayrollRole = true;
+      } else if (["recruiter", "talent acquisition", "recruitment manager"].includes(roleName)) {
+        isRecruiterRole = true;
+      } else if (["manager", "team lead", "department head", "department manager"].includes(roleName)) {
+        isManagerRole = true;
+      }
     }
   }
 
   if (isWorkspaceAdmin || baseRoles.includes("tenant_admin") || baseRoles.includes("workspace_admin")) {
-    const effective = baseRoles.filter((r) => r !== "hr_admin");
+    const effective = baseRoles.filter((r) => r !== "hr_admin" && r !== "employee");
     if (!effective.includes("tenant_admin")) effective.push("tenant_admin");
     if (!effective.includes("admin")) effective.push("admin");
     if (!effective.includes("workspace_admin")) effective.push("workspace_admin");
     return effective;
   }
 
-  return baseRoles;
+  if (isHrManager || baseRoles.includes("hr_admin") || baseRoles.includes("hr_manager") || baseRoles.includes("hr")) {
+    const effective = baseRoles.filter((r) => r !== "employee");
+    if (!effective.includes("hr_manager")) effective.push("hr_manager");
+    if (!effective.includes("hr_admin")) effective.push("hr_admin");
+    return effective;
+  }
+
+  if (isPayrollRole) {
+    const effective = baseRoles.filter((r) => r !== "employee");
+    if (!effective.includes("payroll_manager")) effective.push("payroll_manager");
+    return effective;
+  }
+
+  if (isRecruiterRole) {
+    const effective = baseRoles.filter((r) => r !== "employee");
+    if (!effective.includes("recruiter")) effective.push("recruiter");
+    return effective;
+  }
+
+  if (isManagerRole) {
+    const effective = [...baseRoles];
+    if (!effective.includes("manager")) effective.push("manager");
+    return effective;
+  }
+
+  return baseRoles.length > 0 ? baseRoles : ["employee"];
 }
 
 const registerSchema = z.object({

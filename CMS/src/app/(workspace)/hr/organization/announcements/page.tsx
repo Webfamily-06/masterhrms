@@ -6,6 +6,7 @@ import { Link } from "@/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
 import { api } from "@/lib/api";
+import { useCurrentProfile, useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Input } from "@/components/ui/input";
@@ -112,6 +113,9 @@ export default function AnnouncementsPage() {
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const isEmployeePortal = currentPath.startsWith("/me");
   const queryClient = useQueryClient();
+  const { user } = useSession();
+  const { data: profile } = useCurrentProfile(user);
+  const tenantId = profile?.tenant_id || profile?.tenantId || null;
   const [search, setSearch] = useState("");
   const [deptFilter, setDeptFilter] = useState("all");
   const [branchFilter, setBranchFilter] = useState("all");
@@ -140,7 +144,8 @@ export default function AnnouncementsPage() {
   });
 
   const { data: branches = [] } = useQuery<any[]>({
-    queryKey: ["branches-dropdown"],
+    queryKey: ["branches-dropdown", tenantId],
+    enabled: Boolean(tenantId) && !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/organization/branches", { params: { limit: 100 } });
       return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
@@ -148,7 +153,8 @@ export default function AnnouncementsPage() {
   });
 
   const { data: departments = [] } = useQuery<any[]>({
-    queryKey: ["departments-dropdown"],
+    queryKey: ["departments-dropdown", tenantId],
+    enabled: Boolean(tenantId) && !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/organization/departments", { params: { limit: 100 } });
       return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
@@ -156,8 +162,18 @@ export default function AnnouncementsPage() {
   });
 
   const { data: rawAnnouncements = [], isLoading } = useQuery<AnnouncementItem[]>({
-    queryKey: ["announcements-list", search, deptFilter, branchFilter],
+    queryKey: ["announcements-list", tenantId, isEmployeePortal ? "me" : "hr", search, deptFilter, branchFilter],
+    enabled: Boolean(tenantId),
     queryFn: async () => {
+      if (isEmployeePortal) {
+        const res = await api.get("/me/organization/announcements", {
+          params: {
+            tab: "all",
+            search: search.trim() || undefined,
+          },
+        });
+        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      }
       const res = await api.get("/hr/organization/announcements", {
         params: {
           limit: 100,
@@ -171,8 +187,8 @@ export default function AnnouncementsPage() {
   });
 
   const { data: analyticsData, isLoading: analyticsLoading } = useQuery<any>({
-    queryKey: ["announcement-analytics", analyticsTarget?.id],
-    enabled: Boolean(analyticsTarget?.id),
+    queryKey: ["announcement-analytics", tenantId, analyticsTarget?.id],
+    enabled: Boolean(tenantId && analyticsTarget?.id && !isEmployeePortal),
     queryFn: async () => {
       const res = await api.get(`/hr/organization/announcements/${analyticsTarget!.id}/analytics`);
       return res?.data || res || {};

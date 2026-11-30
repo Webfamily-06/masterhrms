@@ -13,6 +13,7 @@ import {
   resolveWhatsAppGatewayConfig,
   sendMetaWhatsAppText,
 } from "../services/whatsapp-platform.service";
+import { getCanonicalPublicOrigin } from "../services/whatsapp-embedded-signup.service";
 
 const HR_WA_ROLES = [
   "super_admin",
@@ -105,6 +106,7 @@ hrWhatsappBotRouter.get("/overview", async (req: AuthRequest, res: Response) => 
       logs,
       employees,
       webhookUrlPath: "/api/public/whatsapp-ess/webhook",
+      webhookUrl: `${getCanonicalPublicOrigin()}/api/public/whatsapp-ess/webhook`,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to load WhatsApp Bot console." });
@@ -328,8 +330,8 @@ publicWhatsappWebhookRouter.get("/embedded-signup-callback", (req, res: Response
 
 publicWhatsappWebhookRouter.get("/webhook", async (req, res: Response) => {
   try {
-    const mode = req.query["hub.mode"];
-    const token = String(req.query["hub.verify_token"] || "");
+    const mode = String(req.query["hub.mode"] || "").trim();
+    const token = String(req.query["hub.verify_token"] || "").trim();
     const challenge = req.query["hub.challenge"];
 
     if (mode !== "subscribe" || !challenge) {
@@ -342,16 +344,17 @@ publicWhatsappWebhookRouter.get("/webhook", async (req, res: Response) => {
       resolveWhatsAppGatewayConfig(),
     ]);
 
-    const envToken = process.env.WHATSAPP_VERIFY_TOKEN || "masterhrms-wa-verify";
+    const envToken = String(process.env.WHATSAPP_VERIFY_TOKEN || "masterhrms-wa-verify").trim();
     const accepted =
       Boolean(match) ||
-      (Boolean(platformWa.verifyToken) && token === platformWa.verifyToken) ||
+      (Boolean(platformWa.verifyToken) && token === String(platformWa.verifyToken).trim()) ||
       token === envToken;
 
     if (!accepted) {
-      return res.status(403).send("Forbidden: Invalid verify_token");
+      return res.status(403).type("text/plain").send("Forbidden: Invalid verify_token");
     }
 
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
     return res.status(200).send(String(challenge));
   } catch (err: any) {
     return res.status(500).json({ error: err.message });

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { getPlatformBaseDomain } from "@/lib/platform-domain";
+import { getCanonicalPublicOrigin } from "@/lib/platform-domain";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent } from "@/components/ui/card";
@@ -303,10 +303,7 @@ const PUSHER_CLUSTERS = [
 const MASK = "••••••••••••••••";
 
 function getOAuthBackendOrigin() {
-  if (typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
-    return `${window.location.protocol}//api.${getPlatformBaseDomain()}`;
-  }
-  return "http://localhost:4000";
+  return getCanonicalPublicOrigin();
 }
 
 function isSecretSet(val: any): boolean {
@@ -779,11 +776,7 @@ export function PlatformIntegrationsStudio() {
         hasKey: isSecretSet(g.messaging["messaging.sms_api_key"]),
       });
     } else if (id === "whatsapp-embedded-signup") {
-      const detectedDomain = getPlatformBaseDomain();
-      const prodBaseDomain =
-        !detectedDomain || detectedDomain === "localhost" || detectedDomain === "127.0.0.1"
-          ? (process.env.NEXT_PUBLIC_PLATFORM_DOMAIN || "masterhrms.com").replace(/^https?:\/\//, "").replace(/\/.*$/, "")
-          : detectedDomain;
+      const publicOrigin = getCanonicalPublicOrigin();
       setDraft({
         embeddedSignupEnabled: g.messaging["messaging.whatsapp_embedded_signup_enabled"] !== false,
         metaAppId: String(g.messaging["messaging.whatsapp_meta_app_id"] || ""),
@@ -791,10 +784,8 @@ export function PlatformIntegrationsStudio() {
         appSecret: isSecretSet(g.messaging["messaging.whatsapp_app_secret"]) ? MASK : "",
         hasAppSecret: isSecretSet(g.messaging["messaging.whatsapp_app_secret"]),
         verifyToken: String(g.messaging["messaging.whatsapp_verify_token"] || "masterhrms-wa-verify"),
-        localhostOAuthCallback: "http://localhost:4000/api/public/whatsapp-ess/embedded-signup-callback",
-        prodOAuthCallback: `https://api.${prodBaseDomain}/api/public/whatsapp-ess/embedded-signup-callback`,
-        localhostWebhookUrl: "http://localhost:4000/api/public/whatsapp-ess/webhook",
-        prodWebhookUrl: `https://api.${prodBaseDomain}/api/public/whatsapp-ess/webhook`,
+        prodOAuthCallback: `${publicOrigin}/api/public/whatsapp-ess/embedded-signup-callback`,
+        prodWebhookUrl: `${publicOrigin}/api/public/whatsapp-ess/webhook`,
       });
     } else if (id === "whatsapp") {
       const metaInfo = (g.messaging["messaging.whatsapp_embedded_signup_meta"] || {}) as Record<string, any>;
@@ -1884,7 +1875,7 @@ export function PlatformIntegrationsStudio() {
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-foreground">Enable Meta Embedded Signup Flow</p>
                         <p className="text-[11px] text-muted-foreground">
-                          Allows Super Admin and all Tenants to click &ldquo;Using Embedded Signup&rdquo; inside WhatsApp modules on both Localhost &amp; Production.
+                          Allows Super Admin and all Tenants to click &ldquo;Using Embedded Signup&rdquo; inside WhatsApp modules using your configured production HTTPS callback.
                         </p>
                       </div>
                       <Switch
@@ -1925,62 +1916,39 @@ export function PlatformIntegrationsStudio() {
                       hasStored={draft.hasAppSecret}
                     />
 
-                    {/* Valid OAuth Redirect URIs for Localhost & Production */}
+                    {/* Valid OAuth Redirect URI (.env Production HTTPS) */}
                     <div className="rounded-lg border border-border/80 bg-muted/20 p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <i className="ph ph-globe text-base text-primary" />
-                          <span className="text-xs font-bold text-foreground">Valid OAuth Redirect URIs (Localhost + Production)</span>
+                          <span className="text-xs font-bold text-foreground">Valid OAuth Redirect URI (Production HTTPS)</span>
                         </div>
                         <Badge variant="info" className="text-[10px]">Facebook Login for Business</Badge>
                       </div>
 
-                      <div className="space-y-2">
-                        <div className="space-y-1">
-                          <Label className="text-[11px] font-semibold text-muted-foreground">Localhost Testing Redirect URI</Label>
-                          <div className="flex items-center gap-1.5">
-                            <Input readOnly data-testid="embedded-localhost-oauth-uri" value={draft.localhostOAuthCallback || ""} className="h-8 text-[11px] font-mono bg-background" />
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-8 px-2.5 shrink-0"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(draft.localhostOAuthCallback || "");
-                                setCopiedFieldKey("local-oauth");
-                                toast.success("Localhost OAuth Redirect URI copied");
-                                setTimeout(() => setCopiedFieldKey(null), 1800);
-                              }}
-                            >
-                              {copiedFieldKey === "local-oauth" ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
-                            </Button>
-                          </div>
-                        </div>
-
-                        <div className="space-y-1">
-                          <Label className="text-[11px] font-semibold text-muted-foreground">Production Redirect URI</Label>
-                          <div className="flex items-center gap-1.5">
-                            <Input readOnly data-testid="embedded-prod-oauth-uri" value={draft.prodOAuthCallback || ""} className="h-8 text-[11px] font-mono bg-background" />
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-8 px-2.5 shrink-0"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(draft.prodOAuthCallback || "");
-                                setCopiedFieldKey("prod-oauth");
-                                toast.success("Production OAuth Redirect URI copied");
-                                setTimeout(() => setCopiedFieldKey(null), 1800);
-                              }}
-                            >
-                              {copiedFieldKey === "prod-oauth" ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
-                            </Button>
-                          </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-[11px] font-semibold text-muted-foreground">Production OAuth Redirect URI (.env Configured)</Label>
+                        <div className="flex items-center gap-1.5">
+                          <Input readOnly data-testid="embedded-prod-oauth-uri" value={draft.prodOAuthCallback || ""} className="h-8 text-[11px] font-mono bg-background" />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-2.5 shrink-0"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(draft.prodOAuthCallback || "");
+                              setCopiedFieldKey("prod-oauth");
+                              toast.success("Production OAuth Redirect URI copied");
+                              setTimeout(() => setCopiedFieldKey(null), 1800);
+                            }}
+                          >
+                            {copiedFieldKey === "prod-oauth" ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                          </Button>
                         </div>
                       </div>
 
                       <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        Paste both URIs under <span className="font-semibold text-foreground">Meta App Dashboard &rarr; Facebook Login for Business &rarr; Settings &rarr; Valid OAuth Redirect URIs</span>. On <code className="font-mono text-[10px]">http://localhost</code> MasterHRMS automatically uses the Meta OAuth Dialog Popup; on HTTPS Production it uses the Meta JS SDK Popup with OAuth fallback.
+                        Paste this exact HTTPS URL under <span className="font-semibold text-foreground">Meta App Dashboard &rarr; Facebook Login for Business &rarr; Settings &rarr; Valid OAuth Redirect URIs</span>. Resolved from your production <code className="font-mono text-[10px]">PUBLIC_APP_URL</code> / <code className="font-mono text-[10px]">NEXT_PUBLIC_APP_URL</code> environment config (Meta does not allow <code className="font-mono text-[10px]">localhost</code>).
                       </p>
                     </div>
 
@@ -1996,9 +1964,9 @@ export function PlatformIntegrationsStudio() {
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div className="space-y-1">
-                          <Label className="text-[11px] font-semibold text-muted-foreground">Production Webhook URL</Label>
+                          <Label className="text-[11px] font-semibold text-muted-foreground">Production Webhook Callback URL</Label>
                           <div className="flex items-center gap-1.5">
-                            <Input readOnly value={draft.prodWebhookUrl || ""} className="h-8 text-[11px] font-mono bg-background" />
+                            <Input readOnly data-testid="embedded-prod-webhook-url" value={draft.prodWebhookUrl || ""} className="h-8 text-[11px] font-mono bg-background" />
                             <Button
                               type="button"
                               size="sm"
@@ -2056,6 +2024,9 @@ export function PlatformIntegrationsStudio() {
                           </div>
                         </div>
                       </div>
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        Keep <span className="font-semibold text-foreground">&ldquo;Attach a client certificate to Webhook requests&rdquo;</span> turned <span className="font-semibold text-foreground">OFF</span> in Meta Webhooks settings so Vercel Edge TLS verifies cleanly with HTTP 200.
+                      </p>
                     </div>
                   </>
                 )}
@@ -2129,7 +2100,7 @@ export function PlatformIntegrationsStudio() {
                             </Badge>
                           </div>
                           <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-                            Uses Meta Embedded Signup config (Localhost &amp; Prod)
+                            Uses Meta Embedded Signup config (Production HTTPS)
                           </p>
                         </div>
                       </button>
@@ -2266,7 +2237,7 @@ export function PlatformIntegrationsStudio() {
                           </div>
 
                           <p className="text-[11px] text-muted-foreground leading-relaxed">
-                            In Meta App Dashboard go to <span className="font-semibold text-foreground">WhatsApp &rarr; Configuration &rarr; Webhook</span>, paste the Callback URL and Verify Token above, verify, and subscribe to the <code className="px-1 py-0.5 rounded bg-muted text-foreground font-mono text-[10px]">messages</code> field.
+                            In Meta App Dashboard go to <span className="font-semibold text-foreground">WhatsApp &rarr; Configuration &rarr; Webhook</span>, paste the Callback URL and Verify Token above, keep <span className="font-semibold text-foreground">Attach a client certificate</span> turned <span className="font-semibold text-foreground">OFF</span>, click <span className="font-semibold text-foreground">Verify and save</span>, and subscribe to <code className="px-1 py-0.5 rounded bg-muted text-foreground font-mono text-[10px]">messages</code>.
                           </p>
                         </div>
 

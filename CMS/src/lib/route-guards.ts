@@ -93,7 +93,7 @@ export function getClientAuthState(): AuthUserState {
   const isTenantAdmin =
     isSuperAdmin ||
     normalizedRoles.some((r) =>
-      ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner", "hradmin", "hr_admin"].includes(r)
+      ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner", "hradmin", "hr_admin", "hrmanager", "hr_manager", "hr"].includes(r)
     ) ||
     roleName.includes("admin") ||
     roleName.includes("owner") ||

@@ -11,6 +11,52 @@ import {
 const META_GRAPH_VERSION = "v20.0";
 const META_GRAPH_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
 
+/**
+ * Resolves the canonical zero-redirect HTTPS production origin from .env.
+ * Meta strictly disallows localhost and rejects 308 redirects on webhook validation,
+ * so this ALWAYS returns a valid public HTTPS origin (e.g. https://www.masterhrms.com).
+ */
+export function getCanonicalPublicOrigin(): string {
+  const candidates = [
+    process.env.PUBLIC_APP_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.PRODUCTION_APP_URL,
+    process.env.APP_URL,
+    process.env.FRONTEND_URL,
+  ];
+
+  for (const raw of candidates) {
+    const cleaned = String(raw || "").trim().replace(/\/+$/, "");
+    if (!cleaned) continue;
+    try {
+      const parsed = new URL(cleaned.startsWith("http") ? cleaned : `https://${cleaned}`);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host === "0.0.0.0" ||
+        host.endsWith(".localhost") ||
+        host.startsWith("api.")
+      ) {
+        continue;
+      }
+      // Apex masterhrms.com 308-redirects to www.masterhrms.com on Vercel; Meta requires direct 200 OK
+      const canonicalHost = host === "masterhrms.com" ? "www.masterhrms.com" : host;
+      return `https://${canonicalHost}`;
+    } catch {
+      continue;
+    }
+  }
+
+  const fallbackDomain = String(process.env.PRODUCTION_FALLBACK_DOMAIN || "masterhrms.com")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "");
+  const canonicalHost = fallbackDomain === "masterhrms.com" ? "www.masterhrms.com" : fallbackDomain;
+  return `https://${canonicalHost}`;
+}
+
 export type EmbeddedSignupTargetScope = "PLATFORM" | "TENANT";
 
 export interface EmbeddedSignupPlatformConfig {
@@ -21,8 +67,11 @@ export interface EmbeddedSignupPlatformConfig {
   configId: string;
   hasAppSecret: boolean;
   graphVersion: string;
+  publicOrigin: string;
   webhookPath: string;
   oauthCallbackPath: string;
+  webhookUrl: string;
+  oauthCallbackUrl: string;
   verifyToken: string;
   defaultTemplate: string;
   templateLanguage: string;
@@ -110,6 +159,10 @@ export class WhatsAppEmbeddedSignupService {
     if (!appSecret) missingFields.push("Meta App Secret");
     if (!configId) missingFields.push("Embedded Signup Configuration ID");
 
+    const publicOrigin = getCanonicalPublicOrigin();
+    const webhookPath = "/api/public/whatsapp-ess/webhook";
+    const oauthCallbackPath = "/api/public/whatsapp-ess/embedded-signup-callback";
+
     return {
       embeddedSignupEnabled,
       ready: embeddedSignupEnabled && missingFields.length === 0,
@@ -118,8 +171,11 @@ export class WhatsAppEmbeddedSignupService {
       configId,
       hasAppSecret: Boolean(appSecret),
       graphVersion: META_GRAPH_VERSION,
-      webhookPath: "/api/public/whatsapp-ess/webhook",
-      oauthCallbackPath: "/api/public/whatsapp-ess/embedded-signup-callback",
+      publicOrigin,
+      webhookPath,
+      oauthCallbackPath,
+      webhookUrl: `${publicOrigin}${webhookPath}`,
+      oauthCallbackUrl: `${publicOrigin}${oauthCallbackPath}`,
       verifyToken,
       defaultTemplate,
       templateLanguage,
@@ -356,9 +412,28 @@ export class WhatsAppEmbeddedSignupService {
       client_secret: secrets.appSecret,
       code,
     });
-    // Meta requires redirect_uri ONLY when the code came from /dialog/oauth (localhost / OAuth dialog popup)
-    if (params.redirectUri && params.flowMode !== "js_sdk") {
-      tokenBody.set("redirect_uri", String(params.redirectUri).trim());
+    // Meta requires redirect_uri ONLY when the code came from /dialog/oauth (never localhost; always canonical production HTTPS URL)
+    if (params.flowMode !== "js_sdk") {
+      const canonicalCallback = `${getCanonicalPublicOrigin()}/api/public/whatsapp-ess/embedded-signup-callback`;
+      let resolvedRedirect = canonicalCallback;
+      if (params.redirectUri) {
+        try {
+          const parsed = new URL(String(params.redirectUri).trim());
+          const host = parsed.hostname.toLowerCase();
+          if (
+            parsed.protocol === "https:" &&
+            host !== "localhost" &&
+            host !== "127.0.0.1" &&
+            !host.endsWith(".localhost") &&
+            !host.startsWith("api.")
+          ) {
+            resolvedRedirect = parsed.toString();
+          }
+        } catch {
+          resolvedRedirect = canonicalCallback;
+        }
+      }
+      tokenBody.set("redirect_uri", resolvedRedirect);
     }
 
     const tokenRes = await metaFetchJson(`${META_GRAPH_BASE}/oauth/access_token`, {
