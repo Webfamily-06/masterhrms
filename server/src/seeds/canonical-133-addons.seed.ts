@@ -2831,7 +2831,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Bell-Curve Target vs Actual Distribution",
       "Continuous Feedback & 1:1 Check-in Notes"
     ],
-    "icon": "/addons-icons/Performance.png",
+    "icon": "/addons-icons/PerformanceManagement.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -2853,7 +2853,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Automatic Retroactive Payroll Arrears Injection",
       "Revision Letters with Sandbox e-Sign & 50% Wage Validation"
     ],
-    "icon": "/addons-icons/Payroll.png",
+    "icon": "/addons-icons/BudgetPlanner.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -2875,7 +2875,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "BGV Order Orchestration (Employment, Education, Address, Court)",
       "Labour Code Appointment Letter e-Sign & 1-Click Day-1 Employee Creation"
     ],
-    "icon": "/addons-icons/Onboarding.png",
+    "icon": "/addons-icons/RecruitmentATS.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -2897,7 +2897,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Field Force GPS Customer Visit Logs & Route Distance",
       "Shared Shop-Floor Kiosk Mode & Idempotent Offline Punch Sync"
     ],
-    "icon": "/addons-icons/Attendance.png",
+    "icon": "/addons-icons/BiometricAttendance.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -2919,7 +2919,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Conversational Helpdesk Ticket Creation",
       "Built-in Sandbox Simulator & Meta Cloud API Webhook Ready"
     ],
-    "icon": "/addons-icons/WhatsApp.png",
+    "icon": "/addons-icons/WhatsAppChat.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -2941,7 +2941,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Peer-to-Peer Core-Value Kudos & Points Wallet",
       "Reward Catalog & HR Fulfillment Tracking"
     ],
-    "icon": "/addons-icons/Engagement.png",
+    "icon": "/addons-icons/Feedback.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -2963,7 +2963,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Corporate NPS Employer Contribution Configuration",
       "ESOP Grant & Automated Cliff/Monthly Vesting Valuation"
     ],
-    "icon": "/addons-icons/Benefits.png",
+    "icon": "/addons-icons/GoogleWallet.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -2985,7 +2985,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Auto-Generated Annual POSH Section 21 Disclosure Summary",
       "India Statutory Calendar (EPF, ESIC, TDS, PT, LWF, Form 138)"
     ],
-    "icon": "/addons-icons/Compliance.png",
+    "icon": "/addons-icons/DigitalCertificate.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -3007,7 +3007,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Manpower Requisition Approval Workflow",
       "1-Click Auto-Create Live JobPosting in Recruitment ATS"
     ],
-    "icon": "/addons-icons/Workforce.png",
+    "icon": "/addons-icons/Planning.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -3029,7 +3029,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Rehire Eligibility Governance (Eligible / Conditional / Blocked)",
       "Alumni Directory & Boomerang Rehire Pipeline"
     ],
-    "icon": "/addons-icons/Offboarding.png",
+    "icon": "/addons-icons/RequestManagement.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -3051,7 +3051,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Automated State Minimum Wage Compliance Auditor",
       "Principal Employer Compliance Register (Form XIII Summary)"
     ],
-    "icon": "/addons-icons/Factory.png",
+    "icon": "/addons-icons/Rotas.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -3073,7 +3073,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Ready-Now / 1–2 Year Successor Bench Strength Analytics",
       "9-Box Performance Integration & Career Development Plans"
     ],
-    "icon": "/addons-icons/Succession.png",
+    "icon": "/addons-icons/RoadmapCentral.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -3095,7 +3095,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Instant IMPS Payout Adapter (Sandbox / Refyne / SalarySe Ready)",
       "Automatic Monthly Payroll Recovery Ledger"
     ],
-    "icon": "/addons-icons/Payroll.png",
+    "icon": "/addons-icons/PettyCash.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -3117,7 +3117,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Monthly CTC & Payroll Cost Trend Analysis",
       "Interactive Natural-Language HR Query Copilot"
     ],
-    "icon": "/addons-icons/Analytics.png",
+    "icon": "/addons-icons/SmartDashboardAnalytics.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -3139,7 +3139,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Persistent Per-Employee Language Preference",
       "Live Connected Attendance, Leave & Payslip Cards"
     ],
-    "icon": "/addons-icons/Vernacular.png",
+    "icon": "/addons-icons/InnovationCenter.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -3161,7 +3161,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "TallyPrime Payroll Journal XML & Zoho Books CSV Exporter",
       "Slack & MS Teams Interactive Approval Card Webhooks"
     ],
-    "icon": "/addons-icons/Integrations.png",
+    "icon": "/addons-icons/APIModule.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",
@@ -3183,7 +3183,7 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
       "Uniform & PPE Safety Gear Issuance Register",
       "Automated PPE Expiry & Replacement Renewal Alerts"
     ],
-    "icon": "/addons-icons/Factory.png",
+    "icon": "/addons-icons/Assets.png",
     "featured": true,
     "status": "active",
     "developer": "Master ERP Core Team",

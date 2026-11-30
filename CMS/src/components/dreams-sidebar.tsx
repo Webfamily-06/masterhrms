@@ -185,6 +185,28 @@ interface DreamsSidebarProps {
   onToggleFullView?: () => void;
 }
 
+function AddonSectionHeading({
+  label,
+  tag = "ADD-ON",
+  icon = "ph-puzzle-piece",
+}: {
+  label: string;
+  tag?: string;
+  icon?: string;
+}) {
+  return (
+    <li className="menu-title menu-title-addon">
+      <div className="menu-title-addon-inner">
+        <span className="menu-title-addon-label">
+          <i className={cn("ph-duotone", icon)} aria-hidden="true" />
+          <span className="menu-title-addon-text">{label.toUpperCase()}</span>
+        </span>
+        <span className="menu-title-addon-badge">{tag}</span>
+      </div>
+    </li>
+  );
+}
+
 export function DreamsSidebar({
   profile,
   collapsed,
@@ -767,44 +789,50 @@ export function DreamsSidebar({
                                     child.path !== "/me" &&
                                     child.path !== "/me/dashboard" &&
                                     currentPath.startsWith(child.path + "/")));
-                              return (
-                                <li key={child.path || child.label}>
-                                  <Link
-                                    to={child.path!}
-                                    onClick={onCloseMobile}
-                                    className={cn(isChildActive && "active")}
-                                  >
-                                    {child.label}
-                                  </Link>
-                                </li>
-                              );
-                            })}
-                          </ul>
+                                return (
+                                  <li key={child.path || child.label}>
+                                    <Link
+                                      to={child.path!}
+                                      onClick={onCloseMobile}
+                                      className={cn(isChildActive && "active")}
+                                    >
+                                      <span className="truncate flex-1">{child.label}</span>
+                                      {child.addonSlug && (
+                                        <span className="sidebar-addon-pill">Add-on</span>
+                                      )}
+                                    </Link>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </li>
+                        );
+                      }
+
+                      const isActive =
+                        item.path &&
+                        (currentPath === item.path ||
+                          (item.path === "/me/dashboard" && currentPath === "/me") ||
+                          (item.path !== "/me" &&
+                            item.path !== "/me/dashboard" &&
+                            currentPath.startsWith(item.path + "/")));
+                      const iconClass = item.icon || "ph-circle";
+
+                      return (
+                        <li key={item.path || item.label}>
+                          <Link
+                            to={item.path!}
+                            onClick={onCloseMobile}
+                            className={cn(isActive && "active")}
+                          >
+                            <i className={cn("ph-duotone", iconClass)}></i>
+                            <span>{item.label}</span>
+                            {item.addonSlug && (
+                              <span className="sidebar-addon-pill">Add-on</span>
+                            )}
+                          </Link>
                         </li>
                       );
-                    }
-
-                    const isActive =
-                      item.path &&
-                      (currentPath === item.path ||
-                        (item.path === "/me/dashboard" && currentPath === "/me") ||
-                        (item.path !== "/me" &&
-                          item.path !== "/me/dashboard" &&
-                          currentPath.startsWith(item.path + "/")));
-                    const iconClass = item.icon || "ph-circle";
-
-                    return (
-                      <li key={item.path || item.label}>
-                        <Link
-                          to={item.path!}
-                          onClick={onCloseMobile}
-                          className={cn(isActive && "active")}
-                        >
-                          <i className={cn("ph-duotone", iconClass)}></i>
-                          <span>{item.label}</span>
-                        </Link>
-                      </li>
-                    );
                   })}
                 </Fragment>
               ))}
@@ -854,11 +882,21 @@ export function DreamsSidebar({
             </ul>
           ) : isHrView ? (
             <ul>
-              {filteredHrSidebar.map((section) => (
+              {filteredHrSidebar.map((section) => {
+                const isAddonSection = section.label.toLowerCase().includes("add-on");
+                return (
                 <Fragment key={section.label}>
-                  <li className="menu-title">
-                    <span>{section.label.toUpperCase()}</span>
-                  </li>
+                  {isAddonSection ? (
+                    <AddonSectionHeading
+                      label={section.label}
+                      tag="ADD-ONS"
+                      icon="ph-puzzle-piece"
+                    />
+                  ) : (
+                    <li className="menu-title">
+                      <span>{section.label.toUpperCase()}</span>
+                    </li>
+                  )}
                   {section.children?.map((item) => {
                     if (item.children && item.children.length > 0) {
                       const menuKey =
@@ -916,7 +954,10 @@ export function DreamsSidebar({
                                     onClick={onCloseMobile}
                                     className={cn(isChildActive && "active")}
                                   >
-                                    {child.label}
+                                    <span className="truncate flex-1">{child.label}</span>
+                                    {!isAddonSection && child.addonSlug && (
+                                      <span className="sidebar-addon-pill">Add-on</span>
+                                    )}
                                   </Link>
                                 </li>
                               );
@@ -948,12 +989,16 @@ export function DreamsSidebar({
                         >
                           <i className={cn("ph-duotone", iconClass)}></i>
                           <span>{item.label}</span>
+                          {!isAddonSection && item.addonSlug && (
+                            <span className="sidebar-addon-pill">Add-on</span>
+                          )}
                         </Link>
                       </li>
                     );
                   })}
                 </Fragment>
-              ))}
+                );
+              })}
 
               {/* ===================== STANDALONE APPLICATION MODULES (HR VIEW) ===================== */}
               {(() => {
@@ -964,9 +1009,11 @@ export function DreamsSidebar({
                   <>
                     {standaloneModules.map((mod) => (
                       <React.Fragment key={mod.id}>
-                        <li className="menu-title">
-                          <span>{mod.menuTitle}</span>
-                        </li>
+                        <AddonSectionHeading
+                          label={mod.menuTitle}
+                          tag="ADD-ON"
+                          icon={mod.icon || "ph-puzzle-piece"}
+                        />
                         {mod.navigationMode === "standalone_with_submenu" ? (
                           <li className="submenu">
                             <a
@@ -1025,9 +1072,11 @@ export function DreamsSidebar({
 
                 return (
                   <>
-                    <li className="menu-title">
-                      <span>EXTENSIONS & ADD-ONS</span>
-                    </li>
+                    <AddonSectionHeading
+                      label="EXTENSIONS & ADD-ONS"
+                      tag="EXT"
+                      icon="ph-sparkle"
+                    />
                     <li className="submenu">
                       <a
                         href="#"
@@ -1372,6 +1421,7 @@ export function DreamsSidebar({
                 >
                   <i className="ph-duotone ph-sparkle text-purple-600"></i>
                   <span>AI Center</span>
+                  <span className="sidebar-addon-pill">Add-on</span>
                   <span className="menu-arrow"></span>
                 </a>
                 <ul style={{ display: !isMini && openMenus.aiCenter ? "block" : "none" }}>
@@ -2045,9 +2095,11 @@ export function DreamsSidebar({
               )}
 
               {/* ===================== 13. MEMBERSHIP & ADD-ONS ===================== */}
-              <li className="menu-title">
-                <span>MEMBERSHIP & ADD-ONS</span>
-              </li>
+              <AddonSectionHeading
+                label="MEMBERSHIP & ADD-ONS"
+                tag="ADD-ONS"
+                icon="ph-puzzle-piece"
+              />
               <li>
                 <Link to="/tenant/addon" onClick={onCloseMobile} className={cn(currentPath === "/tenant/addon" && "active")}>
                   <i className="ph-duotone ph-storefront text-indigo-500"></i>
@@ -2089,6 +2141,7 @@ export function DreamsSidebar({
                     >
                       <i className="ph-duotone ph-sparkle"></i>
                       <span>Installed Add-ons</span>
+                      <span className="sidebar-addon-pill">{extensionItems.length}</span>
                       <span className="menu-arrow"></span>
                     </a>
                     <ul style={{ display: !isMini && openMenus.extensions ? "block" : "none" }}>

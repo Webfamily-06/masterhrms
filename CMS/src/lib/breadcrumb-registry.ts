@@ -189,7 +189,9 @@ export const ROUTE_BREADCRUMBS: Record<string, BreadcrumbItem[]> = {
   "/okr": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "HRM Suite", href: "/hr/dashboard" }, { label: "Objectives & Key Results" }],
 
   // Extensions & Add-ons
-  "/marketplace": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Extensions", href: "/marketplace" }, { label: "Add-ons Marketplace" }],
+  "/marketplace": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Extensions", href: "/tenant/addon" }, { label: "Add-ons Marketplace" }],
+  "/tenant/addon": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Workspace", href: "/tenant/dashboard" }, { label: "Add-ons Marketplace" }],
+  "/tenant/addons": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Workspace", href: "/tenant/dashboard" }, { label: "Add-ons Marketplace" }],
 
   // E-Commerce Standalone Module
   "/integrations": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "E-Commerce", href: "/integrations" }, { label: "WooCommerce Sync" }],

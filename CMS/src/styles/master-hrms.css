@@ -630,6 +630,85 @@ html:not(.dark) .sidebar .sidebar-logo img.dark\:block.hidden,
   display: none !important;
 }
 
+/* Visually distinct Add-on / Extension Section Headings (differentiated from core menus) */
+.sidebar .sidebar-menu ul li.menu-title.menu-title-addon {
+  padding: 12px 4px 6px 4px !important;
+  margin-top: 8px !important;
+  border-top: 1px dashed var(--border) !important;
+}
+.sidebar .sidebar-menu ul li.menu-title.menu-title-addon .menu-title-addon-inner {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  padding: 5px 9px !important;
+  border-radius: 8px !important;
+  background-color: color-mix(in srgb, var(--primary) 10%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, transparent) !important;
+}
+.sidebar .sidebar-menu ul li.menu-title.menu-title-addon .menu-title-addon-label {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  color: var(--primary) !important;
+}
+.sidebar .sidebar-menu ul li.menu-title.menu-title-addon .menu-title-addon-label i {
+  font-size: 13px !important;
+  flex-shrink: 0 !important;
+  color: var(--primary) !important;
+}
+.sidebar .sidebar-menu ul li.menu-title.menu-title-addon span.menu-title-addon-text {
+  display: inline-block !important;
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.05em !important;
+  text-transform: uppercase !important;
+  color: var(--primary) !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+.sidebar .sidebar-menu ul li.menu-title.menu-title-addon span.menu-title-addon-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  font-size: 8.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.05em !important;
+  text-transform: uppercase !important;
+  line-height: 1.4 !important;
+  padding: 1px 6px !important;
+  border-radius: 999px !important;
+  background-color: var(--primary) !important;
+  color: var(--primary-foreground) !important;
+}
+
+/* Subtle micro-pill for Add-on items nested inside core HR/Employee sections */
+.sidebar .sidebar-menu span.sidebar-addon-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex: 0 0 auto !important;
+  margin-left: 6px !important;
+  padding: 1px 6px !important;
+  border-radius: 999px !important;
+  font-size: 9px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+  line-height: 1.35 !important;
+  white-space: nowrap !important;
+  background-color: color-mix(in srgb, var(--primary) 12%, transparent) !important;
+  color: var(--primary) !important;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, transparent) !important;
+}
+.sidebar .sidebar-menu a.active span.sidebar-addon-pill {
+  background-color: color-mix(in srgb, var(--primary) 18%, transparent) !important;
+}
+
 /* Main menu links */
 .sidebar .sidebar-menu ul li > a,
 .sidebar .sidebar-menu > ul > li > a,
@@ -688,9 +767,9 @@ html:not(.dark) .sidebar .sidebar-logo img.dark\:block.hidden,
   justify-content: center !important;
   color: inherit !important;
 }
-.sidebar .sidebar-menu ul li > a span:not(.menu-arrow),
-.sidebar .sidebar-menu > ul > li > a span:not(.menu-arrow),
-.sidebar .sidebar-menu > ul > li.submenu > a span:not(.menu-arrow) {
+.sidebar .sidebar-menu ul li > a span:not(.menu-arrow):not(.sidebar-addon-pill),
+.sidebar .sidebar-menu > ul > li > a span:not(.menu-arrow):not(.sidebar-addon-pill),
+.sidebar .sidebar-menu > ul > li.submenu > a span:not(.menu-arrow):not(.sidebar-addon-pill) {
   display: inline-block !important;
   flex: 1 1 auto !important;
   font-family: inherit !important;
@@ -979,8 +1058,15 @@ html:not(.dark) .sidebar .sidebar-logo img.dark\:block.hidden,
     justify-content: center !important;
   }
 
-  body.mini-sidebar:not(.expand-menu) .sidebar .sidebar-menu ul li.menu-title span {
+  body.mini-sidebar:not(.expand-menu) .sidebar .sidebar-menu ul li.menu-title span,
+  body.mini-sidebar:not(.expand-menu) .sidebar .sidebar-menu ul li.menu-title.menu-title-addon .menu-title-addon-inner,
+  body.mini-sidebar:not(.expand-menu) .sidebar .sidebar-menu span.sidebar-addon-pill {
     display: none !important;
+  }
+
+  body.mini-sidebar:not(.expand-menu) .sidebar .sidebar-menu ul li.menu-title.menu-title-addon {
+    border-top: none !important;
+    margin: 6px 0 !important;
   }
 
   body.mini-sidebar:not(.expand-menu) .sidebar .sidebar-menu ul li.menu-title::before {
@@ -989,6 +1075,12 @@ html:not(.dark) .sidebar .sidebar-logo img.dark\:block.hidden,
     width: 32px !important;
     height: 1px !important;
     background-color: var(--border) !important;
+  }
+
+  body.mini-sidebar:not(.expand-menu) .sidebar .sidebar-menu ul li.menu-title.menu-title-addon::before {
+    background-color: var(--primary) !important;
+    height: 2px !important;
+    opacity: 0.55 !important;
   }
 
   body.mini-sidebar .navbar-header,
@@ -1026,6 +1118,13 @@ html:not(.dark) .sidebar .sidebar-logo img.dark\:block.hidden,
   }
   body.mini-sidebar.expand-menu .sidebar .sidebar-menu ul li.menu-title span {
     display: block !important;
+  }
+  body.mini-sidebar.expand-menu .sidebar .sidebar-menu ul li.menu-title.menu-title-addon .menu-title-addon-inner {
+    display: flex !important;
+  }
+  body.mini-sidebar.expand-menu .sidebar .sidebar-menu ul li.menu-title.menu-title-addon span.menu-title-addon-badge,
+  body.mini-sidebar.expand-menu .sidebar .sidebar-menu span.sidebar-addon-pill {
+    display: inline-flex !important;
   }
   body.mini-sidebar.expand-menu .sidebar .sidebar-menu ul li.menu-title::before {
     display: none !important;
@@ -2183,6 +2282,20 @@ html[data-sidebar-style="colored"] body #sidebar.sidebar :is(.sidebar-logo, .sid
 html[data-sidebar-style="colored"] body #sidebar.sidebar .sidebar-menu ul li.menu-title span {
   color: rgba(255, 255, 255, 0.72) !important;
 }
+html[data-sidebar-style="colored"] body #sidebar.sidebar .sidebar-menu ul li.menu-title.menu-title-addon .menu-title-addon-inner {
+  background-color: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+}
+html[data-sidebar-style="colored"] body #sidebar.sidebar .sidebar-menu ul li.menu-title.menu-title-addon span.menu-title-addon-text,
+html[data-sidebar-style="colored"] body #sidebar.sidebar .sidebar-menu ul li.menu-title.menu-title-addon .menu-title-addon-label i {
+  color: #ffffff !important;
+}
+html[data-sidebar-style="colored"] body #sidebar.sidebar .sidebar-menu ul li.menu-title.menu-title-addon span.menu-title-addon-badge,
+html[data-sidebar-style="colored"] body #sidebar.sidebar .sidebar-menu span.sidebar-addon-pill {
+  background-color: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.3) !important;
+}
 html[data-sidebar-style="colored"] body #sidebar.sidebar .sidebar-menu :is(a, button, span, p, i, svg) {
   color: rgba(255, 255, 255, 0.92) !important;
 }
@@ -2224,6 +2337,20 @@ html[data-sidebar-style="gradient"] body #sidebar.sidebar :is(.sidebar-logo, .si
 }
 html[data-sidebar-style="gradient"] body #sidebar.sidebar .sidebar-menu ul li.menu-title span {
   color: rgba(255, 255, 255, 0.68) !important;
+}
+html[data-sidebar-style="gradient"] body #sidebar.sidebar .sidebar-menu ul li.menu-title.menu-title-addon .menu-title-addon-inner {
+  background-color: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+}
+html[data-sidebar-style="gradient"] body #sidebar.sidebar .sidebar-menu ul li.menu-title.menu-title-addon span.menu-title-addon-text,
+html[data-sidebar-style="gradient"] body #sidebar.sidebar .sidebar-menu ul li.menu-title.menu-title-addon .menu-title-addon-label i {
+  color: #ffffff !important;
+}
+html[data-sidebar-style="gradient"] body #sidebar.sidebar .sidebar-menu ul li.menu-title.menu-title-addon span.menu-title-addon-badge,
+html[data-sidebar-style="gradient"] body #sidebar.sidebar .sidebar-menu span.sidebar-addon-pill {
+  background-color: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.3) !important;
 }
 html[data-sidebar-style="gradient"] body #sidebar.sidebar .sidebar-menu :is(a, button, span, p, i, svg) {
   color: rgba(255, 255, 255, 0.92) !important;

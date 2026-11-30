@@ -1850,14 +1850,83 @@ export class UnifiedCatalogService {
           }
         : undefined;
 
+      const CANONICAL_DEFAULT_ICONS: Record<string, string> = {
+        pos: "/addons-icons/Inventory.png",
+        crm: "/addons-icons/ContactManagement.png",
+        finance: "/addons-icons/DoubleEntryAccounting.png",
+        "notice-board": "/addons-icons/NoticeBoard.png",
+        "ai-ocr": "/addons-icons/AIDocument.png",
+        "tally-importer": "/addons-icons/DoubleEntryAccounting.png",
+        "multi-currency": "/addons-icons/FinancialGoal.png",
+        contracts: "/addons-icons/ContractTemplate.png",
+        "razorpay-gateway": "/Payment/razorpay.png",
+        "business-plan": "/addons-icons/BusinessModelCanvas.png",
+        "appraisal-cycles": "/addons-icons/PerformanceManagement.png",
+        "compensation-planning": "/addons-icons/BudgetPlanner.png",
+        "preboarding-bgv": "/addons-icons/RecruitmentATS.png",
+        "smart-attendance": "/addons-icons/BiometricAttendance.png",
+        "whatsapp-ess-bot": "/addons-icons/WhatsAppChat.png",
+        "engagement-suite": "/addons-icons/Feedback.png",
+        "benefits-admin": "/addons-icons/GoogleWallet.png",
+        "posh-compliance": "/addons-icons/DigitalCertificate.png",
+        "workforce-planning": "/addons-icons/Planning.png",
+        "exit-intelligence": "/addons-icons/RequestManagement.png",
+        "clra-management": "/addons-icons/Rotas.png",
+        "succession-skills": "/addons-icons/RoadmapCentral.png",
+        "earned-wage-access": "/addons-icons/PettyCash.png",
+        "people-analytics-ai": "/addons-icons/SmartDashboardAnalytics.png",
+        "vernacular-kiosk": "/addons-icons/InnovationCenter.png",
+        "enterprise-integrations": "/addons-icons/APIModule.png",
+        "plant-operations": "/addons-icons/Assets.png",
+      };
+
+      const BROKEN_LEGACY_ICONS = new Set([
+        "/addons-icons/TallyPrime.png",
+        "/addons-icons/MultiCurrencyFinancials.png",
+        "/addons-icons/Razorpay.png",
+        "/addons-icons/NeuralAIOCR.png",
+        "/addons-icons/ContractLifecycle.png",
+        "/addons-icons/EnterpriseBusinessPlan.png",
+        "/addons-icons/Performance.png",
+        "/addons-icons/Payroll.png",
+        "/addons-icons/Onboarding.png",
+        "/addons-icons/Attendance.png",
+        "/addons-icons/WhatsApp.png",
+        "/addons-icons/Engagement.png",
+        "/addons-icons/Benefits.png",
+        "/addons-icons/Compliance.png",
+        "/addons-icons/Workforce.png",
+        "/addons-icons/Offboarding.png",
+        "/addons-icons/Factory.png",
+        "/addons-icons/Succession.png",
+        "/addons-icons/Analytics.png",
+        "/addons-icons/Vernacular.png",
+        "/addons-icons/Integrations.png",
+      ]);
+
+      let rawIcon: string | undefined = marketing?.icon || undefined;
+      if (rawIcon && !rawIcon.startsWith("/") && !rawIcon.startsWith("http") && !rawIcon.startsWith("data:")) {
+        if (/\.(png|svg|jpg|jpeg|webp)$/i.test(rawIcon)) {
+          rawIcon = `/addons-icons/${rawIcon}`;
+        }
+      }
+      if (!rawIcon || BROKEN_LEGACY_ICONS.has(rawIcon)) {
+        rawIcon = CANONICAL_DEFAULT_ICONS[template.slug.toLowerCase()] || rawIcon;
+      }
+
       let image: string | undefined = undefined;
       if (
-        marketing?.icon &&
-        (marketing.icon.startsWith("/uploads/") ||
-          marketing.icon.startsWith("http://") ||
-          marketing.icon.startsWith("https://"))
+        rawIcon &&
+        (rawIcon.startsWith("/addons-icons/") ||
+          rawIcon.startsWith("/Payment/") ||
+          rawIcon.startsWith("/Integration/") ||
+          rawIcon.startsWith("/images/") ||
+          rawIcon.startsWith("/uploads/") ||
+          rawIcon.startsWith("http://") ||
+          rawIcon.startsWith("https://") ||
+          rawIcon.startsWith("data:"))
       ) {
-        image = marketing.icon;
+        image = rawIcon;
       }
 
       result.push({
@@ -1879,7 +1948,7 @@ export class UnifiedCatalogService {
           Array.isArray(marketing?.features) && marketing.features.length > 0
             ? marketing.features
             : template.features,
-        icon: marketing?.icon || undefined,
+        icon: rawIcon || undefined,
         image,
         screenshots: Array.isArray(marketing?.screenshots) ? marketing.screenshots : undefined,
         prices,
