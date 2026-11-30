@@ -1,6 +1,16 @@
 import fs from "fs";
 import PDFDocument from "pdfkit";
 
+// Ensure Vercel NFT file tracer bundles PDFKit's standard font metrics in serverless builds
+try {
+  require.resolve("pdfkit/js/standard-fonts/Helvetica.cjs");
+  require.resolve("pdfkit/js/standard-fonts/HelveticaBold.cjs");
+  require.resolve("pdfkit/js/standard-fonts/HelveticaOblique.cjs");
+  require.resolve("pdfkit/js/standard-fonts/HelveticaBoldOblique.cjs");
+} catch {
+  // Handled gracefully when running in bundled/standalone mode
+}
+
 export interface InvoiceItem {
   description: string;
   subDescription?: string | null;

@@ -42,7 +42,13 @@ import {
   Plus,
   Trash2,
   Mail,
+  FileText,
+  ShieldCheck,
+  AlertTriangle,
+  Sparkles,
 } from "lucide-react";
+
+export type WhatsAppHeaderFormat = "NONE" | "TEXT" | "DOCUMENT";
 
 export interface WhatsAppTemplateVarMapping {
   index: number;
@@ -61,7 +67,9 @@ export interface PlatformWhatsAppTemplate {
   category: string;
   metaCategory: "UTILITY" | "MARKETING" | "AUTHENTICATION";
   language: string;
+  headerFormat?: WhatsAppHeaderFormat;
   headerText: string;
+  sampleDocumentFilename?: string;
   bodyText: string;
   footerText: string;
   buttonText?: string;
@@ -72,6 +80,76 @@ export interface PlatformWhatsAppTemplate {
   metaRejectionReason?: string | null;
   lastSyncedAt?: string | null;
   autoSendEnabled: boolean;
+}
+
+function getEffectiveHeaderFormat(tpl: PlatformWhatsAppTemplate): WhatsAppHeaderFormat {
+  if (tpl.headerFormat === "DOCUMENT" || tpl.headerFormat === "TEXT" || tpl.headerFormat === "NONE") {
+    return tpl.headerFormat;
+  }
+  return tpl.headerText && tpl.headerText.trim() ? "TEXT" : "NONE";
+}
+
+function checkClientMetaCompliance(tpl: PlatformWhatsAppTemplate): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const body = String(tpl.bodyText || "").trim();
+  const headerFmt = getEffectiveHeaderFormat(tpl);
+
+  if (!tpl.metaTemplateName || !/^[a-z0-9_]{1,128}$/.test(tpl.metaTemplateName)) {
+    errors.push("Meta template name must be lowercase snake_case (a-z, 0-9, _).");
+  }
+  if (!body) {
+    errors.push("Message body cannot be empty.");
+  } else {
+    if (body.length > 1024) errors.push(`Body exceeds 1024 chars (${body.length}).`);
+    if (/^\s*\{\{\d+\}\}/.test(body)) errors.push("Body cannot start directly with a variable ({{1}}).");
+    if (/\{\{\d+\}\}\s*[.!?*]*\s*$/.test(body)) errors.push("Body cannot end with a variable ({{N}}). Add a closing sentence.");
+    if (/\{\{\d+\}\}\s*\{\{\d+\}\}/.test(body)) errors.push("Adjacent variables ({{1}} {{2}}) must have text between them.");
+    if (/\t/.test(body) || /\n{3,}/.test(body)) errors.push("Remove tabs and triple blank lines from the body.");
+    if (/\bpassword\s*:\s*\{\{\d+\}\}/i.test(body)) {
+      errors.push("Do not send plaintext passwords (Password: {{N}}) in WhatsApp templates — Meta auto-rejects credentials.");
+    }
+    const matches = Array.from(body.matchAll(/\{\{(\d+)\}\}/g)).map((m) => Number(m[1]));
+    const uniqueNums = Array.from(new Set(matches)).sort((a, b) => a - b);
+    for (let i = 0; i < uniqueNums.length; i++) {
+      if (uniqueNums[i] !== i + 1) {
+        errors.push(`Placeholders must be sequential starting at {{1}} (expected {{${i + 1}}}).`);
+        break;
+      }
+    }
+    const mappings = tpl.variableMappings || [];
+    if (uniqueNums.length !== mappings.length) {
+      errors.push(`Body uses ${uniqueNums.length} placeholder(s), but ${mappings.length} mapping(s) are defined.`);
+    }
+    if (mappings.some((m) => !String(m.sample || "").trim())) {
+      errors.push("Every variable needs a realistic sample value for Meta review.");
+    }
+  }
+
+  if (tpl.buttonText && tpl.buttonText.trim()) {
+    const url = String(tpl.buttonUrl || "").trim();
+    if (!url.startsWith("https://") || /localhost|127\.0\.0\.1/i.test(url)) {
+      errors.push("CTA Button URL must be a public https:// URL (no localhost).");
+    }
+  }
+
+  if (tpl.metaCategory === "UTILITY") {
+    const combined = `${headerFmt === "TEXT" ? tpl.headerText || "" : ""} ${body} ${tpl.footerText || ""} ${tpl.buttonText || ""}`;
+    if (/\bwelcome\s+to\b/i.test(combined)) {
+      warnings.push('"Welcome to..." greetings frequently trigger INCORRECT_CATEGORY under UTILITY.');
+    }
+    if (/\bgreat\s+news\b/i.test(combined)) {
+      warnings.push('"Great news" can trigger MARKETING reclassification under Meta UTILITY review.');
+    }
+    if (/\b(renew\s+now|plan\s+ahead|final\s+warning|urgent\s+action)\b/i.test(combined)) {
+      warnings.push("Urgency/promotional phrasing may trigger INCORRECT_CATEGORY under UTILITY.");
+    }
+    if (/\*\{\{\d+\}\}\*/.test(body)) {
+      warnings.push("Avoid wrapping variables directly in asterisks (*{{1}}*); use plain {{1}}.");
+    }
+  }
+
+  return { errors, warnings };
 }
 
 interface TemplatesApiResponse {
@@ -159,12 +237,15 @@ export default function SuperWhatsAppTemplatesPage() {
   // Action states
   const [isPushing, setIsPushing] = useState(false);
   const [isSyncingMeta, setIsSyncingMeta] = useState(false);
+  const [isResettingAll, setIsResettingAll] = useState(false);
   const [testModalOpen, setTestModalOpen] = useState(false);
   const [testPhone, setTestPhone] = useState("");
   const [isSendingTest, setIsSendingTest] = useState(false);
 
   const { data, isLoading, refetch } = useQuery<TemplatesApiResponse>({
     queryKey: ["super-whatsapp-templates"],
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       const res: any = await api.get("/super/whatsapp-templates");
       return res?.data || res;
@@ -287,6 +368,24 @@ export default function SuperWhatsAppTemplatesPage() {
     }
   };
 
+  const handleResetAllCompliant = async () => {
+    setIsResettingAll(true);
+    try {
+      const res: any = await api.post("/super/whatsapp-templates/reset-all", {});
+      const payload = res?.data || res || {};
+      if (Array.isArray(payload.templates)) {
+        setLocalTemplates(payload.templates);
+        setDirty(false);
+      }
+      toast.success(payload.message || "Upgraded all templates to Meta-compliant Utility defaults with Invoice PDF headers.");
+      await qc.invalidateQueries({ queryKey: ["super-whatsapp-templates"] });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to upgrade templates.");
+    } finally {
+      setIsResettingAll(false);
+    }
+  };
+
   const handleResetDefault = async () => {
     if (!current) return;
     try {
@@ -333,6 +432,13 @@ export default function SuperWhatsAppTemplatesPage() {
     return body.split("\n");
   }, [current]);
 
+  const currentCompliance = useMemo(() => {
+    if (!current) return { errors: [], warnings: [] };
+    return checkClientMetaCompliance(current);
+  }, [current]);
+
+  const currentHeaderFormat: WhatsAppHeaderFormat = current ? getEffectiveHeaderFormat(current) : "NONE";
+
   return (
     <div className="w-full space-y-5">
       <BreadcrumbNav />
@@ -369,6 +475,19 @@ export default function SuperWhatsAppTemplatesPage() {
               <Mail className="size-3.5" /> Email Templates
             </Button>
           </Link>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="reset-all-meta-compliant-btn"
+            disabled={isResettingAll}
+            onClick={handleResetAllCompliant}
+            className="h-9 text-xs gap-1.5"
+            title="Apply strict Meta Utility-compliant copy and PDF Invoice headers to all 13 default templates"
+          >
+            {isResettingAll ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-emerald-600" />}
+            Apply Meta-Compliant Defaults
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -485,9 +604,16 @@ export default function SuperWhatsAppTemplatesPage() {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className="font-semibold leading-snug line-clamp-1">{tpl.name}</span>
-                        <Badge variant={statusBadgeVariant(tpl.metaStatus)} className="text-[9px] px-1.5 py-0 shrink-0">
-                          {tpl.metaStatus}
-                        </Badge>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {getEffectiveHeaderFormat(tpl) === "DOCUMENT" && (
+                            <Badge variant="info" className="text-[9px] px-1.5 py-0 gap-0.5">
+                              <FileText className="size-2.5" /> PDF
+                            </Badge>
+                          )}
+                          <Badge variant={statusBadgeVariant(tpl.metaStatus)} className="text-[9px] px-1.5 py-0">
+                            {tpl.metaStatus}
+                          </Badge>
+                        </div>
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-1">
                         <span className="text-[10px] font-mono text-muted-foreground truncate">
@@ -555,12 +681,17 @@ export default function SuperWhatsAppTemplatesPage() {
                       size="sm"
                       variant="primary"
                       data-testid="wa-template-push-meta-btn"
-                      disabled={isPushing}
+                      disabled={isPushing || currentCompliance.errors.length > 0}
                       onClick={handlePushToMeta}
                       className="h-8 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                      title={
+                        currentCompliance.errors.length > 0
+                          ? "Fix Meta compliance errors below before pushing"
+                          : "Push or resubmit template directly to Meta WABA"
+                      }
                     >
                       {isPushing ? <Loader2 className="size-3.5 animate-spin" /> : <UploadCloud className="size-3.5" />}
-                      Push to Meta for Approval
+                      {current.metaStatus === "REJECTED" ? "Resubmit to Meta" : "Push to Meta for Approval"}
                     </Button>
                   </div>
                 </div>
@@ -569,9 +700,57 @@ export default function SuperWhatsAppTemplatesPage() {
                   <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
                     <AlertCircle className="size-4 shrink-0 mt-0.5" />
                     <div>
-                      <p className="font-bold">Meta Rejection Reason</p>
-                      <p className="mt-0.5">{current.metaRejectionReason}</p>
+                      <p className="font-bold">Meta Rejection Reason: {current.metaRejectionReason}</p>
+                      <p className="mt-0.5">
+                        {current.metaRejectionReason === "INCORRECT_CATEGORY"
+                          ? "Meta classified the previous version as MARKETING (e.g. welcome greeting, promotional wording, or plaintext password). Use strict transactional UTILITY copy (or click Reset / Apply Meta-Compliant Defaults) and click Resubmit to Meta."
+                          : "Review the Meta compliance checks below, adjust the template, and click Resubmit to Meta."}
+                      </p>
                     </div>
+                  </div>
+                )}
+
+                {/* Real-Time Meta Policy Compliance Pre-Flight Validator */}
+                {currentCompliance.errors.length > 0 ? (
+                  <div
+                    data-testid="meta-compliance-errors"
+                    className="rounded-lg border border-rose-500/30 bg-rose-500/[0.07] p-3 text-xs text-rose-700 dark:text-rose-300 space-y-1"
+                  >
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <AlertCircle className="size-4 shrink-0" />
+                      <span>Meta Policy Pre-Flight Errors ({currentCompliance.errors.length}) — Fix Before Pushing</span>
+                    </div>
+                    <ul className="list-disc pl-5 space-y-0.5 text-[11px]">
+                      {currentCompliance.errors.map((e, i) => (
+                        <li key={i}>{e}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : currentCompliance.warnings.length > 0 ? (
+                  <div
+                    data-testid="meta-compliance-warnings"
+                    className="rounded-lg border border-amber-500/30 bg-amber-500/[0.08] p-3 text-xs text-amber-800 dark:text-amber-300 space-y-1"
+                  >
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <AlertTriangle className="size-4 shrink-0" />
+                      <span>Meta UTILITY Review Warnings ({currentCompliance.warnings.length})</span>
+                    </div>
+                    <ul className="list-disc pl-5 space-y-0.5 text-[11px]">
+                      {currentCompliance.warnings.map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <div
+                    data-testid="meta-compliance-pass"
+                    className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.05] px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2"
+                  >
+                    <ShieldCheck className="size-4 shrink-0 text-emerald-600" />
+                    <span>
+                      <strong>Meta Policy Pre-Flight Passed</strong> — formatted for {current.metaCategory} approval
+                      {currentHeaderFormat === "DOCUMENT" ? " with official Resumable Upload PDF Document header." : "."}
+                    </span>
                   </div>
                 )}
 
@@ -651,16 +830,68 @@ export default function SuperWhatsAppTemplatesPage() {
 
                 {/* Header / Body / Footer / Button Editor */}
                 <div className="space-y-3.5">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Header Text (Optional, max 60 chars)</Label>
-                    <Input
-                      maxLength={60}
-                      value={current.headerText || ""}
-                      onChange={(e) => updateCurrent({ headerText: e.target.value })}
-                      placeholder="Welcome to MasterHRMS"
-                      className="h-9 text-xs"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-5 space-y-1.5">
+                      <Label className="text-xs font-semibold">Header Format</Label>
+                      <Select
+                        value={currentHeaderFormat}
+                        onValueChange={(v) => {
+                          const fmt = v as WhatsAppHeaderFormat;
+                          updateCurrent({
+                            headerFormat: fmt,
+                            headerText: fmt === "TEXT" ? current.headerText || current.name.slice(0, 60) : "",
+                            sampleDocumentFilename:
+                              fmt === "DOCUMENT"
+                                ? current.sampleDocumentFilename || "Invoice-INV-2026-000142.pdf"
+                                : current.sampleDocumentFilename,
+                          });
+                        }}
+                      >
+                        <SelectTrigger className="h-9 text-xs" data-testid="wa-header-format-select">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="TEXT">Text Header (max 60 chars)</SelectItem>
+                          <SelectItem value="DOCUMENT">PDF Document Attachment (Invoice / Receipt PDF)</SelectItem>
+                          <SelectItem value="NONE">No Header</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {currentHeaderFormat === "TEXT" && (
+                      <div className="sm:col-span-7 space-y-1.5">
+                        <Label className="text-xs font-semibold">Header Text (max 60 chars)</Label>
+                        <Input
+                          maxLength={60}
+                          value={current.headerText || ""}
+                          onChange={(e) => updateCurrent({ headerText: e.target.value })}
+                          placeholder="Workspace Account Activated"
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                    )}
+
+                    {currentHeaderFormat === "DOCUMENT" && (
+                      <div className="sm:col-span-7 space-y-1.5">
+                        <Label className="text-xs font-semibold">Sample Invoice PDF Filename (Meta Approval &amp; Test)</Label>
+                        <Input
+                          value={current.sampleDocumentFilename || "Invoice-INV-2026-000142.pdf"}
+                          onChange={(e) => updateCurrent({ sampleDocumentFilename: e.target.value })}
+                          placeholder="Invoice-INV-2026-000142.pdf"
+                          className="h-9 text-xs font-mono"
+                        />
+                      </div>
+                    )}
                   </div>
+
+                  {currentHeaderFormat === "DOCUMENT" && (
+                    <div className="rounded-lg border border-sky-500/25 bg-sky-500/[0.06] px-3.5 py-2.5 text-[11px] text-sky-800 dark:text-sky-200 flex items-start gap-2">
+                      <FileText className="size-4 text-sky-600 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed">
+                        <strong>Live Invoice PDF Attachment Enabled:</strong> When pushing for Meta approval, MasterHRMS automatically uploads a real sample Tax Invoice PDF via Meta&apos;s Resumable Upload API (<code className="font-mono text-[10px]">header_handle</code>). When subscription or billing invoices fire in production, the tenant&apos;s actual Invoice PDF is uploaded privately via Meta Media API and delivered right at the top of the WhatsApp message.
+                      </p>
+                    </div>
+                  )}
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -821,7 +1052,23 @@ export default function SuperWhatsAppTemplatesPage() {
                   <div className="p-3.5">
                     <div className="bg-white dark:bg-slate-800 rounded-xl rounded-tl-none shadow-xs border border-black/5 overflow-hidden">
                       <div className="p-3 space-y-1.5 text-xs text-slate-800 dark:text-slate-100">
-                        {current.headerText && (
+                        {currentHeaderFormat === "DOCUMENT" && (
+                          <div
+                            data-testid="whatsapp-preview-pdf-header"
+                            className="rounded-lg border border-border/80 bg-muted/40 p-2.5 flex items-center gap-2.5 mb-1.5"
+                          >
+                            <div className="size-9 rounded-md bg-rose-600 text-white flex items-center justify-center shrink-0 font-bold text-[10px] tracking-tight">
+                              PDF
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[11px] font-semibold text-foreground truncate">
+                                {current.sampleDocumentFilename || "Invoice-INV-2026-000142.pdf"}
+                              </p>
+                              <p className="text-[10px] text-muted-foreground">PDF Document &middot; Tax Invoice Attachment</p>
+                            </div>
+                          </div>
+                        )}
+                        {currentHeaderFormat === "TEXT" && current.headerText && (
                           <p className="font-bold text-[13px] text-foreground">{current.headerText}</p>
                         )}
                         <div className="space-y-1 leading-relaxed break-words">
@@ -886,6 +1133,11 @@ export default function SuperWhatsAppTemplatesPage() {
               />
               <p className="text-[11px] text-muted-foreground">
                 Include country code without <code>+</code>. Template must be approved in Meta WABA to deliver outside a 24h session.
+                {currentHeaderFormat === "DOCUMENT" && (
+                  <>
+                    {" "}A live sample Tax Invoice PDF (<code>{current?.sampleDocumentFilename || "Sample-Invoice.pdf"}</code>) will be generated and attached automatically.
+                  </>
+                )}
               </p>
             </div>
           </div>

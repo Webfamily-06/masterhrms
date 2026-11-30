@@ -20,6 +20,7 @@ import { getBaseDomain } from "../lib/workspace-host";
 import { getAuthoritativeCanonicalInvoice } from "../services/invoice-engine.service";
 import { generateInvoicePdf } from "../services/invoice-pdf.service";
 import { sendPaymentConfirmationEmail } from "../lib/email";
+import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
 import {
   verifyRazorpayPayment,
   captureAndVerifyPayPalOrder,
@@ -920,6 +921,25 @@ billingRouter.post("/verify", requireAuth, async (req: AuthRequest, res: Respons
           mailSuccess = !!mailRes?.success;
           mailError = mailRes?.error || null;
         }
+
+        // Dispatch WhatsApp Subscription Renewed & Tax Invoice PDF receipt (non-blocking)
+        const waPhone = await WhatsAppTemplateService.resolveTenantWhatsAppPhone(invoice.tenantId);
+        if (waPhone) {
+          const invNo = invoice.invoiceNo || invoice.id;
+          await WhatsAppTemplateService.dispatchEventTemplate({
+            eventKey: "subscription.renewed",
+            toPhone: waPhone,
+            variables: {
+              company_name: canonical.customer.name || "Company Workspace",
+              plan_name: plan?.name || canonical.items[0]?.description || "Subscription Plan",
+              expiry_date: invoice.periodEnd ? new Date(invoice.periodEnd).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" }) : "Active",
+              invoice_number: invNo,
+              total_amount: `${invoice.currency || "INR"} ${Number(invoice.amount).toLocaleString("en-IN")}`,
+            },
+            documentBuffer: pdfBuffer,
+            documentFilename: `Invoice-${invNo}.pdf`,
+          }).catch(() => {});
+        }
       }
     } catch (mailErr: any) {
       mailSuccess = false;
@@ -1503,6 +1523,24 @@ export async function handleRazorpayWebhook(req: any, res: Response) {
                 paidAt: now,
                 pdfBuffer,
               });
+
+              const waPhone = await WhatsAppTemplateService.resolveTenantWhatsAppPhone(invoice.tenantId);
+              if (waPhone) {
+                const invNo = invoice.invoiceNo || invoice.id;
+                await WhatsAppTemplateService.dispatchEventTemplate({
+                  eventKey: "subscription.renewed",
+                  toPhone: waPhone,
+                  variables: {
+                    company_name: canonical.customer.name || "Company Workspace",
+                    plan_name: plan?.name || canonical.items[0]?.description || "Subscription Plan",
+                    expiry_date: invoice.periodEnd ? new Date(invoice.periodEnd).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" }) : "Active",
+                    invoice_number: invNo,
+                    total_amount: `${invoice.currency || "INR"} ${Number(invoice.amount).toLocaleString("en-IN")}`,
+                  },
+                  documentBuffer: pdfBuffer,
+                  documentFilename: `Invoice-${invNo}.pdf`,
+                }).catch(() => {});
+              }
             }
           } catch (mailErr: any) {
             console.warn("Could not dispatch confirmation email on webhook:", mailErr?.message);

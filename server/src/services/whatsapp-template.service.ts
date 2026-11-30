@@ -1,10 +1,18 @@
 import crypto from "crypto";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
-import { resolveWhatsAppGatewayConfig, sendMetaWhatsAppTemplate } from "./whatsapp-platform.service";
+import {
+  resolveWhatsAppGatewayConfig,
+  sendMetaWhatsAppTemplate,
+  uploadMetaResumableFile,
+  uploadMetaWhatsAppMedia,
+} from "./whatsapp-platform.service";
+import { generateInvoicePdf } from "./invoice-pdf.service";
 
 const META_GRAPH_VERSION = "v20.0";
 const META_GRAPH_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
 const CMS_SLUG = "system-whatsapp-templates";
+
+export type WhatsAppHeaderFormat = "NONE" | "TEXT" | "DOCUMENT";
 
 export interface WhatsAppTemplateVarMapping {
   index: number;
@@ -23,7 +31,9 @@ export interface PlatformWhatsAppTemplate {
   category: "Onboarding" | "Subscription" | "Billing" | "Security" | string;
   metaCategory: "UTILITY" | "MARKETING" | "AUTHENTICATION";
   language: string;
+  headerFormat?: WhatsAppHeaderFormat;
   headerText: string;
+  sampleDocumentFilename?: string;
   bodyText: string;
   footerText: string;
   buttonText?: string;
@@ -36,13 +46,26 @@ export interface PlatformWhatsAppTemplate {
   autoSendEnabled: boolean;
 }
 
+export interface MetaComplianceCheckResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+function resolveHeaderFormat(tpl: PlatformWhatsAppTemplate): WhatsAppHeaderFormat {
+  if (tpl.headerFormat === "DOCUMENT" || tpl.headerFormat === "TEXT" || tpl.headerFormat === "NONE") {
+    return tpl.headerFormat;
+  }
+  return tpl.headerText && tpl.headerText.trim() ? "TEXT" : "NONE";
+}
+
 function buildSubscriptionWaTemplate(params: {
   id: string;
   eventKey: string;
   name: string;
   metaTemplateName: string;
   daysText: string;
-  urgencyLine: string;
+  noticeDetail: string;
   sampleDays: string;
 }): PlatformWhatsAppTemplate {
   return {
@@ -55,24 +78,27 @@ function buildSubscriptionWaTemplate(params: {
     category: "Subscription",
     metaCategory: "UTILITY",
     language: "en_US",
-    headerText: `Subscription Reminder (${params.daysText})`,
+    headerFormat: "TEXT",
+    headerText: `Billing Notice - ${params.daysText}`,
     bodyText: [
-      `Hello *{{1}}* Team,`,
+      `Hello {{1}},`,
       ``,
-      `Your *{{2}}* workspace plan expires on *{{3}}* (*{{4}}* day(s) remaining).`,
+      `This is an automated billing cycle update for your {{2}} subscription. Your current billing period ends on {{3}} ({{4}} day(s) remaining).`,
       ``,
-      params.urgencyLine,
-      `Renew here: {{5}}`,
+      params.noticeDetail,
+      `Billing Portal: {{5}}`,
+      ``,
+      `Please review your subscription settings in the billing portal to keep workspace services uninterrupted.`,
     ].join("\n"),
-    footerText: "MasterHRMS Subscription Desk",
-    buttonText: "Renew Subscription",
-    buttonUrl: "https://masterhrms.com/tenant/subscription",
+    footerText: "MasterHRMS Billing Notifications",
+    buttonText: "Review Billing Status",
+    buttonUrl: "https://www.masterhrms.com/tenant/subscription",
     variableMappings: [
       { index: 1, varKey: "company_name", label: "Company Name", sample: "Acme Global Solutions" },
-      { index: 2, varKey: "plan_name", label: "Plan Name", sample: "Enterprise Tier" },
+      { index: 2, varKey: "plan_name", label: "Plan Name", sample: "Standard Business" },
       { index: 3, varKey: "expiry_date", label: "Expiry Date", sample: "Oct 18, 2026" },
       { index: 4, varKey: "days_remaining", label: "Days Remaining", sample: params.sampleDays },
-      { index: 5, varKey: "renewal_url", label: "Renewal URL", sample: "https://acme.masterhrms.com/tenant/subscription" },
+      { index: 5, varKey: "renewal_url", label: "Billing Portal URL", sample: "https://acme.masterhrms.com/tenant/subscription" },
     ],
     metaTemplateId: null,
     metaStatus: "DRAFT",
@@ -83,42 +109,48 @@ function buildSubscriptionWaTemplate(params: {
 }
 
 /**
- * Exact 1:1 WhatsApp clones of ALL 12 Super Admin Email Templates + Billing Invoice Notice.
+ * Meta WhatsApp Cloud API v20.0 Utility-compliant default templates for all 13 platform events.
+ * Key Meta review safeguards baked into every template:
+ * - Zero plaintext passwords (sent only via email / secure reset flow)
+ * - Strictly factual transactional phrasing (no welcome/promo/fear language that triggers INCORRECT_CATEGORY)
+ * - No body starting or ending with a {{N}} variable
+ * - No raw *{{N}}* wrappers around variables
+ * - Canonical HTTPS production URLs (https://www.masterhrms.com/...)
+ * - Official HEADER format: "DOCUMENT" on Subscription Invoice & Renewal Receipt templates for live PDF delivery
  */
 export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
   {
     id: "et-1",
     emailTemplateId: "et-1",
     eventKey: "tenant.welcome",
-    eventLabel: "New Company Created (Welcome + Login Credentials)",
-    name: "Welcome & Workspace Setup WhatsApp",
+    eventLabel: "New Company Created (Account Provisioned)",
+    name: "Workspace Account Activated",
     metaTemplateName: "tenant_welcome_access",
     category: "Onboarding",
     metaCategory: "UTILITY",
     language: "en_US",
-    headerText: "Welcome to MasterHRMS",
+    headerFormat: "TEXT",
+    headerText: "Workspace Account Activated",
     bodyText: [
-      `Hello *{{1}}*,`,
+      `Hello {{1}},`,
       ``,
-      `Your organization workspace for *{{2}}* is now active on the *{{3}}* plan.`,
+      `Your organization workspace account for {{2}} has been provisioned under the {{3}} subscription.`,
       ``,
-      `*Account Access Credentials:*`,
-      `Login URL: {{4}}`,
-      `Username / Email ID: {{5}}`,
-      `Password: {{6}}`,
+      `Account Details:`,
+      `Portal URL: {{4}}`,
+      `Registered Email: {{5}}`,
       ``,
-      `Please sign in and update your password under Profile & Security.`,
+      `Your initial sign-in instructions have been sent to your registered email address. If you did not request this account, please contact support.`,
     ].join("\n"),
-    footerText: "MasterHRMS Enterprise Onboarding",
-    buttonText: "Open Workspace Login",
-    buttonUrl: "https://masterhrms.com/auth",
+    footerText: "MasterHRMS Account Notifications",
+    buttonText: "Access Account Portal",
+    buttonUrl: "https://www.masterhrms.com/auth",
     variableMappings: [
       { index: 1, varKey: "admin_name", label: "Administrator Name", sample: "Sarah Jenkins" },
       { index: 2, varKey: "company_name", label: "Company Name", sample: "Acme Global Solutions" },
-      { index: 3, varKey: "plan_name", label: "Assigned Plan", sample: "Enterprise Tier" },
-      { index: 4, varKey: "login_url", label: "Account Access Login URL", sample: "https://acme.masterhrms.com/auth" },
-      { index: 5, varKey: "login_email", label: "Username / Email ID", sample: "admin@acmeglobal.com" },
-      { index: 6, varKey: "password", label: "Initial Password", sample: "Welcome@2026#9x" },
+      { index: 3, varKey: "plan_name", label: "Assigned Plan", sample: "Standard Business" },
+      { index: 4, varKey: "login_url", label: "Account Portal URL", sample: "https://acme.masterhrms.com/auth" },
+      { index: 5, varKey: "login_email", label: "Registered Email ID", sample: "admin@acmeglobal.com" },
     ],
     metaTemplateId: null,
     metaStatus: "DRAFT",
@@ -130,30 +162,34 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     id: "invoice-generated",
     emailTemplateId: "invoice-generated",
     eventKey: "billing.invoice_generated",
-    eventLabel: "Plan Assigned & Invoice Generated",
-    name: "Subscription Invoice & Billing Notice",
+    eventLabel: "Plan Assigned & Tax Invoice PDF Generated",
+    name: "Subscription Invoice & Billing Notice (PDF)",
     metaTemplateName: "subscription_invoice_generated",
     category: "Billing",
     metaCategory: "UTILITY",
     language: "en_US",
-    headerText: "Invoice Generated",
+    headerFormat: "DOCUMENT",
+    headerText: "",
+    sampleDocumentFilename: "Invoice-INV-2026-000142.pdf",
     bodyText: [
-      `Hello *{{1}}*,`,
+      `Hello {{1}},`,
       ``,
-      `An invoice has been generated for *{{2}}* on the *{{3}}* plan.`,
+      `Your tax invoice PDF for {{2}} ({{3}}) is attached to this message.`,
       ``,
-      `Invoice No: *{{4}}*`,
+      `Invoice Number: {{4}}`,
       `Billing Cycle: {{5}}`,
-      `Total Amount: *{{6}}*`,
+      `Total Amount: {{6}}`,
       `Billing Portal: {{7}}`,
+      ``,
+      `You can review billing history and download invoices anytime from your workspace billing section.`,
     ].join("\n"),
-    footerText: "MasterHRMS Billing & Invoices",
-    buttonText: "View Invoice",
-    buttonUrl: "https://masterhrms.com/tenant/subscription",
+    footerText: "MasterHRMS Billing Notifications",
+    buttonText: "View Billing Details",
+    buttonUrl: "https://www.masterhrms.com/tenant/subscription",
     variableMappings: [
       { index: 1, varKey: "admin_name", label: "Administrator Name", sample: "Sarah Jenkins" },
       { index: 2, varKey: "company_name", label: "Company Name", sample: "Acme Global Solutions" },
-      { index: 3, varKey: "plan_name", label: "Plan Name", sample: "Enterprise Tier" },
+      { index: 3, varKey: "plan_name", label: "Plan Name", sample: "Standard Business" },
       { index: 4, varKey: "invoice_number", label: "Invoice Number", sample: "INV-2026-000142" },
       { index: 5, varKey: "billing_cycle", label: "Billing Cycle", sample: "Monthly" },
       { index: 6, varKey: "total_amount", label: "Total Amount", sample: "INR 4,708.20" },
@@ -170,8 +206,8 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     eventKey: "subscription.reminder_15d",
     name: "Subscription Expiry — 15 Days",
     metaTemplateName: "subscription_expiry_15d",
-    daysText: "15 Days Left",
-    urgencyLine: "Plan ahead and renew anytime over the next 15 days for uninterrupted HR & Payroll access.",
+    daysText: "15 Days Remaining",
+    noticeDetail: "Your upcoming renewal window is open for the next 15 days.",
     sampleDays: "15",
   }),
   buildSubscriptionWaTemplate({
@@ -179,8 +215,8 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     eventKey: "subscription.reminder_10d",
     name: "Subscription Expiry — 10 Days",
     metaTemplateName: "subscription_expiry_10d",
-    daysText: "10 Days Left",
-    urgencyLine: "Review your billing details and renew your plan to avoid service interruption.",
+    daysText: "10 Days Remaining",
+    noticeDetail: "Please verify your billing details before the end of the current cycle.",
     sampleDays: "10",
   }),
   buildSubscriptionWaTemplate({
@@ -188,8 +224,8 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     eventKey: "subscription.reminder_5d",
     name: "Subscription Expiry — 5 Days",
     metaTemplateName: "subscription_expiry_5d",
-    daysText: "5 Days Left",
-    urgencyLine: "Your renewal window is closing soon. Renew now to keep attendance, leave, and payroll active.",
+    daysText: "5 Days Remaining",
+    noticeDetail: "Your active subscription period concludes in 5 days.",
     sampleDays: "5",
   }),
   buildSubscriptionWaTemplate({
@@ -197,8 +233,8 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     eventKey: "subscription.reminder_3d",
     name: "Subscription Expiry — 3 Days",
     metaTemplateName: "subscription_expiry_3d",
-    daysText: "3 Days Left",
-    urgencyLine: "Urgent: Complete renewal before expiry to prevent automatic workspace restriction.",
+    daysText: "3 Days Remaining",
+    noticeDetail: "Your active subscription period concludes in 3 days.",
     sampleDays: "3",
   }),
   buildSubscriptionWaTemplate({
@@ -206,8 +242,8 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     eventKey: "subscription.reminder_2d",
     name: "Subscription Expiry — 2 Days",
     metaTemplateName: "subscription_expiry_2d",
-    daysText: "48 Hours Left",
-    urgencyLine: "Urgent action required: Only 48 hours remain before subscription expiration.",
+    daysText: "48 Hours Remaining",
+    noticeDetail: "Your active subscription period concludes in 48 hours.",
     sampleDays: "2",
   }),
   buildSubscriptionWaTemplate({
@@ -215,8 +251,8 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     eventKey: "subscription.reminder_1d",
     name: "Subscription Expiry — 1 Day",
     metaTemplateName: "subscription_expiry_1d",
-    daysText: "Final 24 Hours",
-    urgencyLine: "Final warning: Complete payment today to keep your workspace active without interruption.",
+    daysText: "24 Hours Remaining",
+    noticeDetail: "Your active subscription period concludes within the next 24 hours.",
     sampleDays: "1",
   }),
   {
@@ -229,21 +265,25 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     category: "Subscription",
     metaCategory: "UTILITY",
     language: "en_US",
-    headerText: "Subscription Expired",
+    headerFormat: "TEXT",
+    headerText: "Subscription Period Ended",
     bodyText: [
-      `Hello *{{1}}* Team,`,
+      `Hello {{1}},`,
       ``,
-      `Your *{{2}}* subscription expired on *{{3}}*.`,
-      `Your organization data remains safely preserved. Renew now to restore instant access: {{4}}`,
+      `Your {{2}} subscription billing period ended on {{3}}.`,
+      ``,
+      `Billing Portal: {{4}}`,
+      ``,
+      `Your organization records remain preserved. Please review your billing account to update your subscription status.`,
     ].join("\n"),
-    footerText: "MasterHRMS Subscription Desk",
-    buttonText: "Renew & Restore Access",
-    buttonUrl: "https://masterhrms.com/tenant/subscription",
+    footerText: "MasterHRMS Billing Notifications",
+    buttonText: "View Billing Account",
+    buttonUrl: "https://www.masterhrms.com/tenant/subscription",
     variableMappings: [
       { index: 1, varKey: "company_name", label: "Company Name", sample: "Acme Global Solutions" },
-      { index: 2, varKey: "plan_name", label: "Plan Name", sample: "Enterprise Tier" },
+      { index: 2, varKey: "plan_name", label: "Plan Name", sample: "Standard Business" },
       { index: 3, varKey: "expiry_date", label: "Expired On", sample: "Oct 18, 2026" },
-      { index: 4, varKey: "renewal_url", label: "Renewal URL", sample: "https://acme.masterhrms.com/tenant/subscription" },
+      { index: 4, varKey: "renewal_url", label: "Billing Portal URL", sample: "https://acme.masterhrms.com/tenant/subscription" },
     ],
     metaTemplateId: null,
     metaStatus: "DRAFT",
@@ -261,24 +301,27 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     category: "Subscription",
     metaCategory: "UTILITY",
     language: "en_US",
-    headerText: "Workspace Account Suspended",
+    headerFormat: "TEXT",
+    headerText: "Account Status Notice",
     bodyText: [
-      `Hello *{{1}}* Administrator,`,
+      `Hello {{1}},`,
       ``,
-      `Your workspace (*{{2}}*) was temporarily suspended on *{{3}}*.`,
-      `Reason: {{4}}`,
+      `Workspace account {{2}} was placed on hold on {{3}}.`,
       ``,
-      `Your data remains encrypted and safe. Resolve & reactivate here: {{5}}`,
+      `Status Reason: {{4}}`,
+      `Account Portal: {{5}}`,
+      ``,
+      `Your organization records remain preserved. Please contact billing support or review your account status to resolve this hold.`,
     ].join("\n"),
     footerText: "MasterHRMS Account Compliance",
-    buttonText: "Resolve & Reactivate",
-    buttonUrl: "https://masterhrms.com/tenant/subscription",
+    buttonText: "Review Account Status",
+    buttonUrl: "https://www.masterhrms.com/tenant/subscription",
     variableMappings: [
       { index: 1, varKey: "company_name", label: "Company Name", sample: "Acme Global Solutions" },
       { index: 2, varKey: "tenant_id", label: "Tenant ID", sample: "ten_acme_891" },
       { index: 3, varKey: "suspension_date", label: "Suspended On", sample: "Oct 03, 2026" },
       { index: 4, varKey: "suspension_reason", label: "Suspension Reason", sample: "Billing cycle overdue beyond grace period" },
-      { index: 5, varKey: "renewal_url", label: "Reactivation URL", sample: "https://acme.masterhrms.com/tenant/subscription" },
+      { index: 5, varKey: "renewal_url", label: "Account Portal URL", sample: "https://acme.masterhrms.com/tenant/subscription" },
     ],
     metaTemplateId: null,
     metaStatus: "DRAFT",
@@ -296,19 +339,23 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     category: "Subscription",
     metaCategory: "UTILITY",
     language: "en_US",
-    headerText: "Workspace Reactivated",
+    headerFormat: "TEXT",
+    headerText: "Account Access Restored",
     bodyText: [
-      `Hello *{{1}}* Team,`,
+      `Hello {{1}},`,
       ``,
-      `Great news! Your organization workspace on the *{{2}}* plan has been reactivated.`,
-      `All users and employees can sign in now: {{3}}`,
+      `Your organization workspace under the {{2}} subscription has been reactivated.`,
+      ``,
+      `Portal URL: {{3}}`,
+      ``,
+      `All authorized users can now resume normal access to the workspace.`,
     ].join("\n"),
-    footerText: "MasterHRMS Account Status",
-    buttonText: "Sign In to Workspace",
-    buttonUrl: "https://masterhrms.com/auth",
+    footerText: "MasterHRMS Account Notifications",
+    buttonText: "Open Account Portal",
+    buttonUrl: "https://www.masterhrms.com/auth",
     variableMappings: [
       { index: 1, varKey: "company_name", label: "Company Name", sample: "Acme Global Solutions" },
-      { index: 2, varKey: "plan_name", label: "Active Plan", sample: "Enterprise Tier" },
+      { index: 2, varKey: "plan_name", label: "Active Plan", sample: "Standard Business" },
       { index: 3, varKey: "login_url", label: "Login URL", sample: "https://acme.masterhrms.com/auth" },
     ],
     metaTemplateId: null,
@@ -321,27 +368,34 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     id: "subscription-renewed",
     emailTemplateId: "subscription-renewed",
     eventKey: "subscription.renewed",
-    eventLabel: "Subscription Renewed Confirmation",
-    name: "Subscription Renewed",
+    eventLabel: "Subscription Renewed & Invoice Receipt PDF",
+    name: "Subscription Renewed & Receipt (PDF)",
     metaTemplateName: "subscription_renewed_confirm",
     category: "Subscription",
     metaCategory: "UTILITY",
     language: "en_US",
-    headerText: "Subscription Renewed",
+    headerFormat: "DOCUMENT",
+    headerText: "",
+    sampleDocumentFilename: "Invoice-INV-2026-000143.pdf",
     bodyText: [
-      `Hello *{{1}}* Team,`,
+      `Hello {{1}},`,
       ``,
-      `Thank you! Your *{{2}}* subscription has been renewed and remains active through *{{3}}*.`,
-      `Open Workspace Dashboard: {{4}}`,
+      `Your {{2}} subscription payment has been processed and your plan is active through {{3}}.`,
+      ``,
+      `Invoice Number: {{4}}`,
+      `Amount Paid: {{5}}`,
+      ``,
+      `Your official tax invoice and payment receipt PDF is attached above for your accounting records.`,
     ].join("\n"),
-    footerText: "MasterHRMS Billing Desk",
-    buttonText: "Open Dashboard",
-    buttonUrl: "https://masterhrms.com/auth",
+    footerText: "MasterHRMS Billing Notifications",
+    buttonText: "View Subscription",
+    buttonUrl: "https://www.masterhrms.com/tenant/subscription",
     variableMappings: [
       { index: 1, varKey: "company_name", label: "Company Name", sample: "Acme Global Solutions" },
-      { index: 2, varKey: "plan_name", label: "Plan Name", sample: "Enterprise Tier" },
+      { index: 2, varKey: "plan_name", label: "Plan Name", sample: "Standard Business" },
       { index: 3, varKey: "expiry_date", label: "Valid Through", sample: "Oct 18, 2027" },
-      { index: 4, varKey: "login_url", label: "Login URL", sample: "https://acme.masterhrms.com/auth" },
+      { index: 4, varKey: "invoice_number", label: "Invoice Number", sample: "INV-2026-000143" },
+      { index: 5, varKey: "total_amount", label: "Amount Paid", sample: "INR 4,708.20" },
     ],
     metaTemplateId: null,
     metaStatus: "DRAFT",
@@ -359,17 +413,20 @@ export const DEFAULT_PLATFORM_WHATSAPP_TEMPLATES: PlatformWhatsAppTemplate[] = [
     category: "Security",
     metaCategory: "UTILITY",
     language: "en_US",
-    headerText: "Password Reset Request",
+    headerFormat: "TEXT",
+    headerText: "Password Reset Confirmation",
     bodyText: [
-      `Hello *{{1}}*,`,
+      `Hello {{1}},`,
       ``,
-      `We received a request to reset the password for your *{{2}}* account.`,
+      `A password reset request was submitted for your {{2}} account.`,
+      ``,
       `Reset Link: {{3}}`,
-      `This link expires in *{{4}}* minutes. Ignore if you did not request this.`,
+      ``,
+      `This link remains valid for {{4}} minutes. If you did not submit this request, no action is required.`,
     ].join("\n"),
-    footerText: "MasterHRMS Security",
-    buttonText: "Reset Password",
-    buttonUrl: "https://masterhrms.com/auth",
+    footerText: "MasterHRMS Account Security",
+    buttonText: "Open Security Portal",
+    buttonUrl: "https://www.masterhrms.com/auth",
     variableMappings: [
       { index: 1, varKey: "user_name", label: "User Name", sample: "Sarah Jenkins" },
       { index: 2, varKey: "company_name", label: "Company Name", sample: "Acme Global Solutions" },
@@ -393,7 +450,247 @@ export function sanitizeMetaTemplateName(raw: string): string {
     .slice(0, 128);
 }
 
+/**
+ * Strict Pre-Flight Meta WhatsApp Template Compliance Validator.
+ * Catches policy and formatting violations BEFORE submission to avoid Meta auto-rejections.
+ */
+export function validateMetaTemplateCompliance(tpl: PlatformWhatsAppTemplate): MetaComplianceCheckResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  const cleanName = sanitizeMetaTemplateName(tpl.metaTemplateName || tpl.id);
+  if (!cleanName || !/^[a-z0-9_]{1,128}$/.test(cleanName)) {
+    errors.push("Meta template name must use lowercase snake_case (a-z, 0-9, underscore only).");
+  }
+
+  const body = String(tpl.bodyText || "").trim();
+  if (!body) {
+    errors.push("Message body cannot be empty.");
+  } else {
+    if (body.length > 1024) {
+      errors.push(`Message body exceeds Meta's 1024-character limit (current: ${body.length}).`);
+    }
+    if (/^\s*\{\{\d+\}\}/.test(body)) {
+      errors.push("Meta rejects templates whose body starts directly with a variable ({{1}}). Add introductory text before {{1}}.");
+    }
+    if (/\{\{\d+\}\}\s*[.!?*]*\s*$/.test(body)) {
+      errors.push("Meta rejects templates whose body ends with a variable ({{N}}). Add a closing sentence after the last variable.");
+    }
+    if (/\{\{\d+\}\}\s*\{\{\d+\}\}/.test(body)) {
+      errors.push("Meta rejects adjacent variables ({{1}} {{2}}) with no descriptive text between them.");
+    }
+    if (/\t/.test(body) || /\n{3,}/.test(body)) {
+      errors.push("Remove tab characters and triple blank lines from the body (Meta allows at most 1 blank line between paragraphs).");
+    }
+    if (/\bpassword\s*:\s*\{\{\d+\}\}/i.test(body)) {
+      errors.push("Meta prohibits sending plaintext passwords (Password: {{N}}) inside WhatsApp templates. Deliver passwords via email or a secure login/reset link instead.");
+    }
+
+    // Validate sequential placeholder alignment
+    const matches = Array.from(body.matchAll(/\{\{(\d+)\}\}/g)).map((m) => Number(m[1]));
+    const uniqueNums = Array.from(new Set(matches)).sort((a, b) => a - b);
+    for (let i = 0; i < uniqueNums.length; i++) {
+      if (uniqueNums[i] !== i + 1) {
+        errors.push(`Body placeholders must be sequential starting at {{1}} (found {{${uniqueNums[i]}}} where {{${i + 1}}} was expected).`);
+        break;
+      }
+    }
+
+    const mappings = [...(tpl.variableMappings || [])].sort((a, b) => a.index - b.index);
+    if (uniqueNums.length !== mappings.length) {
+      errors.push(`Body uses ${uniqueNums.length} placeholder(s), but ${mappings.length} variable mapping(s) are defined below.`);
+    }
+    for (const m of mappings) {
+      if (!String(m.sample || "").trim()) {
+        errors.push(`Sample value for {{${m.index}}} (${m.varKey}) is required for Meta approval review.`);
+      }
+    }
+  }
+
+  const headerFormat = resolveHeaderFormat(tpl);
+  if (headerFormat === "TEXT") {
+    const header = String(tpl.headerText || "").trim();
+    if (header.length > 60) {
+      errors.push(`Text header exceeds Meta's 60-character limit (current: ${header.length}).`);
+    }
+    if (/\n/.test(header)) {
+      errors.push("Text header must be a single line (no line breaks).");
+    }
+    if (tpl.metaCategory === "UTILITY" && /\bwelcome\s+to\b/i.test(header)) {
+      warnings.push('Header contains "Welcome to..." which Meta\'s automated reviewer frequently rejects as INCORRECT_CATEGORY under UTILITY.');
+    }
+  }
+
+  const footer = String(tpl.footerText || "").trim();
+  if (footer.length > 60) {
+    errors.push(`Footer exceeds Meta's 60-character limit (current: ${footer.length}).`);
+  }
+
+  if (tpl.buttonText && tpl.buttonText.trim()) {
+    if (tpl.buttonText.trim().length > 25) {
+      errors.push(`CTA Button label exceeds Meta's 25-character limit (current: ${tpl.buttonText.trim().length}).`);
+    }
+    const url = String(tpl.buttonUrl || "").trim();
+    if (!url.startsWith("https://")) {
+      errors.push("CTA Button URL must start with https:// (Meta rejects HTTP and non-URL links).");
+    } else if (/localhost|127\.0\.0\.1/i.test(url)) {
+      errors.push("CTA Button URL cannot point to localhost or 127.0.0.1.");
+    }
+  }
+
+  // Soft Utility policy warnings
+  if (tpl.metaCategory === "UTILITY") {
+    const combined = `${tpl.headerText || ""} ${body} ${tpl.footerText || ""} ${tpl.buttonText || ""}`;
+    const marketingSignals: Array<[RegExp, string]> = [
+      [/\bwelcome\s+to\b/i, '"Welcome to" greetings often trigger INCORRECT_CATEGORY under UTILITY'],
+      [/\bgreat\s+news\b/i, '"Great news" sounds promotional under Meta UTILITY review'],
+      [/\b(renew\s+now|plan\s+ahead|final\s+warning|urgent\s+action)\b/i, "Promotional/urgency phrasing can trigger MARKETING reclassification"],
+      [/\b(discount|special\s+offer|limited\s+time|promo\s*code)\b/i, "Promotional offers require MARKETING category"],
+      [/\*\{\{\d+\}\}\*/, "Avoid wrapping variables directly with asterisks (*{{1}}*); use plain {{1}} for reliable approval"],
+    ];
+    for (const [rx, msg] of marketingSignals) {
+      if (rx.test(combined)) {
+        warnings.push(msg);
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors, warnings };
+}
+
+/**
+ * Minimal zero-dependency valid PDF-1.4 fallback buffer (used only if PDFKit fails in an edge runtime).
+ */
+function buildMinimalValidPdfFallback(title: string, subtitle: string): Buffer {
+  const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  const stream = `BT\n/F1 18 Tf\n50 750 Td\n(${esc(title)}) Tj\n0 -28 Td\n/F1 11 Tf\n(${esc(subtitle)}) Tj\nET`;
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+    `4 0 obj\n<< /Length ${Buffer.byteLength(stream, "utf8")} >>\nstream\n${stream}\nendstream\nendobj\n`,
+    "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+  ];
+
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf, "utf8"));
+    pdf += obj;
+  }
+  const xrefPos = Buffer.byteLength(pdf, "utf8");
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(pdf, "utf8");
+}
+
+/**
+ * Generates a realistic Tax Invoice PDF buffer for Meta DOCUMENT header approval samples or runtime fallback.
+ */
+async function buildSampleInvoicePdfBuffer(params?: {
+  invoiceNo?: string;
+  companyName?: string;
+  planName?: string;
+  amountText?: string;
+}): Promise<Buffer> {
+  const invoiceNo = params?.invoiceNo || "INV-2026-000142";
+  const companyName = params?.companyName || "Acme Global Solutions";
+  const planName = params?.planName || "Standard Business Subscription";
+  const parsedAmount = Number(String(params?.amountText || "4708.20").replace(/[^\d.]/g, "")) || 4708.2;
+  const subtotal = Number((parsedAmount / 1.18).toFixed(2));
+  const tax = Number((parsedAmount - subtotal).toFixed(2));
+
+  try {
+    return await generateInvoicePdf({
+      invoiceNo,
+      classification: "TAX INVOICE",
+      status: "PAID",
+      issueDate: new Date().toISOString().slice(0, 10),
+      settlementDate: new Date().toISOString().slice(0, 10),
+      billingPeriod: "Monthly Subscription Cycle",
+      supplier: {
+        name: "Master HRMS Cloud",
+        email: "billing@masterhrms.com",
+        address: "Master HRMS Enterprise Billing Desk, India",
+        primaryColor: "#0d6efd",
+      },
+      customer: {
+        name: companyName,
+        email: "billing@acmeglobal.com",
+      },
+      payment: {
+        gateway: "Online Payment",
+        reference: `REF-${invoiceNo}`,
+        currency: "INR",
+      },
+      items: [
+        {
+          description: planName,
+          subDescription: "MasterHRMS Cloud Subscription & Statutory Compliance Suite",
+          sacCode: "998314",
+          quantity: 1,
+          unitPrice: subtotal,
+          taxableAmount: subtotal,
+          taxRate: 18,
+          taxAmount: tax,
+          totalAmount: parsedAmount,
+        },
+      ],
+      subtotal,
+      discount: 0,
+      tax,
+      total: parsedAmount,
+      currency: "INR",
+      notes: "Official system-generated subscription invoice delivered via MasterHRMS WhatsApp Billing.",
+    });
+  } catch {
+    return buildMinimalValidPdfFallback(
+      `MasterHRMS Tax Invoice #${invoiceNo}`,
+      `${companyName} | ${planName} | Total: INR ${parsedAmount.toFixed(2)}`
+    );
+  }
+}
+
 export class WhatsAppTemplateService {
+  /**
+   * Resolve best WhatsApp-capable phone number for a tenant (Tenant -> CompanyProfile -> Admin Profile).
+   */
+  static async resolveTenantWhatsAppPhone(tenantId: string): Promise<string | null> {
+    if (!tenantId) return null;
+    const db = rawPrisma || proxiedPrisma;
+    try {
+      const tenant = await db.tenant.findUnique({
+        where: { id: tenantId },
+        select: {
+          phone: true,
+          companyProfile: { select: { phone: true } },
+          profiles: {
+            select: { phone: true },
+            where: { phone: { not: null } },
+            take: 3,
+          },
+        },
+      });
+      const candidates = [
+        tenant?.phone,
+        (tenant as any)?.companyProfile?.phone,
+        ...((tenant as any)?.profiles || []).map((p: any) => p?.phone),
+      ];
+      for (const raw of candidates) {
+        const digits = String(raw || "").replace(/[^\d]/g, "");
+        if (digits.length >= 10) {
+          return digits.length === 10 ? `91${digits}` : digits;
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   static async listTemplates(): Promise<PlatformWhatsAppTemplate[]> {
     const db = rawPrisma || proxiedPrisma;
     const page = await db.cmsPage.findUnique({ where: { slug: CMS_SLUG } }).catch(() => null);
@@ -409,11 +706,20 @@ export class WhatsAppTemplateService {
     const merged: PlatformWhatsAppTemplate[] = [];
     for (const def of DEFAULT_PLATFORM_WHATSAPP_TEMPLATES) {
       const existing = savedMap.get(def.id);
-      merged.push(existing ? { ...def, ...existing } : def);
+      if (existing) {
+        const resolved: PlatformWhatsAppTemplate = {
+          ...def,
+          ...existing,
+          headerFormat: resolveHeaderFormat({ ...def, ...existing }),
+        };
+        merged.push(resolved);
+      } else {
+        merged.push(def);
+      }
       savedMap.delete(def.id);
     }
     for (const custom of savedMap.values()) {
-      merged.push(custom);
+      merged.push({ ...custom, headerFormat: resolveHeaderFormat(custom) });
     }
     return merged;
   }
@@ -424,6 +730,7 @@ export class WhatsAppTemplateService {
       ...t,
       metaTemplateName: sanitizeMetaTemplateName(t.metaTemplateName || t.id),
       language: String(t.language || "en_US").trim() || "en_US",
+      headerFormat: resolveHeaderFormat(t),
       variableMappings: Array.isArray(t.variableMappings) ? t.variableMappings : [],
     }));
 
@@ -446,12 +753,45 @@ export class WhatsAppTemplateService {
   }
 
   /**
-   * Build official Meta Cloud API v20.0 message_templates submission payload.
+   * Reset all default platform templates to strict Meta-compliant defaults (preserving any existing Meta IDs/statuses for already-approved templates).
    */
-  static buildMetaSubmissionPayload(tpl: PlatformWhatsAppTemplate) {
-    const components: any[] = [];
+  static async resetAllToMetaCompliantDefaults(): Promise<PlatformWhatsAppTemplate[]> {
+    const existing = await this.listTemplates();
+    const existingById = new Map(existing.map((t) => [t.id, t]));
+    const upgraded = DEFAULT_PLATFORM_WHATSAPP_TEMPLATES.map((def) => {
+      const prev = existingById.get(def.id);
+      // Preserve existing Meta template ID so rejected templates can be edited in place cleanly
+      return {
+        ...def,
+        metaTemplateId: prev?.metaTemplateId || null,
+        metaStatus: prev?.metaStatus === "APPROVED" ? "APPROVED" : (prev?.metaStatus || "DRAFT"),
+        metaRejectionReason: prev?.metaStatus === "APPROVED" ? null : (prev?.metaRejectionReason || null),
+        lastSyncedAt: prev?.lastSyncedAt || null,
+      } as PlatformWhatsAppTemplate;
+    });
+    return this.saveTemplates(upgraded);
+  }
 
-    if (tpl.headerText && tpl.headerText.trim()) {
+  /**
+   * Build official Meta Cloud API v20.0 message_templates submission payload.
+   * Supports HEADER format: "TEXT", "DOCUMENT" (with official Resumable Upload header_handle), or "NONE".
+   */
+  static buildMetaSubmissionPayload(tpl: PlatformWhatsAppTemplate, options?: { documentHeaderHandle?: string }) {
+    const components: any[] = [];
+    const headerFormat = resolveHeaderFormat(tpl);
+
+    if (headerFormat === "DOCUMENT") {
+      const headerComp: any = {
+        type: "HEADER",
+        format: "DOCUMENT",
+      };
+      if (options?.documentHeaderHandle) {
+        headerComp.example = {
+          header_handle: [options.documentHeaderHandle],
+        };
+      }
+      components.push(headerComp);
+    } else if (headerFormat === "TEXT" && tpl.headerText && tpl.headerText.trim()) {
       components.push({
         type: "HEADER",
         format: "TEXT",
@@ -500,7 +840,8 @@ export class WhatsAppTemplateService {
   }
 
   /**
-   * Submit a template directly to Meta WABA for approval (`POST /{wabaId}/message_templates`).
+   * Submit (or edit-in-place if previously REJECTED/PAUSED/APPROVED) a template directly to Meta WABA for approval.
+   * Automatically uploads a real sample Invoice PDF via Meta Resumable Upload API when headerFormat === "DOCUMENT".
    */
   static async pushTemplateToMeta(templateId: string) {
     const gateway = await resolveWhatsAppGatewayConfig();
@@ -516,23 +857,105 @@ export class WhatsAppTemplateService {
       throw new Error(`WhatsApp template "${templateId}" not found.`);
     }
 
-    const metaPayload = this.buildMetaSubmissionPayload(target);
+    // 1. Strict Pre-Flight Meta Compliance Check
+    const compliance = validateMetaTemplateCompliance(target);
+    if (!compliance.valid) {
+      throw new Error(`Meta Compliance Pre-Flight Failed: ${compliance.errors.join(" ")}`);
+    }
+
+    // 2. If DOCUMENT header (Invoice PDF), upload sample PDF via Meta Resumable Upload API for header_handle
+    let documentHeaderHandle: string | undefined;
+    const headerFormat = resolveHeaderFormat(target);
+    if (headerFormat === "DOCUMENT") {
+      if (!gateway.appId) {
+        throw new Error(
+          "Meta App ID is required to upload sample Invoice PDF headers via Meta Resumable Upload API. Configure Meta App ID under Super Admin -> Platform Integrations -> Meta Embedded Signup."
+        );
+      }
+      const samplePdf = await buildSampleInvoicePdfBuffer({
+        invoiceNo: target.variableMappings?.find((v) => v.varKey === "invoice_number")?.sample || "INV-2026-000142",
+        companyName: target.variableMappings?.find((v) => v.varKey === "company_name")?.sample || "Acme Global Solutions",
+        planName: target.variableMappings?.find((v) => v.varKey === "plan_name")?.sample || "Standard Business",
+        amountText: target.variableMappings?.find((v) => v.varKey === "total_amount")?.sample || "4708.20",
+      });
+      const uploadRes = await uploadMetaResumableFile({
+        appId: gateway.appId,
+        accessToken: gateway.accessToken,
+        buffer: samplePdf,
+        filename: target.sampleDocumentFilename || "Sample-Invoice.pdf",
+        mimeType: "application/pdf",
+      });
+      if (!uploadRes.ok || !uploadRes.handle) {
+        throw new Error(uploadRes.error || "Failed to upload sample Invoice PDF handle to Meta.");
+      }
+      documentHeaderHandle = uploadRes.handle;
+    }
+
+    const metaPayload = this.buildMetaSubmissionPayload(target, { documentHeaderHandle });
+
+    // 3. Check whether this template already exists on Meta WABA (enables clean edit-in-place for REJECTED templates)
+    let existingMetaId: string | null = target.metaTemplateId || null;
+    let existingMetaStatus: string | null = target.metaStatus || null;
+    try {
+      const lookupRes = await fetch(
+        `${META_GRAPH_BASE}/${encodeURIComponent(gateway.wabaId)}/message_templates?name=${encodeURIComponent(metaPayload.name)}&fields=id,name,status,language,category`,
+        { headers: { Authorization: `Bearer ${gateway.accessToken}` } }
+      );
+      const lookupData: any = await lookupRes.json().catch(() => ({}));
+      const match = Array.isArray(lookupData?.data)
+        ? lookupData.data.find(
+            (m: any) =>
+              String(m.name || "").toLowerCase() === metaPayload.name.toLowerCase() &&
+              String(m.language || "") === metaPayload.language
+          )
+        : null;
+      if (match?.id) {
+        existingMetaId = String(match.id);
+        existingMetaStatus = String(match.status || "").toUpperCase();
+      } else {
+        existingMetaId = null;
+      }
+    } catch {
+      // Proceed to create if lookup fails
+    }
+
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), 15000);
 
     try {
-      const res = await fetch(
-        `${META_GRAPH_BASE}/${encodeURIComponent(gateway.wabaId)}/message_templates`,
-        {
+      let res: globalThis.Response;
+      let usedEditEndpoint = false;
+
+      if (existingMetaId && ["REJECTED", "PAUSED", "APPROVED"].includes(existingMetaStatus || "")) {
+        // Meta official edit-in-place endpoint for rejected/paused/approved templates (avoids 30-day deleted-name lock!)
+        usedEditEndpoint = true;
+        res = await fetch(`${META_GRAPH_BASE}/${encodeURIComponent(existingMetaId)}`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${gateway.accessToken}`,
           },
-          body: JSON.stringify(metaPayload),
+          body: JSON.stringify({
+            category: metaPayload.category,
+            components: metaPayload.components,
+          }),
           signal: controller.signal,
-        }
-      );
+        });
+      } else {
+        res = await fetch(
+          `${META_GRAPH_BASE}/${encodeURIComponent(gateway.wabaId)}/message_templates`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${gateway.accessToken}`,
+            },
+            body: JSON.stringify(metaPayload),
+            signal: controller.signal,
+          }
+        );
+      }
+
       clearTimeout(timeout);
       const data: any = await res.json().catch(() => ({}));
 
@@ -544,15 +967,39 @@ export class WhatsAppTemplateService {
         throw new Error(msg);
       }
 
-      const newStatus = String(data?.status || "PENDING").toUpperCase() as PlatformWhatsAppTemplate["metaStatus"];
+      const finalMetaId = data?.id ? String(data.id) : existingMetaId;
+      let newStatus = String(data?.status || (usedEditEndpoint ? "PENDING" : "PENDING")).toUpperCase() as PlatformWhatsAppTemplate["metaStatus"];
+      let rejectionReason: string | null = null;
+
+      // Immediately read back Meta's live status & rejection_reason if available
+      if (finalMetaId) {
+        try {
+          const checkRes = await fetch(
+            `${META_GRAPH_BASE}/${encodeURIComponent(finalMetaId)}?fields=id,status,category,rejected_reason`,
+            { headers: { Authorization: `Bearer ${gateway.accessToken}` } }
+          );
+          const checkData: any = await checkRes.json().catch(() => ({}));
+          if (checkRes.ok && checkData?.status) {
+            newStatus = String(checkData.status).toUpperCase() as PlatformWhatsAppTemplate["metaStatus"];
+            if (newStatus === "REJECTED" && checkData.rejected_reason && checkData.rejected_reason !== "NONE") {
+              rejectionReason = String(checkData.rejected_reason);
+            } else {
+              rejectionReason = null;
+            }
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+
       const updated = templates.map((t) =>
         t.id === templateId
           ? {
               ...t,
               metaTemplateName: metaPayload.name,
-              metaTemplateId: data?.id ? String(data.id) : t.metaTemplateId,
+              metaTemplateId: finalMetaId,
               metaStatus: newStatus,
-              metaRejectionReason: null,
+              metaRejectionReason: rejectionReason,
               lastSyncedAt: new Date().toISOString(),
             }
           : t
@@ -561,9 +1008,15 @@ export class WhatsAppTemplateService {
 
       return {
         success: true,
-        metaTemplateId: data?.id || null,
+        metaTemplateId: finalMetaId,
         metaStatus: newStatus,
-        message: `Template "${metaPayload.name}" pushed to Meta WABA (${gateway.wabaId}). Current Meta status: ${newStatus}.`,
+        metaRejectionReason: rejectionReason,
+        complianceWarnings: compliance.warnings,
+        editedInPlace: usedEditEndpoint,
+        documentAttached: headerFormat === "DOCUMENT",
+        message: usedEditEndpoint
+          ? `Updated & resubmitted "${metaPayload.name}" (${finalMetaId}) to Meta WABA${headerFormat === "DOCUMENT" ? " with sample Invoice PDF header" : ""}. Current Meta status: ${newStatus}.`
+          : `Template "${metaPayload.name}" pushed to Meta WABA (${gateway.wabaId})${headerFormat === "DOCUMENT" ? " with sample Invoice PDF header" : ""}. Current Meta status: ${newStatus}.`,
         template: updated.find((t) => t.id === templateId),
       };
     } catch (err: any) {
@@ -621,7 +1074,10 @@ export class WhatsAppTemplateService {
         ...t,
         metaTemplateId: match.id ? String(match.id) : t.metaTemplateId,
         metaStatus: status,
-        metaRejectionReason: match.rejected_reason && match.rejected_reason !== "NONE" ? String(match.rejected_reason) : null,
+        metaRejectionReason:
+          status === "REJECTED" && match.rejected_reason && match.rejected_reason !== "NONE"
+            ? String(match.rejected_reason)
+            : null,
         lastSyncedAt: nowIso,
       };
     });
@@ -646,6 +1102,7 @@ export class WhatsAppTemplateService {
 
   /**
    * Dispatch a live test WhatsApp template message using sample variable mappings.
+   * Automatically generates & uploads a real sample Invoice PDF when headerFormat === "DOCUMENT".
    */
   static async sendTestTemplate(templateId: string, testPhone: string) {
     const gateway = await resolveWhatsAppGatewayConfig();
@@ -662,6 +1119,28 @@ export class WhatsAppTemplateService {
     const sortedVars = [...(tpl.variableMappings || [])].sort((a, b) => a.index - b.index);
     const bodyParams = sortedVars.map((v) => String(v.sample || "Sample"));
 
+    let headerDocument: { mediaId?: string; link?: string; filename: string } | undefined;
+    if (resolveHeaderFormat(tpl) === "DOCUMENT") {
+      const filename = tpl.sampleDocumentFilename || "Sample-Invoice.pdf";
+      const samplePdf = await buildSampleInvoicePdfBuffer({
+        invoiceNo: tpl.variableMappings?.find((v) => v.varKey === "invoice_number")?.sample || "INV-2026-000142",
+        companyName: tpl.variableMappings?.find((v) => v.varKey === "company_name")?.sample || "Acme Global Solutions",
+        planName: tpl.variableMappings?.find((v) => v.varKey === "plan_name")?.sample || "Standard Business",
+        amountText: tpl.variableMappings?.find((v) => v.varKey === "total_amount")?.sample || "4708.20",
+      });
+      const mediaRes = await uploadMetaWhatsAppMedia({
+        phoneNumberId: gateway.phoneNumberId,
+        accessToken: gateway.accessToken,
+        buffer: samplePdf,
+        filename,
+        mimeType: "application/pdf",
+      });
+      if (!mediaRes.ok || !mediaRes.mediaId) {
+        throw new Error(mediaRes.error || "Failed to upload sample Invoice PDF to Meta WhatsApp Media API.");
+      }
+      headerDocument = { mediaId: mediaRes.mediaId, filename };
+    }
+
     const sendRes = await sendMetaWhatsAppTemplate({
       phoneNumberId: gateway.phoneNumberId,
       accessToken: gateway.accessToken,
@@ -669,6 +1148,7 @@ export class WhatsAppTemplateService {
       templateName: sanitizeMetaTemplateName(tpl.metaTemplateName || tpl.id),
       languageCode: tpl.language || "en_US",
       bodyParams,
+      headerDocument,
     });
 
     if (!sendRes.ok) {
@@ -678,23 +1158,29 @@ export class WhatsAppTemplateService {
     return {
       success: true,
       messageId: sendRes.messageId,
-      message: `Sent WhatsApp template "${tpl.metaTemplateName}" to ${testPhone} (ID: ${sendRes.messageId || "ok"}).`,
+      documentAttached: Boolean(headerDocument),
+      message: `Sent WhatsApp template "${tpl.metaTemplateName}"${headerDocument ? ` with attached PDF (${headerDocument.filename})` : ""} to ${testPhone} (ID: ${sendRes.messageId || "ok"}).`,
     };
   }
 
   /**
-   * Runtime event dispatcher (e.g. "tenant.welcome", "billing.invoice_generated").
+   * Runtime event dispatcher (e.g. "tenant.welcome", "billing.invoice_generated", "subscription.renewed").
+   * Supports attaching live generated Invoice PDF buffers (uploaded securely via Meta Media API) or HTTPS PDF links.
    * Never throws into caller flows — always returns a structured delivery status.
    */
   static async dispatchEventTemplate(params: {
     eventKey: string;
     toPhone: string;
     variables: Record<string, string>;
+    documentBuffer?: Buffer | null;
+    documentUrl?: string | null;
+    documentFilename?: string | null;
   }): Promise<{
     attempted: boolean;
     ok: boolean;
     templateName?: string;
     messageId?: string;
+    documentAttached?: boolean;
     reason?: string;
   }> {
     try {
@@ -728,6 +1214,46 @@ export class WhatsAppTemplateService {
         return val !== undefined && val !== null && String(val).trim() !== "" ? String(val) : v.sample;
       });
 
+      // Attach PDF document header whenever template headerFormat === "DOCUMENT"
+      let headerDocument: { mediaId?: string; link?: string; filename: string } | undefined;
+      if (resolveHeaderFormat(tpl) === "DOCUMENT") {
+        const invNo = params.variables.invoice_number || "Invoice";
+        const filename = String(params.documentFilename || `Invoice-${invNo}.pdf`).replace(/[^a-zA-Z0-9._-]/g, "_");
+        const pdfBuf =
+          params.documentBuffer && params.documentBuffer.length > 0
+            ? params.documentBuffer
+            : !params.documentUrl
+              ? await buildSampleInvoicePdfBuffer({
+                  invoiceNo: params.variables.invoice_number,
+                  companyName: params.variables.company_name,
+                  planName: params.variables.plan_name,
+                  amountText: params.variables.total_amount,
+                })
+              : null;
+
+        if (pdfBuf) {
+          const mediaRes = await uploadMetaWhatsAppMedia({
+            phoneNumberId: gateway.phoneNumberId,
+            accessToken: gateway.accessToken,
+            buffer: pdfBuf,
+            filename,
+            mimeType: "application/pdf",
+          });
+          if (mediaRes.ok && mediaRes.mediaId) {
+            headerDocument = { mediaId: mediaRes.mediaId, filename };
+          } else {
+            return {
+              attempted: true,
+              ok: false,
+              templateName: tpl.metaTemplateName,
+              reason: mediaRes.error || "Failed to upload Invoice PDF to Meta Media API.",
+            };
+          }
+        } else if (params.documentUrl && params.documentUrl.startsWith("https://")) {
+          headerDocument = { link: params.documentUrl, filename };
+        }
+      }
+
       const sendRes = await sendMetaWhatsAppTemplate({
         phoneNumberId: gateway.phoneNumberId,
         accessToken: gateway.accessToken,
@@ -735,6 +1261,7 @@ export class WhatsAppTemplateService {
         templateName: sanitizeMetaTemplateName(tpl.metaTemplateName || tpl.id),
         languageCode: tpl.language || "en_US",
         bodyParams,
+        headerDocument,
       });
 
       return {
@@ -742,6 +1269,7 @@ export class WhatsAppTemplateService {
         ok: sendRes.ok,
         templateName: tpl.metaTemplateName,
         messageId: sendRes.messageId,
+        documentAttached: Boolean(headerDocument),
         reason: sendRes.ok ? undefined : sendRes.error,
       };
     } catch (err: any) {

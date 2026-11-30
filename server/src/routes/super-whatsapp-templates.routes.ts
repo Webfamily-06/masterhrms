@@ -5,6 +5,7 @@ import {
   DEFAULT_PLATFORM_WHATSAPP_TEMPLATES,
   PlatformWhatsAppTemplate,
   WhatsAppTemplateService,
+  validateMetaTemplateCompliance,
 } from "../services/whatsapp-template.service";
 
 export const superWhatsappTemplatesRouter = Router();
@@ -23,10 +24,14 @@ superWhatsappTemplatesRouter.get("/", async (_req: AuthRequest, res: Response) =
     return res.json({
       success: true,
       templates,
+      complianceById: Object.fromEntries(
+        templates.map((t) => [t.id, validateMetaTemplateCompliance(t)])
+      ),
       gateway: {
         enabled: gateway.enabled,
         hasPhoneNumberId: Boolean(gateway.phoneNumberId),
         hasWabaId: Boolean(gateway.wabaId),
+        hasAppId: Boolean(gateway.appId),
         hasAccessToken: Boolean(gateway.accessToken),
         wabaId: gateway.wabaId || "",
         phoneNumberId: gateway.phoneNumberId || "",
@@ -103,6 +108,23 @@ superWhatsappTemplatesRouter.post("/:id/test", async (req: AuthRequest, res: Res
       success: false,
       error: err?.message || "Failed to send test WhatsApp template.",
     });
+  }
+});
+
+/**
+ * POST /api/super/whatsapp-templates/reset-all
+ * Upgrades all 13 default templates to Meta Utility-compliant defaults (with PDF headers on billing/renewal invoices).
+ */
+superWhatsappTemplatesRouter.post("/reset-all", async (_req: AuthRequest, res: Response) => {
+  try {
+    const updated = await WhatsAppTemplateService.resetAllToMetaCompliantDefaults();
+    return res.json({
+      success: true,
+      message: `Upgraded all ${updated.length} platform templates to Meta Utility-compliant defaults (with PDF Invoice headers on billing & renewal templates).`,
+      templates: updated,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to reset all templates." });
   }
 });
 

@@ -14,6 +14,7 @@ import {
 import { getAuthoritativeCanonicalInvoice } from "../services/invoice-engine.service";
 import { generateInvoicePdf } from "../services/invoice-pdf.service";
 import { sendPaymentConfirmationEmail } from "../lib/email";
+import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
 import { broadcastToTenant } from "../socket";
 import { resolveBranding } from "../services/branding/branding-resolver.service";
 import { SettingsService } from "../services/settings/settings.service";
@@ -845,6 +846,27 @@ addonsRouter.post("/:addonSlug/verify-payment", requireTenantAdmin, async (req: 
               paidAt: now,
               pdfBuffer,
             });
+          }
+
+          // Also send WhatsApp Tax Invoice PDF for Add-on Purchase
+          const waPhone = await WhatsAppTemplateService.resolveTenantWhatsAppPhone(tenantId);
+          if (waPhone) {
+            const invNo = invoice.invoiceNo || invoice.id;
+            await WhatsAppTemplateService.dispatchEventTemplate({
+              eventKey: "billing.invoice_generated",
+              toPhone: waPhone,
+              variables: {
+                admin_name: canonical.customer.name || "Workspace Administrator",
+                company_name: canonical.customer.name || "Company Workspace",
+                plan_name: `Add-on: ${catalogItem?.name || cleanSlug}`,
+                invoice_number: invNo,
+                billing_cycle: "Subscription Add-on",
+                total_amount: `${invoice.currency || "INR"} ${Number(invoice.amount).toLocaleString("en-IN")}`,
+                renewal_url: `https://www.masterhrms.com/tenant/subscription`,
+              },
+              documentBuffer: pdfBuffer,
+              documentFilename: `Invoice-${invNo}.pdf`,
+            }).catch(() => {});
           }
         }
       } catch (mailErr: any) {

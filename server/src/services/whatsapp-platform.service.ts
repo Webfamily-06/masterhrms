@@ -5,6 +5,7 @@ export interface ResolvedWhatsAppConfig {
   enabled: boolean;
   phoneNumberId: string;
   wabaId: string;
+  appId: string;
   accessToken: string;
   verifyToken: string;
   appSecret: string;
@@ -115,6 +116,11 @@ export async function resolveWhatsAppGatewayConfig(options?: {
     String(tv["messaging.whatsapp_business_account_id"] || "").trim() ||
     String(pv["messaging.whatsapp_business_account_id"] || "").trim();
 
+  const appId =
+    String(tv["messaging.whatsapp_meta_app_id"] || "").trim() ||
+    String(pv["messaging.whatsapp_meta_app_id"] || "").trim() ||
+    String(process.env.META_APP_ID || process.env.WHATSAPP_META_APP_ID || "").trim();
+
   const defaultTemplate =
     String(tv["messaging.whatsapp_default_template"] || "").trim() ||
     String(pv["messaging.whatsapp_default_template"] || "").trim() ||
@@ -135,6 +141,7 @@ export async function resolveWhatsAppGatewayConfig(options?: {
     enabled,
     phoneNumberId,
     wabaId,
+    appId,
     accessToken,
     verifyToken,
     appSecret,
@@ -223,7 +230,138 @@ export async function sendMetaWhatsAppText(params: {
 }
 
 /**
+ * Upload a sample PDF/media file via Meta Resumable Upload API to obtain an official
+ * `header_handle` ("4::...") required when submitting DOCUMENT/IMAGE header templates for Meta approval.
+ */
+export async function uploadMetaResumableFile(params: {
+  appId: string;
+  accessToken: string;
+  buffer: Buffer;
+  filename: string;
+  mimeType?: string;
+}): Promise<{ ok: boolean; handle?: string; error?: string }> {
+  const mimeType = params.mimeType || "application/pdf";
+  const appId = String(params.appId || "").trim();
+  if (!appId) {
+    return {
+      ok: false,
+      error: "Meta App ID is required for Resumable Upload (configure it in Super Admin -> Platform Integrations -> Meta Embedded Signup).",
+    };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    // Step 1: Create upload session
+    const sessionUrl = new URL(`https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(appId)}/uploads`);
+    sessionUrl.searchParams.set("file_length", String(params.buffer.length));
+    sessionUrl.searchParams.set("file_type", mimeType);
+    sessionUrl.searchParams.set("file_name", params.filename);
+
+    const sessionRes = await fetch(sessionUrl.toString(), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+      },
+      signal: controller.signal,
+    });
+    const sessionData: any = await sessionRes.json().catch(() => ({}));
+    if (!sessionRes.ok || !sessionData?.id) {
+      clearTimeout(timeout);
+      return {
+        ok: false,
+        error:
+          sessionData?.error?.error_user_msg ||
+          sessionData?.error?.message ||
+          `Failed to initiate Meta Resumable Upload session (HTTP ${sessionRes.status}).`,
+      };
+    }
+
+    // Step 2: Upload binary bytes to session
+    const uploadRes = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${sessionData.id}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `OAuth ${params.accessToken}`,
+          file_offset: "0",
+          "Content-Type": mimeType,
+        },
+        body: new Uint8Array(params.buffer),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timeout);
+    const uploadData: any = await uploadRes.json().catch(() => ({}));
+    if (!uploadRes.ok || !uploadData?.h) {
+      return {
+        ok: false,
+        error:
+          uploadData?.error?.error_user_msg ||
+          uploadData?.error?.message ||
+          `Failed to upload sample PDF to Meta Resumable Upload API (HTTP ${uploadRes.status}).`,
+      };
+    }
+
+    return { ok: true, handle: String(uploadData.h) };
+  } catch (err: any) {
+    clearTimeout(timeout);
+    return { ok: false, error: err?.message || "Meta Resumable Upload request failed." };
+  }
+}
+
+/**
+ * Upload a PDF/document buffer to Meta WhatsApp Cloud Media API (`POST /{phoneNumberId}/media`)
+ * so runtime template dispatches can attach private Invoice PDFs via `document.id` without exposing public URLs.
+ */
+export async function uploadMetaWhatsAppMedia(params: {
+  phoneNumberId: string;
+  accessToken: string;
+  buffer: Buffer;
+  filename: string;
+  mimeType?: string;
+}): Promise<{ ok: boolean; mediaId?: string; error?: string }> {
+  const mimeType = params.mimeType || "application/pdf";
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const form = new FormData();
+    form.append("messaging_product", "whatsapp");
+    form.append("type", mimeType);
+    form.append("file", new Blob([new Uint8Array(params.buffer)], { type: mimeType }), params.filename);
+
+    const res = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(params.phoneNumberId)}/media`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+        },
+        body: form,
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timeout);
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.id) {
+      return {
+        ok: false,
+        error:
+          data?.error?.error_user_msg ||
+          data?.error?.message ||
+          `Meta Media Upload failed (HTTP ${res.status}).`,
+      };
+    }
+    return { ok: true, mediaId: String(data.id) };
+  } catch (err: any) {
+    clearTimeout(timeout);
+    return { ok: false, error: err?.message || "Failed to upload document to Meta WhatsApp Media API." };
+  }
+}
+
+/**
  * Send a Meta-approved WhatsApp Template message (required for business-initiated messages outside the 24h session window).
+ * Supports optional PDF Document header attachments (`headerDocument`) and sanitized positional body parameters.
  */
 export async function sendMetaWhatsAppTemplate(params: {
   phoneNumberId: string;
@@ -232,6 +370,11 @@ export async function sendMetaWhatsAppTemplate(params: {
   templateName: string;
   languageCode?: string;
   bodyParams?: string[];
+  headerDocument?: {
+    mediaId?: string;
+    link?: string;
+    filename: string;
+  };
 }): Promise<MetaWhatsAppSendResult> {
   const recipient = normalizeMetaPhone(params.to);
   if (!recipient || recipient.length < 10) {
@@ -243,16 +386,41 @@ export async function sendMetaWhatsAppTemplate(params: {
     language: { code: String(params.languageCode || "en_US").trim() || "en_US" },
   };
 
+  const components: any[] = [];
+
+  if (params.headerDocument && (params.headerDocument.mediaId || params.headerDocument.link)) {
+    const docObj: Record<string, string> = {
+      filename: String(params.headerDocument.filename || "Invoice.pdf").slice(0, 240),
+    };
+    if (params.headerDocument.mediaId) {
+      docObj.id = params.headerDocument.mediaId;
+    } else if (params.headerDocument.link) {
+      docObj.link = params.headerDocument.link;
+    }
+    components.push({
+      type: "header",
+      parameters: [
+        {
+          type: "document",
+          document: docObj,
+        },
+      ],
+    });
+  }
+
   if (Array.isArray(params.bodyParams) && params.bodyParams.length > 0) {
-    templatePayload.components = [
-      {
-        type: "body",
-        parameters: params.bodyParams.map((val) => ({
-          type: "text",
-          text: String(val ?? ""),
-        })),
-      },
-    ];
+    components.push({
+      type: "body",
+      parameters: params.bodyParams.map((val) => ({
+        type: "text",
+        // Meta Graph API rejects newlines, tabs, or >4 consecutive spaces inside template body parameters (Error 132018)
+        text: String(val ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim() || "-",
+      })),
+    });
+  }
+
+  if (components.length > 0) {
+    templatePayload.components = components;
   }
 
   const controller = new AbortController();

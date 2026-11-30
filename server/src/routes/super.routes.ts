@@ -1459,6 +1459,17 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
       welcomeWhatsAppResult = waRes;
 
       if (createdInvoice) {
+        let invoicePdfBuffer: Buffer | null = null;
+        try {
+          const canonical = await getAuthoritativeCanonicalInvoice(createdInvoice.id);
+          if (canonical) {
+            invoicePdfBuffer = await generateInvoicePdf(canonical);
+          }
+        } catch (pdfErr: any) {
+          console.warn("Could not generate initial invoice PDF for WhatsApp attachment:", pdfErr?.message);
+        }
+
+        const invNo = createdInvoice.invoiceNo || createdInvoice.id;
         invoiceWhatsAppResult = await WhatsAppTemplateService.dispatchEventTemplate({
           eventKey: "billing.invoice_generated",
           toPhone: formattedWhatsappPhone,
@@ -1466,11 +1477,13 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
             admin_name: resolvedOwnerName,
             company_name: name.trim(),
             plan_name: planDisplayName,
-            invoice_number: createdInvoice.invoiceNo || createdInvoice.id,
+            invoice_number: invNo,
             billing_cycle: billingCycle === "annual" ? "Annual" : "Monthly",
             total_amount: `${createdInvoice.currency || "INR"} ${Number(createdInvoice.amount).toLocaleString("en-IN")}`,
             renewal_url: `${workspaceUrl.replace(/\/+$/, "")}/tenant/subscription`,
           },
+          documentBuffer: invoicePdfBuffer,
+          documentFilename: `Invoice-${invNo}.pdf`,
         });
       }
     }
@@ -4926,6 +4939,24 @@ superRouter.post("/transactions/:id/approve", requireAuth, requireSuperAdmin, as
             invoiceNo: canonical.invoiceNo,
             pdfBuffer,
           });
+        }
+
+        // Also dispatch WhatsApp Subscription Renewed & Invoice PDF receipt (non-blocking)
+        const waPhone = await WhatsAppTemplateService.resolveTenantWhatsAppPhone(invoice.tenantId);
+        if (waPhone) {
+          await WhatsAppTemplateService.dispatchEventTemplate({
+            eventKey: "subscription.renewed",
+            toPhone: waPhone,
+            variables: {
+              company_name: canonical.customer.name || "Company Workspace",
+              plan_name: canonical.items[0]?.description || "Subscription Plan",
+              expiry_date: invoice.periodEnd ? new Date(invoice.periodEnd).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" }) : "Active",
+              invoice_number: canonical.invoiceNo,
+              total_amount: `${canonical.currency || "INR"} ${Number(canonical.total).toLocaleString("en-IN")}`,
+            },
+            documentBuffer: pdfBuffer,
+            documentFilename: `Invoice-${canonical.invoiceNo}.pdf`,
+          }).catch(() => {});
         }
       }
     } catch (emailErr) {
