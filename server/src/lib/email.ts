@@ -398,6 +398,11 @@ export interface LifecycleEmailOptions {
   variables: Record<string, string>;
   tenantId?: string | null;
   scope?: "PLATFORM" | "TENANT";
+  attachments?: Array<{
+    filename: string;
+    content: Buffer;
+    contentType?: string;
+  }>;
 }
 
 export const LIFECYCLE_EMAIL_TEMPLATES: Record<string, { subject: string; htmlBody: string }> = {
@@ -758,9 +763,17 @@ export async function sendSubscriptionLifecycleEmail(options: LifecycleEmailOpti
     console.warn(`[email.ts] CMS template lookup error: ${err.message}`);
   }
 
-  // 2. Fallback to predefined template
+  // 2. Fallback to predefined template (Universal Super Admin registry -> legacy LIFECYCLE_EMAIL_TEMPLATES -> caller fallback)
   if (!subject || !htmlBody) {
-    const fallback = LIFECYCLE_EMAIL_TEMPLATES[templateId] || templateFallback;
+    let universalMatch: { subject: string; html_body: string } | undefined;
+    try {
+      const { UNIVERSAL_SUPER_ADMIN_TEMPLATES } = await import("./email-design-system/super-templates");
+      universalMatch = UNIVERSAL_SUPER_ADMIN_TEMPLATES.find((t) => t.id === templateId);
+    } catch {}
+
+    const fallback = universalMatch
+      ? { subject: universalMatch.subject, htmlBody: universalMatch.html_body }
+      : LIFECYCLE_EMAIL_TEMPLATES[templateId] || templateFallback;
     if (fallback) {
       subject = fallback.subject;
       htmlBody = fallback.htmlBody;
@@ -791,6 +804,9 @@ export async function sendSubscriptionLifecycleEmail(options: LifecycleEmailOpti
         subject: renderedSubject,
         text: plainText,
         html: renderedHtml,
+        ...(options.attachments && options.attachments.length > 0
+          ? { attachments: options.attachments }
+          : {}),
         headers: {
           "X-Priority": "1",
           "X-MSMail-Priority": "High",

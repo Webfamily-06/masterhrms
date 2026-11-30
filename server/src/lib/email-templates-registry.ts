@@ -104,6 +104,22 @@ export const SAMPLE_VARS: Record<string, string> = {
   net_pay: "$5,420.00",
   payslip_url: "https://example.com/payroll",
 
+  // Storage Over Usage, Addon Purchase & Organization User Onboarding
+  storage_used: "10.4 GB",
+  storage_limit: "10.0 GB",
+  usage_percent: "104%",
+  storage_url: "https://acme.masterhrms.com/tenant/storage",
+  addon_name: "WhatsApp ESS Bot & Broadcast Suite",
+  invoice_number: "INV-ADDON-2026-0092",
+  billing_cycle: "Monthly Add-on",
+  total_amount: "INR 2,358.82",
+  payment_method: "Razorpay (UPI / NetBanking)",
+  renews_at: "Nov 30, 2026",
+  billing_url: "https://acme.masterhrms.com/tenant/addon",
+  user_role: "HR Executive",
+  department_name: "People Operations",
+  employee_code: "EMP-1042",
+
   // Invoices variables
   COMPANY_NAME: "Enterprise ERP Platform",
   COMPANY_ADDRESS: "Technology Park, Suite 400",

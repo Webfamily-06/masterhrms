@@ -24,6 +24,9 @@ import {
 } from "../lib/hrm-permissions-catalog";
 import { requireEntitlement } from "../middleware/entitlements";
 import { getUploadsRoot } from "../services/media/media.service";
+import { sendSubscriptionLifecycleEmail } from "../lib/email";
+import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
+import { getWorkspaceUrl } from "../lib/workspace-host";
 import {
   getAuthoritativeTemplates,
   SAMPLE_VARS,
@@ -1052,6 +1055,61 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
     }
 
     invalidateAuthCache(newUser.id, tenantId);
+
+    // Non-blocking onboarding Email + WhatsApp notification for newly created organization user
+    void (async () => {
+      try {
+        const [tenantRecord, empRecord] = await Promise.all([
+          prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true, slug: true } }),
+          employeeId
+            ? prisma.employee.findFirst({
+                where: { id: employeeId, tenantId },
+                include: { department: { select: { name: true } } },
+              })
+            : Promise.resolve(null),
+        ]);
+        const companyName = tenantRecord?.name || "Organization Workspace";
+        const loginUrl = `${(tenantRecord?.slug ? getWorkspaceUrl(tenantRecord.slug) : "https://www.masterhrms.com").replace(/\/+$/, "")}/auth`;
+        const userName = newUser.profile?.fullName || cleanEmail.split("@")[0];
+        const roleLabel = targetWorkspaceRole?.name || resolvedLegacyRole.replace(/_/g, " ").toUpperCase();
+        const deptLabel = empRecord?.department?.name || "General Operations";
+        const empCode = empRecord?.employeeCode || "Assigned on Profile";
+
+        await sendSubscriptionLifecycleEmail({
+          toEmail: cleanEmail,
+          templateId: "org-user-created",
+          tenantId,
+          scope: "TENANT",
+          variables: {
+            company_name: companyName,
+            user_name: userName,
+            user_role: roleLabel,
+            department_name: deptLabel,
+            employee_code: empCode,
+            login_url: loginUrl,
+            login_email: cleanEmail,
+            password: initialPassword,
+          },
+        }).catch(() => {});
+
+        const rawPhone = String(phone || empRecord?.phone || "").replace(/[^\d]/g, "");
+        if (rawPhone.length >= 10) {
+          const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+          await WhatsAppTemplateService.dispatchEventTemplate({
+            eventKey: "org.user_created",
+            toPhone: waPhone,
+            variables: {
+              user_name: userName,
+              company_name: companyName,
+              user_role: roleLabel,
+              department_name: deptLabel,
+              login_url: loginUrl,
+              login_email: cleanEmail,
+            },
+          }).catch(() => {});
+        }
+      } catch {}
+    })();
 
     return res.status(201).json({
       message: "User account created successfully",

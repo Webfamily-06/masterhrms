@@ -13,7 +13,7 @@ import {
 } from "../services/gateway-verification.service";
 import { getAuthoritativeCanonicalInvoice } from "../services/invoice-engine.service";
 import { generateInvoicePdf } from "../services/invoice-pdf.service";
-import { sendPaymentConfirmationEmail } from "../lib/email";
+import { sendPaymentConfirmationEmail, sendSubscriptionLifecycleEmail } from "../lib/email";
 import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
 import { broadcastToTenant } from "../socket";
 import { resolveBranding } from "../services/branding/branding-resolver.service";
@@ -830,39 +830,72 @@ addonsRouter.post("/:addonSlug/verify-payment", requireTenantAdmin, async (req: 
         const canonical = await getAuthoritativeCanonicalInvoice(invoice.id);
         if (canonical) {
           const pdfBuffer = await generateInvoicePdf(canonical);
+          const invNo = invoice.invoiceNo || invoice.id;
+          const addonDisplayName = catalogItem?.name || cleanSlug;
+          const paymentMethodLabel = providerKey === "paypal" ? "PayPal" : providerKey === "stripe" ? "Stripe" : "Razorpay";
+          const totalDisplay = `${invoice.currency || "INR"} ${Number(invoice.amount).toLocaleString("en-IN")}`;
+          const renewsAtDisplay = invoice.periodEnd
+            ? new Date(invoice.periodEnd).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })
+            : "Active";
+
           const recipientEmail = req.user?.email || canonical.customer.email;
           if (recipientEmail) {
-            await sendPaymentConfirmationEmail({
+            const addonEmailRes = await sendSubscriptionLifecycleEmail({
               toEmail: recipientEmail,
-              customerName: canonical.customer.name,
-              tenantSlug: canonical.customer.slug || undefined,
+              templateId: "addon-purchased-invoice",
               tenantId,
-              planName: `Add-on: ${catalogItem?.name || cleanSlug}`,
-              amount: Number(invoice.amount),
-              currency: invoice.currency || "INR",
-              paymentMethod: providerKey === "paypal" ? "PayPal" : providerKey === "stripe" ? "Stripe" : "Razorpay",
-              transactionRef: paymentId,
-              invoiceNo: invoice.invoiceNo || invoice.id,
-              paidAt: now,
-              pdfBuffer,
-            });
-          }
-
-          // Also send WhatsApp Tax Invoice PDF for Add-on Purchase
-          const waPhone = await WhatsAppTemplateService.resolveTenantWhatsAppPhone(tenantId);
-          if (waPhone) {
-            const invNo = invoice.invoiceNo || invoice.id;
-            await WhatsAppTemplateService.dispatchEventTemplate({
-              eventKey: "billing.invoice_generated",
-              toPhone: waPhone,
+              scope: "PLATFORM",
               variables: {
                 admin_name: canonical.customer.name || "Workspace Administrator",
                 company_name: canonical.customer.name || "Company Workspace",
-                plan_name: `Add-on: ${catalogItem?.name || cleanSlug}`,
+                addon_name: addonDisplayName,
                 invoice_number: invNo,
-                billing_cycle: "Subscription Add-on",
-                total_amount: `${invoice.currency || "INR"} ${Number(invoice.amount).toLocaleString("en-IN")}`,
-                renewal_url: `https://www.masterhrms.com/tenant/subscription`,
+                billing_cycle: "Monthly Add-on",
+                total_amount: totalDisplay,
+                payment_method: paymentMethodLabel,
+                renews_at: renewsAtDisplay,
+                billing_url: "https://www.masterhrms.com/tenant/addon",
+              },
+              attachments: [
+                {
+                  filename: `Invoice-${invNo}.pdf`,
+                  content: pdfBuffer,
+                  contentType: "application/pdf",
+                },
+              ],
+            }).catch(() => ({ success: false }));
+
+            if (!addonEmailRes?.success) {
+              await sendPaymentConfirmationEmail({
+                toEmail: recipientEmail,
+                customerName: canonical.customer.name,
+                tenantSlug: canonical.customer.slug || undefined,
+                tenantId,
+                planName: `Add-on: ${addonDisplayName}`,
+                amount: Number(invoice.amount),
+                currency: invoice.currency || "INR",
+                paymentMethod: paymentMethodLabel,
+                transactionRef: paymentId,
+                invoiceNo: invNo,
+                paidAt: now,
+                pdfBuffer,
+              });
+            }
+          }
+
+          // Also send dedicated WhatsApp Add-on Purchased Tax Invoice PDF
+          const waPhone = await WhatsAppTemplateService.resolveTenantWhatsAppPhone(tenantId);
+          if (waPhone) {
+            await WhatsAppTemplateService.dispatchEventTemplate({
+              eventKey: "billing.addon_purchased",
+              toPhone: waPhone,
+              variables: {
+                admin_name: canonical.customer.name || "Workspace Administrator",
+                addon_name: addonDisplayName,
+                company_name: canonical.customer.name || "Company Workspace",
+                invoice_number: invNo,
+                total_amount: totalDisplay,
+                renews_at: renewsAtDisplay,
               },
               documentBuffer: pdfBuffer,
               documentFilename: `Invoice-${invNo}.pdf`,

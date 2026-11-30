@@ -11,6 +11,9 @@ import { provisionEmployeeUser } from "../lib/auth-helpers";
 import { requireWithinLimit } from "../middleware/limits";
 import { AuditService } from "../services/audit.service";
 import { validateReportingHierarchy } from "../lib/reporting-hierarchy-validator";
+import { sendSubscriptionLifecycleEmail } from "../lib/email";
+import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
+import { getWorkspaceUrl } from "../lib/workspace-host";
 
 export const employeesRouter = Router();
 
@@ -403,6 +406,58 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
 
     return created;
     }, { timeout: 30000, maxWait: 10000 });
+
+    // Non-blocking New Employee Created Email + WhatsApp onboarding dispatch
+    void (async () => {
+      try {
+        const tenantRecord = await prisma.tenant.findUnique({
+          where: { id: tenantId },
+          select: { name: true, slug: true },
+        });
+        const companyName = tenantRecord?.name || "Organization Workspace";
+        const loginUrl = `${(tenantRecord?.slug ? getWorkspaceUrl(tenantRecord.slug) : "https://www.masterhrms.com").replace(/\/+$/, "")}/auth`;
+        const fullNameStr = `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || employee.email;
+        const roleLabel = employee.designation?.name || employee.position || "Employee";
+        const deptLabel = employee.department?.name || "General Operations";
+        const empCode = employee.employeeCode || "Assigned";
+
+        if (employee.email && employee.email.includes("@")) {
+          await sendSubscriptionLifecycleEmail({
+            toEmail: employee.email,
+            templateId: "org-user-created",
+            tenantId,
+            scope: "TENANT",
+            variables: {
+              company_name: companyName,
+              user_name: fullNameStr,
+              user_role: roleLabel,
+              department_name: deptLabel,
+              employee_code: empCode,
+              login_url: loginUrl,
+              login_email: employee.email,
+              password: "Use your workspace invite or Forgot Password to set your password",
+            },
+          }).catch(() => {});
+        }
+
+        const rawPhone = String(employee.phone || "").replace(/[^\d]/g, "");
+        if (rawPhone.length >= 10) {
+          const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+          await WhatsAppTemplateService.dispatchEventTemplate({
+            eventKey: "org.user_created",
+            toPhone: waPhone,
+            variables: {
+              user_name: fullNameStr,
+              company_name: companyName,
+              user_role: roleLabel,
+              department_name: deptLabel,
+              login_url: loginUrl,
+              login_email: employee.email,
+            },
+          }).catch(() => {});
+        }
+      } catch {}
+    })();
 
     return res.status(201).json(employee);
   } catch (err: any) {

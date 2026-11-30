@@ -166,8 +166,11 @@ interface TemplatesApiResponse {
 }
 
 const AVAILABLE_EVENT_MAPPINGS = [
-  { key: "tenant.welcome", label: "New Company Created (Welcome + Login Credentials)" },
-  { key: "billing.invoice_generated", label: "Plan Assigned & Invoice Generated" },
+  { key: "tenant.welcome", label: "New Company Created (Account Provisioned)" },
+  { key: "org.user_created", label: "New Organization User & Employee Created" },
+  { key: "billing.invoice_generated", label: "Plan Assigned & Tax Invoice PDF Generated" },
+  { key: "billing.addon_purchased", label: "Add-on Purchased & Tax Invoice PDF" },
+  { key: "storage.over_usage", label: "Account Storage Over Usage Alert" },
   { key: "subscription.reminder_15d", label: "Subscription Expiry — 15 Days" },
   { key: "subscription.reminder_10d", label: "Subscription Expiry — 10 Days" },
   { key: "subscription.reminder_5d", label: "Subscription Expiry — 5 Days" },
@@ -177,16 +180,20 @@ const AVAILABLE_EVENT_MAPPINGS = [
   { key: "subscription.expired", label: "Subscription Expired" },
   { key: "tenant.suspended", label: "Tenant Account Suspended" },
   { key: "tenant.reactivated", label: "Tenant Account Reactivated" },
-  { key: "subscription.renewed", label: "Subscription Renewed" },
+  { key: "subscription.renewed", label: "Subscription Renewed & Receipt (PDF)" },
   { key: "security.password_reset", label: "Password Reset Security Request" },
 ];
 
 const AVAILABLE_HRMS_VAR_KEYS = [
   "admin_name",
   "user_name",
+  "user_role",
+  "department_name",
+  "employee_code",
   "company_name",
   "tenant_id",
   "plan_name",
+  "addon_name",
   "login_url",
   "login_email",
   "username",
@@ -194,6 +201,13 @@ const AVAILABLE_HRMS_VAR_KEYS = [
   "invoice_number",
   "billing_cycle",
   "total_amount",
+  "payment_method",
+  "renews_at",
+  "billing_url",
+  "storage_used",
+  "storage_limit",
+  "usage_percent",
+  "storage_url",
   "expiry_date",
   "days_remaining",
   "renewal_url",
@@ -267,7 +281,7 @@ export default function SuperWhatsAppTemplatesPage() {
   const current = list.find((t) => t.id === selectedId) || list[0];
 
   const categories = useMemo(() => {
-    return Array.from(new Set(["All", "Onboarding", "Billing", "Subscription", "Security", ...list.map((t) => t.category)]));
+    return Array.from(new Set(["All", "Onboarding", "Billing", "Subscription", "Storage", "Security", ...list.map((t) => t.category)]));
   }, [list]);
 
   const filteredList = useMemo(() => {

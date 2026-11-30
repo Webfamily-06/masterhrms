@@ -15,7 +15,7 @@ export interface SuperUniversalEmailTemplate {
   id: string;
   name: string;
   subject: string;
-  category: "Subscription" | "Onboarding" | "Security";
+  category: "Subscription" | "Onboarding" | "Security" | "Billing" | "Storage";
   html_body: string;
   variables: string[];
 }
@@ -443,6 +443,168 @@ export const UNIVERSAL_SUPER_ADMIN_TEMPLATES: SuperUniversalEmailTemplate[] = [
         },
         supportingNote:
           "If the button above does not work, copy and paste this URL into your browser: {{reset_url}}",
+      },
+      TEMPLATE_PLACEHOLDER_BRANDING
+    ),
+  },
+  {
+    id: "storage-over-usage",
+    name: "Account Storage Over Usage Alert",
+    subject: "Storage Quota Alert: {{company_name}} reached {{usage_percent}} of allocated storage",
+    category: "Storage",
+    variables: [
+      "{{tenant_logo_url}}",
+      "{{company_name}}",
+      "{{admin_name}}",
+      "{{storage_used}}",
+      "{{storage_limit}}",
+      "{{usage_percent}}",
+      "{{storage_url}}",
+      "{{support_email}}",
+    ],
+    html_body: renderUniversalEmail(
+      {
+        id: "storage-over-usage",
+        subject: "Storage Quota Alert: {{company_name}} reached {{usage_percent}} of allocated storage",
+        category: "Storage & Quota Governance",
+        heroTitle: "Account Storage Quota Exceeded",
+        heroSubtitle: "Your workspace has reached {{usage_percent}} of its storage allocation",
+        statusBadge: { label: "Storage Over Usage", tone: "danger" },
+        greeting: "Hello {{admin_name}},",
+        messages: [
+          "Your organization workspace <strong>{{company_name}}</strong> has reached or exceeded its allocated cloud storage limit. New file uploads, document archives, and payroll attachments may be temporarily blocked until space is freed or storage capacity is expanded.",
+        ],
+        detailsTitle: "Current Storage Usage Summary",
+        details: [
+          { label: "Organization", value: "{{company_name}}" },
+          { label: "Storage Used", value: "{{storage_used}}", badgeTone: "danger" },
+          { label: "Allocated Quota", value: "{{storage_limit}}" },
+          { label: "Utilization", value: "{{usage_percent}}", badgeTone: "warning" },
+        ],
+        reminder: {
+          title: "Prevent Upload Interruptions",
+          message:
+            "Review unused files and archived documents in Storage Management, or upgrade your workspace storage quota to resume uninterrupted document uploads.",
+          tone: "danger",
+        },
+        primaryAction: {
+          label: "Manage Storage & Quota",
+          url: "{{storage_url}}",
+          tone: "danger",
+        },
+        supportingNote:
+          "Existing documents remain safe and readable. Visit {{storage_url}} or contact {{support_email}} for custom storage expansion.",
+      },
+      TEMPLATE_PLACEHOLDER_BRANDING
+    ),
+  },
+  {
+    id: "addon-purchased-invoice",
+    name: "Add-on Purchased & Tax Invoice",
+    subject: "Add-on Activated & Tax Invoice {{invoice_number}} — {{addon_name}}",
+    category: "Billing",
+    variables: [
+      "{{tenant_logo_url}}",
+      "{{company_name}}",
+      "{{admin_name}}",
+      "{{addon_name}}",
+      "{{invoice_number}}",
+      "{{billing_cycle}}",
+      "{{total_amount}}",
+      "{{payment_method}}",
+      "{{renews_at}}",
+      "{{billing_url}}",
+      "{{support_email}}",
+    ],
+    html_body: renderUniversalEmail(
+      {
+        id: "addon-purchased-invoice",
+        subject: "Add-on Activated & Tax Invoice {{invoice_number}} — {{addon_name}}",
+        category: "Add-on Billing & Tax Invoice",
+        heroTitle: "Add-on Activated & Invoice Ready",
+        heroSubtitle: "{{addon_name}} is now active for {{company_name}}",
+        statusBadge: { label: "Paid & Installed", tone: "success" },
+        greeting: "Hello {{admin_name}},",
+        messages: [
+          "Your add-on purchase for <strong>{{addon_name}}</strong> has been processed and installed in <strong>{{company_name}}</strong>. Your official GST Tax Invoice PDF is attached to this email for your accounting records.",
+        ],
+        detailsTitle: "Add-on Purchase & Invoice Summary",
+        details: [
+          { label: "Organization", value: "{{company_name}}" },
+          { label: "Purchased Add-on", value: "{{addon_name}}" },
+          { label: "Invoice Number", value: "{{invoice_number}}" },
+          { label: "Billing Cycle", value: "{{billing_cycle}}" },
+          { label: "Total Paid", value: "{{total_amount}}", badgeTone: "success" },
+          { label: "Payment Method", value: "{{payment_method}}" },
+          { label: "Active Through", value: "{{renews_at}}" },
+        ],
+        reminder: {
+          title: "Tax Invoice PDF Attached",
+          message:
+            "A PDF copy of Invoice {{invoice_number}} is attached to this email and is also available anytime under Workspace Billing & Add-ons.",
+          tone: "info",
+        },
+        primaryAction: {
+          label: "Open Installed Add-ons",
+          url: "{{billing_url}}",
+          tone: "primary",
+        },
+      },
+      TEMPLATE_PLACEHOLDER_BRANDING
+    ),
+  },
+  {
+    id: "org-user-created",
+    name: "New Organization User & Employee Account",
+    subject: "Your {{company_name}} Workspace Account Is Ready — Login Details Inside",
+    category: "Onboarding",
+    variables: [
+      "{{tenant_logo_url}}",
+      "{{company_name}}",
+      "{{user_name}}",
+      "{{user_role}}",
+      "{{department_name}}",
+      "{{employee_code}}",
+      "{{login_url}}",
+      "{{login_email}}",
+      "{{password}}",
+      "{{support_email}}",
+    ],
+    html_body: renderUniversalEmail(
+      {
+        id: "org-user-created",
+        subject: "Your {{company_name}} Workspace Account Is Ready — Login Details Inside",
+        category: "User & Employee Onboarding",
+        heroTitle: "Your Organization Account Is Ready",
+        heroSubtitle: "Welcome to {{company_name}} on MasterHRMS",
+        statusBadge: { label: "Account Created", tone: "success" },
+        greeting: "Hello {{user_name}},",
+        messages: [
+          "An administrator at <strong>{{company_name}}</strong> has created your workspace account. Use the login credentials below to access your employee portal, attendance, payslips, leave requests, and assigned team tools.",
+        ],
+        detailsTitle: "Your Account & Access Credentials",
+        details: [
+          { label: "Organization", value: "{{company_name}}" },
+          { label: "Role / Designation", value: "{{user_role}}" },
+          { label: "Department", value: "{{department_name}}" },
+          { label: "Employee ID", value: "{{employee_code}}" },
+          { label: "Portal Login URL", value: "{{login_url}}" },
+          { label: "Login Email", value: "{{login_email}}" },
+          { label: "Temporary Password", value: "{{password}}", badgeTone: "info" },
+        ],
+        reminder: {
+          title: "First Sign-In Security Tip",
+          message:
+            "Please sign in using the link above and update your temporary password under Profile & Security on your first visit.",
+          tone: "info",
+        },
+        primaryAction: {
+          label: "Sign In to Organization Portal",
+          url: "{{login_url}}",
+          tone: "primary",
+        },
+        supportingNote:
+          "If the button above does not open, paste this login URL in your browser: {{login_url}}",
       },
       TEMPLATE_PLACEHOLDER_BRANDING
     ),

@@ -1,8 +1,77 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { OutboxService } from "../outbox.service";
 import { QuotaGovernanceService } from "./quota-governance.service";
+import { sendSubscriptionLifecycleEmail } from "../../lib/email";
+import { WhatsAppTemplateService } from "../whatsapp-template.service";
+import { getWorkspaceUrl } from "../../lib/workspace-host";
 
 const prisma = rawPrisma || proxiedPrisma;
+const STORAGE_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24h throttle per tenant
+const lastStorageAlertSentMap = new Map<string, number>();
+
+function formatBytesHuman(bytes: bigint): string {
+  const num = Number(bytes);
+  if (num >= 1024 * 1024 * 1024) return `${(num / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (num >= 1024 * 1024) return `${(num / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(num / 1024))} KB`;
+}
+
+function notifyTenantStorageOverUsage(tenantId: string, usedBytes: bigint, quotaBytes: bigint) {
+  const now = Date.now();
+  const prev = lastStorageAlertSentMap.get(tenantId);
+  if (prev && now - prev < STORAGE_ALERT_COOLDOWN_MS) return;
+  lastStorageAlertSentMap.set(tenantId, now);
+
+  void (async () => {
+    try {
+      const tenant = await prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { id: true, name: true, slug: true },
+      });
+      if (!tenant) return;
+
+      const adminRole = await prisma.userRole.findFirst({
+        where: { tenantId, role: { in: ["hr_admin", "super_admin"] } },
+        include: { user: { include: { profile: true } } },
+        orderBy: { createdAt: "asc" },
+      });
+      const adminEmail = adminRole?.user?.email;
+      const adminName = adminRole?.user?.profile?.fullName || "Workspace Administrator";
+      const storageUsed = formatBytesHuman(usedBytes);
+      const storageLimit = formatBytesHuman(quotaBytes);
+      const pct = quotaBytes > BigInt(0) ? `${Math.max(100, Math.round((Number(usedBytes) / Number(quotaBytes)) * 100))}%` : "100%";
+      const storageUrl = `${getWorkspaceUrl(tenant.slug).replace(/\/+$/, "")}/tenant/storage`;
+
+      const vars = {
+        admin_name: adminName,
+        company_name: tenant.name,
+        storage_used: storageUsed,
+        storage_limit: storageLimit,
+        usage_percent: pct,
+        storage_url: storageUrl,
+      };
+
+      if (adminEmail) {
+        await sendSubscriptionLifecycleEmail({
+          toEmail: adminEmail,
+          templateId: "storage-over-usage",
+          tenantId,
+          scope: "PLATFORM",
+          variables: vars,
+        }).catch(() => {});
+      }
+
+      const waPhone = await WhatsAppTemplateService.resolveTenantWhatsAppPhone(tenantId);
+      if (waPhone) {
+        await WhatsAppTemplateService.dispatchEventTemplate({
+          eventKey: "storage.over_usage",
+          toPhone: waPhone,
+          variables: vars,
+        }).catch(() => {});
+      }
+    } catch {}
+  })();
+}
 
 export const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB
 export const DEFAULT_USER_QUOTA_BYTES = BigInt(5) * BigInt(1024 * 1024 * 1024); // 5 GB
@@ -198,6 +267,8 @@ export class QuotaService {
             tx
           );
         } catch (e) {}
+
+        notifyTenantStorageOverUsage(tenantId, projectedTenantBytes, tenantQuotaBytes);
 
         throw new QuotaExceededError(
           `Tenant storage quota exceeded. Plan limit reached.`,

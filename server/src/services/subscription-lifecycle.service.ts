@@ -2,6 +2,7 @@ import { prisma, rawPrisma } from "../prisma";
 import { getIO, broadcastToTenant } from "../socket";
 import { sendSubscriptionLifecycleEmail, getDynamicEmailConfig } from "../lib/email";
 import { getBaseDomain, getSuperAdminUrl, getWorkspaceUrl } from "../lib/workspace-host";
+import { WhatsAppTemplateService } from "./whatsapp-template.service";
 
 export interface SuspendTenantOptions {
   tenantId: string;
@@ -186,6 +187,24 @@ export async function handleTenantSuspension(options: SuspendTenantOptions): Pro
     }
   }
 
+  // 5b. Dispatch WhatsApp Account Suspended Notice (non-blocking)
+  try {
+    const waPhone = await WhatsAppTemplateService.resolveTenantWhatsAppPhone(tenantId);
+    if (waPhone) {
+      await WhatsAppTemplateService.dispatchEventTemplate({
+        eventKey: "tenant.suspended",
+        toPhone: waPhone,
+        variables: {
+          company_name: tenant.name,
+          tenant_id: tenant.id,
+          suspension_date: suspensionDateStr,
+          suspension_reason: suspensionReason,
+          renewal_url: `${getWorkspaceUrl(tenant.slug)}/tenant/subscription`,
+        },
+      });
+    }
+  } catch {}
+
   // 6. Send Suspension Notice to Platform Super Admin
   if (superAdminEmail && superAdminEmail !== tenantAdminEmail) {
     const superCycleKey = `super_suspend_${now.toISOString().slice(0, 10)}`;
@@ -334,6 +353,22 @@ export async function handleTenantReactivation(options: ReactivateTenantOptions)
       },
     });
   }
+
+  // Also dispatch WhatsApp Account Reactivated Notice (non-blocking)
+  try {
+    const waPhone = await WhatsAppTemplateService.resolveTenantWhatsAppPhone(tenantId);
+    if (waPhone) {
+      await WhatsAppTemplateService.dispatchEventTemplate({
+        eventKey: "tenant.reactivated",
+        toPhone: waPhone,
+        variables: {
+          company_name: tenant.name,
+          plan_name: sub.plan?.name || "Active Plan",
+          login_url: `${getWorkspaceUrl(tenant.slug)}/auth`,
+        },
+      });
+    }
+  } catch {}
 
   return {
     success: true,
