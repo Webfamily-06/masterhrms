@@ -2205,7 +2205,7 @@ export function PlatformIntegrationsStudio() {
                         <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 px-3.5 py-2.5">
                           <div>
                             <p className="text-xs font-semibold text-foreground">Enable Meta WhatsApp Cloud API</p>
-                            <p className="text-[11px] text-muted-foreground">Platform default gateway for inbound ESS bot replies and tenant outbound alerts.</p>
+                            <p className="text-[11px] text-muted-foreground">Super Admin &amp; platform-only WhatsApp gateway (strictly isolated from tenant workspaces).</p>
                           </div>
                           <Switch checked={Boolean(draft.enabled)} onCheckedChange={(v) => setDraft((p) => ({ ...p, enabled: v }))} />
                         </div>

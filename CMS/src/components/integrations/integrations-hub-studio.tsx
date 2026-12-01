@@ -53,6 +53,17 @@ import {
   Link2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  ALL_MANAGED_INTEGRATION_IDS,
+  renderProductivityLogo,
+  type ProductivityProviderId,
+} from './productivity-oauth-settings';
+
+function resolveManagedProviderId(appId: string): ProductivityProviderId | null {
+  if (appId === 'zoom') return 'zoom-meeting';
+  if (ALL_MANAGED_INTEGRATION_IDS.has(appId)) return appId as ProductivityProviderId;
+  return null;
+}
 
 export interface IntegrationApp {
   id: string;
@@ -100,6 +111,201 @@ const DEFAULT_INTEGRATIONS: IntegrationApp[] = [
     authType: 'oauth',
     docsUrl: 'https://developers.google.com/workspace',
     defaultEvents: ['Calendar Sync', 'Email Invites', 'Drive Document Backup'],
+  },
+  {
+    id: 'google-slides',
+    name: 'Google Slides',
+    category: 'Productivity',
+    description: 'Configure Google Slides OAuth integration to sync HR presentations, onboarding decks, and review slides directly.',
+    iconBg: 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800',
+    iconColor: 'text-amber-600 dark:text-amber-400',
+    badgeLabel: 'Google Slides',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Slides API v1',
+    authType: 'oauth',
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    defaultEvents: ['Presentation Sync', 'Onboarding Decks'],
+  },
+  {
+    id: 'google-sheets',
+    name: 'Google Sheets',
+    category: 'Productivity',
+    description: 'Configure Google Sheets OAuth integration to sync employee rosters, attendance sheets, and payroll exports.',
+    iconBg: 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
+    iconColor: 'text-emerald-600 dark:text-emerald-400',
+    badgeLabel: 'Google Sheets',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Sheets API v4',
+    authType: 'oauth',
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    defaultEvents: ['Roster Sync', 'Attendance Sheets', 'Payroll Exports'],
+  },
+  {
+    id: 'onenote',
+    name: 'OneNote',
+    category: 'Productivity',
+    description: 'Connect Microsoft Azure AD OneNote integration so HR policies, meeting minutes, and employee notes sync to OneNote.',
+    iconBg: 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800',
+    iconColor: 'text-purple-600 dark:text-purple-400',
+    badgeLabel: 'Microsoft 365',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Graph API v1.0',
+    authType: 'oauth',
+    docsUrl: 'https://portal.azure.com/',
+    defaultEvents: ['HR Notes Sync', 'Meeting Minutes'],
+  },
+  {
+    id: 'google-form',
+    name: 'Google Form',
+    category: 'Productivity',
+    description: 'Configure Google Form OAuth integration to sync recruitment intake forms, employee surveys, and feedback responses.',
+    iconBg: 'bg-violet-50 dark:bg-violet-950/40 border-violet-200 dark:border-violet-800',
+    iconColor: 'text-violet-600 dark:text-violet-400',
+    badgeLabel: 'Google Forms',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Forms API v1',
+    authType: 'oauth',
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    defaultEvents: ['Survey Sync', 'Applicant Intake'],
+  },
+  {
+    id: 'google-docs',
+    name: 'Google Docs',
+    category: 'Productivity',
+    description: 'Configure Google Docs OAuth integration to sync offer letters, HR handbooks, and employee policy documents.',
+    iconBg: 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800',
+    iconColor: 'text-sky-600 dark:text-sky-400',
+    badgeLabel: 'Google Docs',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Docs API v1',
+    authType: 'oauth',
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    defaultEvents: ['Offer Letters', 'HR Policies'],
+  },
+  {
+    id: 'google-meet',
+    name: 'Google Meet',
+    category: 'Communication',
+    description: 'Create and manage Google Meet links for interviews, onboarding calls, and performance reviews via OAuth 2.0.',
+    iconBg: 'bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800',
+    iconColor: 'text-teal-600 dark:text-teal-400',
+    badgeLabel: 'Google Meet',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Calendar + Meet API',
+    authType: 'oauth',
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    defaultEvents: ['Interview Meetings', 'Team Sync'],
+  },
+  {
+    id: 'google-calendar',
+    name: 'Google Calendar',
+    category: 'Productivity',
+    description: 'Sync HR holidays, leave calendars, and interview schedules with Google Calendar via Service Account JSON or OAuth 2.0.',
+    iconBg: 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800',
+    iconColor: 'text-blue-600 dark:text-blue-400',
+    badgeLabel: 'Google Calendar',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Calendar API v3',
+    authType: 'oauth',
+    docsUrl: 'https://console.cloud.google.com/',
+    defaultEvents: ['Holiday Sync', 'Interview Calendar'],
+  },
+  {
+    id: 'outlook-calendar',
+    name: 'Outlook Calendar',
+    category: 'Productivity',
+    description: 'Sync organization events, interviews, and leave schedules with Microsoft Outlook Calendar via Azure Entra ID.',
+    iconBg: 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800',
+    iconColor: 'text-sky-700 dark:text-sky-400',
+    badgeLabel: 'Microsoft 365',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Graph API v1.0',
+    authType: 'oauth',
+    docsUrl: 'https://portal.azure.com/',
+    defaultEvents: ['Outlook Events', 'Interview Sync'],
+  },
+  {
+    id: 'zoho-meeting',
+    name: 'Zoho Meeting',
+    category: 'Communication',
+    description: 'Schedule and launch Zoho Meeting video conferences directly from HRMS with multi-region Zoho OAuth 2.0.',
+    iconBg: 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800',
+    iconColor: 'text-indigo-600 dark:text-indigo-400',
+    badgeLabel: 'Zoho Meeting',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Zoho OAuth v2',
+    authType: 'oauth',
+    docsUrl: 'https://api-console.zoho.com/',
+    defaultEvents: ['Video Interviews', 'Webinars'],
+  },
+  {
+    id: 'sage',
+    name: 'Sage Accounting',
+    category: 'Accounting',
+    description: 'Synchronize payroll journals, financial ledgers, and accounting records with Sage Business Cloud Accounting.',
+    iconBg: 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
+    iconColor: 'text-emerald-600 dark:text-emerald-400',
+    badgeLabel: 'Sage Cloud',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Sage API v3.1',
+    authType: 'oauth',
+    docsUrl: 'https://developer.sage.com/',
+    defaultEvents: ['Payroll Ledgers', 'Financial Sync'],
+  },
+  {
+    id: 'xero',
+    name: 'Xero Accounting',
+    category: 'Accounting',
+    description: 'Sync invoices, bills, sales/purchase accounts, and payroll journals directly with Xero via OAuth 2.0.',
+    iconBg: 'bg-cyan-50 dark:bg-cyan-950/40 border-cyan-200 dark:border-cyan-800',
+    iconColor: 'text-cyan-600 dark:text-cyan-400',
+    badgeLabel: 'Xero',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'Xero OAuth 2.0',
+    authType: 'oauth',
+    docsUrl: 'https://developer.xero.com/',
+    defaultEvents: ['Invoice Payments', 'Bill Sync', 'Payroll Journals'],
+  },
+  {
+    id: 'shopify',
+    name: 'Shopify Store',
+    category: 'Developer',
+    description: 'Connect your Shopify store via 2026 Dev Dashboard Client Credentials or Legacy Admin API access tokens.',
+    iconBg: 'bg-lime-50 dark:bg-lime-950/40 border-lime-200 dark:border-lime-800',
+    iconColor: 'text-lime-700 dark:text-lime-400',
+    badgeLabel: 'E-Commerce',
+    connected: false,
+    lastSync: 'Not Configured',
+    apiVersion: 'Admin API 2025-01',
+    authType: 'apiKey',
+    docsUrl: 'https://dev.shopify.com/',
+    defaultEvents: ['Order Sync', 'Store Inventory'],
+  },
+  {
+    id: 'salesforce',
+    name: 'Salesforce CRM',
+    category: 'Productivity',
+    description: 'Sync CRM contacts, leads, and enterprise accounts with Salesforce External Client Apps & OAuth 2.0 PKCE.',
+    iconBg: 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800',
+    iconColor: 'text-sky-600 dark:text-sky-400',
+    badgeLabel: 'CRM',
+    connected: false,
+    lastSync: 'Not Authenticated',
+    apiVersion: 'OAuth 2.0 + PKCE',
+    authType: 'oauth',
+    docsUrl: 'https://login.salesforce.com/',
+    defaultEvents: ['Lead Sync', 'Account Sync'],
   },
   {
     id: 'zoom',
@@ -284,6 +490,10 @@ const DEFAULT_INTEGRATIONS: IntegrationApp[] = [
 ];
 
 function renderBrandLogo(app: IntegrationApp) {
+  const managedId = resolveManagedProviderId(app.id);
+  if (managedId) {
+    return renderProductivityLogo(managedId, 24);
+  }
   if (app.id === 'slack') {
     return (
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Slack">
@@ -479,7 +689,15 @@ const APP_FIELD_LABELS: Record<
   },
 };
 
-export function IntegrationsHubStudio({ mode = 'super' }: { mode?: 'super' | 'tenant' }) {
+export function IntegrationsHubStudio({
+  mode = 'super',
+  onOpenProductivitySettings,
+  refreshSignal,
+}: {
+  mode?: 'super' | 'tenant';
+  onOpenProductivitySettings?: (provider: ProductivityProviderId) => void;
+  refreshSignal?: number;
+}) {
   const [apps, setApps] = useState<IntegrationApp[]>(() =>
     DEFAULT_INTEGRATIONS.map((a) => ({ ...a, connected: false, lastSync: 'Not configured' }))
   );
@@ -512,11 +730,32 @@ export function IntegrationsHubStudio({ mode = 'super' }: { mode?: 'super' | 'te
           })
         );
       } else {
-        const res: any = await api.get('/workspace/system-settings');
-        const s = res?.data?.settings || res?.settings || {};
-        setSavedConfigMap(s);
+        const [sysRes, prodRes]: [any, any] = await Promise.all([
+          api.get('/workspace/system-settings'),
+          api.get('/integrations/productivity').catch(() => null),
+        ]);
+        const s = sysRes?.data?.settings || sysRes?.settings || {};
+        const prodMap = prodRes?.integrations || prodRes?.data?.integrations || {};
+        setSavedConfigMap({ ...s, ...prodMap });
         setApps(
           DEFAULT_INTEGRATIONS.map((app) => {
+            const managedId = resolveManagedProviderId(app.id);
+            if (managedId && prodMap[managedId]) {
+              const p = prodMap[managedId];
+              return {
+                ...app,
+                connected: Boolean(p.authenticated || p.enabled),
+                lastSync: p.authenticated
+                  ? p.connectedAccountEmail || p.connectedAccountName
+                    ? `Connected (${p.connectedAccountEmail || p.connectedAccountName})`
+                    : 'Authenticated'
+                  : p.enabled
+                    ? 'Enabled • Pending Auth'
+                    : p.platformAvailable
+                      ? '1-Click Ready'
+                      : 'Not Authenticated',
+              };
+            }
             if (TENANT_PERSISTED_SECTIONS.has(app.id) && s[app.id]) {
               return {
                 ...app,
@@ -537,7 +776,7 @@ export function IntegrationsHubStudio({ mode = 'super' }: { mode?: 'super' | 'te
 
   useEffect(() => {
     loadIntegrations();
-  }, [mode]);
+  }, [mode, refreshSignal]);
 
   // Modal State
   const [settingsApp, setSettingsApp] = useState<IntegrationApp | null>(null);
@@ -592,6 +831,15 @@ export function IntegrationsHubStudio({ mode = 'super' }: { mode?: 'super' | 'te
         if (updated) {
           setSavedConfigMap((m) => ({ ...m, [appId]: updated }));
         }
+      } else if (resolveManagedProviderId(appId)) {
+        const managedId = resolveManagedProviderId(appId)!;
+        const res: any = await api.put(`/integrations/productivity/${managedId}`, {
+          enabled: nextState,
+        });
+        const updated = res?.integration || res?.data?.integration;
+        if (updated) {
+          setSavedConfigMap((m) => ({ ...m, [managedId]: updated }));
+        }
       } else if (TENANT_PERSISTED_SECTIONS.has(appId)) {
         const existing = savedConfigMap[appId] || {};
         const updated = { ...existing, enabled: nextState };
@@ -614,8 +862,13 @@ export function IntegrationsHubStudio({ mode = 'super' }: { mode?: 'super' | 'te
     }
   }
 
-  // Open Settings Modal
+  // Open Settings Modal (or hand off to dedicated Add-on OAuth & API workbench in tenant mode)
   function handleOpenSettings(app: IntegrationApp) {
+    const managedId = resolveManagedProviderId(app.id);
+    if (mode === 'tenant' && managedId && onOpenProductivitySettings) {
+      onOpenProductivitySettings(managedId);
+      return;
+    }
     setSettingsApp(app);
     const saved = savedConfigMap[app.id] || {};
     const defaultCallback =

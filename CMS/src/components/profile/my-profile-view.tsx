@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
 import {
   Dialog,
   DialogContent,
@@ -438,6 +439,9 @@ export function MyProfileView() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Linked Social Accounts (Google, Facebook, LinkedIn, Apple Direct Sign-In) */}
+      <LinkedAccountsCard />
 
       {/* DIRECT EDIT DIALOG (Phone / Gender) */}
       <Dialog open={isDirectEditOpen} onOpenChange={setIsDirectEditOpen}>

@@ -1,10 +1,43 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantId } from "../lib/tenant";
+import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import {
   EmbeddedSignupTargetScope,
   WhatsAppEmbeddedSignupService,
 } from "../services/whatsapp-embedded-signup.service";
+
+const WHATSAPP_ADDON_SLUGS = ["whatsapp-alerts", "whatsapp-ess-bot", "whatsapp"];
+
+async function ensureTenantWhatsAppAddonEntitled(
+  target: { scope: EmbeddedSignupTargetScope; tenantId: string | null },
+  res: Response
+): Promise<boolean> {
+  if (target.scope !== "TENANT") return true;
+  if (!target.tenantId) {
+    res.status(400).json({ error: "Tenant context required." });
+    return false;
+  }
+  const db = rawPrisma || proxiedPrisma;
+  const rows = await db.tenantAddon.findMany({
+    where: {
+      tenantId: target.tenantId,
+      addonSlug: { in: WHATSAPP_ADDON_SLUGS },
+      status: { in: ["active", "trial"] },
+    },
+    select: { status: true, trialEndsAt: true },
+  });
+  const now = new Date();
+  const active = rows.some((r) => !(r.status === "trial" && r.trialEndsAt && now > new Date(r.trialEndsAt)));
+  if (!active) {
+    res.status(403).json({
+      error: "WhatsApp Business add-on is locked for this organization. Please purchase and activate it from Add-ons Marketplace first.",
+      code: "ADDON_REQUIRED",
+    });
+    return false;
+  }
+  return true;
+}
 
 const ADMIN_ROLES = [
   "super_admin",
@@ -86,6 +119,7 @@ whatsappEmbeddedSignupRouter.post("/complete", async (req: AuthRequest, res: Res
   try {
     const target = resolveTargetScope(req, res);
     if (!target) return;
+    if (!(await ensureTenantWhatsAppAddonEntitled(target, res))) return;
 
     const actorId = req.user?.userId || (req.user as any)?.id || "system";
     const { code, wabaId, phoneNumberId, pin, redirectUri, flowMode } = req.body || {};
@@ -119,6 +153,7 @@ whatsappEmbeddedSignupRouter.post("/manual-connect", async (req: AuthRequest, re
   try {
     const target = resolveTargetScope(req, res);
     if (!target) return;
+    if (!(await ensureTenantWhatsAppAddonEntitled(target, res))) return;
 
     const actorId = req.user?.userId || (req.user as any)?.id || "system";
     const { phoneNumberId, wabaId, accessToken } = req.body || {};
@@ -149,6 +184,7 @@ whatsappEmbeddedSignupRouter.post("/sync", async (req: AuthRequest, res: Respons
   try {
     const target = resolveTargetScope(req, res);
     if (!target) return;
+    if (!(await ensureTenantWhatsAppAddonEntitled(target, res))) return;
 
     const actorId = req.user?.userId || (req.user as any)?.id || "system";
     const resubscribe = req.body?.resubscribe !== false;
@@ -176,6 +212,7 @@ whatsappEmbeddedSignupRouter.post("/test", async (req: AuthRequest, res: Respons
   try {
     const target = resolveTargetScope(req, res);
     if (!target) return;
+    if (!(await ensureTenantWhatsAppAddonEntitled(target, res))) return;
 
     const { testPhone, templateName, languageCode } = req.body || {};
     if (!testPhone) {
@@ -206,6 +243,7 @@ whatsappEmbeddedSignupRouter.post("/disconnect", async (req: AuthRequest, res: R
   try {
     const target = resolveTargetScope(req, res);
     if (!target) return;
+    if (!(await ensureTenantWhatsAppAddonEntitled(target, res))) return;
 
     const actorId = req.user?.userId || (req.user as any)?.id || "system";
     const result = await WhatsAppEmbeddedSignupService.disconnectConnection(

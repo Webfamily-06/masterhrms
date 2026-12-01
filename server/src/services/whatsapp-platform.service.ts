@@ -42,8 +42,13 @@ export function normalizeMetaPhone(phone: string): string {
 }
 
 /**
- * Resolve effective Meta WhatsApp Cloud API credentials with Platform fallback:
- *   explicit overrides -> TENANT settings -> PLATFORM settings -> process.env
+ * Resolve effective Meta WhatsApp Cloud API credentials with STRICT organization isolation:
+ * - When `tenantId` is supplied (TENANT scope):
+ *     explicit overrides -> THAT tenant's own TENANT settings ONLY (noFallback: true).
+ *     Super Admin's personal PLATFORM WhatsApp Business Gateway (Phone Number ID, WABA ID, Access Token)
+ *     is strictly for Super Admin / platform-level messaging and is NEVER exposed or used as fallback for tenants.
+ * - When `tenantId` is omitted (PLATFORM / Super Admin scope):
+ *     explicit overrides -> PLATFORM settings -> process.env
  */
 export async function resolveWhatsAppGatewayConfig(options?: {
   tenantId?: string;
@@ -51,10 +56,15 @@ export async function resolveWhatsAppGatewayConfig(options?: {
   overrideAccessToken?: string;
   overrideVerifyToken?: string;
 }): Promise<ResolvedWhatsAppConfig> {
+  const isTenantScoped = Boolean(options?.tenantId && String(options.tenantId).trim());
+
   const [platformGroup, tenantGroup] = await Promise.all([
     SettingsService.getGroup("PLATFORM", null, "messaging", { decryptSecrets: true }).catch(() => null),
-    options?.tenantId
-      ? SettingsService.getGroup("TENANT", options.tenantId, "messaging", { decryptSecrets: true }).catch(() => null)
+    isTenantScoped
+      ? SettingsService.getGroup("TENANT", String(options!.tenantId).trim(), "messaging", {
+          decryptSecrets: true,
+          noFallback: true,
+        }).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -79,27 +89,41 @@ export async function resolveWhatsAppGatewayConfig(options?: {
   let accessToken = "";
   let source: ResolvedWhatsAppConfig["source"] = "none";
 
-  if (overridePhone && overrideToken) {
-    phoneNumberId = overridePhone;
-    accessToken = overrideToken;
-    source = "override";
-  } else if (tenantPhone && tenantToken) {
-    phoneNumberId = tenantPhone;
-    accessToken = tenantToken;
-    source = "tenant";
-  } else if (platformPhone && platformToken) {
-    phoneNumberId = platformPhone;
-    accessToken = platformToken;
-    source = "platform";
-  } else if (envPhone && envToken) {
-    phoneNumberId = envPhone;
-    accessToken = envToken;
-    source = "env";
+  if (isTenantScoped) {
+    // STRICT TENANT ISOLATION: never fall back to Super Admin's personal PLATFORM phone/WABA/token
+    if (overridePhone && overrideToken) {
+      phoneNumberId = overridePhone;
+      accessToken = overrideToken;
+      source = "override";
+    } else if (tenantPhone && tenantToken) {
+      phoneNumberId = tenantPhone;
+      accessToken = tenantToken;
+      source = "tenant";
+    } else {
+      phoneNumberId = overridePhone || tenantPhone;
+      accessToken = overrideToken || tenantToken;
+    }
   } else {
-    phoneNumberId = overridePhone || tenantPhone || platformPhone || envPhone;
-    accessToken = overrideToken || tenantToken || platformToken || envToken;
+    // PLATFORM / Super Admin personal gateway scope
+    if (overridePhone && overrideToken) {
+      phoneNumberId = overridePhone;
+      accessToken = overrideToken;
+      source = "override";
+    } else if (platformPhone && platformToken) {
+      phoneNumberId = platformPhone;
+      accessToken = platformToken;
+      source = "platform";
+    } else if (envPhone && envToken) {
+      phoneNumberId = envPhone;
+      accessToken = envToken;
+      source = "env";
+    } else {
+      phoneNumberId = overridePhone || platformPhone || envPhone;
+      accessToken = overrideToken || platformToken || envToken;
+    }
   }
 
+  // Meta Tech Provider App webhook signature & app metadata (shared webhook infrastructure, not Super Admin personal phone/token)
   const verifyToken =
     overrideVerify ||
     String(tv["messaging.whatsapp_verify_token"] || "").trim() ||
@@ -112,30 +136,27 @@ export async function resolveWhatsAppGatewayConfig(options?: {
     extractSecretString(pv["messaging.whatsapp_app_secret"]) ||
     extractSecretString(process.env.WHATSAPP_APP_SECRET);
 
-  const wabaId =
-    String(tv["messaging.whatsapp_business_account_id"] || "").trim() ||
-    String(pv["messaging.whatsapp_business_account_id"] || "").trim();
+  // WABA ID is strictly scoped (tenant never inherits Super Admin's personal WABA)
+  const wabaId = isTenantScoped
+    ? String(tv["messaging.whatsapp_business_account_id"] || "").trim()
+    : String(pv["messaging.whatsapp_business_account_id"] || "").trim();
 
   const appId =
     String(tv["messaging.whatsapp_meta_app_id"] || "").trim() ||
     String(pv["messaging.whatsapp_meta_app_id"] || "").trim() ||
     String(process.env.META_APP_ID || process.env.WHATSAPP_META_APP_ID || "").trim();
 
-  const defaultTemplate =
-    String(tv["messaging.whatsapp_default_template"] || "").trim() ||
-    String(pv["messaging.whatsapp_default_template"] || "").trim() ||
-    "hello_world";
+  const defaultTemplate = isTenantScoped
+    ? String(tv["messaging.whatsapp_default_template"] || "").trim() || "hello_world"
+    : String(pv["messaging.whatsapp_default_template"] || "").trim() || "hello_world";
 
-  const templateLanguage =
-    String(tv["messaging.whatsapp_template_language"] || "").trim() ||
-    String(pv["messaging.whatsapp_template_language"] || "").trim() ||
-    "en_US";
+  const templateLanguage = isTenantScoped
+    ? String(tv["messaging.whatsapp_template_language"] || "").trim() || "en_US"
+    : String(pv["messaging.whatsapp_template_language"] || "").trim() || "en_US";
 
-  const enabled =
-    source === "override" ||
-    Boolean(tv["messaging.whatsapp_enabled"]) ||
-    platformEnabled ||
-    Boolean(envPhone && envToken);
+  const enabled = isTenantScoped
+    ? source === "override" || (Boolean(tv["messaging.whatsapp_enabled"]) && Boolean(tenantPhone && tenantToken))
+    : source === "override" || platformEnabled || Boolean(envPhone && envToken);
 
   return {
     enabled,

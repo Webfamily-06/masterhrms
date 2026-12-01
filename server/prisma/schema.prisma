@@ -32,9 +32,31 @@ model User {
   workspaceNotes           WorkspaceNote[]
   workspaceTodos           WorkspaceTodo[]
   emailAccounts            UserEmailAccount[]
+  oauthAccounts            UserOAuthAccount[]
   deviceSessions           DeviceSession[]
 
   @@map("users")
+}
+
+model UserOAuthAccount {
+  id                String    @id @default(uuid()) @db.VarChar(36)
+  userId            String    @map("user_id") @db.VarChar(36)
+  provider          String    @db.VarChar(32)
+  providerAccountId String    @map("provider_account_id") @db.VarChar(255)
+  providerEmail     String?   @map("provider_email") @db.VarChar(255)
+  providerName      String?   @map("provider_name") @db.VarChar(255)
+  providerAvatarUrl String?   @map("provider_avatar_url") @db.VarChar(1000)
+  linkedAt          DateTime  @default(now()) @map("linked_at")
+  lastLoginAt       DateTime? @map("last_login_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@unique([userId, provider])
+  @@index([userId])
+  @@index([providerEmail])
+  @@map("user_oauth_accounts")
 }
 
 model Tenant {

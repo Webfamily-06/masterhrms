@@ -185,6 +185,10 @@ import { qzRouter } from "./routes/qz.routes";
 import { transfersRouter } from "./routes/transfers.routes";
 import { ecommerceRouter } from "./routes/ecommerce.routes";
 import { integrationRouter } from "./routes/integration.routes";
+import {
+  tenantProductivityOAuthRouter,
+  handleProductivityOAuthCallback,
+} from "./routes/tenant-productivity-oauth.routes";
 import { strategyStudioRouter } from "./routes/strategy-studio.routes";
 import { woocommerceRouter } from "./routes/woocommerce.routes";
 import { shopifyRouter } from "./routes/shopify.routes";
@@ -822,6 +826,21 @@ app.use("/iclock", iclockRouter);
 app.use("/api/qz", qzRouter);
 app.use("/api/transfers", transfersRouter);
 app.use("/api/ecommerce", ecommerceRouter);
+app.use("/api/integrations/productivity", tenantProductivityOAuthRouter);
+// Direct callback aliases matching Google Cloud Console / Azure / Zoho / Sage / Xero / QuickBooks / Salesforce URIs
+app.get("/google-slides/oauth/callback", (req, res) => handleProductivityOAuthCallback("google-slides", req, res));
+app.get("/google-sheets/oauth/callback", (req, res) => handleProductivityOAuthCallback("google-sheets", req, res));
+app.get("/auth/onenote/callback", (req, res) => handleProductivityOAuthCallback("onenote", req, res));
+app.get("/google-form/oauth/callback", (req, res) => handleProductivityOAuthCallback("google-form", req, res));
+app.get("/google-docs/oauth/callback", (req, res) => handleProductivityOAuthCallback("google-docs", req, res));
+app.get("/google-meet/oauth/callback", (req, res) => handleProductivityOAuthCallback("google-meet", req, res));
+app.get("/google-calendar/oauth/callback", (req, res) => handleProductivityOAuthCallback("google-calendar", req, res));
+app.get("/outlook-calendar/callback", (req, res) => handleProductivityOAuthCallback("outlook-calendar", req, res));
+app.get("/zohomeeting/handle/callback", (req, res) => handleProductivityOAuthCallback("zoho-meeting", req, res));
+app.get("/sage/auth/callback", (req, res) => handleProductivityOAuthCallback("sage", req, res));
+app.get("/xero/auth/callback", (req, res) => handleProductivityOAuthCallback("xero", req, res));
+app.get("/quickbooks/auth/callback", (req, res) => handleProductivityOAuthCallback("quickbooks", req, res));
+app.get("/salesforce/auth/callback", (req, res) => handleProductivityOAuthCallback("salesforce", req, res));
 app.use("/api/integrations", integrationRouter);
 app.use("/api/strategy-studio", strategyStudioRouter);
 app.use("/api/woocommerce", woocommerceRouter);

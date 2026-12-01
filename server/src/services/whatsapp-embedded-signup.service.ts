@@ -207,17 +207,43 @@ export class WhatsAppEmbeddedSignupService {
   }
 
   /**
-   * Read the connection status for either PLATFORM (Super Admin) or TENANT scope.
+   * Read the connection status for either PLATFORM (Super Admin personal/platform use) or TENANT scope.
+   * STRICT ISOLATION: TENANT scope reads ONLY that organization's own settings (noFallback: true),
+   * never inheriting Super Admin's personal PLATFORM WhatsApp Business Gateway or any other tenant's config.
    */
   static async getConnection(
     scope: EmbeddedSignupTargetScope,
     tenantId?: string | null
   ): Promise<WhatsAppConnectionStatus> {
     const scopeId = scope === "TENANT" ? tenantId || null : null;
+    if (scope === "TENANT" && !scopeId) {
+      return {
+        scope,
+        connected: false,
+        status: "not_connected",
+        mode: "sandbox",
+        phoneNumberId: "",
+        wabaId: "",
+        displayPhone: "",
+        verifiedName: "",
+        qualityRating: "",
+        codeVerificationStatus: "",
+        subscribedAppsOk: false,
+        registeredOk: false,
+        hasAccessToken: false,
+        connectedAt: null,
+        connectedBy: null,
+        lastSyncedAt: null,
+        templates: [],
+      };
+    }
     const db = rawPrisma || proxiedPrisma;
 
     const [groupRes, botConfig] = await Promise.all([
-      SettingsService.getGroup(scope, scopeId, "messaging", { decryptSecrets: true }).catch(() => null),
+      SettingsService.getGroup(scope, scopeId, "messaging", {
+        decryptSecrets: true,
+        noFallback: scope === "TENANT",
+      }).catch(() => null),
       scope === "TENANT" && scopeId
         ? db.whatsAppBotConfig.findUnique({ where: { tenantId: scopeId } }).catch(() => null)
         : Promise.resolve(null),
@@ -694,7 +720,13 @@ export class WhatsAppEmbeddedSignupService {
     resubscribe = true
   ) {
     const scopeId = scope === "TENANT" ? tenantId || null : null;
-    const groupRes = await SettingsService.getGroup(scope, scopeId, "messaging", { decryptSecrets: true }).catch(() => null);
+    if (scope === "TENANT" && !scopeId) {
+      throw new Error("Tenant context is required to sync workspace WhatsApp credentials.");
+    }
+    const groupRes = await SettingsService.getGroup(scope, scopeId, "messaging", {
+      decryptSecrets: true,
+      noFallback: scope === "TENANT",
+    }).catch(() => null);
     const vals = groupRes?.values || {};
     const phoneNumberId = String(vals["messaging.whatsapp_phone_number_id"] || "").trim();
     const wabaId = String(vals["messaging.whatsapp_business_account_id"] || "").trim();
@@ -822,7 +854,13 @@ export class WhatsAppEmbeddedSignupService {
     actorId: string
   ) {
     const scopeId = scope === "TENANT" ? tenantId || null : null;
-    const groupRes = await SettingsService.getGroup(scope, scopeId, "messaging", { decryptSecrets: true }).catch(() => null);
+    if (scope === "TENANT" && !scopeId) {
+      throw new Error("Tenant context is required to disconnect workspace WhatsApp credentials.");
+    }
+    const groupRes = await SettingsService.getGroup(scope, scopeId, "messaging", {
+      decryptSecrets: true,
+      noFallback: scope === "TENANT",
+    }).catch(() => null);
     const vals = groupRes?.values || {};
     const wabaId = String(vals["messaging.whatsapp_business_account_id"] || "").trim();
     const accessToken = extractSecretString(vals["messaging.whatsapp_access_token"]);

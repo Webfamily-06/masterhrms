@@ -117,7 +117,7 @@ export class IntegrationHubService {
     }
 
     const key = this.getSettingKey(connector);
-    const raw = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+    const raw = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
 
     if (!raw) {
       return {
@@ -226,7 +226,7 @@ export class IntegrationHubService {
 
     // Check if updating existing secrets with masked values
     const key = this.getSettingKey(connector);
-    const existing = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+    const existing = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
 
     const payloadToSave: Record<string, any> = {
       ...config,
@@ -290,7 +290,7 @@ export class IntegrationHubService {
     const key = this.getSettingKey(connector);
 
     if (!credentials) {
-      credentials = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+      credentials = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
     }
 
     if (!credentials) {
@@ -329,7 +329,7 @@ export class IntegrationHubService {
     const newStatus: ConnectionStatus = testResult.ok ? "connected" : "error";
 
     // Update connector status in settings
-    const current = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+    const current = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
     if (current) {
       current._status = newStatus;
       current._lastTestedAt = new Date().toISOString();
@@ -360,7 +360,7 @@ export class IntegrationHubService {
    */
   static async disconnectConnector(tenantId: string, connector: ConnectorType, actorId?: string) {
     const key = this.getSettingKey(connector);
-    const existing = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+    const existing = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
 
     if (!existing) {
       return {
@@ -416,7 +416,7 @@ export class IntegrationHubService {
     idempotencyKey?: string
   ): Promise<SyncJobRecord> {
     const key = this.getSettingKey(connector);
-    const config = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+    const config = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
 
     if (!config || config._status !== "connected") {
       throw new Error(`Cannot run sync: ${connector} is not in 'connected' status.`);

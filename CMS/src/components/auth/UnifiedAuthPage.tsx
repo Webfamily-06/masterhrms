@@ -54,6 +54,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
   const searchToken = searchParams.get('token') || undefined;
   const searchError = searchParams.get('error') || undefined;
   const searchProvider = searchParams.get('provider') || undefined;
+  const searchTenantSlug = searchParams.get('tenantSlug') || undefined;
   const searchEmail = searchParams.get('email') || undefined;
 
   const isResetFlow = queryMode === 'reset' || (Boolean(searchToken) && !searchToken?.includes('.'));
@@ -189,7 +190,14 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
     googleVisible && {
       id: 'google' as const,
       name: 'Google',
-      icon: <span className="font-bold">G</span>,
+      icon: (
+        <svg className="size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65Z" />
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3a7.17 7.17 0 0 1-10.67-3.77H1.39v3.09A12 12 0 0 0 12 24Z" />
+          <path fill="#FBBC05" d="M5.39 14.32A7.21 7.21 0 0 1 5.01 12c0-.81.14-1.59.38-2.32V6.59H1.39A12 12 0 0 0 0 12c0 1.94.46 3.77 1.39 5.41l4-3.09Z" />
+          <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.59 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.39 6.59l4 3.09A7.15 7.15 0 0 1 12 4.75Z" />
+        </svg>
+      ),
     },
     githubVisible && {
       id: 'github' as const,
@@ -204,17 +212,29 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
     appleVisible && {
       id: 'apple' as const,
       name: 'Apple',
-      icon: <i className="fa-brands fa-apple text-sm" aria-hidden="true" />,
+      icon: (
+        <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M16.37 1.64c0 1.14-.42 2.21-1.18 3.01-.8.85-2.08 1.5-3.25 1.41-.14-1.11.4-2.29 1.15-3.07.82-.85 2.18-1.46 3.28-1.35Zm3.82 16.01c-.56 1.28-.83 1.85-1.56 2.98-1.01 1.55-2.43 3.48-4.2 3.49-1.57.02-1.97-1.02-4.1-.99-2.13.01-2.57 1.01-4.14.99-1.77-.01-3.12-1.76-4.13-3.31-2.83-4.31-3.13-9.37-1.38-12.06 1.24-1.91 3.19-3.03 5.03-3.03 1.87 0 3.05 1.03 4.6 1.03 1.5 0 2.41-1.03 4.58-1.03 1.63 0 3.36.89 4.6 2.43-4.04 2.22-3.38 7.99.7 9.5Z" />
+        </svg>
+      ),
     },
     linkedinVisible && {
       id: 'linkedin' as const,
       name: 'LinkedIn',
-      icon: <span className="font-bold text-[#0A66C2]">in</span>,
+      icon: (
+        <svg className="size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#0A66C2" d="M20.45 20.45h-3.56v-5.57c0-1.33-.03-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28ZM5.34 7.43a2.06 2.06 0 1 1 0-4.13 2.06 2.06 0 0 1 0 4.13ZM7.12 20.45H3.56V9h3.56v11.45ZM22.22 0H1.77C.79 0 0 .77 0 1.72v20.56C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.72V1.72C24 .77 23.2 0 22.22 0Z" />
+        </svg>
+      ),
     },
     facebookVisible && {
       id: 'facebook' as const,
       name: 'Facebook',
-      icon: <span className="font-bold text-[#1877F2]">f</span>,
+      icon: (
+        <svg className="size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#1877F2" d="M24 12.07C24 5.41 18.63 0 12 0S0 5.41 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.69.24 2.69.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.88v2.26h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07Z" />
+        </svg>
+      ),
     },
   ].filter(Boolean) as OAuthProviderItem[];
 
@@ -224,16 +244,35 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
     if (isResetFlow) return;
 
     if (searchToken) {
-      setToken(searchToken);
-      const { roles, isImpersonating } = extractRolesFromToken(searchToken);
-      if (isImpersonating) {
-        localStorage.setItem('hrms_impersonation_active', 'true');
-      }
-      qc.invalidateQueries({ queryKey: ['current-session-user'] });
-      toast.success(`Successfully signed in${searchProvider ? ` with ${searchProvider.toUpperCase()}` : ''}!`);
-      const targetRoute = resolveDefaultRoute(roles, redirect, { isImpersonating });
-      window.location.href = targetRoute;
-      return;
+      let cancelled = false;
+      (async () => {
+        setToken(searchToken);
+        const { roles, isImpersonating } = extractRolesFromToken(searchToken);
+        if (isImpersonating) {
+          localStorage.setItem('hrms_impersonation_active', 'true');
+        }
+        qc.invalidateQueries({ queryKey: ['current-session-user'] });
+        toast.success(`Successfully signed in${searchProvider ? ` with ${searchProvider.toUpperCase()}` : ''}!`);
+        const targetRoute = resolveDefaultRoute(roles, redirect, { isImpersonating });
+
+        const isSuperAdmin = roles.includes('super_admin');
+        if (!isSuperAdmin && searchTenantSlug && typeof window !== 'undefined') {
+          const targetOrigin = resolveTenantSubdomainOrigin({ tenantSlug: searchTenantSlug });
+          if (targetOrigin && targetOrigin !== window.location.origin && (await isTenantSubdomainReachable(targetOrigin))) {
+            if (!cancelled) {
+              window.location.href = `${targetOrigin}/auth?token=${encodeURIComponent(searchToken)}&provider=${encodeURIComponent(searchProvider || '')}&redirect=${encodeURIComponent(targetRoute)}`;
+            }
+            return;
+          }
+        }
+
+        if (!cancelled) {
+          window.location.href = targetRoute;
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
     }
 
     if (searchError) {
@@ -246,7 +285,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
       const targetRoute = resolveDefaultRoute(roles, redirect, { isImpersonating });
       window.location.href = targetRoute;
     }
-  }, [searchToken, searchError, searchProvider, router, redirect, qc, mode, isResetFlow]);
+  }, [searchToken, searchError, searchProvider, searchTenantSlug, router, redirect, qc, mode, isResetFlow]);
 
   const handleTurnstileSuccess = useCallback((t: string) => {
     setTurnstileToken(t);
@@ -1101,7 +1140,15 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
                       key={prov.id}
                       type="button"
                       onClick={() => {
-                        window.location.href = `${API_BASE}/auth/oauth/${prov.id}`;
+                        const oauthParams = new URLSearchParams();
+                        if (typeof window !== 'undefined') {
+                          oauthParams.set('returnOrigin', window.location.origin);
+                        }
+                        if (redirect) {
+                          oauthParams.set('redirect', redirect);
+                        }
+                        const qs = oauthParams.toString();
+                        window.location.href = `${API_BASE}/auth/oauth/${prov.id}${qs ? `?${qs}` : ''}`;
                       }}
                       className="border border-border-color rounded-md py-2 px-3 text-sm text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer flex items-center justify-center gap-2 transition-colors"
                     >

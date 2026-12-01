@@ -18,6 +18,7 @@ export const GLOBAL_MODELS = new Set<string>([
   "StateUTMaster",
   "PasswordResetToken",
   "CommercialPriceSchedule",
+  "UserOAuthAccount",
 ]);
 
 // Root Tenant Entity (Has 'id' as the tenant identifier, not 'tenantId')

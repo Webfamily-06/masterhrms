@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { UserEmailAccountsSettings } from "@/components/settings/user-email-accounts-settings";
+import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
 import {
   Sliders,
   Palette,
@@ -103,7 +104,9 @@ export default function EmployeeSettingsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const activeTab = searchParams.get("tab") || "preferences";
+  const activeTab =
+    searchParams.get("tab") ||
+    (searchParams.get("oauth_linked") || searchParams.get("oauth_link_error") ? "security" : "preferences");
 
   const handleTabChange = (tab: string) => {
     router.push(`/me/settings?tab=${tab}`);
@@ -835,6 +838,9 @@ export default function EmployeeSettingsPage() {
               </CardContent>
             </Card>
           </div>
+
+          {/* Linked Social Accounts (Google, Facebook, LinkedIn, Apple Direct Sign-In) */}
+          <LinkedAccountsCard returnPath="/me/settings?tab=security" />
         </TabsContent>
 
         {/* ─── TAB 4: PERSONAL EMAIL ACCOUNTS ────────────────────────────────────── */}

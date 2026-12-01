@@ -1,6 +1,6 @@
 'use client';
 import { Link } from "@/lib/router-compat";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
@@ -320,10 +320,14 @@ function MarketplacePage() {
   const { data: profile } = useCurrentProfile();
   const tenantId = profile?.tenant_id || profile?.tenantId || "";
 
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("search") || "";
+  });
   const [filterCategory, setFilterCategory] = useState("all");
   const [statusFilter, setStatusFilter] = useState<StatusQuickFilter>("all");
   const [selectedProductForDetails, setSelectedProductForDetails] = useState<CatalogProduct | null>(null);
+  const deepLinkedAddonHandledRef = useRef(false);
   const [installingSlug, setInstallingSlug] = useState<string | null>(null);
   const [actionLoadingSlug, setActionLoadingSlug] = useState<string | null>(null);
 
@@ -380,6 +384,20 @@ function MarketplacePage() {
     const raw = catalogData?.products || [];
     return raw.filter((p) => p.productType !== "BASE_PLAN");
   }, [catalogData]);
+
+  // Auto-open purchase / details modal when deep-linked from /tenant/integrations (?addon=<slug>)
+  useEffect(() => {
+    if (deepLinkedAddonHandledRef.current || addOnProducts.length === 0 || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const addonSlug = params.get("addon")?.trim().toLowerCase();
+    if (!addonSlug) return;
+    deepLinkedAddonHandledRef.current = true;
+
+    const matched = addOnProducts.find((p) => (p.slug || "").toLowerCase() === addonSlug);
+    if (matched) {
+      setSelectedProductForDetails(matched);
+    }
+  }, [addOnProducts]);
 
   // Price Resolution
   function getProductMonthlyPrice(product: CatalogProduct): number {

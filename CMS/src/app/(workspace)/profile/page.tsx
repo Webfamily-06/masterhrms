@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
 
 export default function ProfileSettingsPage() {
   const queryClient = useQueryClient();
@@ -523,6 +524,9 @@ export default function ProfileSettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Linked Social Accounts Card (Google, Facebook, LinkedIn, Apple Direct Sign-In) */}
+      <LinkedAccountsCard />
 
       {/* Bottom Full-Width Card: Two-Factor Authentication (Matches Screenshot 2) */}
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs">

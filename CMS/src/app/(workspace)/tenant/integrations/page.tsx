@@ -1,6 +1,7 @@
 'use client';
 
-import { IntegrationsHubStudio } from '@/components/integrations/integrations-hub-studio';
+import React, { Suspense } from 'react';
+import { TenantIntegrationsStudio } from '@/components/integrations/TenantIntegrationsStudio';
 import { AccessDenied } from '@/components/access-denied';
 import { usePermissions } from '@/lib/permissions';
 
@@ -19,7 +20,15 @@ export default function TenantIntegrationsPage() {
 
   return (
     <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto pb-16">
-      <IntegrationsHubStudio mode="tenant" />
+      <Suspense
+        fallback={
+          <div className="text-xs text-muted-foreground py-8">
+            Loading tenant integrations...
+          </div>
+        }
+      >
+        <TenantIntegrationsStudio />
+      </Suspense>
     </div>
   );
 }

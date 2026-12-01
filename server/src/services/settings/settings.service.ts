@@ -116,13 +116,13 @@ export class SettingsService {
   static async get<T = any>(
     scopeOrKey: SettingScopeType | string,
     scopeIdOrScope?: string | null | undefined,
-    keyOrOptions?: string | { decryptSecrets?: boolean },
-    maybeOptions?: { decryptSecrets?: boolean }
+    keyOrOptions?: string | { decryptSecrets?: boolean; noFallback?: boolean },
+    maybeOptions?: { decryptSecrets?: boolean; noFallback?: boolean }
   ): Promise<T> {
     let scope: SettingScopeType;
     let scopeId: string | null | undefined;
     let key: string;
-    let options: { decryptSecrets?: boolean } = {};
+    let options: { decryptSecrets?: boolean; noFallback?: boolean } = {};
 
     if (typeof scopeOrKey === "string" && scopeOrKey.includes(".")) {
       // Called as get(key, scope?, scopeId?, options?)
@@ -145,7 +145,7 @@ export class SettingsService {
     const cacheKey = getCacheKey(scope, normScopeId, key);
     const cached = cacheStore.get(cacheKey);
     const now = Date.now();
-    if (cached && (now - cached.updatedAt < CACHE_TTL_MS) && !options.decryptSecrets) {
+    if (cached && (now - cached.updatedAt < CACHE_TTL_MS) && !options.decryptSecrets && !options.noFallback) {
       return cached.value as T;
     }
 
@@ -179,8 +179,8 @@ export class SettingsService {
           }
         }
 
-        // Only cache masked or non-secret values in memory
-        if (!options.decryptSecrets) {
+        // Only cache masked or non-secret values in memory (and never pollute cache on strict noFallback reads)
+        if (!options.decryptSecrets && !options.noFallback) {
           cacheStore.set(cacheKey, {
             value: finalVal,
             version: row.version,
@@ -190,8 +190,8 @@ export class SettingsService {
         return finalVal as T;
       }
 
-      // Fallback: If scope is TENANT or USER, fallback to PLATFORM
-      if (scope !== "PLATFORM") {
+      // Fallback: If scope is TENANT or USER, fallback to PLATFORM (unless strict noFallback is requested)
+      if (scope !== "PLATFORM" && !options.noFallback) {
         const platformScopeId = normalizeScopeId("PLATFORM", null);
         const platformRow = await prisma.setting.findFirst({
           where: {
@@ -229,7 +229,7 @@ export class SettingsService {
         }
       }
 
-      if (!options.decryptSecrets) {
+      if (!options.decryptSecrets && !options.noFallback) {
         cacheStore.set(cacheKey, {
           value: defaultValue,
           version: 1,
@@ -255,7 +255,7 @@ export class SettingsService {
     scopeOrGroup: SettingScopeType | string,
     scopeIdOrScope?: string | null | undefined,
     groupOrScopeId?: string,
-    options: { decryptSecrets?: boolean } = {}
+    options: { decryptSecrets?: boolean; noFallback?: boolean } = {}
   ): Promise<{
     values: Record<string, any>;
     mediaUrls: Record<string, string>;
@@ -325,8 +325,8 @@ export class SettingsService {
 
     const normScopeId = normalizeScopeId(scope, scopeId);
 
-    // 2. If scope is TENANT, first overlay PLATFORM settings as base fallback
-    if (scope === "TENANT") {
+    // 2. If scope is TENANT, first overlay PLATFORM settings as base fallback (unless strict noFallback is requested)
+    if (scope === "TENANT" && !options.noFallback) {
       const platformScopeId = normalizeScopeId("PLATFORM", null);
       const platformRows = await prisma.setting.findMany({
         where: {

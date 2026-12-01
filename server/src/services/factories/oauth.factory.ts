@@ -10,9 +10,24 @@
  */
 
 import crypto from "crypto";
+import jwt from "jsonwebtoken";
 import { SettingsService } from "../settings/settings.service";
 import { prisma } from "../../prisma";
-import { getRootUrl } from "../../lib/workspace-host";
+import { getBaseDomain, getRootUrl } from "../../lib/workspace-host";
+import { getJwtSecret } from "../../lib/crypto-config";
+
+export const LINKABLE_OAUTH_PROVIDERS = ["google", "facebook", "linkedin", "apple"] as const;
+export type LinkableOAuthProvider = (typeof LINKABLE_OAUTH_PROVIDERS)[number];
+
+export interface SignedOAuthStatePayload {
+  mode: "login" | "link";
+  provider: string;
+  userId?: string;
+  returnOrigin?: string;
+  returnPath?: string;
+  redirect?: string;
+  nonce?: string;
+}
 
 export interface OAuthProviderPublicInfo {
   enabled: boolean;
@@ -69,6 +84,9 @@ export class OAuthFactory {
       google: { id: config.google?.clientId, s: config.google?.clientSecret, e: config.google?.enabled },
       github: { id: config.github?.clientId, s: config.github?.clientSecret, e: config.github?.enabled },
       microsoft: { id: config.microsoft?.clientId, s: config.microsoft?.clientSecret, e: config.microsoft?.enabled },
+      apple: { id: config.apple?.clientId, t: config.apple?.teamId, k: config.apple?.keyId, e: config.apple?.enabled },
+      linkedin: { id: config.linkedin?.clientId, s: config.linkedin?.clientSecret, e: config.linkedin?.enabled },
+      facebook: { id: config.facebook?.appId, s: config.facebook?.appSecret, e: config.facebook?.enabled },
       slack: { id: config.slack?.clientId, s: config.slack?.clientSecret, e: config.slack?.enabled },
     });
     return crypto.createHash("sha256").update(raw).digest("hex").slice(0, 16);
@@ -208,6 +226,12 @@ export class OAuthFactory {
         if (v["oauth.linkedin_enabled"] !== undefined) linkedinEnabled = Boolean(v["oauth.linkedin_enabled"]);
         if (v["oauth.linkedin_client_id"]) linkedinClientId = String(v["oauth.linkedin_client_id"]).trim();
         if (v["oauth.linkedin_client_secret"]) linkedinClientSecret = String(v["oauth.linkedin_client_secret"]).trim();
+
+        if (v["oauth.apple_enabled"] !== undefined) appleEnabled = Boolean(v["oauth.apple_enabled"]);
+        if (v["oauth.apple_client_id"]) appleClientId = String(v["oauth.apple_client_id"]).trim();
+        if (v["oauth.apple_team_id"]) appleTeamId = String(v["oauth.apple_team_id"]).trim();
+        if (v["oauth.apple_key_id"]) appleKeyId = String(v["oauth.apple_key_id"]).trim();
+        if (v["oauth.apple_private_key"]) applePrivateKey = String(v["oauth.apple_private_key"]).trim();
 
         if (v["oauth.slack_enabled"] !== undefined) slackEnabled = Boolean(v["oauth.slack_enabled"]);
         if (v["oauth.slack_client_id"]) slackClientId = String(v["oauth.slack_client_id"]).trim();
@@ -350,31 +374,158 @@ export class OAuthFactory {
   }
 
   /**
-   * Generate state parameter and track it for CSRF verification
+   * Create a stateless HMAC-SHA256 signed OAuth state token (10-minute TTL).
+   * Works reliably across Vercel serverless invocations and multi-instance deployments.
    */
-  static generateState(provider: string): string {
-    const state = crypto.randomBytes(24).toString("hex");
-    this.activeStates.set(state, {
-      createdAt: Date.now(),
-      provider: provider.toLowerCase(),
+  static createSignedState(payload: SignedOAuthStatePayload): string {
+    const cleanPayload: Record<string, any> = {
+      typ: "oauth_state",
+      mode: payload.mode,
+      provider: payload.provider.toLowerCase(),
+      nonce: payload.nonce || crypto.randomBytes(12).toString("hex"),
+    };
+    if (payload.userId) cleanPayload.userId = payload.userId;
+    if (payload.returnOrigin) cleanPayload.returnOrigin = payload.returnOrigin;
+    if (payload.returnPath) cleanPayload.returnPath = payload.returnPath;
+    if (payload.redirect) cleanPayload.redirect = payload.redirect;
+
+    return jwt.sign(cleanPayload, getJwtSecret(), {
+      algorithm: "HS256",
+      expiresIn: "10m",
     });
-
-    // Clean expired states (older than 10 minutes)
-    const tenMinAgo = Date.now() - 600000;
-    for (const [key, item] of this.activeStates.entries()) {
-      if (item.createdAt < tenMinAgo) {
-        this.activeStates.delete(key);
-      }
-    }
-
-    return state;
   }
 
   /**
-   * Validate state parameter against CSRF token store
+   * Verify a stateless signed OAuth state token and validate provider match.
+   */
+  static verifySignedState(state: string | undefined, expectedProvider: string): SignedOAuthStatePayload | null {
+    if (!state || typeof state !== "string") return null;
+    try {
+      const decoded = jwt.verify(state, getJwtSecret(), {
+        algorithms: ["HS256"],
+      }) as Record<string, any>;
+
+      if (decoded?.typ !== "oauth_state") return null;
+      if (String(decoded.provider || "").toLowerCase() !== expectedProvider.toLowerCase()) return null;
+      if (decoded.mode !== "login" && decoded.mode !== "link") return null;
+
+      return {
+        mode: decoded.mode,
+        provider: String(decoded.provider).toLowerCase(),
+        userId: typeof decoded.userId === "string" ? decoded.userId : undefined,
+        returnOrigin: typeof decoded.returnOrigin === "string" ? decoded.returnOrigin : undefined,
+        returnPath: typeof decoded.returnPath === "string" ? decoded.returnPath : undefined,
+        redirect: typeof decoded.redirect === "string" ? decoded.redirect : undefined,
+        nonce: typeof decoded.nonce === "string" ? decoded.nonce : undefined,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Sanitize returnPath to prevent open redirects (must be a local path starting with "/").
+   */
+  static sanitizeReturnPath(rawPath: unknown, fallback = "/profile"): string {
+    if (typeof rawPath !== "string") return fallback;
+    const trimmed = rawPath.trim();
+    if (!trimmed.startsWith("/") || trimmed.startsWith("//") || /[\r\n]/.test(trimmed)) {
+      return fallback;
+    }
+    return trimmed;
+  }
+
+  /**
+   * Sanitize returnOrigin so OAuth callbacks only redirect back to trusted platform/workspace origins.
+   */
+  static sanitizeReturnOrigin(rawOrigin: unknown, fallbackOrigin: string): string {
+    if (typeof rawOrigin !== "string" || !rawOrigin.trim()) return fallbackOrigin;
+    try {
+      const parsed = new URL(rawOrigin.trim());
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fallbackOrigin;
+
+      const host = parsed.hostname.toLowerCase();
+      const baseDomain = getBaseDomain().toLowerCase().replace(/^www\./, "");
+      const fallbackHost = (() => {
+        try {
+          return new URL(fallbackOrigin).hostname.toLowerCase();
+        } catch {
+          return "";
+        }
+      })();
+      const fallbackApex = fallbackHost.replace(/^www\./, "");
+
+      const isLocal = host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost");
+      const isFallbackLocal =
+        fallbackHost === "localhost" || fallbackHost === "127.0.0.1" || fallbackHost.endsWith(".localhost");
+      const matchesBaseDomain = Boolean(baseDomain && (host === baseDomain || host.endsWith(`.${baseDomain}`)));
+      const matchesFallbackApex = Boolean(
+        fallbackApex && fallbackApex.includes(".") && (host === fallbackApex || host.endsWith(`.${fallbackApex}`)),
+      );
+      const prodDomain = (process.env.PRODUCTION_FALLBACK_DOMAIN || "masterhrms.com")
+        .trim()
+        .toLowerCase()
+        .replace(/^www\./, "");
+      const matchesProdDomain = Boolean(prodDomain && (host === prodDomain || host.endsWith(`.${prodDomain}`)));
+      const isPlatformDomain = matchesBaseDomain || matchesFallbackApex || matchesProdDomain;
+
+      if (host === fallbackHost || isPlatformDomain || (isLocal && (process.env.NODE_ENV !== "production" || isFallbackLocal))) {
+        return parsed.origin;
+      }
+      return fallbackOrigin;
+    } catch {
+      return fallbackOrigin;
+    }
+  }
+
+  /**
+   * Generate a short-lived ES256 client_secret JWT for Apple Sign In token exchange.
+   */
+  static generateAppleClientSecret(appleConfig: {
+    clientId: string;
+    teamId?: string;
+    keyId?: string;
+    privateKey?: string;
+  }): string | null {
+    const { clientId, teamId, keyId, privateKey } = appleConfig;
+    if (!clientId || !teamId || !keyId || !privateKey) return null;
+    try {
+      const normalizedKey = privateKey.replace(/\\n/g, "\n").trim();
+      const now = Math.floor(Date.now() / 1000);
+      return jwt.sign(
+        {
+          iss: teamId.trim(),
+          iat: now,
+          exp: now + 300,
+          aud: "https://appleid.apple.com",
+          sub: clientId.trim(),
+        },
+        normalizedKey,
+        {
+          algorithm: "ES256",
+          keyid: keyId.trim(),
+        }
+      );
+    } catch (err: any) {
+      console.warn("[OAuthFactory] Failed to sign Apple client_secret JWT:", err?.message);
+      return null;
+    }
+  }
+
+  /**
+   * Generate state parameter and track it for CSRF verification
+   */
+  static generateState(provider: string): string {
+    return this.createSignedState({ mode: "login", provider });
+  }
+
+  /**
+   * Validate state parameter against CSRF token store or stateless signed state
    */
   static validateState(state: string, provider: string): boolean {
     if (!state) return false;
+    if (this.verifySignedState(state, provider)) return true;
+
     const item = this.activeStates.get(state);
     if (!item) return false;
 
@@ -430,6 +581,18 @@ export class OAuthFactory {
         state,
       });
       return `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize?${params.toString()}`;
+    }
+
+    if (p === "apple") {
+      const params = new URLSearchParams({
+        client_id: config.clientId,
+        redirect_uri: config.callbackUrl,
+        response_type: "code",
+        response_mode: "form_post",
+        scope: "name email",
+        state,
+      });
+      return `https://appleid.apple.com/auth/authorize?${params.toString()}`;
     }
 
     if (p === "linkedin") {
