@@ -311,7 +311,7 @@ export default function DeveloperPanelPage() {
                 <Home className="h-3 w-3" /> Dashboard
               </Link>
               <span>/</span>
-              <span className="font-semibold text-foreground truncate">Developer Console</span>
+              <h1 className="text-xs font-semibold text-foreground truncate">Developer Console</h1>
               <Badge variant="secondary" className="text-[10px] uppercase font-mono ml-1 shrink-0">
                 REST API v2.4
               </Badge>
@@ -422,7 +422,7 @@ export default function DeveloperPanelPage() {
       </div>
 
       {/* ── Main Content Container ── */}
-      <main className="flex-1 p-6 overflow-y-auto custom-scrollbar">
+      <main id="main-content" className="flex-1 p-6 overflow-y-auto custom-scrollbar">
         {isLoading && (
           <div className="flex items-center justify-center h-64 text-muted-foreground gap-3">
             <RefreshCw className="h-6 w-6 animate-spin text-primary" />

@@ -1,0 +1,293 @@
+import React, { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Fingerprint, ScanFace, ShieldCheck } from 'lucide-react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
+import { AppButton } from '@/components/ui/app-button';
+import { AppCard } from '@/components/ui/app-card';
+import { AppText } from '@/components/ui/app-text';
+import { AppBadge } from '@/components/ui/badge';
+import { useAppTheme } from '@/hooks/use-app-theme';
+import {
+  BiometricCapability,
+  getBiometricCapabilities,
+  promptBiometricUnlock,
+} from '@/services/biometric';
+import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
+import { Radius } from '@/theme/tokens';
+
+export default function BiometricUnlockScreen() {
+  const theme = useAppTheme();
+  const router = useRouter();
+  const user = useAppStore((s) => s.user);
+  const tenant = useAppStore((s) => s.tenant);
+  const token = useAppStore((s) => s.token);
+  const refreshToken = useAppStore((s) => s.refreshToken);
+  const unlockSession = useAppStore((s) => s.unlockSession);
+  const setSession = useAppStore((s) => s.setSession);
+  const signOut = useAppStore((s) => s.signOut);
+
+  const [cap, setCap] = useState<BiometricCapability>({
+    supported: false,
+    enrolled: false,
+    hasFaceId: false,
+    hasFingerprint: false,
+    label: 'Biometrics',
+  });
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
+
+  const pulse = useSharedValue(1);
+
+  useEffect(() => {
+    void getBiometricCapabilities().then(setCap);
+    pulse.set(
+      withRepeat(
+        withSequence(
+          withTiming(1.06, { duration: 850, easing: Easing.bezier(0.23, 1, 0.32, 1) }),
+          withTiming(1, { duration: 850 })
+        ),
+        -1,
+        true
+      )
+    );
+  }, [pulse]);
+
+  const pulseStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pulse.get() }],
+  }));
+
+  const handleUnlock = async () => {
+    setStatusError(null);
+    if (!token || !user) {
+      setStatusError('No active session saved on this device. Please sign in with your credentials.');
+      return;
+    }
+
+    setUnlocking(true);
+    try {
+      const res = await promptBiometricUnlock(`Unlock ${tenant.name}`);
+      if (!res.success) {
+        setStatusError(res.error || 'Biometric verification cancelled.');
+        return;
+      }
+
+      if (refreshToken) {
+        try {
+          const refreshed = await hrmsApi.refreshAccessToken(refreshToken);
+          const nextToken = String(refreshed.token || token);
+          await setSession({
+            token: nextToken,
+            refreshToken:
+              typeof refreshed.refreshToken === 'string' ? refreshed.refreshToken : refreshToken,
+            sessionId:
+              typeof refreshed.sessionId === 'string' ? refreshed.sessionId : undefined,
+            user,
+          });
+        } catch {
+          // Fall back to existing token if refresh endpoint rejects or offline
+          unlockSession();
+        }
+      } else {
+        unlockSession();
+      }
+
+      router.replace('/loading');
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  const handleSwitchAccount = async () => {
+    await signOut();
+    router.replace('/auth/login');
+  };
+
+  const initials = (user?.fullName || 'EM')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase();
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <View style={styles.top}>
+        <AppBadge label={`${tenant.name} · Session Protected`} tone="success" />
+
+        {user ? (
+          <AppCard padding={14} style={styles.userCard}>
+            <View style={styles.userRow}>
+              <View style={[styles.avatar, { backgroundColor: theme.brandPrimary }]}>
+                <AppText variant="cardTitle" color="#FFFFFF">
+                  {initials}
+                </AppText>
+              </View>
+              <View style={styles.userMeta}>
+                <AppText variant="cardTitle">{user.fullName}</AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  {user.employeeCode || user.email}
+                </AppText>
+              </View>
+              <ShieldCheck size={20} color={theme.success} />
+            </View>
+          </AppCard>
+        ) : null}
+      </View>
+
+      <View style={styles.center}>
+        <Animated.View
+          style={[styles.outerRing, { backgroundColor: theme.bgInfoSoft }, pulseStyle]}
+        >
+          <View
+            style={[
+              styles.midRing,
+              { backgroundColor: theme.bgBrandSoft, borderColor: theme.accentInfo },
+            ]}
+          >
+            <View style={[styles.core, { backgroundColor: theme.accentInfo }]}>
+              {cap.hasFaceId ? (
+                <ScanFace size={40} color="#FFFFFF" />
+              ) : (
+                <Fingerprint size={40} color="#FFFFFF" />
+              )}
+            </View>
+          </View>
+        </Animated.View>
+
+        <View style={styles.copy}>
+          <AppText variant="h1" style={styles.centerText}>
+            Biometric Quick Unlock
+          </AppText>
+          <AppText variant="body" color={theme.textSecondary} style={styles.centerText}>
+            Verify with {cap.label} to resume your authenticated session.
+          </AppText>
+        </View>
+
+        {statusError ? (
+          <View
+            style={[
+              styles.errBox,
+              { backgroundColor: theme.bgDangerSoft, borderColor: theme.danger },
+            ]}
+          >
+            <AppText variant="captionSemiBold" color={theme.danger} style={styles.centerText} selectable>
+              {statusError}
+            </AppText>
+          </View>
+        ) : null}
+      </View>
+
+      <View style={styles.actions}>
+        <AppButton
+          testID="biometric-unlock-btn"
+          label={`Unlock with ${cap.label}`}
+          variant="primary"
+          loading={unlocking}
+          disabled={!token || !user}
+          onPress={() => void handleUnlock()}
+          icon={<Fingerprint size={18} color="#FFFFFF" />}
+        />
+        <AppButton
+          label="Sign in with Password"
+          variant="outline"
+          onPress={() => router.replace('/auth/login')}
+        />
+        <Pressable onPress={() => void handleSwitchAccount()} style={styles.switchLink}>
+          <AppText variant="captionSemiBold" color={theme.accentInfo}>
+            Switch Account or Workspace
+          </AppText>
+        </Pressable>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    justifyContent: 'space-between',
+  },
+  top: {
+    alignItems: 'center',
+    gap: 14,
+  },
+  userCard: {
+    width: '100%',
+  },
+  userRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  avatar: {
+    width: 46,
+    height: 46,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  userMeta: {
+    flex: 1,
+    gap: 2,
+  },
+  center: {
+    alignItems: 'center',
+    gap: 20,
+  },
+  outerRing: {
+    width: 196,
+    height: 196,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  midRing: {
+    width: 148,
+    height: 148,
+    borderRadius: Radius.full,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  core: {
+    width: 96,
+    height: 96,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  copy: {
+    gap: 8,
+    paddingHorizontal: 12,
+  },
+  centerText: {
+    textAlign: 'center',
+  },
+  errBox: {
+    padding: 12,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    width: '100%',
+  },
+  actions: {
+    gap: 12,
+    paddingBottom: 8,
+  },
+  switchLink: {
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+});

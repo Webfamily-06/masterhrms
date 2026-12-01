@@ -189,16 +189,16 @@ const Pricing = ({ asPageHeading = false }: { asPageHeading?: boolean }) => {
               </RevealAnimation>
 
               <div className="space-y-3">
-                <TextReveal delay={0.2}>
+                <TextReveal delay={0.2} immediate={asPageHeading}>
                   {asPageHeading ? (
                     <h1>Simple HRMS pricing that scales with your headcount</h1>
                   ) : (
                     <h2>Simple HRMS pricing that scales with your headcount</h2>
                   )}
                 </TextReveal>
-                <TextReveal delay={0.3}>
+                <TextReveal delay={0.3} immediate={asPageHeading}>
                   <p className="text-background-14/60 mx-auto max-w-[620px]">
-                    Start with Core HR &amp; India Statutory Payroll — activate modular Modular Enterprise Add-ons only when your teams need them.
+                    Start with Core HR &amp; India Statutory Payroll — activate modular Enterprise Add-ons only when your teams need them.
                   </p>
                 </TextReveal>
               </div>
@@ -268,7 +268,7 @@ const Pricing = ({ asPageHeading = false }: { asPageHeading?: boolean }) => {
                     >
                       <div className="space-y-1 text-left">
                         <div className="flex items-center gap-2">
-                          <h3 className="text-tagline-1 text-secondary font-medium">{plan.name}</h3>
+                          <span className="text-tagline-1 text-secondary font-medium">{plan.name}</span>
                           {plan.isPopular && (
                             <span className="text-tagline-3 rounded-full bg-primary-50 px-2.5 py-0.5 text-primary-700">
                               Popular

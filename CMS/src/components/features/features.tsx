@@ -68,13 +68,13 @@ const FeaturesSection = () => {
               <BadgePrimary>Platform Capabilities</BadgePrimary>
             </RevealAnimation>
 
-            <TextReveal delay={0.2}>
+            <TextReveal immediate>
               <h1 className="mx-auto max-w-[780px]">
                 Everything HR, Payroll &amp; Operations teams need in one workspace
               </h1>
             </TextReveal>
 
-            <TextReveal delay={0.3}>
+            <TextReveal immediate>
               <p className="text-tagline-1 text-secondary/60 mx-auto max-w-[640px]">
                 208 HR portal screens, 100 Employee Self-Service views, built-in Chat/Todo/Gantt,
                 and 17 modular Enterprise Add-ons — zero fragmented tools.
@@ -91,9 +91,14 @@ const FeaturesSection = () => {
           {featureCards.map((item) => {
             if (item.type === 'image') {
               return (
-                <figure key={item.src.src} className="overflow-hidden rounded-xl">
-                  <Image src={item.src} alt={item.alt} className="size-full object-cover" />
-                </figure>
+                <div key={item.src.src} className="overflow-hidden rounded-xl">
+                  <Image
+                    src={item.src}
+                    alt={item.alt}
+                    sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                    className="size-full object-cover"
+                  />
+                </div>
               );
             }
 
@@ -107,9 +112,9 @@ const FeaturesSection = () => {
                 }`}
               >
                 <TextReveal delay={0.1}>
-                  <h3 className={`text-heading-4 ${isAccent ? '' : 'text-secondary/85'}`}>
+                  <h2 className={`text-heading-4 ${isAccent ? '' : 'text-secondary/85'}`}>
                     {item.title}
-                  </h3>
+                  </h2>
                 </TextReveal>
                 <TextReveal delay={0.2}>
                   <p className={`text-tagline-2 mt-4 ${isAccent ? '' : 'text-secondary/60'}`}>

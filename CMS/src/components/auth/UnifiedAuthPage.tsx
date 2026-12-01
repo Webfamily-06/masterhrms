@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
+  Building2,
 } from 'lucide-react';
 import { useAppConfig } from '@/src/lib/useAppConfig';
 import { useTenantBranding } from '@/src/lib/useTenantBranding';
@@ -570,7 +571,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
   }
 
   return (
-    <div className="bg-light dark:bg-slate-950 min-h-screen flex items-center justify-center p-4">
+    <main id="main-content" className="bg-light dark:bg-slate-950 min-h-screen flex items-center justify-center p-4">
       <div className="bg-white dark:bg-slate-900 border border-border-color rounded-xl shadow-lg w-full max-w-md sm:p-8 p-6 relative">
         {/* Floating Theme Switcher */}
         <div className="absolute top-4 right-4">
@@ -600,7 +601,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
           {resolvedTenantName && (
             <div className="mb-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 border border-primary/20 px-3 py-0.5 text-xs font-semibold text-primary">
-                <i className="ph-duotone ph-buildings text-xs" aria-hidden="true" />
+                <Building2 className="size-3" aria-hidden="true" />
                 <span>{resolvedTenantName}</span>
               </span>
             </div>
@@ -1205,6 +1206,6 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
           {footerText}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

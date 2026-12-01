@@ -3,9 +3,11 @@ import type { NextConfig } from 'next';
 import path from 'path';
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  compress: true,
+  poweredByHeader: false,
   images: {
     unoptimized: true,
+    formats: ['image/avif', 'image/webp'],
     dangerouslyAllowSVG: true,
     contentDispositionType: 'attachment',
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
@@ -104,15 +106,19 @@ const nextConfig: NextConfig = {
       },
     ];
   },
-  // W2-DEFECT-007 / PARTIAL-006: Security headers & Cloudflare Turnstile / Razorpay compatible CSP
+  // W2-DEFECT-007 / PARTIAL-006: Security headers, HSTS, immutable static asset caching & Turnstile/Razorpay/Meta compatible CSP
   async headers() {
+    const isDev = process.env.NODE_ENV !== 'production';
+    const connectSrc = isDev
+      ? "connect-src 'self' http://localhost:4000 ws://localhost:4000 https: wss:"
+      : "connect-src 'self' https: wss:";
     const cspDirectives = [
       "default-src 'self'",
       "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com https://checkout.razorpay.com https://connect.facebook.net",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com",
-      "img-src 'self' data: blob: https: http:",
+      "img-src 'self' data: blob: https:",
       "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com",
-      "connect-src 'self' http://localhost:4000 ws://localhost:4000 https: wss:",
+      connectSrc,
       "frame-src 'self' https://challenges.cloudflare.com https://api.razorpay.com https://checkout.razorpay.com https://www.facebook.com https://web.facebook.com https://business.facebook.com",
       "media-src 'self' blob: data:",
       "object-src 'none'",
@@ -124,11 +130,18 @@ const nextConfig: NextConfig = {
       {
         source: '/(.*)',
         headers: [
+          { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Permissions-Policy', value: 'camera=(self), microphone=(self), geolocation=(self)' },
           { key: 'Content-Security-Policy-Report-Only', value: cspDirectives },
+        ],
+      },
+      {
+        source: '/(ui-assets|assets|fonts|images|addons-icons|videos)/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
         ],
       },
     ];

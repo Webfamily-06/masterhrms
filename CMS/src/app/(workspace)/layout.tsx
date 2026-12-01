@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { WorkspaceShell } from '@/src/components/layout/WorkspaceShell';
 import { DashboardDropdownHandler } from '@/src/components/dashboard/dashboard-dropdown-handler';
 import { Metadata } from 'next';
@@ -14,21 +15,23 @@ export const metadata: Metadata = {
 export default function WorkspaceLayout({ children }: { children: React.ReactNode }) {
   return (
     <>
-      {/* ── DreamsERP / SmartHR Core Stylesheets & Icons ── */}
-      <link rel="stylesheet" href="/assets/libs/@phosphor-icons/web/duotone/style.css" />
-      <link rel="stylesheet" href="/assets/libs/@phosphor-icons/web/regular/style.css" />
-      <link rel="stylesheet" href="/assets/libs/@phosphor-icons/web/fill/style.css" />
-      <link rel="stylesheet" href="/assets/libs/lucide-static/font/lucide.css" />
-      <link rel="stylesheet" href="/assets/libs/@tabler/icons-webfont/tabler-icons.min.css" />
-      <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+      {/* ── DreamsERP / SmartHR Core Stylesheets & Self-Hosted Icon Fonts (Single Authoritative Set) ── */}
+      <link rel="stylesheet" href="/ui-assets/libs/@phosphor-icons/web/duotone/style.css" />
+      <link rel="stylesheet" href="/ui-assets/libs/@phosphor-icons/web/regular/style.css" />
+      <link rel="stylesheet" href="/ui-assets/libs/@phosphor-icons/web/fill/style.css" />
+      <link rel="stylesheet" href="/ui-assets/libs/lucide-static/font/lucide.css" />
+      <link rel="stylesheet" href="/ui-assets/libs/@tabler/icons-webfont/tabler-icons.min.css" />
+      <link rel="stylesheet" href="/ui-assets/libs/@fortawesome/fontawesome-free/css/all.min.css" />
       <link rel="stylesheet" href="/assets/css/bootstrap-dashboard.css?v=2" />
       <script
         dangerouslySetInnerHTML={{
-          __html: `(function(){try{var d=document.documentElement;d.classList.add('sidebar-no-transition');var b=document.body;if(b){var fv=localStorage.getItem('master_hrms_full_view')==='true';var c=localStorage.getItem('master_hrms_sidebar_collapsed')==='true';if(fv){b.classList.add('full-view','full-width');b.classList.remove('mini-sidebar','expand-menu');}else if(c){b.classList.add('mini-sidebar');b.classList.remove('full-view','full-width');}}requestAnimationFrame(function(){requestAnimationFrame(function(){d.classList.remove('sidebar-no-transition');});});}catch(e){}})();`,
+          __html: `(() => { try { const d = document.documentElement; d.classList.add('sidebar-no-transition'); const b = document.body; if (b) { const fv = localStorage.getItem('master_hrms_full_view') === 'true'; const c = localStorage.getItem('master_hrms_sidebar_collapsed') === 'true'; if (fv) { b.classList.add('full-view', 'full-width'); b.classList.remove('mini-sidebar', 'expand-menu'); } else if (c) { b.classList.add('mini-sidebar'); b.classList.remove('full-view', 'full-width'); } } requestAnimationFrame(() => { requestAnimationFrame(() => { d.classList.remove('sidebar-no-transition'); }); }); } catch {} })();`,
         }}
       />
       <DashboardDropdownHandler />
-      <WorkspaceShell>{children}</WorkspaceShell>
+      <Suspense fallback={<div className="min-h-screen bg-background" />}>
+        <WorkspaceShell>{children}</WorkspaceShell>
+      </Suspense>
     </>
   );
 }

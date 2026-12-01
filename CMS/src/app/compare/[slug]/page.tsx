@@ -41,8 +41,22 @@ export default async function CompetitorComparisonPage({
 
   const others = HRMS_COMPETITORS.filter((c) => c.slug !== comp.slug);
 
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://www.masterhrms.com' },
+      { '@type': 'ListItem', position: 2, name: 'Compare', item: 'https://www.masterhrms.com/compare' },
+      { '@type': 'ListItem', position: 3, name: `MasterHRMS vs ${comp.name}`, item: `https://www.masterhrms.com/compare/${comp.slug}` },
+    ],
+  };
+
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+      />
       <section className="pt-[175px] pb-16">
         <div className="main-container space-y-14">
           {/* Breadcrumbs */}
@@ -63,10 +77,10 @@ export default async function CompetitorComparisonPage({
             <RevealAnimation delay={0.05}>
               <BadgePrimary>MasterHRMS vs {comp.name}</BadgePrimary>
             </RevealAnimation>
-            <TextReveal delay={0.1}>
+            <TextReveal immediate>
               <h1 className="mx-auto max-w-[860px]">{comp.headline}</h1>
             </TextReveal>
-            <TextReveal delay={0.2}>
+            <TextReveal immediate>
               <p className="text-tagline-1 text-background-14/65 mx-auto max-w-[680px]">
                 {comp.summary}
               </p>

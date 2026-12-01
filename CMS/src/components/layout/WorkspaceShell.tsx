@@ -983,6 +983,12 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         anyImpersonating && "has-impersonation-banner"
       )}
     >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* Super Admin Impersonation Banner */}
       {isImpersonating && (
         <div
@@ -1420,7 +1426,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Page Wrapper */}
       <div className={cn("page-wrapper flex flex-col justify-between bg-background", isChatRoute && "chat-page-wrapper")}>
-        <main className={cn("content min-w-0 flex-1 bg-background", isChatRoute && "chat-page-content")}>
+        <main id="main-content" tabIndex={-1} className={cn("content min-w-0 flex-1 bg-background outline-none", isChatRoute && "chat-page-content")}>
           {!isChatRoute && <PlatformBroadcastBanner />}
           {isSuperAdmin && !profile?.tenant_id && !isPlatformOrShared ? (
             <AccessDenied

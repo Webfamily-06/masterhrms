@@ -1,64 +1,81 @@
 {
-  "name": "MasterHRMS",
-  "displayName": "MasterHRMS",
   "expo": {
-    "name": "MasterHRMS",
-    "slug": "masterhrms",
-    "scheme": "masterhrms",
-    "version": "0.0.1",
+    "name": "Master HRMS",
+    "slug": "master-hrms-employee",
+    "version": "2.0.0",
     "orientation": "portrait",
-    "platforms": [
-      "ios",
-      "android"
-    ],
+    "icon": "./assets/my-app-icons/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+    "scheme": "masterhrms",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.masterhrms.app",
-      "googleServicesFile": "./ios/MasterHRMS/GoogleService-Info.plist",
+      "icon": "./assets/my-app-icons/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "infoPlist": {
-        "UIBackgroundModes": [
-          "remote-notification",
-          "fetch"
-        ],
-        "NSCameraUsageDescription": "MasterHRMS requires access to your camera for profile photo and attachment uploads.",
-        "NSMicrophoneUsageDescription": "MasterHRMS requires access to your microphone for recording voice notes.",
-        "NSPhotoLibraryUsageDescription": "MasterHRMS requires access to your photo library to select and upload photos.",
-        "NSFaceIDUsageDescription": "MasterHRMS uses Face ID to securely unlock your workspace."
+        "NSFaceIDUsageDescription": "Unlock your Master HRMS employee workspace securely using Face ID.",
+        "NSLocationWhenInUseUsageDescription": "Verify your office geofence or field visit location during attendance punch-in.",
+        "NSCameraUsageDescription": "Capture smart attendance selfies and expense receipt photos."
       }
     },
     "android": {
       "package": "com.masterhrms.app",
-      "googleServicesFile": "./android/app/google-services.json",
+      "icon": "./assets/my-app-icons/android/play-store-icon-512.png",
+      "adaptiveIcon": {
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/my-app-icons/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png"
+      },
       "permissions": [
-        "android.permission.RECEIVE_BOOT_COMPLETED",
-        "android.permission.VIBRATE",
-        "android.permission.POST_NOTIFICATIONS",
-        "android.permission.USE_EXACT_ALARM",
-        "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.USE_BIOMETRIC",
-        "android.permission.USE_FINGERPRINT"
-      ]
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "CAMERA"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/my-app-icons/pwa/icons/icon-48x48.png",
+      "name": "Master HRMS",
+      "shortName": "Master HRMS",
+      "display": "standalone",
+      "backgroundColor": "#ffffff",
+      "themeColor": "#0f172a"
     },
     "plugins": [
-      "expo-sharing",
+      "expo-router",
       [
-        "expo-notifications",
+        "expo-splash-screen",
         {
-          "color": "#4F46E5",
-          "defaultChannel": "default"
+          "image": "./assets/my-app-icons/android/play-store-icon-512.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF"
         }
       ],
+      "expo-secure-store",
+      "expo-image",
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Allow MasterHRMS to use Face ID to securely unlock your workspace."
+          "faceIDPermission": "Allow Master HRMS to unlock your workspace using Face ID."
         }
       ],
-      "expo-audio",
-      "expo-asset",
-      "expo-secure-store"
-    ]
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Master HRMS to verify your attendance punch location."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Master HRMS to capture attendance selfies and expense receipts."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }

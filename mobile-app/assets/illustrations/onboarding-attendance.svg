@@ -1,0 +1,96 @@
+<svg viewBox="0 0 360 230" width="360" height="230" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="skyGlow1" x1="0" y1="0" x2="360" y2="200" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#0D6EFD" stop-opacity="0.10"/>
+        <stop offset="100%" stop-color="#FF6B00" stop-opacity="0.09"/>
+      </linearGradient>
+      <linearGradient id="pin1" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#FF8A3D"/>
+        <stop offset="100%" stop-color="#FF6B00"/>
+      </linearGradient>
+    </defs>
+
+    <ellipse cx="180" cy="128" rx="146" ry="72" fill="url(#skyGlow1)"/>
+
+    <!-- Floating GPS Location Pin -->
+    <g transform="translate(40, 32) rotate(-8)">
+      <path d="M18 2 C9 2 2 9 2 18 C2 30 18 42 18 42 C18 42 34 30 34 18 C34 9 27 2 18 2 Z" fill="url(#pin1)"/>
+      <circle cx="18" cy="17" r="7" fill="#FFFFFF"/>
+      <circle cx="18" cy="17" r="3.2" fill="#0D6EFD"/>
+    </g>
+
+    <!-- Live Shift Pill -->
+    <g transform="translate(226, 22)">
+      <rect x="0" y="0" width="102" height="38" rx="19" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.4"/>
+      <circle cx="19" cy="19" r="9" fill="#DCFCE7"/>
+      <path d="M15.2 19 L17.8 21.6 L22.8 16.4" stroke="#16A34A" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="34" y="16" font-family="Public Sans, sans-serif" font-size="8.5" font-weight="700" fill="#16A34A">GPS SYNCED</text>
+      <text x="34" y="27" font-family="Public Sans, sans-serif" font-size="9.5" font-weight="800" fill="#0F172A">09:00 AM</text>
+    </g>
+
+    <!-- Character 1: Female Employee Walking & Checking In -->
+    <g transform="translate(72, 58)">
+      <!-- Hair -->
+      <path d="M23 18 C23 11 39 11 39 18 L41 33 L21 33 Z" fill="#1E293B"/>
+      <!-- Neck & Head -->
+      <rect x="28.5" y="30" width="5" height="6" rx="2" fill="#F1C27D"/>
+      <circle cx="31" cy="22" r="9" fill="#F1C27D"/>
+      <path d="M22 19 C25 12 37 12 40 19 C36 16 26 16 22 19 Z" fill="#1E293B"/>
+      <circle cx="28.5" cy="22" r="1.2" fill="#0F172A"/>
+      <circle cx="34.5" cy="22" r="1.2" fill="#0F172A"/>
+      <path d="M29.5 25.5 Q31.5 27.5 34 25.5" stroke="#0F172A" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      <!-- Jacket & Top -->
+      <path d="M21 36 C21 34 41 34 41 36 L44 74 L19 74 Z" fill="#7C3AED"/>
+      <path d="M28 36 L34 36 L33 58 L29 58 Z" fill="#FFFFFF"/>
+      <!-- Striding Legs -->
+      <path d="M24 74 L14 120 L21 120 L31 78 Z" fill="#0F172A"/>
+      <path d="M34 74 L46 120 L53 120 L41 74 Z" fill="#1E293B"/>
+      <rect x="11" y="118" width="12" height="5" rx="2.5" fill="#FF6B00"/>
+      <rect x="45" y="118" width="13" height="5" rx="2.5" fill="#FF6B00"/>
+      <!-- Arm holding Phone -->
+      <path d="M39 40 L52 53 L47 58 L35 46 Z" fill="#7C3AED"/>
+      <rect x="49" y="44" width="10" height="17" rx="2.5" fill="#0F172A" transform="rotate(-12 54 52)"/>
+      <rect x="50.5" y="46" width="7" height="12" rx="1.2" fill="#38BDF8" transform="rotate(-12 54 52)"/>
+    </g>
+
+    <!-- Center Biometric Geofence Stand -->
+    <g transform="translate(158, 70)">
+      <rect x="18" y="48" width="6" height="62" rx="3" fill="#CBD5E1"/>
+      <rect x="7" y="108" width="28" height="6" rx="3" fill="#94A3B8"/>
+      <rect x="0" y="6" width="42" height="58" rx="11" fill="#0F172A"/>
+      <rect x="3.5" y="9.5" width="35" height="51" rx="8" fill="#EFF6FF"/>
+      <circle cx="21" cy="30" r="11" fill="#0D6EFD" fill-opacity="0.14"/>
+      <circle cx="21" cy="30" r="7.5" fill="#0D6EFD"/>
+      <path d="M17.5 30 L20 32.5 L24.8 27.5" stroke="#FFFFFF" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="10" y="47" width="22" height="5" rx="2.5" fill="#FF6B00"/>
+    </g>
+
+    <!-- Character 2: Field / Office Employee Walking -->
+    <g transform="translate(222, 58)">
+      <!-- Backpack -->
+      <rect x="13" y="37" width="11" height="26" rx="5" fill="#FF6B00"/>
+      <!-- Neck & Head -->
+      <rect x="29" y="30" width="5" height="6" rx="2" fill="#8D5524"/>
+      <circle cx="31.5" cy="22" r="9" fill="#8D5524"/>
+      <path d="M22.5 19 C23 11 40 11 40.5 19 C36 16 27 16 22.5 19 Z" fill="#0F172A"/>
+      <circle cx="29" cy="22" r="1.2" fill="#0F172A"/>
+      <circle cx="35" cy="22" r="1.2" fill="#0F172A"/>
+      <path d="M30 25.5 Q32 27.5 34.5 25.5" stroke="#0F172A" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      <!-- Shirt -->
+      <path d="M21 36 C21 34 42 34 42 36 L44 74 L20 74 Z" fill="#0D6EFD"/>
+      <!-- Striding Legs -->
+      <path d="M23 74 L16 120 L23 120 L31 78 Z" fill="#1E293B"/>
+      <path d="M35 74 L44 120 L51 120 L41 74 Z" fill="#334155"/>
+      <rect x="13" y="118" width="12" height="5" rx="2.5" fill="#0F172A"/>
+      <rect x="43" y="118" width="13" height="5" rx="2.5" fill="#0F172A"/>
+      <!-- Arm & Employee ID Card -->
+      <path d="M39 40 L52 51 L48 56 L35 45 Z" fill="#0D6EFD"/>
+      <rect x="48" y="48" width="11" height="15" rx="2.5" fill="#FFFFFF" stroke="#0D6EFD" stroke-width="1.4"/>
+      <circle cx="53.5" cy="53.5" r="2.2" fill="#FF6B00"/>
+    </g>
+
+    <!-- Ground Baseline -->
+    <line x1="28" y1="186" x2="332" y2="186" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+    <line x1="60" y1="194" x2="122" y2="194" stroke="#E2E8F0" stroke-width="2" stroke-linecap="round"/>
+    <line x1="220" y1="194" x2="294" y2="194" stroke="#E2E8F0" stroke-width="2" stroke-linecap="round"/>
+  </svg>

@@ -1,0 +1,86 @@
+<svg viewBox="0 0 360 230" width="360" height="230" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="skyGlow3" x1="0" y1="0" x2="360" y2="200" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#7C3AED" stop-opacity="0.10"/>
+        <stop offset="100%" stop-color="#FF6B00" stop-opacity="0.10"/>
+      </linearGradient>
+    </defs>
+
+    <ellipse cx="180" cy="126" rx="146" ry="72" fill="url(#skyGlow3)"/>
+
+    <!-- 5 Floating Productivity App Badges -->
+    <g transform="translate(56, 26)">
+      <rect x="0" y="0" width="36" height="36" rx="11" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+      <path d="M10 12 H26 V23 H16 L11 27 V23 H10 Z" fill="#0D6EFD"/>
+    </g>
+    <g transform="translate(108, 16)">
+      <rect x="0" y="0" width="36" height="36" rx="11" fill="#FFF4ED" stroke="#FED7AA" stroke-width="1.2"/>
+      <rect x="9" y="9" width="18" height="18" rx="4" fill="#FFFFFF" stroke="#FF6B00" stroke-width="1.6"/>
+      <rect x="9" y="9" width="18" height="6" rx="2" fill="#FF6B00"/>
+    </g>
+    <g transform="translate(162, 12)">
+      <rect x="0" y="0" width="38" height="38" rx="12" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.2"/>
+      <path d="M12 19 L17 24 L27 14" stroke="#7C3AED" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g transform="translate(216, 16)">
+      <rect x="0" y="0" width="36" height="36" rx="11" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.2"/>
+      <path d="M18 10 C14 10 12 13 12 18 L10 22 H26 L24 18 C24 13 22 10 18 10 Z" fill="#F59E0B"/>
+      <circle cx="18" cy="25" r="2.2" fill="#B45309"/>
+    </g>
+    <g transform="translate(268, 26)">
+      <rect x="0" y="0" width="36" height="36" rx="11" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.2"/>
+      <line x1="11" y1="14" x2="25" y2="14" stroke="#10B981" stroke-width="2.6" stroke-linecap="round"/>
+      <line x1="11" y1="19" x2="25" y2="19" stroke="#10B981" stroke-width="2.6" stroke-linecap="round"/>
+      <line x1="11" y1="24" x2="20" y2="24" stroke="#10B981" stroke-width="2.6" stroke-linecap="round"/>
+    </g>
+
+    <!-- 3 Collaborating Team Members -->
+    <g transform="translate(64, 62)">
+      <rect x="25.5" y="28" width="5" height="6" rx="2" fill="#FFDBAC"/>
+      <circle cx="28" cy="20" r="8.8" fill="#FFDBAC"/>
+      <path d="M19.5 18 C20 10 36 10 36.5 18 C32 15 24 15 19.5 18 Z" fill="#1E293B"/>
+      <circle cx="25.8" cy="20.2" r="1.1" fill="#0F172A"/>
+      <circle cx="31.2" cy="20.2" r="1.1" fill="#0F172A"/>
+      <path d="M26.5 23.5 Q28.5 25.3 30.5 23.5" stroke="#0F172A" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      <path d="M19 34 C19 32 37 32 37 34 L41 74 L16 74 Z" fill="#EC4899"/>
+      <path d="M20 74 L13 118 L20 118 L27 78 Z" fill="#0F172A"/>
+      <path d="M31 74 L40 118 L47 118 L37 74 Z" fill="#1E293B"/>
+      <rect x="11" y="116" width="11" height="5" rx="2.5" fill="#0D6EFD"/>
+      <rect x="39" y="116" width="11" height="5" rx="2.5" fill="#0D6EFD"/>
+    </g>
+
+    <g transform="translate(150, 58)">
+      <rect x="27.5" y="29" width="5" height="6" rx="2" fill="#8D5524"/>
+      <circle cx="30" cy="20" r="9.2" fill="#8D5524"/>
+      <path d="M21 18 C21.5 10 38.5 10 39 18 C35 15 25 15 21 18 Z" fill="#0F172A"/>
+      <circle cx="27.5" cy="20.2" r="1.2" fill="#0F172A"/>
+      <circle cx="33.5" cy="20.2" r="1.2" fill="#0F172A"/>
+      <path d="M28.5 23.8 Q30.5 25.5 32.5 23.8" stroke="#0F172A" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      <path d="M20 35 C20 33 40 33 40 35 L43 76 L18 76 Z" fill="#0D6EFD"/>
+      <path d="M21 76 L15 122 L22 122 L29 80 Z" fill="#1E293B"/>
+      <path d="M33 76 L42 122 L49 122 L39 76 Z" fill="#0F172A"/>
+      <rect x="13" y="120" width="12" height="5" rx="2.5" fill="#FF6B00"/>
+      <rect x="41" y="120" width="12" height="5" rx="2.5" fill="#FF6B00"/>
+      <rect x="38" y="45" width="14" height="19" rx="3" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.4"/>
+      <rect x="41" y="49" width="8" height="4" rx="1" fill="#7C3AED"/>
+    </g>
+
+    <g transform="translate(236, 62)">
+      <path d="M20 16 C16 23 17 34 20 39 L37 39 C39 33 39 22 35 16 Z" fill="#1E293B"/>
+      <rect x="25.5" y="28" width="5" height="6" rx="2" fill="#F1C27D"/>
+      <circle cx="28" cy="20" r="8.8" fill="#F1C27D"/>
+      <path d="M19.5 18 C21 11 35 11 36.5 18 C32 15 24 15 19.5 18 Z" fill="#1E293B"/>
+      <circle cx="25.8" cy="20.2" r="1.1" fill="#0F172A"/>
+      <circle cx="31.2" cy="20.2" r="1.1" fill="#0F172A"/>
+      <path d="M26.5 23.5 Q28.5 25.3 30.5 23.5" stroke="#0F172A" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      <path d="M19 34 C19 32 37 32 37 34 L42 74 L15 74 Z" fill="#FF6B00"/>
+      <path d="M20 74 L14 118 L21 118 L28 78 Z" fill="#0F172A"/>
+      <path d="M31 74 L39 118 L46 118 L37 74 Z" fill="#1E293B"/>
+      <rect x="12" y="116" width="11" height="5" rx="2.5" fill="#10B981"/>
+      <rect x="38" y="116" width="11" height="5" rx="2.5" fill="#10B981"/>
+    </g>
+
+    <line x1="28" y1="186" x2="332" y2="186" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+    <line x1="56" y1="194" x2="118" y2="194" stroke="#E2E8F0" stroke-width="2" stroke-linecap="round"/>
+    <line x1="224" y1="194" x2="300" y2="194" stroke="#E2E8F0" stroke-width="2" stroke-linecap="round"/>
+  </svg>

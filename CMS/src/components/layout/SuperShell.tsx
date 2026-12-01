@@ -886,6 +886,12 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
         fullView && 'full-view full-width'
       )}
     >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       <SuperSidebar
         profile={profile}
         collapsed={collapsed}
@@ -1054,7 +1060,7 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <div className="page-wrapper flex flex-col justify-between">
-        <main className="content min-w-0 flex-1">
+        <main id="main-content" tabIndex={-1} className="content min-w-0 flex-1 outline-none">
           {children}
         </main>
         <footer className="mt-auto py-2.5 px-5 border-t border-border/60 text-xs text-muted-foreground flex flex-col sm:flex-row items-center justify-between gap-2" data-testid="super-footer">

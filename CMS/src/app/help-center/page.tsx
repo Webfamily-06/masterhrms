@@ -179,7 +179,7 @@ export default function HelpCenterPage() {
       </section>
 
       {/* Main Content Area */}
-      <main className="max-w-5xl mx-auto px-4 py-8 w-full space-y-8">
+      <div className="max-w-5xl mx-auto px-4 py-8 w-full space-y-8">
         {/* Category Pills */}
         <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
           {categories.map((cat) => {
@@ -269,7 +269,7 @@ export default function HelpCenterPage() {
             </Button>
           </CardContent>
         </Card>
-      </main>
+      </div>
     </div>
   );
 }

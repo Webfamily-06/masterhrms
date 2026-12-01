@@ -46,8 +46,22 @@ export default async function ModuleDetailPage({
     icon: '/addons-icons/SmartDashboardAnalytics.png',
   };
 
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://www.masterhrms.com' },
+      { '@type': 'ListItem', position: 2, name: 'Product', item: 'https://www.masterhrms.com/product' },
+      { '@type': 'ListItem', position: 3, name: mod.name, item: `https://www.masterhrms.com/modules/${mod.slug}` },
+    ],
+  };
+
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+      />
       <section className="pt-[175px] pb-16">
         <div className="main-container space-y-14">
           {/* Breadcrumbs */}
@@ -69,10 +83,10 @@ export default async function ModuleDetailPage({
               <RevealAnimation delay={0.05}>
                 <BadgePrimary>{mod.badge}</BadgePrimary>
               </RevealAnimation>
-              <TextReveal delay={0.1}>
+              <TextReveal immediate>
                 <h1>{mod.name}</h1>
               </TextReveal>
-              <TextReveal delay={0.2}>
+              <TextReveal immediate>
                 <p className="text-tagline-1 text-background-14/65 max-w-[620px]">{mod.summary}</p>
               </TextReveal>
               <div className="flex flex-wrap gap-3 pt-2">

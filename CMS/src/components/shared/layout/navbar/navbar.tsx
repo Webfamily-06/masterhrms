@@ -1,6 +1,5 @@
 'use client';
 
-import RevealAnimation from '@/src/components/animation/reveal-animation';
 import MobileMenu from '@/src/components/shared/layout/mobile-menu/mobile-menu';
 import { CompanyMenu } from '@/src/components/shared/layout/navbar/company-menu';
 import { NavChevron } from '@/src/components/shared/layout/navbar/nav-chevron';
@@ -46,22 +45,21 @@ const Navbar = () => {
           scroll.isScrolled ? 'top-2' : 'top-5'
         )}
       >
-        <RevealAnimation direction="up" offset={100} delay={0.1} instant>
-          <div className="flex w-full items-center justify-between rounded-full bg-white px-2.5 py-2.5 xl:py-0">
-            <div className="px-2 py-1">
-              <Link href="/" className="flex items-center" aria-label="MasterHRMS Home">
-                <figure className="relative flex h-9 w-auto max-w-[198px] items-center sm:h-10">
-                  <Image
-                    src="/images/logo/logo.webp"
-                    alt="MasterHRMS"
-                    width={180}
-                    height={40}
-                    className="h-9 w-auto object-contain object-left sm:h-10"
-                    priority
-                  />
-                </figure>
-              </Link>
-            </div>
+        <div className="flex w-full items-center justify-between rounded-full bg-white px-2.5 py-2.5 xl:py-0">
+          <div className="px-2 py-1">
+            <Link href="/" className="flex items-center" aria-label="MasterHRMS Home">
+              <span className="relative flex h-9 w-auto max-w-[198px] items-center sm:h-10">
+                <Image
+                  src="/images/logo/logo.webp"
+                  alt="MasterHRMS"
+                  width={180}
+                  height={40}
+                  className="h-9 w-auto object-contain object-left sm:h-10"
+                  priority
+                />
+              </span>
+            </Link>
+          </div>
 
             <nav className="hidden items-center xl:flex" aria-label="Main">
               <ul className="flex items-center">
@@ -156,7 +154,7 @@ const Navbar = () => {
 
             <div className="hidden items-center justify-center gap-3 xl:flex">
               {isSignedIn ? (
-                <Link href="/dashboard" className="inline-block" aria-label="Go to Dashboard">
+                <Link href="/dashboard" className="inline-block">
                   <ButtonPrimary>Dashboard</ButtonPrimary>
                 </Link>
               ) : (
@@ -164,19 +162,17 @@ const Navbar = () => {
                   <Link
                     href="/login"
                     className="text-tagline-1 text-secondary/70 hover:text-secondary px-3 py-1.5 font-medium transition-colors"
-                    aria-label="Sign in"
                   >
                     Sign in
                   </Link>
-                  <Link href="/book-demo" className="inline-block" aria-label="Book a Demo">
+                  <Link href="/book-demo" className="inline-block">
                     <ButtonPrimary>Book Demo</ButtonPrimary>
                   </Link>
                 </>
               )}
             </div>
             <NavbarMobileMenuButton />
-          </div>
-        </RevealAnimation>
+        </div>
       </div>
       <MobileMenu menuData={mobileMenuData} />
     </header>

@@ -1,0 +1,64 @@
+<svg viewBox="0 0 360 230" width="360" height="230" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="skyGlow2" x1="0" y1="0" x2="360" y2="200" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#10B981" stop-opacity="0.10"/>
+        <stop offset="100%" stop-color="#0D6EFD" stop-opacity="0.10"/>
+      </linearGradient>
+      <linearGradient id="leaveCard2" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#38BDF8"/>
+        <stop offset="100%" stop-color="#10B981"/>
+      </linearGradient>
+    </defs>
+
+    <ellipse cx="180" cy="126" rx="146" ry="72" fill="url(#skyGlow2)"/>
+
+    <!-- Floating Payslip Card -->
+    <g transform="translate(36, 26) rotate(-6)">
+      <rect x="0" y="0" width="98" height="54" rx="13" fill="#0F172A"/>
+      <text x="12" y="19" font-family="Public Sans, sans-serif" font-size="8" font-weight="700" fill="#94A3B8">NET PAYSLIP</text>
+      <text x="12" y="38" font-family="Public Sans, sans-serif" font-size="14" font-weight="800" fill="#FFFFFF">₹ 64,500</text>
+      <rect x="68" y="10" width="20" height="12" rx="6" fill="#16A34A"/>
+    </g>
+
+    <!-- Floating Colorful Leave Badge -->
+    <g transform="translate(268, 28) rotate(8)">
+      <rect x="0" y="0" width="48" height="48" rx="14" fill="url(#leaveCard2)"/>
+      <circle cx="17" cy="16" r="6.5" fill="#FDE047"/>
+      <path d="M4 41 Q24 31 44 39 L44 41 C44 45 41 48 37 48 L11 48 C7 48 4 45 4 41 Z" fill="#FBBF24"/>
+      <path d="M27 38 Q29 27 26 19" stroke="#92400E" stroke-width="2.8" stroke-linecap="round" fill="none"/>
+      <path d="M26 19 Q16 15 13 22 Q20 22 26 19 Z" fill="#ECFDF5"/>
+      <path d="M26 19 Q36 14 39 22 Q32 22 26 19 Z" fill="#A7F3D0"/>
+    </g>
+
+    <!-- Workspace Bench -->
+    <g transform="translate(88, 118)">
+      <rect x="12" y="0" width="160" height="8" rx="3" fill="#CBD5E1"/>
+      <rect x="12" y="12" width="160" height="8" rx="3" fill="#CBD5E1"/>
+      <rect x="8" y="26" width="168" height="9" rx="3" fill="#94A3B8"/>
+      <rect x="20" y="35" width="7" height="30" rx="2" fill="#64748B"/>
+      <rect x="157" y="35" width="7" height="30" rx="2" fill="#64748B"/>
+    </g>
+
+    <!-- Seated Employee with Laptop -->
+    <g transform="translate(142, 58)">
+      <rect x="35.5" y="30" width="5" height="6" rx="2" fill="#F1C27D"/>
+      <circle cx="38" cy="21" r="9.5" fill="#F1C27D"/>
+      <path d="M28.5 18 C29 10 47 10 47.5 18 C43 15 33 15 28.5 18 Z" fill="#1E293B"/>
+      <circle cx="35" cy="21.5" r="1.2" fill="#0F172A"/>
+      <circle cx="41" cy="21.5" r="1.2" fill="#0F172A"/>
+      <path d="M36 25 Q38 27 40.5 25" stroke="#0F172A" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      <path d="M24 35 C24 33 52 33 52 35 L55 74 L21 74 Z" fill="#0D6EFD"/>
+      <path d="M34 35 L42 35 L41 56 L35 56 Z" fill="#FFFFFF"/>
+      <path d="M23 74 L17 120 L25 120 L33 78 Z" fill="#0F172A"/>
+      <path d="M43 74 L48 120 L56 120 L51 74 Z" fill="#1E293B"/>
+      <rect x="14" y="118" width="13" height="5.5" rx="2.7" fill="#FF6B00"/>
+      <rect x="47" y="118" width="13" height="5.5" rx="2.7" fill="#FF6B00"/>
+      <rect x="19" y="56" width="38" height="22" rx="4" fill="#1E293B"/>
+      <rect x="22" y="59" width="32" height="16" rx="2" fill="#EFF6FF"/>
+      <circle cx="38" cy="67" r="4" fill="#FF6B00"/>
+    </g>
+
+    <line x1="28" y1="186" x2="332" y2="186" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+    <line x1="74" y1="194" x2="146" y2="194" stroke="#E2E8F0" stroke-width="2" stroke-linecap="round"/>
+    <line x1="214" y1="194" x2="288" y2="194" stroke="#E2E8F0" stroke-width="2" stroke-linecap="round"/>
+  </svg>

@@ -57,10 +57,10 @@ const ContactUs = () => {
             <RevealAnimation delay={0.05}>
               <BadgePrimary>Contact MasterHRMS</BadgePrimary>
             </RevealAnimation>
-            <TextReveal delay={0.1}>
+            <TextReveal immediate>
               <h1>{title}</h1>
             </TextReveal>
-            <TextReveal delay={0.2}>
+            <TextReveal immediate>
               <p className="text-tagline-1 text-secondary/60 mx-auto max-w-[560px]">{subtitle}</p>
             </TextReveal>
           </div>

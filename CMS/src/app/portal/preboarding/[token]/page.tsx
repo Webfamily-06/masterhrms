@@ -1,13 +1,16 @@
 "use client";
 
 import { useState, useEffect, use } from "react";
+import { AlertCircle, BadgeCheck, Loader2, PenLine, Save, Upload } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
 import { toast } from "sonner";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL ||
+  (process.env.NODE_ENV === "production" ? "/api" : "http://localhost:4000/api");
 
 export default function PublicCandidatePreboardingPortalPage({
   params,
@@ -174,31 +177,31 @@ export default function PublicCandidatePreboardingPortalPage({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-muted/30 flex items-center justify-center p-6">
+      <main id="main-content" className="min-h-screen bg-muted/30 flex items-center justify-center p-6">
         <div className="text-center text-muted-foreground">
-          <i className="ph ph-spinner animate-spin text-3xl mb-2" />
+          <Loader2 className="size-8 animate-spin mx-auto mb-2" aria-hidden="true" />
           <p className="text-sm">Loading your candidate pre-boarding kit...</p>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (errorMsg || !caseRec) {
     return (
-      <div className="min-h-screen bg-muted/30 flex items-center justify-center p-6">
+      <main id="main-content" className="min-h-screen bg-muted/30 flex items-center justify-center p-6">
         <Card className="max-w-md w-full border border-border/80 rounded-xl bg-card shadow-xs">
           <CardContent className="p-6 text-center space-y-3">
-            <i className="ph ph-warning-circle text-4xl text-amber-500" />
+            <AlertCircle className="size-10 text-amber-500 mx-auto" aria-hidden="true" />
             <h1 className="text-lg font-bold text-foreground">Pre-boarding Link Unavailable</h1>
             <p className="text-sm text-muted-foreground">{errorMsg || "Invalid or expired invitation token."}</p>
           </CardContent>
         </Card>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="min-h-screen bg-muted/30 py-8 px-4">
+    <main id="main-content" className="min-h-screen bg-muted/30 py-8 px-4">
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Branded Welcome Header */}
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
@@ -272,7 +275,7 @@ export default function PublicCandidatePreboardingPortalPage({
             </div>
             <div className="pt-1">
               <Button size="sm" variant="primary" disabled={saving} onClick={savePersonal}>
-                <i className="ph ph-floppy-disk mr-1.5" />
+                <Save className="size-3.5 mr-1.5" aria-hidden="true" />
                 Save Personal Details
               </Button>
             </div>
@@ -393,7 +396,7 @@ export default function PublicCandidatePreboardingPortalPage({
                     {doc.status}
                   </Badge>
                   <label className="cursor-pointer inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-lg border border-border hover:bg-muted/50">
-                    <i className="ph ph-upload-simple mr-1.5" />
+                    <Upload className="size-3.5 mr-1.5" aria-hidden="true" />
                     {doc.fileName ? "Replace" : "Upload"}
                     <input
                       type="file"
@@ -432,7 +435,7 @@ export default function PublicCandidatePreboardingPortalPage({
             {caseRec.esignStatus === "sandbox_signed" ? (
               <Alert variant="success">
                 <div className="flex items-center gap-2 text-xs">
-                  <i className="ph ph-seal-check text-base" />
+                  <BadgeCheck className="size-4 shrink-0" aria-hidden="true" />
                   <span>
                     Appointment letter signed on {new Date(caseRec.esignSignedAt).toLocaleString("en-IN")} via Sandbox e-Sign adapter.
                   </span>
@@ -440,13 +443,13 @@ export default function PublicCandidatePreboardingPortalPage({
               </Alert>
             ) : (
               <Button variant="primary" disabled={saving} onClick={handleEsign}>
-                <i className="ph ph-signature mr-2" />
+                <PenLine className="size-4 mr-2" aria-hidden="true" />
                 Accept &amp; e-Sign Appointment Letter (Sandbox)
               </Button>
             )}
           </CardContent>
         </Card>
       </div>
-    </div>
+    </main>
   );
 }

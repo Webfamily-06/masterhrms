@@ -238,7 +238,7 @@ function PublicCareersListingContent() {
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 lg:px-6 py-8 space-y-6">
+      <div className="flex-1 max-w-7xl w-full mx-auto px-4 lg:px-6 py-8 space-y-6">
         {/* Top Count + Sort + Search Bar */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <h1 className="text-xl font-bold tracking-tight text-foreground">
@@ -499,11 +499,10 @@ function PublicCareersListingContent() {
                       key={num}
                       type="button"
                       onClick={() => setPage(num)}
-                      className={`h-9 min-w-[36px] px-2.5 rounded-lg text-xs font-semibold transition-colors ${
-                        active
-                          ? "bg-emerald-600 text-white"
-                          : "border border-border bg-card text-foreground hover:bg-muted/60"
-                      }`}
+                      className={`h-9 min-w-[36px] px-2.5 rounded-lg text-xs font-semibold transition-colors ${active
+                        ? "bg-emerald-600 text-white"
+                        : "border border-border bg-card text-foreground hover:bg-muted/60"
+                        }`}
                     >
                       {num}
                     </button>
@@ -522,7 +521,7 @@ function PublicCareersListingContent() {
             )}
           </div>
         </div>
-      </main>
+      </div>
     </div>
   );
 }

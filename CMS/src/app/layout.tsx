@@ -1,7 +1,7 @@
 import SmoothScrollProvider from "@/src/components/animation/smooth-scroll";
 import { MobileMenuProvider } from "@/src/context/MobileMenuContext";
 import { fontVariables } from "@/src/utils/font";
-import { ReactNode, Suspense } from "react";
+import { ReactNode } from "react";
 import type { Viewport, Metadata } from "next";
 import { AppShell } from "@/src/components/layout/AppShell";
 import { AppProviders } from "@/src/components/providers/AppProviders";
@@ -12,7 +12,10 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 5,
   userScalable: true,
-  themeColor: "#0f172a",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0f172a" },
+  ],
 };
 
 export const metadata: Metadata = {
@@ -22,18 +25,45 @@ export const metadata: Metadata = {
     default: "MasterHRMS — Enterprise HRMS, Payroll & Workforce Management",
   },
   description:
-    "Manage your workforce with MasterHRMS. Simplify employee management, payroll, attendance, leave, recruitment and HR operations with a secure enterprise HRMS platform.",
+    "Manage your workforce with MasterHRMS. Simplify employee management, India statutory payroll (PF, ESIC, PT, TDS, Form 16), biometric attendance, leave, recruitment and HR operations in one enterprise HRMS platform.",
   applicationName: "MasterHRMS",
+  keywords: [
+    "MasterHRMS",
+    "Enterprise HRMS India",
+    "India Statutory Payroll Software",
+    "EPF ESIC PT TDS Payroll",
+    "Biometric Attendance ZKTeco eSSL",
+    "Employee Self Service WhatsApp ESS",
+    "India 4 Labour Codes Compliance",
+    "Workforce Management Platform",
+  ],
+  authors: [{ name: "MasterHRMS — Webfamily Tech Solutions", url: "https://www.masterhrms.com" }],
+  creator: "MasterHRMS",
+  publisher: "Webfamily Tech Solutions",
+  category: "Business Software",
+  referrer: "strict-origin-when-cross-origin",
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-video-preview": -1,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+    },
+  },
   alternates: {
-    canonical: "https://www.masterhrms.com",
+    canonical: "./",
   },
   openGraph: {
     type: "website",
+    locale: "en_IN",
     siteName: "MasterHRMS",
     url: "https://www.masterhrms.com",
     title: "MasterHRMS — Enterprise HRMS, Payroll & Workforce Management",
     description:
-      "Manage your workforce with MasterHRMS. Simplify employee management, payroll, attendance, leave, recruitment and HR operations with a secure enterprise HRMS platform.",
+      "Manage your workforce with MasterHRMS. Simplify employee management, India statutory payroll, biometric attendance, leave, recruitment and HR operations in one secure enterprise HRMS platform.",
     images: [
       {
         url: "https://www.masterhrms.com/og-image.png",
@@ -47,7 +77,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "MasterHRMS — Enterprise HRMS, Payroll & Workforce Management",
     description:
-      "Manage your workforce with MasterHRMS. Simplify employee management, payroll, attendance, leave, recruitment and HR operations with a secure enterprise HRMS platform.",
+      "Manage your workforce with MasterHRMS. Simplify employee management, India statutory payroll, biometric attendance, leave, recruitment and HR operations.",
     images: ["https://www.masterhrms.com/og-image.png"],
   },
   icons: {
@@ -64,34 +94,66 @@ export const metadata: Metadata = {
   manifest: "/manifest.webmanifest",
 };
 
-const structuredData = [
-  {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    name: "MasterHRMS",
-    url: "https://www.masterhrms.com",
-    logo: "https://www.masterhrms.com/logo.webp",
-    description: "Enterprise HRMS, Payroll & Workforce Management Platform",
-  },
-  {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    name: "MasterHRMS",
-    applicationCategory: "BusinessApplication",
-    operatingSystem: "Web",
-    url: "https://www.masterhrms.com",
-    description:
-      "Manage your workforce with MasterHRMS. Simplify employee management, payroll, attendance, leave, recruitment and HR operations with a secure enterprise HRMS platform.",
-  },
-  {
-    "@context": "https://schema.org",
-    "@type": "WebSite",
-    name: "MasterHRMS",
-    url: "https://www.masterhrms.com",
-    description:
-      "Manage your workforce with MasterHRMS. Simplify employee management, payroll, attendance, leave, recruitment and HR operations with a secure enterprise HRMS platform.",
-  },
-];
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://www.masterhrms.com/#organization",
+      name: "MasterHRMS",
+      legalName: "Webfamily Tech Solutions",
+      url: "https://www.masterhrms.com",
+      logo: {
+        "@type": "ImageObject",
+        url: "https://www.masterhrms.com/logo.webp",
+      },
+      description:
+        "Enterprise HRMS, India Statutory Payroll, Biometric Attendance & Workforce Management Platform.",
+      contactPoint: [
+        {
+          "@type": "ContactPoint",
+          contactType: "sales",
+          email: "sales@masterhrms.com",
+          areaServed: ["IN", "Global"],
+          availableLanguage: ["English", "Hindi", "Tamil"],
+        },
+        {
+          "@type": "ContactPoint",
+          contactType: "customer support",
+          email: "support@masterhrms.com",
+          areaServed: ["IN", "Global"],
+        },
+      ],
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://www.masterhrms.com/#website",
+      name: "MasterHRMS",
+      url: "https://www.masterhrms.com",
+      publisher: { "@id": "https://www.masterhrms.com/#organization" },
+      inLanguage: "en-IN",
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://www.masterhrms.com/#software",
+      name: "MasterHRMS",
+      applicationCategory: "BusinessApplication",
+      applicationSubCategory: "Human Resources & Payroll Management",
+      operatingSystem: "Web, Android, iOS",
+      url: "https://www.masterhrms.com",
+      publisher: { "@id": "https://www.masterhrms.com/#organization" },
+      offers: {
+        "@type": "AggregateOffer",
+        priceCurrency: "INR",
+        lowPrice: "2999",
+        highPrice: "18999",
+        offerCount: "3",
+      },
+      description:
+        "Unified Enterprise HRMS covering Core HR, India Statutory Payroll (EPF, ESIC, PT, TDS, Form 16, 4 Labour Codes), Biometric Attendance, Recruitment ATS, 360 Appraisals, and WhatsApp ESS.",
+    },
+  ],
+};
 
 export default function RootLayout({
   children,
@@ -103,36 +165,29 @@ export default function RootLayout({
       <head suppressHydrationWarning>
         <script
           dangerouslySetInnerHTML={{
-            __html: "(function(){try{var t=localStorage.getItem('theme');if(t==='light'){document.documentElement.classList.remove('dark');document.documentElement.setAttribute('data-theme','light');document.documentElement.setAttribute('data-theme-mode','light');}else{document.documentElement.classList.add('dark');document.documentElement.setAttribute('data-theme','dark');document.documentElement.setAttribute('data-theme-mode','dark');}}catch(e){}})();"
+            __html:
+              "(() => { try { const t = localStorage.getItem('theme'); const root = document.documentElement; if (t === 'light') { root.classList.remove('dark'); root.setAttribute('data-theme', 'light'); root.setAttribute('data-theme-mode', 'light'); } else { root.classList.add('dark'); root.setAttribute('data-theme', 'dark'); root.setAttribute('data-theme-mode', 'dark'); } } catch {} })();",
           }}
         />
-
         <script
           type="application/ld+json"
           suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
         />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&family=Inter:wght@400;500;600;700;800&display=swap" />
-        <link rel="stylesheet" href="/ui-assets/libs/@phosphor-icons/web/duotone/style.css" />
-        <link rel="stylesheet" href="/ui-assets/libs/@phosphor-icons/web/regular/style.css" />
-        <link rel="stylesheet" href="/ui-assets/libs/@phosphor-icons/web/fill/style.css" />
-        <link rel="stylesheet" href="/ui-assets/libs/lucide-static/font/lucide.css" />
-        <link rel="stylesheet" href="/ui-assets/libs/@fortawesome/fontawesome-free/css/fontawesome.min.css" />
-        <link rel="stylesheet" href="/ui-assets/libs/@fortawesome/fontawesome-free/css/all.min.css" />
-        <link rel="stylesheet" href="/ui-assets/libs/@tabler/icons-webfont/tabler-icons.min.css" />
       </head>
       <body className={`${fontVariables} antialiased font-sans`} suppressHydrationWarning>
-        <Suspense>
-          <AppProviders>
-            <MobileMenuProvider>
-              <SmoothScrollProvider>
-                <AppShell>{children}</AppShell>
-              </SmoothScrollProvider>
-            </MobileMenuProvider>
-          </AppProviders>
-        </Suspense>
+        <noscript>
+          <div className="bg-slate-900 px-4 py-2 text-center text-xs text-white">
+            MasterHRMS works best with JavaScript enabled for interactive calculators, dashboards, and live workforce workflows.
+          </div>
+        </noscript>
+        <AppProviders>
+          <MobileMenuProvider>
+            <SmoothScrollProvider>
+              <AppShell>{children}</AppShell>
+            </SmoothScrollProvider>
+          </MobileMenuProvider>
+        </AppProviders>
       </body>
     </html>
   );

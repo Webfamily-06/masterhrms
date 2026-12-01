@@ -50,7 +50,7 @@ const Footer = () => {
             <RevealAnimation delay={0.1}>
               <div className="max-w-[306px]">
                 <Link href="/" aria-label="MasterHRMS Home">
-                  <figure className="relative flex h-10 w-auto max-w-[198px] items-center">
+                  <span className="relative flex h-10 w-auto max-w-[198px] items-center">
                     <Image
                       src="/images/logo/logo.webp"
                       alt="MasterHRMS"
@@ -58,7 +58,7 @@ const Footer = () => {
                       height={40}
                       className="h-10 w-auto object-contain object-left"
                     />
-                  </figure>
+                  </span>
                 </Link>
                 <p className="text-background-14/60 text-tagline-2 mt-4 mb-5 font-normal">
                   {tagline}

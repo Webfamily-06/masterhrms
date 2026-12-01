@@ -38,11 +38,11 @@ const AboutHero = () => {
               <BadgePrimary>{eyebrow}</BadgePrimary>
             </RevealAnimation>
 
-            <TextReveal delay={0.2}>
+            <TextReveal immediate>
               <h1 className="mx-auto max-w-[820px]">{title}</h1>
             </TextReveal>
 
-            <TextReveal delay={0.3}>
+            <TextReveal immediate>
               <p className="text-background-14/65 md:mx-auto md:max-w-[600px]">{subtitle}</p>
             </TextReveal>
           </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from '@/src/utils/cn';
+import { BookOpen } from 'lucide-react';
 import Image, { type StaticImageData } from 'next/image';
 import Link from 'next/link';
 import { forwardRef, useState, type HTMLAttributes } from 'react';
@@ -56,7 +57,7 @@ export const BlogCard = forwardRef<HTMLElement, BlogCardProps>(function BlogCard
       className={cn('group underline-hover-effect h-auto space-y-4 flex flex-col', className)}
       {...props}
     >
-      <figure
+      <div
         className={cn(
           'aspect-[16/10] w-full overflow-hidden rounded-xl bg-slate-900/10 dark:bg-slate-800/40 border border-border/40 relative shadow-sm',
           figureClassName
@@ -76,13 +77,13 @@ export const BlogCard = forwardRef<HTMLElement, BlogCardProps>(function BlogCard
           ) : (
             <div className="size-full flex flex-col items-center justify-center p-6 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white text-center">
               <span className="p-2.5 rounded-xl bg-primary/20 text-primary-300 mb-2">
-                <i className="ph-duotone ph-book-open text-2xl"></i>
+                <BookOpen className="size-6" aria-hidden="true" />
               </span>
               <p className="text-xs font-semibold text-slate-300 line-clamp-2">{title}</p>
             </div>
           )}
         </Link>
-      </figure>
+      </div>
 
       <div className="px-1 flex-1 flex flex-col justify-between">
         <time
@@ -90,13 +91,13 @@ export const BlogCard = forwardRef<HTMLElement, BlogCardProps>(function BlogCard
           className="text-tagline-3 text-secondary/80 flex items-center gap-x-2 font-medium"
         >
           <span>{publishedAt}</span>
-          <span className="inline-block size-1 rounded-full bg-secondary/40" />
+          <span className="inline-block size-1 rounded-full bg-secondary/40" aria-hidden="true" />
           <span>{readTime}</span>
         </time>
         <Link href={href} className="block pt-2 mt-auto">
-          <h3 className="title text-heading-4 text-secondary/90 font-bold line-clamp-2 hover:text-primary transition-colors">
+          <h2 className="title text-heading-4 text-secondary/90 font-bold line-clamp-2 hover:text-primary transition-colors">
             {title}
-          </h3>
+          </h2>
         </Link>
       </div>
     </article>

@@ -207,8 +207,19 @@ export async function generateMetadata({
   }
 
   return {
-    title: resolvedTitle,
+    title: { absolute: resolvedTitle },
     description: resolvedDescription,
+    robots: {
+      index: true,
+      follow: true,
+      googleBot: {
+        index: true,
+        follow: true,
+        'max-video-preview': -1,
+        'max-image-preview': 'large',
+        'max-snippet': -1,
+      },
+    },
     alternates: {
       canonical: canonicalUrl,
     },
@@ -290,8 +301,59 @@ const Page = async ({
     }
   } catch {}
 
+  const cleanSlug = slug.replace(/^blog-/, '');
+  const articleUrl = `https://www.masterhrms.com/blog/${cleanSlug}`;
+  const articleJsonLd = !post.isDraftPreview
+    ? {
+        '@context': 'https://schema.org',
+        '@graph': [
+          {
+            '@type': 'BlogPosting',
+            headline: post.data.seoTitle || post.data.title || 'MasterHRMS Article',
+            description:
+              post.data.seoDescription ||
+              post.data.excerpt ||
+              'Insights and workforce compliance guides from MasterHRMS.',
+            image: post.data.socialImage || post.data.image || 'https://www.masterhrms.com/og-image.png',
+            datePublished: post.data.dateTime || new Date().toISOString(),
+            dateModified: post.data.dateTime || new Date().toISOString(),
+            author: {
+              '@type': 'Person',
+              name: post.data.authorName || 'MasterHRMS Editorial Team',
+            },
+            publisher: {
+              '@type': 'Organization',
+              name: 'MasterHRMS',
+              logo: {
+                '@type': 'ImageObject',
+                url: 'https://www.masterhrms.com/logo.webp',
+              },
+            },
+            mainEntityOfPage: {
+              '@type': 'WebPage',
+              '@id': articleUrl,
+            },
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://www.masterhrms.com' },
+              { '@type': 'ListItem', position: 2, name: 'Blog', item: 'https://www.masterhrms.com/blog' },
+              { '@type': 'ListItem', position: 3, name: post.data.title || cleanSlug, item: articleUrl },
+            ],
+          },
+        ],
+      }
+    : null;
+
   return (
     <>
+      {articleJsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
+        />
+      )}
       {post.isDraftPreview && (
         <div className="bg-amber-500/10 border-b border-amber-500/30 text-amber-700 dark:text-amber-400 px-4 py-3 text-center text-sm font-semibold flex items-center justify-center gap-2">
           <span className="inline-block size-2 rounded-full bg-amber-500 animate-pulse" />

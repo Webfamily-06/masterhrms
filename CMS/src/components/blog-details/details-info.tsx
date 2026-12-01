@@ -1,9 +1,9 @@
 import RevealAnimation from '@/src/components/animation/reveal-animation';
-import { TextReveal } from '@/src/components/animation/text-reveal';
 import BlogDetailsMarkdown from '@/src/components/blog-details/blog-details-markdown';
 import RelatedBlog from '@/src/components/blog-details/related-blog';
 import { ArticleShareControls } from '@/src/components/blog-details/article-share-controls';
 import { BlogPost } from '@/src/interface/interface';
+import { Sparkles } from 'lucide-react';
 import Image from 'next/image';
 
 const PLACEHOLDER_MAP: Record<string, string> = {
@@ -78,38 +78,33 @@ const DetailsInfo = ({ data, content, relatedPosts }: DetailsInfoProps) => {
         {/* ==========================================================
             1. COVER IMAGE / HERO (Single responsive banner, max-h 420px)
            ========================================================== */}
-        <RevealAnimation delay={0.1}>
-          <figure className="relative w-full max-h-[420px] aspect-[16/8] sm:aspect-[21/9] md:aspect-[16/7] overflow-hidden rounded-2xl border border-border/50 shadow-md bg-slate-900/10 dark:bg-slate-800/40">
-            <Image
-              src={resolvedCover}
-              alt={(data.title as string) || 'Article cover image'}
-              fill
-              priority
-              sizes="(max-width: 1200px) 100vw, 1100px"
-              className="object-cover"
-              unoptimized
-            />
-          </figure>
-        </RevealAnimation>
+        <div className="relative w-full max-h-[420px] aspect-[16/8] sm:aspect-[21/9] md:aspect-[16/7] overflow-hidden rounded-2xl border border-border/50 shadow-md bg-slate-900/10 dark:bg-slate-800/40">
+          <Image
+            src={resolvedCover}
+            alt={(data.title as string) || 'Article cover image'}
+            fill
+            priority
+            fetchPriority="high"
+            sizes="(max-width: 1200px) 100vw, 1100px"
+            className="object-cover"
+            unoptimized
+          />
+        </div>
 
         {/* ==========================================================
             2. ARTICLE HEADING (<h1>)
            ========================================================== */}
-        <RevealAnimation delay={0.15}>
-          <TextReveal delay={0.15}>
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-foreground leading-[1.15]">
-              {data.title}
-            </h1>
-          </TextReveal>
-        </RevealAnimation>
+        <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-foreground leading-[1.15]">
+          {data.title}
+        </h1>
 
         {/* ==========================================================
             3. AUTHOR PROFILE & METADATA
            ========================================================== */}
-        <RevealAnimation delay={0.2}>
+        <RevealAnimation delay={0.1}>
           <div className="flex flex-wrap items-center justify-between gap-4 py-4 border-y border-border/60">
             <div className="flex items-center gap-3.5">
-              <figure className="size-11 overflow-hidden rounded-full ring-2 ring-primary/20 bg-muted shrink-0">
+              <div className="size-11 overflow-hidden rounded-full ring-2 ring-primary/20 bg-muted shrink-0">
                 <Image
                   src={(data.authorImage as string) || '/images/avatars/avatar-1.png'}
                   alt={(data.authorName as string) || 'Sofia Patel'}
@@ -117,7 +112,7 @@ const DetailsInfo = ({ data, content, relatedPosts }: DetailsInfoProps) => {
                   height={44}
                   className="size-full object-cover"
                 />
-              </figure>
+              </div>
               <div>
                 <p className="text-sm font-semibold text-foreground leading-tight">
                   {data.authorName || 'Sofia Patel'}
@@ -156,7 +151,7 @@ const DetailsInfo = ({ data, content, relatedPosts }: DetailsInfoProps) => {
           <aside className="mx-auto max-w-[900px] w-full p-6 md:p-8 rounded-2xl bg-gradient-to-br from-primary/5 via-card to-primary/10 border border-primary/25 shadow-xs space-y-3 my-6">
             <div className="flex items-center gap-2.5 text-primary font-bold text-base md:text-lg">
               <span className="p-1 rounded-md bg-primary/15 text-primary">
-                <i className="ph-duotone ph-sparkle text-lg"></i>
+                <Sparkles className="size-4" aria-hidden="true" />
               </span>
               <span>Conclusion & Key Takeaways</span>
             </div>

@@ -1,0 +1,239 @@
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { CheckCircle2, Circle, Plus } from 'lucide-react-native';
+import { AppButton } from '@/components/ui/app-button';
+import { AppCard } from '@/components/ui/app-card';
+import { AppText } from '@/components/ui/app-text';
+import { AppBadge } from '@/components/ui/badge';
+import { CircularProgress } from '@/components/ui/circular-progress';
+import { ScreenHeader } from '@/components/ui/screen-header';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { useAppTheme } from '@/hooks/use-app-theme';
+import { hrmsApi } from '@/services/hrms-api';
+import { Radius } from '@/theme/tokens';
+
+interface TodoItem {
+  id: string;
+  title: string;
+  category: string;
+  priority: string;
+  completed: boolean;
+}
+
+function asStr(value: unknown, fallback = ''): string {
+  return typeof value === 'string' && value.trim() ? value : fallback;
+}
+
+function normalizeTodo(row: Record<string, unknown>, idx: number): TodoItem {
+  const statusStr = asStr(row.status).toLowerCase();
+  const completed =
+    typeof row.completed === 'boolean'
+      ? row.completed
+      : statusStr === 'done' || statusStr === 'completed';
+  return {
+    id: asStr(row.id) || asStr(row._id) || `td-${idx}`,
+    title: asStr(row.title) || asStr(row.text, 'To-Do Item'),
+    category: asStr(row.category, 'Personal'),
+    priority: asStr(row.priority, 'MEDIUM').toUpperCase(),
+    completed,
+  };
+}
+
+export default function TodoAppScreen() {
+  const theme = useAppTheme();
+  const queryClient = useQueryClient();
+  const [filter, setFilter] = useState<'all' | 'open' | 'done'>('all');
+  const [title, setTitle] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const {
+    data: rawTodos = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ['app-todos'],
+    queryFn: () => hrmsApi.getTodos(),
+  });
+
+  const todos = useMemo(
+    () => (Array.isArray(rawTodos) ? rawTodos.map((row, idx) => normalizeTodo(row, idx)) : []),
+    [rawTodos]
+  );
+
+  const visibleTodos = useMemo(() => {
+    if (filter === 'open') return todos.filter((t) => !t.completed);
+    if (filter === 'done') return todos.filter((t) => t.completed);
+    return todos;
+  }, [todos, filter]);
+
+  const doneCount = useMemo(() => todos.filter((t) => t.completed).length, [todos]);
+  const pct = todos.length > 0 ? doneCount / todos.length : 0;
+
+  const createMutation = useMutation({
+    mutationFn: (text: string) => hrmsApi.createTodoItem(text),
+    onSuccess: async () => {
+      setTitle('');
+      setActionError(null);
+      await queryClient.invalidateQueries({ queryKey: ['app-todos'] });
+    },
+    onError: (err: unknown) => {
+      setActionError(err instanceof Error ? err.message : 'Unable to add to-do item.');
+    },
+  });
+
+  const toggleMutation = useMutation({
+    mutationFn: ({ id, completed }: { id: string; completed: boolean }) =>
+      hrmsApi.toggleTodoItem(id, completed),
+    onSuccess: async () => {
+      setActionError(null);
+      await queryClient.invalidateQueries({ queryKey: ['app-todos'] });
+    },
+    onError: (err: unknown) => {
+      setActionError(err instanceof Error ? err.message : 'Unable to update to-do status.');
+    },
+  });
+
+  const handleAdd = () => {
+    if (!title.trim() || createMutation.isPending) return;
+    setActionError(null);
+    createMutation.mutate(title.trim());
+  };
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <ScreenHeader
+        title="Personal To-Do"
+        subtitle="Employee Productivity Checklist"
+        rightSlot={<AppBadge label={`${doneCount}/${todos.length} Done`} tone="success" />}
+      />
+
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <View style={[styles.segment, { backgroundColor: theme.bgSurfaceAlt }]}>
+          {[
+            ['all', 'All Items'],
+            ['open', 'Pending'],
+            ['done', 'Completed'],
+          ].map(([k, lbl]) => {
+            const active = filter === k;
+            return (
+              <Pressable
+                key={k}
+                onPress={() => setFilter(k as typeof filter)}
+                style={[styles.segBtn, active ? { backgroundColor: theme.bgSurface } : undefined]}
+              >
+                <AppText variant="captionSemiBold" color={active ? theme.success : theme.textSecondary}>
+                  {lbl}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <AppCard padding={16} style={styles.summaryCard}>
+          <CircularProgress size={74} strokeWidth={7} progress={pct} color={theme.success}>
+            <AppText variant="captionSemiBold" color={theme.success} tabular>
+              {Math.round(pct * 100)}%
+            </AppText>
+          </CircularProgress>
+          <View style={styles.flex}>
+            <AppText variant="cardTitle">Today&apos;s Completion</AppText>
+            <AppText variant="caption" color={theme.textSecondary}>
+              {doneCount} of {todos.length} personal items completed
+            </AppText>
+          </View>
+        </AppCard>
+
+        <AppCard padding={12} style={styles.quickAdd}>
+          <TextInput
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Add a to-do item..."
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+          />
+          <AppButton
+            label={createMutation.isPending ? 'Adding...' : 'Add'}
+            variant="primary"
+            loading={createMutation.isPending}
+            onPress={handleAdd}
+            icon={<Plus size={16} color="#FFFFFF" />}
+            style={styles.addBtn}
+          />
+        </AppCard>
+
+        {actionError ? (
+          <AppText variant="caption" color={theme.danger}>
+            {actionError}
+          </AppText>
+        ) : null}
+
+        {isLoading ? (
+          <LoadingState message="Loading checklist..." />
+        ) : isError ? (
+          <ErrorState
+            message={error instanceof Error ? error.message : 'Unable to load to-do items.'}
+            onRetry={() => void refetch()}
+          />
+        ) : visibleTodos.length === 0 ? (
+          <EmptyState
+            title="Nothing Listed Yet"
+            message="Add a personal checklist item above to sync it with your HRMS workspace."
+          />
+        ) : (
+          visibleTodos.map((t) => (
+            <Pressable
+              key={t.id}
+              onPress={() => toggleMutation.mutate({ id: t.id, completed: !t.completed })}
+            >
+              <AppCard padding={14} style={styles.todoRow}>
+                {t.completed ? (
+                  <CheckCircle2 size={20} color={theme.success} />
+                ) : (
+                  <Circle size={20} color={theme.textMuted} />
+                )}
+                <View style={styles.flex}>
+                  <AppText
+                    variant="bodySemiBold"
+                    color={t.completed ? theme.textMuted : theme.textPrimary}
+                    style={t.completed ? styles.strike : undefined}
+                  >
+                    {t.title}
+                  </AppText>
+                  <AppText variant="micro" color={theme.textSecondary}>
+                    {t.category}
+                  </AppText>
+                </View>
+                <AppBadge label={t.completed ? 'Done' : t.priority} tone={t.completed ? 'success' : 'brand'} />
+              </AppCard>
+            </Pressable>
+          ))
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  flex: { flex: 1 },
+  scroll: { padding: 16, gap: 14 },
+  segment: { flexDirection: 'row', padding: 4, borderRadius: Radius.md, gap: 4 },
+  segBtn: { flex: 1, minHeight: 40, justifyContent: 'center', borderRadius: Radius.sm + 2, alignItems: 'center' },
+  summaryCard: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  quickAdd: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  input: {
+    flex: 1,
+    height: 46,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 14,
+  },
+  addBtn: { minHeight: 46 },
+  todoRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 },
+  strike: { textDecorationLine: 'line-through' },
+});

@@ -117,8 +117,8 @@ const BlogList = ({ initialPosts }: BlogListProps) => {
             <BadgePrimary>Blog & Insights</BadgePrimary>
           </RevealAnimation>
 
-          <TextReveal delay={0.2}>
-            <h2>Stay ahead with HR, India payroll &amp; compliance insights</h2>
+          <TextReveal immediate>
+            <h1>Stay ahead with HR, India payroll &amp; compliance insights</h1>
           </TextReveal>
 
           <TextReveal delay={0.3}>

@@ -43,8 +43,22 @@ export default async function IndustryDetailPage({
   const addons = HRMS_ADDONS.filter((a) => industry.recommendedAddons.includes(a.slug));
   const siblingIndustries = HRMS_INDUSTRIES.filter((i) => i.slug !== industry.slug).slice(0, 4);
 
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://www.masterhrms.com' },
+      { '@type': 'ListItem', position: 2, name: 'Industries', item: 'https://www.masterhrms.com/industries' },
+      { '@type': 'ListItem', position: 3, name: industry.name, item: `https://www.masterhrms.com/industries/${industry.slug}` },
+    ],
+  };
+
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+      />
       <section className="pt-[175px] pb-16">
         <div className="main-container space-y-14">
           {/* Breadcrumbs */}
@@ -66,10 +80,10 @@ export default async function IndustryDetailPage({
               <RevealAnimation delay={0.05}>
                 <BadgePrimary>{industry.badge}</BadgePrimary>
               </RevealAnimation>
-              <TextReveal delay={0.1}>
+              <TextReveal immediate>
                 <h1>{industry.headline}</h1>
               </TextReveal>
-              <TextReveal delay={0.2}>
+              <TextReveal immediate>
                 <p className="text-tagline-1 text-background-14/65 max-w-[620px]">
                   {industry.summary}
                 </p>

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { Save, Trash2, X } from "lucide-react";
 
 const STORAGE_PREFIX = "hrms_form_draft_v1::";
 const DRAFT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -390,7 +391,7 @@ export function FormDraftAutosaveProvider() {
       className="fixed bottom-4 right-4 z-50 flex items-center gap-2.5 rounded-xl border border-primary/30 bg-card/95 backdrop-blur-sm px-3.5 py-2.5 shadow-lg text-xs text-foreground"
     >
       <div className="size-6 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-        <i className="ph ph-floppy-disk text-sm" />
+        <Save className="size-3.5" aria-hidden="true" />
       </div>
       <div className="leading-tight">
         <p className="font-semibold text-foreground">Draft Restored</p>
@@ -403,7 +404,7 @@ export function FormDraftAutosaveProvider() {
         onClick={handleClearPageDraft}
         className="ml-1 inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-500/20 transition-colors cursor-pointer"
       >
-        <i className="ph ph-trash" />
+        <Trash2 className="size-3" aria-hidden="true" />
         Clear
       </button>
       <button
@@ -412,7 +413,7 @@ export function FormDraftAutosaveProvider() {
         aria-label="Dismiss draft notice"
         className="p-1 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
       >
-        <i className="ph ph-x text-sm" />
+        <X className="size-3.5" aria-hidden="true" />
       </button>
     </div>
   );

@@ -35,9 +35,56 @@ const MATRIX_ROWS = [
   { group: 'Security & Governance', feature: 'Custom Domain, SAML SSO/SCIM, Public API & 99.9% SLA', starter: 'Subdomain', growth: 'Custom Domain', enterprise: 'Full + Dedicated SLA' },
 ];
 
+const pricingJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'SoftwareApplication',
+      name: 'MasterHRMS',
+      applicationCategory: 'BusinessApplication',
+      operatingSystem: 'Web, Android, iOS',
+      url: 'https://www.masterhrms.com/pricing',
+      offers: [
+        {
+          '@type': 'Offer',
+          name: 'Starter Cloud',
+          price: '2999',
+          priceCurrency: 'INR',
+          description: 'Up to 50 employees — Core HRMS, Attendance, Leave & India Statutory Payroll.',
+        },
+        {
+          '@type': 'Offer',
+          name: 'Growth Enterprise',
+          price: '7999',
+          priceCurrency: 'INR',
+          description: 'Up to 250 employees — Full Talent ATS, Biometrics, 360 Appraisals, WhatsApp ESS & TallyPrime.',
+        },
+        {
+          '@type': 'Offer',
+          name: 'Enterprise Sovereign',
+          price: '18999',
+          priceCurrency: 'INR',
+          description: 'Unlimited scale — All 17 Enterprise Add-ons, Plant Ops, CLRA, AI Copilot & 99.9% SLA.',
+        },
+      ],
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://www.masterhrms.com' },
+        { '@type': 'ListItem', position: 2, name: 'Pricing', item: 'https://www.masterhrms.com/pricing' },
+      ],
+    },
+  ],
+};
+
 const PricingPage = () => {
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(pricingJsonLd) }}
+      />
       <div className="pt-20">
         <Pricing asPageHeading />
       </div>

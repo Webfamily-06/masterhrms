@@ -165,7 +165,7 @@ function PublicCareerJobDetailContent() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 lg:px-6 py-8 space-y-5">
+      <div className="flex-1 max-w-7xl w-full mx-auto px-4 lg:px-6 py-8 space-y-5">
         <Link
           href={`/careers${tenantQuerySuffix}`}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:underline"
@@ -252,7 +252,7 @@ function PublicCareerJobDetailContent() {
                   <a
                     href={applyHref}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-2 h-10 px-6 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors shadow-xs"
                   >
                     Apply for this Position
@@ -318,7 +318,7 @@ function PublicCareerJobDetailContent() {
                 <a
                   href={applyHref}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="w-full h-10 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center transition-colors shadow-xs"
                 >
                   Apply Now
@@ -397,7 +397,7 @@ function PublicCareerJobDetailContent() {
             )}
           </aside>
         </div>
-      </main>
+      </div>
     </div>
   );
 }

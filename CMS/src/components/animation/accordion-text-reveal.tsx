@@ -32,10 +32,17 @@ export function AccordionTextReveal({ children, open }: AccordionTextRevealProps
       }
 
       revertSplit();
+      if (
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ) {
+        return;
+      }
       splitRef.current = SplitText.create(paragraph, {
         type: 'lines',
         mask: 'lines',
         linesClass: 'text-reveal-line',
+        aria: 'none',
       });
 
       gsap.fromTo(

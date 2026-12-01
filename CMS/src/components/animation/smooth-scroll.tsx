@@ -1,6 +1,6 @@
 'use client';
 import { ReactLenis, useLenis } from 'lenis/react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { ReactNode, useEffect, useRef } from 'react';
 import { isTenantWorkspaceHost } from '@/lib/platform-domain';
 
@@ -44,8 +44,7 @@ const WORKSPACE_PREFIXES = [
 ];
 
 const SmoothScrollProvider = ({ children }: Readonly<SmoothScrollingProps>) => {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const pathname = usePathname() || '/';
   const previousPathnameRef = useRef<string>(pathname);
   const isInitialRender = useRef(true);
 
@@ -74,7 +73,7 @@ const SmoothScrollProvider = ({ children }: Readonly<SmoothScrollingProps>) => {
     }
     previousPathnameRef.current = pathname;
     isInitialRender.current = false;
-  }, [pathname, searchParams, lenis, isWorkspace]);
+  }, [pathname, lenis, isWorkspace]);
 
   useEffect(() => {
     if (isWorkspace || !lenis) return;

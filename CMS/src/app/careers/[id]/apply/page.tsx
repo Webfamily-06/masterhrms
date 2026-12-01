@@ -346,7 +346,7 @@ function PublicCareerApplyContent() {
         </div>
       </header>
 
-      <main data-draft-managed="true" className="flex-1 max-w-4xl w-full mx-auto px-4 lg:px-6 py-8 space-y-5">
+      <div data-draft-managed="true" className="flex-1 max-w-4xl w-full mx-auto px-4 lg:px-6 py-8 space-y-5">
         <div className="flex items-center justify-between gap-3">
           <Link
             href={`/careers/${job.id}${tenantQuerySuffix}`}
@@ -803,7 +803,7 @@ function PublicCareerApplyContent() {
             </button>
           </div>
         </form>
-      </main>
+      </div>
     </div>
   );
 }

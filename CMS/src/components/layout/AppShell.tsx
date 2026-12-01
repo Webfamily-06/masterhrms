@@ -48,8 +48,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return isMarketing ? (
     <div className="marketing-scope">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-slate-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       <Navbar />
-      <main className="bg-background-13">{children}</main>
+      <main id="main-content" tabIndex={-1} className="bg-background-13 outline-none">
+        {children}
+      </main>
       <Footer />
     </div>
   ) : (

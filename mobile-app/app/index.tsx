@@ -1,0 +1,184 @@
+import React, { useEffect } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import Svg, { Defs, LinearGradient, Stop, Text as SvgText } from 'react-native-svg';
+import { AppText } from '@/components/ui/app-text';
+import { OpeningOrbitalStage } from '@/components/ui/opening-orbital-stage';
+import { useAppStore } from '@/store/app-store';
+import { FontFamily, Motion, Radius, Shadows } from '@/theme/tokens';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+export default function OpeningScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const hydrated = useAppStore((s) => s.hydrated);
+  const token = useAppStore((s) => s.token);
+  const isLocked = useAppStore((s) => s.isLocked);
+
+  const copyOpacity = useSharedValue(1);
+  const copyTranslateY = useSharedValue(6);
+  const btnScale = useSharedValue(1);
+
+  useEffect(() => {
+    copyTranslateY.set(withSpring(0, Motion.springSettle));
+  }, [copyTranslateY]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!token) {
+      const timer = setTimeout(() => {
+        router.replace('/onboarding');
+      }, 1350);
+      return () => clearTimeout(timer);
+    }
+    const timer = setTimeout(() => {
+      if (isLocked) {
+        router.replace('/auth/biometric-unlock');
+      } else {
+        router.replace('/loading');
+      }
+    }, 1050);
+    return () => clearTimeout(timer);
+  }, [hydrated, token, isLocked, router]);
+
+  const handleGetStarted = () => {
+    if (!hydrated) return;
+    if (token && isLocked) {
+      router.replace('/auth/biometric-unlock');
+    } else if (token) {
+      router.replace('/loading');
+    } else {
+      router.replace('/onboarding');
+    }
+  };
+
+  const copyStyle = useAnimatedStyle(() => ({
+    opacity: copyOpacity.get(),
+    transform: [{ translateY: copyTranslateY.get() }],
+  }));
+
+  const btnAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: btnScale.get() }],
+  }));
+
+  return (
+    <View style={styles.root}>
+      <StatusBar hidden />
+
+      <View style={[styles.content, { paddingTop: Math.max(insets.top, 20), paddingBottom: Math.max(insets.bottom, 24) }]}>
+        <View style={styles.stageWrap}>
+          <OpeningOrbitalStage />
+        </View>
+
+        <Animated.View style={[styles.bottomBlock, copyStyle]}>
+          <View style={styles.copyGroup}>
+            <AppText variant="bodySemiBold" color="#94A3B8" style={styles.eyebrow}>
+              Master HRMS
+            </AppText>
+            <AppText variant="display" color="#0F172A" style={styles.headline}>
+              Smart Workforce
+            </AppText>
+            <Svg width={240} height={40} viewBox="0 0 240 40">
+              <Defs>
+                <LinearGradient id="startsHereGrad" x1="0" y1="0" x2="240" y2="0" gradientUnits="userSpaceOnUse">
+                  <Stop offset="0%" stopColor="#0D6EFD" />
+                  <Stop offset="48%" stopColor="#7C3AED" />
+                  <Stop offset="100%" stopColor="#FF6B00" />
+                </LinearGradient>
+              </Defs>
+              <SvgText
+                x={120}
+                y={30}
+                textAnchor="middle"
+                fontSize={32}
+                fontWeight="800"
+                fontFamily={FontFamily.extraBold}
+                fill="url(#startsHereGrad)"
+              >
+                Starts Here
+              </SvgText>
+            </Svg>
+          </View>
+
+          <AnimatedPressable
+            testID="opening-get-started-btn"
+            accessibilityRole="button"
+            accessibilityLabel={token ? 'Continue to Workspace' : 'Get Started'}
+            onPress={handleGetStarted}
+            onPressIn={() => {
+              btnScale.set(withTiming(Motion.pressScale, { duration: Motion.pressDuration }));
+            }}
+            onPressOut={() => {
+              btnScale.set(withTiming(1, { duration: Motion.pressDuration }));
+            }}
+            style={[styles.ctaBtn, Shadows.elevatedMd, btnAnimStyle]}
+          >
+            <AppText variant="bodySemiBold" color="#FFFFFF" style={styles.ctaText}>
+              {token ? 'Continue' : 'Get Started'}
+            </AppText>
+          </AnimatedPressable>
+        </Animated.View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  content: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: 24,
+  },
+  stageWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bottomBlock: {
+    width: '100%',
+    alignItems: 'center',
+    gap: 24,
+    paddingBottom: 12,
+  },
+  copyGroup: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  eyebrow: {
+    fontSize: 16,
+    letterSpacing: -0.2,
+    marginBottom: 2,
+  },
+  headline: {
+    fontSize: 32,
+    lineHeight: 37,
+    letterSpacing: -0.8,
+    textAlign: 'center',
+  },
+  ctaBtn: {
+    width: '100%',
+    height: 54,
+    borderRadius: Radius.full,
+    backgroundColor: '#0F172A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ctaText: {
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+});
