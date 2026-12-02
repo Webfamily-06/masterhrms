@@ -14,7 +14,9 @@
       "infoPlist": {
         "NSFaceIDUsageDescription": "Unlock your Master HRMS employee workspace securely using Face ID.",
         "NSLocationWhenInUseUsageDescription": "Verify your office geofence or field visit location during attendance punch-in.",
-        "NSCameraUsageDescription": "Capture smart attendance selfies and expense receipt photos."
+        "NSCameraUsageDescription": "Capture smart attendance selfies and expense receipt photos.",
+        "NSPhotoLibraryUsageDescription": "Allow Master HRMS to attach expense receipts, IDs, and HR documents from your photo library.",
+        "NSPhotoLibraryAddUsageDescription": "Allow Master HRMS to save payslips and HR documents to your photo library."
       }
     },
     "android": {
@@ -29,7 +31,9 @@
         "USE_FINGERPRINT",
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
-        "CAMERA"
+        "CAMERA",
+        "POST_NOTIFICATIONS",
+        "READ_MEDIA_IMAGES"
       ],
       "predictiveBackGestureEnabled": false
     },
@@ -71,6 +75,21 @@
         "expo-camera",
         {
           "cameraPermission": "Allow Master HRMS to capture attendance selfies and expense receipts."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#FF6B00",
+          "defaultChannel": "default"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow Master HRMS to upload claim receipts, IDs, and HR documents.",
+          "savePhotosPermission": "Allow Master HRMS to save payslips and HR documents.",
+          "granularPermissions": ["photo"]
         }
       ]
     ],

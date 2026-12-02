@@ -21,6 +21,7 @@ interface AnimatedCtaButtonProps {
   onPress: () => void;
   variant?: 'blue-violet' | 'brand-tri';
   isFinal?: boolean;
+  disabled?: boolean;
   style?: ViewStyle;
   testID?: string;
 }
@@ -30,6 +31,7 @@ export function AnimatedCtaButton({
   onPress,
   variant = 'blue-violet',
   isFinal = false,
+  disabled = false,
   style,
   testID,
 }: AnimatedCtaButtonProps) {
@@ -81,6 +83,7 @@ export function AnimatedCtaButton({
   };
 
   const handlePress = () => {
+    if (disabled) return;
     if (Platform.OS !== 'web') {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
@@ -97,19 +100,24 @@ export function AnimatedCtaButton({
   return (
     <AnimatedPressable
       testID={testID}
+      disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled }}
       onLayout={handleLayout}
       onPress={handlePress}
       onPressIn={() => {
-        pressScale.set(withTiming(Motion.pressScale, { duration: Motion.pressDuration }));
+        if (!disabled) {
+          pressScale.set(withTiming(Motion.pressScale, { duration: Motion.pressDuration }));
+        }
       }}
       onPressOut={() => {
         pressScale.set(withTiming(1, { duration: Motion.pressDuration }));
       }}
       style={[
         styles.button,
-        isFinal ? Shadows.orangeGlow : Shadows.blueGlow,
+        variant === 'brand-tri' || isFinal ? Shadows.orangeGlow : Shadows.blueGlow,
+        disabled ? styles.disabled : undefined,
         btnAnimStyle,
         style,
       ]}
@@ -156,6 +164,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingLeft: 22,
     paddingRight: 8,
+  },
+  disabled: {
+    opacity: 0.72,
   },
   shimmer: {
     position: 'absolute',

@@ -7,7 +7,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { ArrowLeft } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -48,7 +48,7 @@ const SLIDES = [
     title: 'Your Enterprise\nWorkspace Connected',
     description:
       'Connect with your organization across office, field, and remote locations—with payslips and 5 daily apps built in.',
-    cta: 'Get Started',
+    cta: 'Set Permissions',
     lottie: require('../assets/lottie/city_skyline_building.json'),
   },
 ] as const;
@@ -96,22 +96,42 @@ function AnimatedPagerDot({
 
 export default function OnboardingScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ slide?: string }>();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const completeOnboarding = useAppStore((s) => s.completeOnboarding);
   const token = useAppStore((s) => s.token);
   const isLocked = useAppStore((s) => s.isLocked);
+  const permissionsDone = useAppStore((s) => s.permissionsDone);
+  const hasLoggedInBefore = useAppStore((s) => s.hasLoggedInBefore);
+
+  const initialSlide = Math.max(
+    0,
+    Math.min(SLIDES.length - 1, Number.parseInt(params.slide ?? '0', 10) || 0)
+  );
 
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
-  const scrollX = useSharedValue(0);
-  const [index, setIndex] = useState(0);
-  const [secondaryReady, setSecondaryReady] = useState(false);
+  const scrollX = useSharedValue(initialSlide * width);
+  const [index, setIndex] = useState(initialSlide);
+  const [secondaryReady, setSecondaryReady] = useState(initialSlide > 0);
 
   // Defer mounting slides 2 & 3 by 1 frame so slide 1 paints instantaneously
   useEffect(() => {
+    if (secondaryReady) return;
     const id = setTimeout(() => setSecondaryReady(true), 60);
     return () => clearTimeout(id);
-  }, []);
+  }, [secondaryReady]);
+
+  // If returning from Permissions screen to Slide 3, snap ScrollView cleanly to target slide
+  useEffect(() => {
+    if (initialSlide > 0 && width > 0) {
+      const id = setTimeout(() => {
+        scrollRef.current?.scrollTo({ x: initialSlide * width, animated: false });
+        scrollX.set(initialSlide * width);
+      }, 20);
+      return () => clearTimeout(id);
+    }
+  }, [initialSlide, scrollRef, scrollX, width]);
 
   const stageWidth = Math.max(260, width - 32);
   const stageHeight = Math.min(390, Math.max(240, Math.round(height * 0.42)));
@@ -146,10 +166,12 @@ export default function OnboardingScreen() {
       router.replace('/auth/biometric-unlock');
     } else if (token) {
       router.replace('/loading');
-    } else {
+    } else if (hasLoggedInBefore || permissionsDone) {
       router.replace('/auth/login');
+    } else {
+      router.replace('/permissions');
     }
-  }, [completeOnboarding, isLocked, router, token]);
+  }, [completeOnboarding, hasLoggedInBefore, isLocked, permissionsDone, router, token]);
 
   const handleNext = () => {
     if (index < SLIDES.length - 1) {

@@ -55,6 +55,8 @@ export interface OfflinePunchItem {
 interface AppState {
   hydrated: boolean;
   onboardingDone: boolean;
+  permissionsDone: boolean;
+  hasLoggedInBefore: boolean;
   token: string | null;
   refreshToken: string | null;
   sessionId: string | null;
@@ -77,6 +79,8 @@ interface AppState {
   hydrate: () => Promise<void>;
   completeOnboarding: () => Promise<void>;
   resetOnboarding: () => Promise<void>;
+  completePermissions: () => Promise<void>;
+  resetPermissions: () => Promise<void>;
   setTenant: (tenant: TenantInfo) => Promise<void>;
   setMfaPending: (mfa: MfaPendingState | null) => void;
   setSession: (payload: {
@@ -108,6 +112,8 @@ const INITIAL_TENANT: TenantInfo = {
 export const useAppStore = create<AppState>((set, get) => ({
   hydrated: false,
   onboardingDone: false,
+  permissionsDone: false,
+  hasLoggedInBefore: false,
   token: null,
   refreshToken: null,
   sessionId: null,
@@ -136,6 +142,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         user,
         tenant,
         onboardingRaw,
+        permissionsRaw,
+        hasLoggedInRaw,
         bioRaw,
         themeRaw,
         langRaw,
@@ -147,6 +155,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         getJsonItem<UserSession>(STORAGE_KEYS.USER_PROFILE),
         getJsonItem<TenantInfo>(STORAGE_KEYS.TENANT_INFO),
         getSecureItem(STORAGE_KEYS.ONBOARDING_DONE),
+        getSecureItem(STORAGE_KEYS.PERMISSIONS_DONE),
+        getSecureItem(STORAGE_KEYS.HAS_LOGGED_IN_BEFORE),
         getSecureItem(STORAGE_KEYS.BIOMETRIC_ENABLED),
         getSecureItem(STORAGE_KEYS.THEME_MODE),
         getSecureItem(STORAGE_KEYS.LANGUAGE_CODE),
@@ -159,6 +169,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         hydrated: true,
         onboardingDone: onboardingRaw === 'true',
+        permissionsDone: permissionsRaw === 'true',
+        hasLoggedInBefore: hasLoggedInRaw === 'true' || hasSession,
         token,
         refreshToken,
         sessionId,
@@ -185,6 +197,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ onboardingDone: false });
   },
 
+  completePermissions: async () => {
+    await setSecureItem(STORAGE_KEYS.PERMISSIONS_DONE, 'true');
+    set({ permissionsDone: true });
+  },
+
+  resetPermissions: async () => {
+    await setSecureItem(STORAGE_KEYS.PERMISSIONS_DONE, 'false');
+    set({ permissionsDone: false });
+  },
+
   setTenant: async (tenant) => {
     await setJsonItem(STORAGE_KEYS.TENANT_INFO, tenant);
     set({ tenant });
@@ -198,12 +220,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       refreshToken ? setSecureItem(STORAGE_KEYS.REFRESH_TOKEN, refreshToken) : Promise.resolve(),
       sessionId ? setSecureItem(STORAGE_KEYS.SESSION_ID, sessionId) : Promise.resolve(),
       setJsonItem(STORAGE_KEYS.USER_PROFILE, user),
+      setSecureItem(STORAGE_KEYS.HAS_LOGGED_IN_BEFORE, 'true'),
+      setSecureItem(STORAGE_KEYS.ONBOARDING_DONE, 'true'),
+      setSecureItem(STORAGE_KEYS.PERMISSIONS_DONE, 'true'),
     ]);
     set({
       token,
       refreshToken: refreshToken || null,
       sessionId: sessionId || null,
       user,
+      hasLoggedInBefore: true,
+      onboardingDone: true,
+      permissionsDone: true,
       mfaPending: null,
       isLocked: false,
     });

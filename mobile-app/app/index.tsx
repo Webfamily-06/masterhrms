@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
@@ -19,46 +19,58 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export default function OpeningScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ manual?: string }>();
   const insets = useSafeAreaInsets();
   const hydrated = useAppStore((s) => s.hydrated);
   const token = useAppStore((s) => s.token);
   const isLocked = useAppStore((s) => s.isLocked);
+  const onboardingDone = useAppStore((s) => s.onboardingDone);
+  const permissionsDone = useAppStore((s) => s.permissionsDone);
+  const hasLoggedInBefore = useAppStore((s) => s.hasLoggedInBefore);
+  const isManualReturn = params.manual === '1';
 
   const copyOpacity = useSharedValue(1);
   const copyTranslateY = useSharedValue(6);
   const btnScale = useSharedValue(1);
+
+  const resolveNextRoute = () => {
+    if (token && isLocked) return '/auth/biometric-unlock' as const;
+    if (token) return '/loading' as const;
+    if (hasLoggedInBefore || (onboardingDone && permissionsDone)) {
+      return '/auth/login' as const;
+    }
+    if (onboardingDone && !permissionsDone) {
+      return '/permissions' as const;
+    }
+    return '/onboarding' as const;
+  };
 
   useEffect(() => {
     copyTranslateY.set(withSpring(0, Motion.springSettle));
   }, [copyTranslateY]);
 
   useEffect(() => {
-    if (!hydrated) return;
-    if (!token) {
-      const timer = setTimeout(() => {
-        router.replace('/onboarding');
-      }, 1350);
-      return () => clearTimeout(timer);
-    }
+    if (!hydrated || isManualReturn) return;
+    const delay = token ? 1050 : 1350;
+    const target = token
+      ? isLocked
+        ? '/auth/biometric-unlock'
+        : '/loading'
+      : hasLoggedInBefore || (onboardingDone && permissionsDone)
+        ? '/auth/login'
+        : onboardingDone && !permissionsDone
+          ? '/permissions'
+          : '/onboarding';
+
     const timer = setTimeout(() => {
-      if (isLocked) {
-        router.replace('/auth/biometric-unlock');
-      } else {
-        router.replace('/loading');
-      }
-    }, 1050);
+      router.replace(target);
+    }, delay);
     return () => clearTimeout(timer);
-  }, [hydrated, token, isLocked, router]);
+  }, [hydrated, isLocked, isManualReturn, hasLoggedInBefore, onboardingDone, permissionsDone, router, token]);
 
   const handleGetStarted = () => {
     if (!hydrated) return;
-    if (token && isLocked) {
-      router.replace('/auth/biometric-unlock');
-    } else if (token) {
-      router.replace('/loading');
-    } else {
-      router.replace('/onboarding');
-    }
+    router.replace(resolveNextRoute());
   };
 
   const copyStyle = useAnimatedStyle(() => ({
