@@ -14,6 +14,10 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
 
+function asStr(value: unknown, fallback = ''): string {
+  return typeof value === 'string' && value.trim() ? value : fallback;
+}
+
 export default function RequestsTabScreen() {
   const theme = useAppTheme();
   const router = useRouter();
@@ -45,9 +49,23 @@ export default function RequestsTabScreen() {
     enabled: scope === 'team',
   });
 
-  const handleAction = async (id: string, action: 'approve' | 'reject') => {
-    await hrmsApi.actionTeamLeave(id, action);
-    await queryClient.invalidateQueries({ queryKey: ['me-team-approvals'] });
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const handleAction = async (
+    id: string,
+    action: 'approve' | 'reject',
+    requestKind: 'leave' | 'regularization' | 'profile_change' = 'leave'
+  ) => {
+    setActionError(null);
+    try {
+      await hrmsApi.actionTeamApproval(id, action, requestKind);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['me-team-approvals'] }),
+        queryClient.invalidateQueries({ queryKey: ['me-leaves'] }),
+      ]);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Unable to process approval decision.');
+    }
   };
 
   const filteredMine = myLeaves.filter(
@@ -161,7 +179,13 @@ export default function RequestsTabScreen() {
                     <AppBadge label={String((item.leaveType as { name?: string })?.name || 'Leave')} tone="info" />
                     <AppBadge
                       label={String(item.status || 'pending').toUpperCase()}
-                      tone={String(item.status).toLowerCase() === 'pending' ? 'warning' : 'success'}
+                      tone={
+                        String(item.status).toLowerCase() === 'pending'
+                          ? 'warning'
+                          : String(item.status).toLowerCase() === 'rejected'
+                            ? 'danger'
+                            : 'success'
+                      }
                     />
                   </View>
                   <AppText variant="cardTitle">{String(item.reason || 'Leave Request')}</AppText>
@@ -187,35 +211,48 @@ export default function RequestsTabScreen() {
                 message="All team leave and regularization requests are up to date."
               />
             ) : null}
+            {actionError ? (
+              <AppText variant="caption" color={theme.danger}>
+                {actionError}
+              </AppText>
+            ) : null}
             {!loadingTeam &&
               !errorTeam &&
-              teamApprovals.map((item, idx) => (
+              teamApprovals.map((item, idx) => {
+                const empObj = (item.employee || {}) as Record<string, unknown>;
+                const empDisplayName =
+                  asStr(item.employeeName) ||
+                  [asStr(empObj.firstName), asStr(empObj.lastName)].filter(Boolean).join(' ') ||
+                  'Team Member';
+                const kind = (asStr(item.requestKind, 'leave') as 'leave' | 'regularization' | 'profile_change');
+                return (
                 <AppCard key={String(item.id || idx)} padding={16} style={styles.reqCard}>
                   <View style={styles.rowBetween}>
                     <AppText variant="cardTitle">
-                      {String(item.employeeName || 'Team Member')}
+                      {empDisplayName}
                     </AppText>
                     <AppBadge label={String(item.status || 'Pending')} tone="warning" />
                   </View>
-                  <AppText variant="bodyMedium">{String(item.reason || item.title || 'Approval Request')}</AppText>
+                  <AppText variant="bodyMedium">{String(item.reason || item.title || item.fieldCategory || 'Approval Request')}</AppText>
                   <View style={styles.actionRow}>
                     <AppButton
                       label="Approve"
                       variant="success"
-                      onPress={() => void handleAction(String(item.id), 'approve')}
+                      onPress={() => void handleAction(String(item.id), 'approve', kind)}
                       icon={<Check size={16} color="#FFFFFF" />}
                       style={styles.flex}
                     />
                     <AppButton
                       label="Reject"
                       variant="outline"
-                      onPress={() => void handleAction(String(item.id), 'reject')}
+                      onPress={() => void handleAction(String(item.id), 'reject', kind)}
                       icon={<X size={16} color={theme.danger} />}
                       style={styles.flex}
                     />
                   </View>
                 </AppCard>
-              ))}
+                );
+              })}
           </>
         )}
       </ScrollView>

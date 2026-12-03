@@ -938,17 +938,19 @@ export default function EmployeesDirectoryPage() {
                         <TableCell className="px-2.5">{getLoginStatusBadge(emp.loginStatus, emp.userId)}</TableCell>
                         <TableCell className="sticky right-0 z-10 bg-card/95 backdrop-blur-xs text-right px-2.5 shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.1)]" onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-0.5">
-                            <Link to="/hr/employees/$id" params={{ id: emp.id }}>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-muted"
-                                aria-label={`View 360 profile for ${emp.firstName} ${emp.lastName}`}
-                                title="View 360 Profile"
-                              >
-                                <Eye className="h-3.5 w-3.5" />
-                              </Button>
-                            </Link>
+                            {!isEmployeePortal && (
+                              <Link to="/hr/employees/$id" params={{ id: emp.id }}>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-muted"
+                                  aria-label={`View 360 profile for ${emp.firstName} ${emp.lastName}`}
+                                  title="View 360 Profile"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                </Button>
+                              </Link>
+                            )}
                             {!isEmployeePortal && (
                               <>
                                 <Link to="/hr/employees/$id/edit" params={{ id: emp.id }}>
@@ -1095,17 +1097,19 @@ export default function EmployeesDirectoryPage() {
                     </span>
 
                     <div className="flex items-center gap-0.5">
-                      <Link to="/hr/employees/$id" params={{ id: emp.id }}>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-muted"
-                          aria-label={`View 360 profile for ${emp.firstName} ${emp.lastName}`}
-                          title="View 360 Profile"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </Button>
-                      </Link>
+                      {!isEmployeePortal && (
+                        <Link to="/hr/employees/$id" params={{ id: emp.id }}>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-muted"
+                            aria-label={`View 360 profile for ${emp.firstName} ${emp.lastName}`}
+                            title="View 360 Profile"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </Button>
+                        </Link>
+                      )}
                       {!isEmployeePortal && (
                         <>
                           <Link to="/hr/employees/$id/edit" params={{ id: emp.id }}>

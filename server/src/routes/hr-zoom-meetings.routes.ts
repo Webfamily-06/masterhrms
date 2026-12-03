@@ -1,7 +1,7 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
-import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
+import { isHrOrAdminUser, requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
 import { prisma } from "../prisma.js";
 
 export const hrZoomMeetingsRouter = Router();
@@ -92,6 +92,7 @@ async function buildEmployeeMap(tenantId: string) {
 hrZoomMeetingsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const isAdmin = isHrOrAdminUser(req, ["hrm.meetings", "meetings.manage", "zoom.manage"]);
     const [meetings, empMap] = await Promise.all([
       prisma.zoomMeeting.findMany({
         where: { tenantId },
@@ -99,7 +100,23 @@ hrZoomMeetingsRouter.get("/", requireAuth, async (req: AuthRequest, res: Respons
       }),
       buildEmployeeMap(tenantId),
     ]);
-    return res.json(meetings.map((m) => formatZoomMeeting(m, empMap)));
+
+    let visibleMeetings = meetings;
+    if (!isAdmin) {
+      const callerEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true, email: true },
+      });
+      const callerEmail = String(req.user?.email || callerEmp?.email || "").toLowerCase();
+      visibleMeetings = meetings.filter((m) => {
+        const attendees = Array.isArray(m.attendeeIds) ? m.attendeeIds.map(String) : [];
+        const isAttendee = callerEmp ? attendees.includes(callerEmp.id) : false;
+        const isHost = callerEmail && m.hostEmail ? m.hostEmail.toLowerCase() === callerEmail : false;
+        return isAttendee || isHost;
+      });
+    }
+
+    return res.json(visibleMeetings.map((m) => formatZoomMeeting(m, empMap)));
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

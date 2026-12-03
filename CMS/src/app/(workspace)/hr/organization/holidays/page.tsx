@@ -183,6 +183,7 @@ export default function HolidaysPage() {
 
   const { data: branches = [] } = useQuery<any[]>({
     queryKey: ["branches-dropdown"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/organization/branches", { params: { limit: 100 } });
       return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
@@ -191,6 +192,7 @@ export default function HolidaysPage() {
 
   const { data: holidayTypesData } = useQuery<{ data: Array<{ id: string; name: string }> }>({
     queryKey: ["holiday-types-list"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/organization/holiday-types?limit=100");
       return res || { data: [] };
@@ -235,7 +237,7 @@ export default function HolidaysPage() {
     setSortOrder,
     refetch,
   } = useMasterList<HolidayRecord>({
-    endpoint: "/hr/organization/holidays",
+    endpoint: isEmployeePortal ? "/me/organization/holidays" : "/hr/organization/holidays",
     queryKey: "holidays-list",
     defaultLimit: 15,
     defaultSortBy: "date",
@@ -269,7 +271,7 @@ export default function HolidaysPage() {
     reset,
     isEditMode: isEdit,
   } = useMasterForm<HolidayRecord>({
-    endpoint: "/hr/organization/holidays",
+    endpoint: isEmployeePortal ? "/me/organization/holidays" : "/hr/organization/holidays",
     initialValues: initialHoliday,
     onSuccess: () => {
       setIsDialogOpen(false);

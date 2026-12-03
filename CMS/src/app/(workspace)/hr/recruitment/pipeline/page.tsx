@@ -77,7 +77,7 @@ export default function HrRecruitmentPipelinePage() {
   // Stage transition mutation
   const transitionMutation = useMutation({
     mutationFn: async ({ id, stage, reason }: { id: string; stage: string; reason?: string }) => {
-      return await api.post(`/hr/recruitment/candidates/${id}/stage`, { stage, rejectionReason: reason });
+      return await api.put(`/hr/recruitment/candidates/${id}/stage`, { stage, rejectionReason: reason });
     },
     onSuccess: () => {
       toast.success("Candidate moved to new pipeline stage");

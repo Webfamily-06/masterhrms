@@ -1,7 +1,7 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
-import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
+import { isHrOrAdminUser, requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
 import { TrainingService } from "../services/training.service.js";
 import { getTenantDb } from "../context/tenant-context.js";
 
@@ -1503,10 +1503,20 @@ hrTrainingRouter.get("/employee-trainings", requireAuth, async (req: AuthRequest
     const db = getTenantDb();
     const { employeeId, courseId, status, dateFrom, dateTo } = req.query;
 
+    let scopedEmployeeId = employeeId && employeeId !== "all" ? String(employeeId) : undefined;
+    if (!isHrOrAdminUser(req, ["hrm.training", "training.manage"])) {
+      const callerEmp = await db.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!callerEmp) return res.json([]);
+      scopedEmployeeId = callerEmp.id;
+    }
+
     const enrollments = await db.courseEnrollment.findMany({
       where: {
         tenantId,
-        ...(employeeId && employeeId !== "all" ? { employeeId: String(employeeId) } : {}),
+        ...(scopedEmployeeId ? { employeeId: scopedEmployeeId } : {}),
         ...(courseId && courseId !== "all" ? { courseId: String(courseId) } : {}),
       },
       include: ENROLLMENT_INCLUDE,

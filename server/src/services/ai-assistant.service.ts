@@ -303,6 +303,49 @@ export class AiAssistantService {
   }
 
   /**
+   * Resolve active decrypted LLM runtime credentials for a tenant (if configured).
+   */
+  static async getActiveProviderRuntime(
+    tenantId: string
+  ): Promise<{ provider: AiProviderName; model: string; apiKey: string } | null> {
+    const config = await this.getProviderConfig(tenantId);
+    if (config.isActive && config.apiKeyEncrypted) {
+      const apiKey = this.decrypt(config.apiKeyEncrypted);
+      if (apiKey) {
+        return {
+          provider: config.provider,
+          model: config.model,
+          apiKey,
+        };
+      }
+    }
+
+    const legacyPage = await prisma.cmsPage.findUnique({
+      where: { slug: `tenant-${tenantId}-ai-settings` },
+    });
+    const legacy = (legacyPage?.content as any) || {};
+    if (legacy.provider === "gemini" && legacy.geminiKey) {
+      return { provider: "gemini", model: legacy.geminiModel || "gemini-1.5-flash", apiKey: String(legacy.geminiKey) };
+    }
+    if (legacy.provider === "claude" && legacy.claudeKey) {
+      return { provider: "anthropic", model: legacy.claudeModel || "claude-3-5-sonnet-20241022", apiKey: String(legacy.claudeKey) };
+    }
+    if (legacy.openaiKey) {
+      return { provider: "openai", model: legacy.openaiModel || "gpt-4o-mini", apiKey: String(legacy.openaiKey) };
+    }
+    if (process.env.OPENAI_API_KEY) {
+      return { provider: "openai", model: "gpt-4o-mini", apiKey: process.env.OPENAI_API_KEY };
+    }
+    if (process.env.GEMINI_API_KEY) {
+      return { provider: "gemini", model: "gemini-1.5-flash", apiKey: process.env.GEMINI_API_KEY };
+    }
+    if (process.env.ANTHROPIC_API_KEY) {
+      return { provider: "anthropic", model: "claude-3-5-haiku-20241022", apiKey: process.env.ANTHROPIC_API_KEY };
+    }
+    return null;
+  }
+
+  /**
    * Update shared provider configuration
    */
   static async updateProviderConfig(

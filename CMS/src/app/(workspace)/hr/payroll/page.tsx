@@ -25,8 +25,9 @@ function HrPayrollOverviewPage() {
     queryKey: ["hr-payroll-runs-overview"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/v1/payroll/runs");
-        return Array.isArray(res?.data) ? res.data : [];
+        const res: any = await api.get("/api/payroll/runs");
+        const list = res?.runs || res?.data || res;
+        return Array.isArray(list) ? list : [];
       } catch {
         return [];
       }
@@ -34,6 +35,9 @@ function HrPayrollOverviewPage() {
   });
 
   const runs: any[] = runsData || [];
+  const latestRun = runs[0] || null;
+  const latestRunNet = Number(latestRun?.totalNet || latestRun?.totalGross || 0);
+  const latestEmployeeCount = Number(latestRun?.employeeCount || 0);
 
   const modules = [
     {
@@ -97,19 +101,19 @@ function HrPayrollOverviewPage() {
       <StatsOverviewGrid>
         <StatCard
           title="Last Payroll Run"
-          value="₹9,45,800.00"
+          value={latestRun ? `₹${latestRunNet.toLocaleString("en-IN")}` : "₹0"}
           icon={DollarSign}
           description="Total disbursement"
         />
         <StatCard
           title="Employees Paid"
-          value="148 Active"
+          value={`${latestEmployeeCount} Employees`}
           icon={Building2}
           description="Direct deposit & cheques"
         />
         <StatCard
           title="Completed Runs"
-          value={runs.length || 18}
+          value={runs.length}
           icon={Play}
           description="All fiscal cycles closed"
         />

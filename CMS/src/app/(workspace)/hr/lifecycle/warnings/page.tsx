@@ -202,7 +202,7 @@ export default function HrWarningsPage() {
   const { data: warnings = [], isLoading } = useQuery({
     queryKey: ["hr-lifecycle-warnings"],
     queryFn: async () => {
-      const res = await api.get("/hr/lifecycle/warnings");
+      const res = await api.get(isEmployeePortal ? "/me/lifecycle/warnings" : "/hr/lifecycle/warnings");
       return unwrapArray(res);
     },
   });
@@ -210,6 +210,7 @@ export default function HrWarningsPage() {
   const { data: employees = [] } = useQuery({
     queryKey: ["hr-employees-list-quick"],
     queryFn: async () => {
+      if (isEmployeePortal) return [];
       const res = await api.get("/hr/employees?limit=300");
       return unwrapArray(res);
     },

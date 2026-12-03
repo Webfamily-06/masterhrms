@@ -9,7 +9,7 @@ import {
 } from '@/services/storage';
 import { ThemeMode } from '@/theme/tokens';
 
-export type WorkerLanguage = 'en' | 'ta' | 'hi' | 'te' | 'kn' | 'ml';
+export type WorkerLanguage = 'en' | 'ta' | 'hi' | 'te' | 'kn' | 'mr';
 
 export interface UserSession {
   id: string;
@@ -279,6 +279,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       deleteSecureItem(STORAGE_KEYS.REFRESH_TOKEN),
       deleteSecureItem(STORAGE_KEYS.SESSION_ID),
       deleteSecureItem(STORAGE_KEYS.USER_PROFILE),
+      setJsonItem(STORAGE_KEYS.OFFLINE_PUNCH_QUEUE, []),
     ]);
     set({
       token: null,
@@ -287,6 +288,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       user: null,
       mfaPending: null,
       isLocked: false,
+      offlineQueue: [],
+      shiftState: {
+        checkedIn: false,
+        checkInTime: null,
+        checkOutTime: null,
+        mode: 'office_gps',
+      },
     });
   },
 }));

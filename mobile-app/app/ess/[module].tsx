@@ -248,7 +248,11 @@ export default function EssModuleScreen() {
     const raw = ewaQuery.data || {};
     const eligibility = (raw.eligibility as Record<string, unknown>) || raw;
     const eligibleAmount = asNum(
-      eligibility.availableAmount ?? eligibility.eligibleAmount ?? eligibility.accruedAmount,
+      eligibility.maxEligibleInr ??
+        eligibility.earnedWageAccruedInr ??
+        eligibility.availableAmount ??
+        eligibility.eligibleAmount ??
+        eligibility.accruedAmount,
       0
     );
     const isEligible =
@@ -517,7 +521,10 @@ export default function EssModuleScreen() {
               {payslips.map((ps, idx) => {
                 const net = asNum(ps.netPay ?? ps.netSalary, 0);
                 const gross = asNum(ps.grossPay ?? ps.grossSalary ?? ps.gross, 0);
-                const label = asStr(ps.monthLabel) || asStr(ps.period) || asStr(ps.month, 'Payslip');
+                const label =
+                  asStr(ps.monthLabel) ||
+                  asStr(ps.period) ||
+                  (ps.periodMonth && ps.periodYear ? `${ps.periodMonth}/${ps.periodYear}` : asStr(ps.month, 'Payslip'));
                 const status = asStr(ps.status, 'ISSUED').toUpperCase();
                 return (
                   <AppCard key={asStr(ps.id) || String(idx)} padding={14} style={styles.card}>
@@ -615,7 +622,7 @@ export default function EssModuleScreen() {
                 <AppCard key={asStr(req.id) || String(idx)} padding={14} style={styles.card}>
                   <View style={styles.rowBetween}>
                     <AppText variant="cardTitle" tabular>
-                      {formatCurrency(asNum(req.amount, 0))}
+                      {formatCurrency(asNum(req.requestedAmountInr ?? req.netDisbursedInr ?? req.amount, 0))}
                     </AppText>
                     <AppBadge label={asStr(req.status, 'PENDING').toUpperCase()} tone="info" />
                   </View>
@@ -684,7 +691,7 @@ export default function EssModuleScreen() {
                   <AppBadge label={asStr(row.status, 'RECORDED').toUpperCase()} tone="info" />
                 </View>
                 <AppText variant="caption" color={theme.textSecondary} tabular>
-                  In: {asStr(row.checkInTime, '--')} · Out: {asStr(row.checkOutTime, '--')}
+                  In: {asStr(row.checkInTime) || (row.checkIn ? new Date(String(row.checkIn)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--')} · Out: {asStr(row.checkOutTime) || (row.checkOut ? new Date(String(row.checkOut)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--')}
                 </AppText>
               </AppCard>
             ))
@@ -704,9 +711,14 @@ export default function EssModuleScreen() {
             <EmptyState title="Directory Empty" message="No colleagues found in your tenant directory." />
           ) : (
             (directoryQuery.data || []).map((col, idx) => {
-              const name = asStr(col.name) || asStr(col.fullName, 'Employee');
-              const role = asStr(col.designation) || asStr(col.role, 'Member');
-              const dept = asStr(col.department, '');
+              const name =
+                [asStr(col.firstName), asStr(col.lastName)].filter(Boolean).join(' ') ||
+                asStr(col.name) ||
+                asStr(col.fullName, 'Employee');
+              const desigObj = (col.designation && typeof col.designation === 'object' ? col.designation : null) as Record<string, unknown> | null;
+              const deptObj = (col.department && typeof col.department === 'object' ? col.department : null) as Record<string, unknown> | null;
+              const role = asStr(desigObj?.name) || asStr(col.designation) || asStr(col.role, 'Member');
+              const dept = asStr(deptObj?.name) || asStr(col.department, '');
               const email = asStr(col.email);
               const phone = asStr(col.phone);
               const status = asStr(col.status, 'Active');
@@ -758,7 +770,7 @@ export default function EssModuleScreen() {
                 ['hi', 'हिन्दी (Hindi)'],
                 ['te', 'తెలుగు (Telugu)'],
                 ['kn', 'ಕನ್ನಡ (Kannada)'],
-                ['ml', 'മലയാളം (Malayalam)'],
+                ['mr', 'मराठी (Marathi)'],
               ] as [WorkerLanguage, string][]
             ).map(([code, label]) => (
               <Pressable
@@ -782,11 +794,25 @@ export default function EssModuleScreen() {
         ) : null}
 
         {/* ── ASSETS / DOCUMENTS / GOALS / TRAINING / NOTIFICATIONS ── */}
-        {key === 'assets' ? renderCollection(assetsQuery, 'No Assigned Assets', 'Equipment assigned to you by IT appears here.', Laptop, theme.accentInfo, (r) => ({ title: asStr(r.name) || asStr(r.assetName, 'Assigned Asset'), sub: asStr(r.assetTag) || asStr(r.serialNumber, 'Asset Record'), badge: asStr(r.status, 'ASSIGNED') })) : null}
+        {key === 'assets' ? renderCollection(assetsQuery, 'No Assigned Assets', 'Equipment assigned to you by IT appears here.', Laptop, theme.accentInfo, (r) => {
+          const assetObj = (r.asset && typeof r.asset === 'object' ? r.asset : null) as Record<string, unknown> | null;
+          return {
+            title: asStr(assetObj?.name) || asStr(r.name) || asStr(r.assetName, 'Assigned Asset'),
+            sub: asStr(assetObj?.assetCode) || asStr(r.assetTag) || asStr(r.serialNumber, 'Asset Record'),
+            badge: asStr(r.status, 'ASSIGNED'),
+          };
+        }) : null}
         {key === 'documents' ? renderCollection(documentsQuery, 'No Documents Found', 'HR letters and policy documents appear here.', FileText, theme.brandPrimary, (r) => ({ title: asStr(r.title) || asStr(r.name, 'Document'), sub: asStr(r.category) || asStr(r.documentType, 'HR Vault'), badge: asStr(r.status, 'AVAILABLE') })) : null}
         {key === 'performance' ? renderCollection(goalsQuery, 'No Goals Assigned', 'Active cycle OKRs and goals appear here.', Target, theme.brandPrimary, (r) => ({ title: asStr(r.title) || asStr(r.name, 'Performance Goal'), sub: `Progress: ${asNum(r.progress, 0)}%`, badge: asStr(r.status, 'ACTIVE') })) : null}
-        {key === 'training' ? renderCollection(trainingsQuery, 'No Assigned Courses', 'Enrolled LMS courses and certifications appear here.', BookOpen, theme.accentInfo, (r) => ({ title: asStr(r.title) || asStr(r.courseName, 'Training Module'), sub: asStr(r.category, 'Learning'), badge: asStr(r.status, 'ENROLLED') })) : null}
-        {key === 'notifications' ? renderCollection(notificationsQuery, 'All Caught Up', 'No unread or archived workspace alerts.', Bell, theme.brandPrimary, (r) => ({ title: asStr(r.title, 'Notification'), sub: asStr(r.message) || asStr(r.body, ''), badge: asStr(r.type, 'ALERT') })) : null}
+        {key === 'training' ? renderCollection(trainingsQuery, 'No Assigned Courses', 'Enrolled LMS courses and certifications appear here.', BookOpen, theme.accentInfo, (r) => {
+          const courseObj = (r.course && typeof r.course === 'object' ? r.course : null) as Record<string, unknown> | null;
+          return {
+            title: asStr(courseObj?.title) || asStr(r.title) || asStr(r.courseName, 'Training Module'),
+            sub: asStr(courseObj?.category) || asStr(r.category, 'Learning'),
+            badge: asStr(r.status, 'ENROLLED'),
+          };
+        }) : null}
+        {key === 'notifications' ? renderCollection(notificationsQuery, 'All Caught Up', 'No unread or archived workspace alerts.', Bell, theme.brandPrimary, (r) => ({ title: asStr(r.title, 'Notification'), sub: asStr(r.message) || asStr(r.body, ''), badge: asStr(r.type) || asStr(r.module, 'ALERT') })) : null}
 
         {/* ── TICKET-BACKED ESS MODULES (SUPPORT, EXPENSES, LIFECYCLE, RECRUITMENT) ── */}
         {isTicketBacked ? (

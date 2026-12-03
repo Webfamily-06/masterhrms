@@ -50,7 +50,7 @@ function formatShortTime(raw: unknown): string {
 }
 
 function normalizeThread(row: Record<string, unknown>, idx: number): ChatThread {
-  const id = asStr(row.id) || asStr(row._id) || `thread-${idx}`;
+  const id = asStr(row.threadId) || asStr(row.id) || asStr(row._id) || `thread-${idx}`;
   const rawType = asStr(row.type || row.kind).toLowerCase();
   const type: ChatThread['type'] = rawType === 'group' || rawType === 'channel' ? (rawType as 'group' | 'channel') : 'direct';
   const unreadRaw = typeof row.unreadCount === 'number' ? row.unreadCount : typeof row.unread === 'number' ? row.unread : 0;
@@ -59,7 +59,7 @@ function normalizeThread(row: Record<string, unknown>, idx: number): ChatThread 
     name: asStr(row.name) || asStr(row.title) || asStr(row.participantName, 'Team Conversation'),
     role: asStr(row.role) || asStr(row.department, type === 'direct' ? 'Colleague' : 'Group Channel'),
     lastMessage: asStr(row.lastMessage) || asStr(row.preview, 'No messages yet'),
-    time: formatShortTime(row.lastMessageAt || row.updatedAt || row.time),
+    time: formatShortTime(row.lastMessageTime || row.lastMessageAt || row.updatedAt || row.time),
     unread: unreadRaw,
     online: Boolean(row.online || row.isOnline),
     type,

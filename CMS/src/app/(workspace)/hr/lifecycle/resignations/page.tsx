@@ -169,7 +169,11 @@ export default function HrResignationsPage() {
   const { data: resignations = [], isLoading } = useQuery({
     queryKey: ["hr-lifecycle-resignations"],
     queryFn: async () => {
-      const res = await api.get("/hr/lifecycle/resignations");
+      const res = await api.get(isEmployeePortal ? "/me/lifecycle/resignation" : "/hr/lifecycle/resignations");
+      if (isEmployeePortal) {
+        const item = (res as any)?.data ?? res;
+        return item && typeof item === "object" && !Array.isArray(item) ? [item] : Array.isArray(item) ? item : [];
+      }
       return unwrapArray(res);
     },
   });
@@ -177,6 +181,7 @@ export default function HrResignationsPage() {
   const { data: employees = [] } = useQuery({
     queryKey: ["hr-employees-list-quick"],
     queryFn: async () => {
+      if (isEmployeePortal) return [];
       const res = await api.get("/hr/employees?limit=300");
       return unwrapArray(res);
     },
@@ -184,7 +189,7 @@ export default function HrResignationsPage() {
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: async (payload: any) => api.post("/hr/lifecycle/resignations", payload),
+    mutationFn: async (payload: any) => api.post(isEmployeePortal ? "/me/lifecycle/resignation" : "/hr/lifecycle/resignations", payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-lifecycle-resignations"] });
       toast.success("Resignation request created.");

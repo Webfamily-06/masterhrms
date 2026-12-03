@@ -181,7 +181,7 @@ export const ROUTES = {
     media: "/hr/media",
     files: "/apps/file-manager/list-view",
     reports: {
-      root: "/hr/reports",
+      root: "/hr/reports/attendance",
       custom: "/hr/reports/custom",
     },
     profile: "/hr/profile",
@@ -204,7 +204,7 @@ export const ROUTES = {
     // 2. Workspace Management
     employees: "/me/employees",
     organization: {
-      root: "/me/organization",
+      root: "/me/organization/holidays",
       structure: "/me/organization/structure",
       holidays: "/me/organization/holidays",
       announcements: "/me/organization/announcements",

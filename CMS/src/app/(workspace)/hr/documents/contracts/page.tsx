@@ -242,6 +242,7 @@ export default function HrEmployeeContractsPage() {
 
   const { data: employees = [] } = useQuery<EmployeeOption[]>({
     queryKey: ["hr-employees-for-contracts"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/employees?limit=500");
       return unwrapArray<EmployeeOption>(res);

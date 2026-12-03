@@ -12,7 +12,6 @@ import {
 import { useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
-import * as MediaLibrary from 'expo-media-library';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -292,11 +291,6 @@ export default function PermissionsScreen() {
   const [nativeCameraPerm, requestNativeCameraPerm] = useCameraPermissions({
     get: Platform.OS !== 'web',
   });
-  const [nativeMediaPerm, requestNativeMediaPerm] = MediaLibrary.usePermissions({
-    get: Platform.OS !== 'web',
-    writeOnly: false,
-    granularPermissions: ['photo'],
-  });
 
   const [permissions, setPermissions] = useState<PermissionMap>(INITIAL_PERMISSION_MAP);
   const [requestingId, setRequestingId] = useState<PermissionId | null>(null);
@@ -350,11 +344,8 @@ export default function PermissionsScreen() {
       camera: nativeCameraPerm
         ? mapExpoPermission('camera', nativeCameraPerm)
         : permissions.camera,
-      media: nativeMediaPerm
-        ? mapExpoPermission('media', nativeMediaPerm)
-        : permissions.media,
     };
-  }, [nativeCameraPerm, nativeLocationPerm, nativeMediaPerm, permissions]);
+  }, [nativeCameraPerm, nativeLocationPerm, permissions]);
 
   const grantedCount = useMemo(
     () =>
@@ -401,22 +392,22 @@ export default function PermissionsScreen() {
   const triggerSinglePermissionRequest = useCallback(
     async (id: PermissionId): Promise<PermissionItemState> => {
       if (Platform.OS !== 'web') {
-        if (id === 'location') {
-          const res = await requestNativeLocationPerm();
-          return mapExpoPermission('location', res);
-        }
-        if (id === 'camera') {
-          const res = await requestNativeCameraPerm();
-          return mapExpoPermission('camera', res);
-        }
-        if (id === 'media') {
-          const res = await requestNativeMediaPerm();
-          return mapExpoPermission('media', res);
+        try {
+          if (id === 'location') {
+            const res = await requestNativeLocationPerm();
+            return mapExpoPermission('location', res);
+          }
+          if (id === 'camera') {
+            const res = await requestNativeCameraPerm();
+            return mapExpoPermission('camera', res);
+          }
+        } catch {
+          return requestPermission(id);
         }
       }
       return requestPermission(id);
     },
-    [requestNativeCameraPerm, requestNativeLocationPerm, requestNativeMediaPerm]
+    [requestNativeCameraPerm, requestNativeLocationPerm]
   );
 
   const handleAllowSingle = useCallback(

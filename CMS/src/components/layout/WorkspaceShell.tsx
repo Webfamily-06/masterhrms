@@ -465,44 +465,13 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   const EMPLOYEE_ALLOWED_PREFIXES = [
     "/me",
-    "/employee-dashboard",
-    "/tenant/dashboard",
-    "/hrm-dashboard",
-    "/deals-dashboard",
-    "/leads-dashboard",
-    "/finance-dashboard",
-    "/it-admin-dashboard",
-    "/asset-dashboard",
-    "/support-dashboard",
-    "/help-desk-dashboard",
-    "/inventory-dashboard",
-    "/crm-dashboard",
-    "/pos-dashboard",
-    "/sales-dashboard",
-    "/procurement-dashboard",
-    "/project-dashboard",
-    "/attendance",
-    "/attendance-employee",
     "/leave",
-    "/shifts",
-    "/shift-swap-requests",
-    "/overtime",
     "/work-from-home",
-    "/tasks",
-    "/employee-payslips",
     "/awards",
-    "/okr",
-    "/training",
-    "/forms",
-    "/documents",
-    "/resignation",
-    "/announcements",
     "/helpdesk",
     "/chat",
     "/todo",
     "/apps",
-    "/expenses",
-    "/assets",
     "/profile",
     "/manager-hub",
     "/daily-report",
@@ -1339,13 +1308,13 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                       2FA Status
                     </span>
                     {profile.twoFactorEnabled ? (
-                      <Link to="/profile">
+                      <Link to="/me/profile">
                         <Badge variant="outline" className="text-[10px] font-bold py-0 h-4 px-1.5 border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 cursor-pointer">
                           ● Enabled
                         </Badge>
                       </Link>
                     ) : (
-                      <Link to="/profile">
+                      <Link to="/me/profile">
                         <Badge variant="outline" className="text-[10px] font-bold py-0 h-4 px-1.5 border-amber-500/40 text-amber-600 bg-amber-500/10 hover:bg-amber-500/20 cursor-pointer">
                           ○ Setup Required
                         </Badge>
@@ -1355,7 +1324,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
                   <DropdownMenuItem asChild>
                     <Link
-                      to="/profile"
+                      to="/me/profile"
                       className="flex items-center gap-2.5 cursor-pointer py-1.5 text-xs font-medium rounded-lg hover:bg-muted/60 transition-colors"
                     >
                       <User className="size-3.5 text-muted-foreground" />
@@ -1363,7 +1332,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
-                    <Link to="/profile" className="flex items-center gap-2.5 cursor-pointer py-1.5 text-xs font-medium rounded-lg hover:bg-muted/60 transition-colors">
+                    <Link to="/me/profile" className="flex items-center gap-2.5 cursor-pointer py-1.5 text-xs font-medium rounded-lg hover:bg-muted/60 transition-colors">
                       <ShieldCheck className="size-3.5 text-emerald-500" />
                       <span>Security &amp; 2FA</span>
                     </Link>

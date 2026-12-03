@@ -860,13 +860,15 @@ export default function HrAssetsListPage() {
                       </td>
                       <td className="py-3.5 px-3 whitespace-nowrap text-right">
                         <div className="inline-flex items-center justify-end gap-0.5">
-                          <Link
-                            href={`/hr/assets/${asset.id}`}
-                            title="View Asset Details"
-                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
-                          >
-                            <i className="ph ph-eye text-base" />
-                          </Link>
+                          {!isEmployeePortal && (
+                            <Link
+                              href={`/hr/assets/${asset.id}`}
+                              title="View Asset Details"
+                              className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                            >
+                              <i className="ph ph-eye text-base" />
+                            </Link>
+                          )}
                           {!isEmployeePortal && (
                             <>
                               <button

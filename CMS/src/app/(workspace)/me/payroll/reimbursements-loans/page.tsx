@@ -36,6 +36,14 @@ export default function MeReimbursementsLoansPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("loans");
   const [loanRequestModalOpen, setLoanRequestModalOpen] = useState(false);
+  const [claimModalOpen, setClaimModalOpen] = useState(false);
+  const [claimForm, setClaimForm] = useState({
+    title: "",
+    merchant: "",
+    amount: "",
+    expenseDate: new Date().toISOString().slice(0, 10),
+    description: "",
+  });
   const [selectedLoan, setSelectedLoan] = useState<any | null>(null);
 
   const [loanRequestForm, setLoanRequestForm] = useState({
@@ -68,6 +76,27 @@ export default function MeReimbursementsLoansPage() {
     },
     onError: (err: any) => {
       toast.error((err?.response?.data?.error || err?.message) || "Failed to submit loan request");
+    },
+  });
+
+  const submitClaimMutation = useMutation({
+    mutationFn: async (payload: any) => {
+      return api.post("/api/v1/me/payroll/reimbursements", payload);
+    },
+    onSuccess: () => {
+      toast.success("Expense claim submitted for HR/Finance review");
+      setClaimModalOpen(false);
+      setClaimForm({
+        title: "",
+        merchant: "",
+        amount: "",
+        expenseDate: new Date().toISOString().slice(0, 10),
+        description: "",
+      });
+      queryClient.invalidateQueries({ queryKey: ["me-payroll-reimbursements-loans"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to submit expense claim");
     },
   });
 
@@ -211,11 +240,16 @@ export default function MeReimbursementsLoansPage() {
         {/* Tab 2: Claims */}
         <TabsContent value="reimbursements" className="space-y-4">
           <Card>
-            <CardHeader>
-              <CardTitle>My Expense Reimbursements</CardTitle>
-              <CardDescription>
-                Business expenses and travel claims submitted for payroll credit.
-              </CardDescription>
+            <CardHeader className="flex flex-row items-center justify-between gap-2">
+              <div>
+                <CardTitle>My Expense Reimbursements</CardTitle>
+                <CardDescription>
+                  Business expenses and travel claims submitted for payroll credit.
+                </CardDescription>
+              </div>
+              <Button size="sm" onClick={() => setClaimModalOpen(true)} className="gap-1.5">
+                <Plus className="h-4 w-4" /> Submit Claim
+              </Button>
             </CardHeader>
             <CardContent>
               <div className="rounded-md border overflow-x-auto text-sm">
@@ -260,6 +294,80 @@ export default function MeReimbursementsLoansPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Expense Claim Dialog */}
+      <Dialog open={claimModalOpen} onOpenChange={setClaimModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Submit Expense Reimbursement Claim</DialogTitle>
+            <DialogDescription>
+              Submit a business travel, meal, or utility receipt for HR/Finance approval.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Expense Title *</label>
+              <Input
+                value={claimForm.title}
+                onChange={(e) => setClaimForm({ ...claimForm, title: e.target.value })}
+                placeholder="e.g. Client Visit Travel / Internet Reimbursement"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-sm font-medium">Amount (₹) *</label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={claimForm.amount}
+                  onChange={(e) => setClaimForm({ ...claimForm, amount: e.target.value })}
+                  placeholder="1500"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-sm font-medium">Expense Date</label>
+                <Input
+                  type="date"
+                  value={claimForm.expenseDate}
+                  onChange={(e) => setClaimForm({ ...claimForm, expenseDate: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Merchant / Vendor</label>
+              <Input
+                value={claimForm.merchant}
+                onChange={(e) => setClaimForm({ ...claimForm, merchant: e.target.value })}
+                placeholder="Uber / IndiGo / Airtel"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Notes / Receipt Reference</label>
+              <Input
+                value={claimForm.description}
+                onChange={(e) => setClaimForm({ ...claimForm, description: e.target.value })}
+                placeholder="Optional invoice number or business purpose"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setClaimModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={submitClaimMutation.isPending || !claimForm.title.trim() || Number(claimForm.amount) <= 0}
+              onClick={() =>
+                submitClaimMutation.mutate({
+                  ...claimForm,
+                  amount: Number(claimForm.amount),
+                })
+              }
+            >
+              {submitClaimMutation.isPending ? "Submitting..." : "Submit Claim"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Loan Request Dialog */}
       <Dialog open={loanRequestModalOpen} onOpenChange={setLoanRequestModalOpen}>

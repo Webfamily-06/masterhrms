@@ -1,10 +1,29 @@
 import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 
 export const helpdeskRouter = Router();
+helpdeskRouter.use(requireAuth, resolveTenantContext);
+
+const HELPDESK_ADMIN_PERMS = ["hrm.helpdesk", "helpdesk.manage", "support.manage"];
+
+function isHelpdeskAdmin(req: AuthRequest): boolean {
+  return isHrOrAdminUser(req, HELPDESK_ADMIN_PERMS);
+}
+
+async function resolveHelpdeskEmployeeId(tenantId: string, req: AuthRequest): Promise<string | null> {
+  const userId = req.user?.userId || (req.user as any)?.id;
+  if (!userId) return null;
+  const emp = await prisma.employee.findFirst({
+    where: { tenantId, userId },
+    select: { id: true },
+  });
+  return emp?.id || null;
+}
 
 // Standard default internal tickets for a new organization
 const DEFAULT_INTERNAL_TICKETS = [
@@ -39,15 +58,16 @@ helpdeskRouter.get("/tickets", requireAuth, async (req: AuthRequest, res: Respon
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    // Find any employee for seeding if empty
-    const firstEmp = await prisma.employee.findFirst({ where: { tenantId } });
-    if (firstEmp) {
-      // seed disabled
-    }
-
     const { category, priority, status, employeeId, search } = req.query;
 
     const where: any = { tenantId };
+    if (!isHelpdeskAdmin(req)) {
+      const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+      if (!callerEmpId) return res.json([]);
+      where.employeeId = callerEmpId;
+    } else if (employeeId && employeeId !== "all") {
+      where.employeeId = String(employeeId);
+    }
     if (category && category !== "all") {
       where.category = String(category);
     }
@@ -56,9 +76,6 @@ helpdeskRouter.get("/tickets", requireAuth, async (req: AuthRequest, res: Respon
     }
     if (status && status !== "all") {
       where.status = String(status);
-    }
-    if (employeeId && employeeId !== "all") {
-      where.employeeId = String(employeeId);
     }
     if (search) {
       where.OR = [
@@ -97,9 +114,20 @@ helpdeskRouter.post("/tickets", requireAuth, async (req: AuthRequest, res: Respo
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const { employeeId, subject, category, priority, description, assignedAgent } = req.body;
+    const isAdmin = isHelpdeskAdmin(req);
+    const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+    const targetEmployeeId = isAdmin ? String(employeeId || callerEmpId || "") : callerEmpId;
 
-    if (!employeeId || !subject || !description) {
+    if (!targetEmployeeId || !subject || !description) {
       return res.status(400).json({ error: "Employee, subject, and description are required." });
+    }
+
+    const empExists = await prisma.employee.findFirst({
+      where: { id: targetEmployeeId, tenantId },
+      select: { id: true },
+    });
+    if (!empExists) {
+      return res.status(404).json({ error: "Employee not found in this workspace." });
     }
 
     const slaMap: Record<string, number> = {
@@ -122,12 +150,12 @@ helpdeskRouter.post("/tickets", requireAuth, async (req: AuthRequest, res: Respo
       "Workplace & Facilities": "Admin & Facilities Team",
     };
 
-    const agent = assignedAgent || defaultAgentMap[category] || "Helpdesk Support Agent";
+    const agent = (isAdmin ? assignedAgent : undefined) || defaultAgentMap[category] || "Helpdesk Support Agent";
 
     const ticket = await prisma.helpdeskTicket.create({
       data: {
         tenantId,
-        employeeId,
+        employeeId: targetEmployeeId,
         ticketCode,
         subject,
         category: category || "IT & Hardware",
@@ -191,6 +219,7 @@ helpdeskRouter.get("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const ticket = await prisma.helpdeskTicket.findUnique({
       where: { id },
@@ -200,8 +229,15 @@ helpdeskRouter.get("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
       },
     });
 
-    if (!ticket || (tenantId && ticket.tenantId !== tenantId)) {
+    if (!ticket || ticket.tenantId !== tenantId) {
       return res.status(404).json({ error: "Ticket not found." });
+    }
+
+    if (!isHelpdeskAdmin(req)) {
+      const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+      if (!callerEmpId || ticket.employeeId !== callerEmpId) {
+        return res.status(403).json({ error: "Forbidden: You can only view your own tickets." });
+      }
     }
 
     return res.json(ticket);
@@ -215,11 +251,20 @@ helpdeskRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
     const { subject, category, priority, description, assignedAgent } = req.body;
 
     const existing = await prisma.helpdeskTicket.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Ticket not found." });
+    }
+
+    const isAdmin = isHelpdeskAdmin(req);
+    if (!isAdmin) {
+      const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+      if (!callerEmpId || existing.employeeId !== callerEmpId) {
+        return res.status(403).json({ error: "Forbidden: You can only edit your own tickets." });
+      }
     }
 
     const updated = await prisma.helpdeskTicket.update({
@@ -229,7 +274,7 @@ helpdeskRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
         ...(category && { category }),
         ...(priority && { priority }),
         ...(description && { description }),
-        ...(assignedAgent && { assignedAgent }),
+        ...(isAdmin && assignedAgent && { assignedAgent }),
       },
       include: {
         employee: { include: { department: true } },
@@ -267,6 +312,9 @@ helpdeskRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
 helpdeskRouter.post("/tickets/:id/comments", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
     const { message, isStaff } = req.body;
     const authorName = req.user?.email || "Support Agent";
 
@@ -274,18 +322,30 @@ helpdeskRouter.post("/tickets/:id/comments", requireAuth, async (req: AuthReques
       return res.status(400).json({ error: "Message text is required." });
     }
 
+    const ticket = await prisma.helpdeskTicket.findUnique({ where: { id } });
+    if (!ticket || ticket.tenantId !== tenantId) {
+      return res.status(404).json({ error: "Ticket not found." });
+    }
+
+    const isAdmin = isHelpdeskAdmin(req);
+    if (!isAdmin) {
+      const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+      if (!callerEmpId || ticket.employeeId !== callerEmpId) {
+        return res.status(403).json({ error: "Forbidden: You can only comment on your own tickets." });
+      }
+    }
+
     const comment = await prisma.helpdeskComment.create({
       data: {
         ticketId: id,
         authorName,
         message,
-        isStaff: Boolean(isStaff),
+        isStaff: isAdmin ? Boolean(isStaff) : false,
       },
     });
 
     // Auto-update ticket status to in_progress if still open
-    const ticket = await prisma.helpdeskTicket.findUnique({ where: { id } });
-    if (ticket && ticket.status === "open") {
+    if (isAdmin && ticket.status === "open") {
       await prisma.helpdeskTicket.update({
         where: { id },
         data: { status: "in_progress" },
@@ -298,9 +358,12 @@ helpdeskRouter.post("/tickets/:id/comments", requireAuth, async (req: AuthReques
   }
 });
 
-// PUT /api/helpdesk/tickets/:id/status (Update ticket status & resolution)
+// PUT /api/helpdesk/tickets/:id/status (Update ticket status & resolution — HR/Support Admin only)
 helpdeskRouter.put("/tickets/:id/status", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    if (!isHelpdeskAdmin(req)) {
+      return res.status(403).json({ error: "Forbidden: HR or Helpdesk Admin privileges required to update ticket status." });
+    }
     const { id } = req.params;
     const { status, assignedAgent, resolutionNotes } = req.body;
     const tenantId = req.user?.tenantId;
@@ -371,6 +434,9 @@ helpdeskRouter.put("/tickets/:id/status", requireAuth, async (req: AuthRequest, 
 // DELETE /api/helpdesk/tickets/:id
 helpdeskRouter.delete("/tickets/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    if (!isHelpdeskAdmin(req)) {
+      return res.status(403).json({ error: "Forbidden: HR or Helpdesk Admin privileges required to delete tickets." });
+    }
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
 
@@ -413,7 +479,16 @@ helpdeskRouter.get("/summary/stats", requireAuth, async (req: AuthRequest, res: 
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const allTickets = await prisma.helpdeskTicket.findMany({ where: { tenantId } });
+    const statsWhere: any = { tenantId };
+    if (!isHelpdeskAdmin(req)) {
+      const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+      if (!callerEmpId) {
+        return res.json({ totalTickets: 0, openCount: 0, inProgressCount: 0, resolvedCount: 0, slaCompliance: 100 });
+      }
+      statsWhere.employeeId = callerEmpId;
+    }
+
+    const allTickets = await prisma.helpdeskTicket.findMany({ where: statsWhere });
 
     const totalTickets = allTickets.length;
     const openCount = allTickets.filter((t) => t.status === "open").length;

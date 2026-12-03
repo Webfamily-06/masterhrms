@@ -171,13 +171,14 @@ export default function HrPerformanceReviewsPage() {
   const { data: reviews = [], isLoading } = useQuery<ReviewRecord[]>({
     queryKey: ["hr-performance-reviews"],
     queryFn: async () => {
-      const res = await api.get("/hr/performance/reviews");
+      const res = await api.get(isEmployeePortal ? "/me/performance/reviews" : "/hr/performance/reviews");
       return unwrapArray<ReviewRecord>(res);
     },
   });
 
   const { data: employees = [] } = useQuery<any[]>({
     queryKey: ["hr-employees-list-reviews"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/employees?limit=300");
       return unwrapArray(res);
@@ -186,6 +187,7 @@ export default function HrPerformanceReviewsPage() {
 
   const { data: cycles = [] } = useQuery<CycleRecord[]>({
     queryKey: ["hr-performance-cycles"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/performance/cycles");
       return unwrapArray<CycleRecord>(res);

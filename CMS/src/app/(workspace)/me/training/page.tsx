@@ -24,7 +24,7 @@ function MeTrainingOverviewPage() {
     queryFn: async () => {
       try {
         const res: any = await api.get("/api/v1/me/training/trainings");
-        return Array.isArray(res?.data) ? res.data : [];
+        return Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
       } catch {
         return [];
       }
@@ -67,7 +67,7 @@ function MeTrainingOverviewPage() {
       <StatsOverviewGrid>
         <StatCard
           title="Active Trainings"
-          value={trainings.length || 2}
+          value={trainings.length}
           icon={<GraduationCap className="h-5 w-5" />}
           description="Enrolled courses in progress"
         />

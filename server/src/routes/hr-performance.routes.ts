@@ -228,8 +228,17 @@ hrPerformanceRouter.get("/goals", requireAuth, async (req: AuthRequest, res: Res
     const db = getTenantDb();
 
     const where: any = { tenantId };
+    if (!isHrOrAdminUser(req, ["hrm.performance", "performance.manage"])) {
+      const callerEmp = await db.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!callerEmp) return res.json([]);
+      where.ownerId = callerEmp.id;
+    } else if (employeeId && employeeId !== "all") {
+      where.ownerId = String(employeeId);
+    }
     if (cycleId && cycleId !== "all") where.cycleId = String(cycleId);
-    if (employeeId && employeeId !== "all") where.ownerId = String(employeeId);
     if (goalTypeId && goalTypeId !== "all") where.goalTypeId = String(goalTypeId);
 
     const goals = await db.okrObjective.findMany({
@@ -1058,10 +1067,20 @@ hrPerformanceRouter.get("/reviews", requireAuth, async (req: AuthRequest, res: R
     const tenantId = req.user?.tenantId!;
     const { cycleId, employeeId, status, dateFrom, dateTo } = req.query;
     const db = getTenantDb();
+    const isAdmin = isHrOrAdminUser(req, ["hrm.performance", "performance.manage"]);
 
     const where: any = { cycle: { tenantId } };
+    if (!isAdmin) {
+      const callerEmp = await db.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!callerEmp) return res.json([]);
+      where.employeeId = callerEmp.id;
+    } else if (employeeId && employeeId !== "all") {
+      where.employeeId = String(employeeId);
+    }
     if (cycleId && cycleId !== "all") where.cycleId = String(cycleId);
-    if (employeeId && employeeId !== "all") where.employeeId = String(employeeId);
 
     const reviews = await db.okrReview.findMany({
       where,
@@ -1093,7 +1112,13 @@ hrPerformanceRouter.get("/reviews", requireAuth, async (req: AuthRequest, res: R
       orderBy: [{ reviewDate: "desc" }, { createdAt: "desc" }],
     });
 
-    let formatted = reviews.map(formatReviewRecord);
+    let formatted = reviews.map((rev: any) => {
+      const base = formatReviewRecord(rev);
+      if (!isAdmin && base.status !== "approved" && base.status !== "acknowledged") {
+        return { ...base, rating: null, ratingScore: null, feedbackText: null, comments: null };
+      }
+      return base;
+    });
     if (status && status !== "all") {
       const target = normalizeReviewStatus(String(status));
       formatted = formatted.filter((r) => r.status === target);

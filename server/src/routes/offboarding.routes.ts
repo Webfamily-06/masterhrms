@@ -1,10 +1,22 @@
 import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { RelievingLetterService } from "../services/relieving-letter.service";
 
 export const offboardingRouter = Router();
+
+// Enforce Auth, Tenant Context, and HR/Manager/Admin RBAC on all Offboarding routes
+offboardingRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrOrAdmin({
+    allowedPermissions: ["hrm.lifecycle", "hrm.offboarding", "offboarding.manage"],
+    deniedMessage: "Access denied: HR Administrator or Manager privileges are required for offboarding management.",
+  })
+);
 
 const DEFAULT_CHECKLIST_TEMPLATE = [
   { department: "IT", title: "Recover company laptop, monitors, and security keys" },
@@ -275,9 +287,18 @@ offboardingRouter.put("/exits/:id/clearance", requireAuth, async (req: AuthReque
 // PUT /api/offboarding/exits/:id/checklist/:itemId (Toggle Checklist Item)
 offboardingRouter.put("/exits/:id/checklist/:itemId", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const { itemId } = req.params;
+    const { id, itemId } = req.params;
     const { isCompleted } = req.body;
+    const tenantId = req.user?.tenantId;
     const userName = req.user?.email || "Manager";
+
+    const existingItem = await prisma.exitChecklistItem.findUnique({
+      where: { id: itemId },
+      include: { exit: { select: { id: true, tenantId: true } } },
+    });
+    if (!existingItem || existingItem.exitId !== id || (tenantId && existingItem.exit?.tenantId !== tenantId)) {
+      return res.status(404).json({ error: "Checklist item not found." });
+    }
 
     const updated = await prisma.exitChecklistItem.update({
       where: { id: itemId },

@@ -226,6 +226,7 @@ export default function HrMeetingsPage() {
 
   const { data: employees = [] } = useQuery<EmployeeOption[]>({
     queryKey: ["hr-employees-for-meetings"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/employees?limit=500");
       return unwrapArray<EmployeeOption>(res);
@@ -490,7 +491,7 @@ export default function HrMeetingsPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => router.push(`/hr/meetings/${m.id}`)}
+                            onClick={() => { if (!isEmployeePortal) router.push(`/hr/meetings/${m.id}`); }}
                             className="font-bold text-sm text-foreground hover:text-emerald-600 transition-colors text-left"
                           >
                             {m.title}
@@ -523,7 +524,7 @@ export default function HrMeetingsPage() {
                         <button
                           type="button"
                           title="View Details"
-                          onClick={() => router.push(`/hr/meetings/${m.id}`)}
+                          onClick={() => { if (!isEmployeePortal) router.push(`/hr/meetings/${m.id}`); }}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                         >
                           <Eye className="h-4 w-4" />

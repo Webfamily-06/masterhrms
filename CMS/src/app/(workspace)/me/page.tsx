@@ -1,7 +1,7 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
-import EmployeeDashboardPage from "@/src/app/(workspace)/employee-dashboard/page";
+import MeDashboardPage from "@/src/app/(workspace)/me/dashboard/page";
 
 
 
-export default EmployeeDashboardPage;
+export default MeDashboardPage;

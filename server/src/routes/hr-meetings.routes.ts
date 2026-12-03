@@ -2,6 +2,7 @@ import { Router, Response, NextFunction } from "express";
 import crypto from "crypto";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
+import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware.js";
 import { MeetingService } from "../services/meeting.service.js";
 import { AuditService } from "../services/audit.service.js";
 import { NotificationService } from "../services/notification.service.js";
@@ -481,9 +482,20 @@ function formatActionItem(a: any) {
 hrMeetingsRouter.get("/action-items", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    let scopedAssigneeId: string | undefined;
+    if (!isHrOrAdminUser(req, ["hrm.meetings", "meetings.manage"])) {
+      const callerEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!callerEmp) return res.json([]);
+      scopedAssigneeId = callerEmp.id;
+    }
+
     const items = await prisma.meetingActionItem.findMany({
       where: {
         tenantId,
+        ...(scopedAssigneeId ? { assigneeId: scopedAssigneeId } : {}),
         ...(req.query.meetingId && req.query.meetingId !== "all"
           ? { meetingId: String(req.query.meetingId) }
           : {}),
@@ -757,9 +769,27 @@ function formatMeetingRecord(m: any) {
 hrMeetingsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    let callerEmpId: string | undefined;
+    if (!isHrOrAdminUser(req, ["hrm.meetings", "meetings.manage"])) {
+      const callerEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!callerEmp) return res.json([]);
+      callerEmpId = callerEmp.id;
+    }
+
     const meetings = await prisma.meeting.findMany({
       where: {
         tenantId,
+        ...(callerEmpId
+          ? {
+              OR: [
+                { organizerId: callerEmpId },
+                { attendees: { some: { employeeId: callerEmpId } } },
+              ],
+            }
+          : {}),
         ...(req.query.roomId && req.query.roomId !== "all"
           ? { roomId: String(req.query.roomId) }
           : {}),

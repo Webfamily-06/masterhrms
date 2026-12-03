@@ -13,6 +13,7 @@ export interface CreateReminderParams {
 }
 
 export interface ReminderQueryFilters {
+  mine?: boolean;
   entityType?: string;
   completed?: boolean;
   priority?: string;
@@ -228,6 +229,10 @@ export class InternalRemindersService {
       tenantId,
       tag: { startsWith: "reminder:" },
     };
+
+    if (filters.mine && userId) {
+      where.userId = userId;
+    }
 
     if (filters.entityType && filters.entityType !== "ALL") {
       where.tag = this.formatTag(filters.entityType);

@@ -1148,12 +1148,21 @@ hrDocumentsRouter.get("/contracts/overview", requireAuth, async (req: AuthReques
 hrDocumentsRouter.get("/contracts", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const isAdmin = isHrOrAdminUser(req, ["hrm.documents", "documents.manage", "contracts.manage"]);
+    let scopedEmployeeId = req.query.employeeId && req.query.employeeId !== "all" ? String(req.query.employeeId) : undefined;
+    if (!isAdmin) {
+      const callerEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!callerEmp) return res.json([]);
+      scopedEmployeeId = callerEmp.id;
+    }
+
     const contracts = await prisma.employeeContract.findMany({
       where: {
         tenantId,
-        ...(req.query.employeeId && req.query.employeeId !== "all"
-          ? { employeeId: String(req.query.employeeId) }
-          : {}),
+        ...(scopedEmployeeId ? { employeeId: scopedEmployeeId } : {}),
         ...(req.query.contractTypeId && req.query.contractTypeId !== "all"
           ? { contractTypeId: String(req.query.contractTypeId) }
           : {}),
@@ -1511,15 +1520,24 @@ const ACK_INCLUDE = {
 hrDocumentsRouter.get("/acknowledgements", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const isAdmin = isHrOrAdminUser(req, ["hrm.documents", "documents.manage"]);
+    let scopedEmployeeId = req.query.employeeId && req.query.employeeId !== "all" ? String(req.query.employeeId) : undefined;
+    if (!isAdmin) {
+      const callerEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!callerEmp) return res.json([]);
+      scopedEmployeeId = callerEmp.id;
+    }
+
     const acks = await prisma.documentAcknowledgement.findMany({
       where: {
         tenantId,
         ...(req.query.documentId && req.query.documentId !== "all"
           ? { documentId: String(req.query.documentId) }
           : {}),
-        ...(req.query.employeeId && req.query.employeeId !== "all"
-          ? { employeeId: String(req.query.employeeId) }
-          : {}),
+        ...(scopedEmployeeId ? { employeeId: scopedEmployeeId } : {}),
       },
       include: ACK_INCLUDE,
       orderBy: { createdAt: "desc" },

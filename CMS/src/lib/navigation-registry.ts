@@ -90,7 +90,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "route": "/hr/approvals",
         "icon": "FileCheck",
         "order": 1,
-        "permission": "hr.manage"
+        "permission": "hrm.manage"
       },
       {
         "id": "hr-profile-changes",
@@ -100,7 +100,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "route": "/hr/requests/profile-changes",
         "icon": "ClipboardCheck",
         "order": 2,
-        "permission": "hr.employees.view"
+        "permission": "hrm.employees.view"
       }
     ]
   },

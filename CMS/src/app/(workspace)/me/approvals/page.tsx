@@ -83,7 +83,10 @@ function MeApprovalsPage() {
     queryFn: async () => {
       try {
         const res: any = await api.get("/api/v1/me/approvals");
-        return res || { toApprove: [], mySubmitted: [] };
+        return {
+          toApprove: res?.pendingAction || res?.toApprove || [],
+          mySubmitted: res?.submitted || res?.mySubmitted || [],
+        };
       } catch {
         return { toApprove: [], mySubmitted: [] };
       }
@@ -93,6 +96,13 @@ function MeApprovalsPage() {
   const leaves: any[] = teamApprovalsRes?.leaves || [];
   const regularizations: any[] = teamApprovalsRes?.regularizations || [];
   const changeRequests: any[] = teamApprovalsRes?.changeRequests || [];
+  const pendingPlatformApprovals: any[] = platformApprovalsRes?.toApprove || [];
+  const submittedRequests: any[] = platformApprovalsRes?.mySubmitted || [];
+  const q = search.trim().toLowerCase();
+  const filteredLeaves = leaves.filter((l) => !q || `${l.employee?.firstName} ${l.employee?.lastName} ${l.leaveType?.name} ${l.reason}`.toLowerCase().includes(q));
+  const filteredRegs = regularizations.filter((r) => !q || `${r.employee?.firstName} ${r.employee?.lastName} ${r.reason}`.toLowerCase().includes(q));
+  const filteredChanges = changeRequests.filter((c) => !q || `${c.employee?.firstName} ${c.employee?.lastName} ${c.fieldCategory || c.category}`.toLowerCase().includes(q));
+  const filteredPlatform = pendingPlatformApprovals.filter((p) => !q || `${p.entityType} ${p.notes || ""}`.toLowerCase().includes(q));
 
   // Mutations
   const leaveDecisionMutation = useMutation({
@@ -142,7 +152,7 @@ function MeApprovalsPage() {
 
   const genericDecisionMutation = useMutation({
     mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) => {
-      return await api.post(`/api/v1/shared/approvals/${id}/${action}`, { comments });
+      return await api.post(`/api/v1/shared/approvals/${id}/${action}`, { comment: comments, comments });
     },
     onSuccess: (_, vars) => {
       toast.success(vars.action === "approve" ? "Approval recorded" : "Request rejected");
@@ -183,7 +193,7 @@ function MeApprovalsPage() {
     profileChangeMutation.isPending ||
     genericDecisionMutation.isPending;
 
-  const totalPending = leaves.length + regularizations.length + changeRequests.length;
+  const totalPending = leaves.length + regularizations.length + changeRequests.length + pendingPlatformApprovals.length;
 
   return (
     <div className="space-y-6">
@@ -266,7 +276,7 @@ function MeApprovalsPage() {
             <div className="space-y-3">
               {/* Leave Requests */}
               {(entityFilter === "all" || entityFilter === "leave") &&
-                leaves.map((leave) => (
+                filteredLeaves.map((leave) => (
                   <Card key={`leave-${leave.id}`} className="hover:border-primary/40 transition-colors">
                     <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
                       <div className="space-y-1">
@@ -331,7 +341,7 @@ function MeApprovalsPage() {
 
               {/* Attendance Regularizations */}
               {(entityFilter === "all" || entityFilter === "regularization") &&
-                regularizations.map((reg) => (
+                filteredRegs.map((reg) => (
                   <Card key={`reg-${reg.id}`} className="hover:border-primary/40 transition-colors">
                     <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
                       <div className="space-y-1">
@@ -377,7 +387,7 @@ function MeApprovalsPage() {
 
               {/* Profile Change Requests */}
               {(entityFilter === "all" || entityFilter === "profile") &&
-                changeRequests.map((change) => (
+                filteredChanges.map((change) => (
                   <Card key={`change-${change.id}`} className="hover:border-primary/40 transition-colors">
                     <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
                       <div className="space-y-1">
@@ -420,6 +430,42 @@ function MeApprovalsPage() {
                     </CardContent>
                   </Card>
                 ))}
+
+              {entityFilter === "all" &&
+                filteredPlatform.map((item) => (
+                  <Card key={`platform-${item.id}`} className="hover:border-primary/40 transition-colors">
+                    <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline" className="bg-sky-500/10 text-sky-600 border-sky-500/20">
+                            {item.entityType || "Workflow"}
+                          </Badge>
+                          <span className="font-semibold text-sm">{item.title || item.entityId}</span>
+                        </div>
+                        {item.notes && <p className="text-xs text-muted-foreground">{item.notes}</p>}
+                      </div>
+                      <div className="flex items-center gap-2 self-end md:self-center">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200"
+                          onClick={() => openDecisionModal("generic", "reject", item.id, item.entityType || "Workflow")}
+                        >
+                          <X className="h-4 w-4 mr-1" />
+                          Reject
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                          onClick={() => openDecisionModal("generic", "approve", item.id, item.entityType || "Workflow")}
+                        >
+                          <Check className="h-4 w-4 mr-1" />
+                          Approve
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
             </div>
           )}
         </TabsContent>
@@ -433,9 +479,23 @@ function MeApprovalsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <p className="text-sm text-muted-foreground py-6 text-center">
-                All submitted workflow tickets and approvals will be displayed with real-time routing status.
-              </p>
+              {submittedRequests.length === 0 ? (
+                <p className="text-sm text-muted-foreground py-6 text-center">
+                  No workflow approval requests submitted yet.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {submittedRequests.map((req: any) => (
+                    <div key={req.id} className="flex items-center justify-between rounded-lg border border-border/80 p-3 text-xs">
+                      <div>
+                        <p className="font-semibold text-foreground">{req.entityType || "Workflow Request"}</p>
+                        <p className="text-muted-foreground">{req.notes || req.entityId}</p>
+                      </div>
+                      <Badge variant="outline" className="uppercase text-[10px]">{req.status}</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

@@ -1,5 +1,5 @@
 import { getApiBaseUrl } from './env';
-import { getSecureItem, STORAGE_KEYS } from './storage';
+import { getSecureItem, setSecureItem, STORAGE_KEYS } from './storage';
 
 export class ApiError extends Error {
   status: number;
@@ -22,6 +22,49 @@ export interface ApiRequestOptions {
   skipAuth?: boolean;
   tenantSlug?: string;
   timeoutMs?: number;
+  _retried?: boolean;
+}
+
+let inFlightRefresh: Promise<string | null> | null = null;
+
+async function tryRefreshAuthToken(baseUrl: string): Promise<string | null> {
+  if (inFlightRefresh) return inFlightRefresh;
+  inFlightRefresh = (async () => {
+    try {
+      const [refreshToken, sessionId] = await Promise.all([
+        getSecureItem(STORAGE_KEYS.REFRESH_TOKEN),
+        getSecureItem(STORAGE_KEYS.SESSION_ID),
+      ]);
+      if (!refreshToken || !sessionId) return null;
+      const resp = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-client-platform': 'mobile',
+          'x-mobile-app': 'true',
+        },
+        body: JSON.stringify({ refreshToken, sessionId }),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+      const nextToken = typeof data?.token === 'string' ? data.token : null;
+      if (!nextToken) return null;
+      await setSecureItem(STORAGE_KEYS.AUTH_TOKEN, nextToken);
+      if (typeof data?.refreshToken === 'string') {
+        await setSecureItem(STORAGE_KEYS.REFRESH_TOKEN, data.refreshToken);
+      }
+      if (typeof data?.sessionId === 'string') {
+        await setSecureItem(STORAGE_KEYS.SESSION_ID, data.sessionId);
+      }
+      return nextToken;
+    } catch {
+      return null;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+  return inFlightRefresh;
 }
 
 export async function apiRequest<T = unknown>(
@@ -68,6 +111,20 @@ export async function apiRequest<T = unknown>(
       parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
     } catch {
       parsed = null;
+    }
+
+    if (response.status === 401 && !options.skipAuth && !options._retried) {
+      const refreshedToken = await tryRefreshAuthToken(baseUrl);
+      if (refreshedToken) {
+        return apiRequest<T>(path, {
+          ...options,
+          _retried: true,
+          headers: {
+            ...(options.headers || {}),
+            Authorization: `Bearer ${refreshedToken}`,
+          },
+        });
+      }
     }
 
     if (!response.ok) {

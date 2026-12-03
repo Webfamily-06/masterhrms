@@ -94,11 +94,11 @@ export const hrmsApi = {
     });
   },
 
-  async refreshAccessToken(refreshToken: string) {
+  async refreshAccessToken(refreshToken: string, sessionId?: string | null) {
     return apiRequest<Record<string, unknown>>('/api/v1/auth/refresh', {
       method: 'POST',
       skipAuth: true,
-      body: { refreshToken },
+      body: { refreshToken, ...(sessionId ? { sessionId } : {}) },
     });
   },
 
@@ -161,14 +161,21 @@ export const hrmsApi = {
     selfiePhotoUrl?: string | null;
     note?: string;
   }) {
-    const endpoint =
-      payload.captureMode === 'selfie_mobile' || payload.captureMode === 'field_gps'
-        ? '/api/v1/me/smart-attendance/punch'
-        : payload.punchType === 'check_in'
-          ? '/api/v1/me/attendance/check-in'
-          : '/api/v1/me/attendance/check-out';
-
-    return apiRequest<Record<string, unknown>>(endpoint, { method: 'POST', body: payload });
+    if (payload.captureMode === 'selfie_mobile' || payload.captureMode === 'field_gps') {
+      return apiRequest<Record<string, unknown>>('/api/v1/me/smart-attendance/punch', {
+        method: 'POST',
+        body: payload,
+      });
+    }
+    return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/punch', {
+      method: 'POST',
+      body: {
+        type: payload.punchType,
+        latitude: payload.latitude ?? undefined,
+        longitude: payload.longitude ?? undefined,
+        notes: payload.note || (payload.captureMode === 'wfh' ? 'Work From Home' : undefined),
+      },
+    });
   },
 
   async syncOfflinePunches(punches: OfflinePunchItem[]) {
@@ -190,9 +197,9 @@ export const hrmsApi = {
   },
 
   async sendChatMessage(threadId: string, content: string) {
-    return apiRequest<Record<string, unknown>>(`/api/chat/conversations/${encodeURIComponent(threadId)}/messages`, {
+    return apiRequest<Record<string, unknown>>('/api/chat/messages', {
       method: 'POST',
-      body: { content },
+      body: { threadId, content },
     });
   },
 
@@ -222,7 +229,7 @@ export const hrmsApi = {
 
   async toggleTask(id: string, completed: boolean) {
     return apiRequest<Record<string, unknown>>(`/api/todos/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
+      method: 'PUT',
       body: { completed },
     });
   },
@@ -268,10 +275,22 @@ export const hrmsApi = {
     });
   },
 
-  async toggleTodoItem(id: string, completed: boolean) {
+  async toggleTodoItem(
+    idOrItem: string | { id: string; sourceDomain?: string; sourceId?: string },
+    completed: boolean
+  ) {
+    const item = typeof idOrItem === 'string' ? { id: idOrItem } : idOrItem;
+    const sourceDomain = item.sourceDomain || 'todo';
+    const sourceId = item.sourceId || item.id;
     return apiRequest<Record<string, unknown>>('/api/v1/me/todo/items/status', {
       method: 'PATCH',
-      body: { id, completed },
+      body: {
+        id: item.id,
+        sourceDomain,
+        sourceId,
+        completed,
+        status: completed ? 'completed' : 'pending',
+      },
     });
   },
 
@@ -299,8 +318,38 @@ export const hrmsApi = {
   },
 
   async getTeamApprovals() {
-    const res = await apiRequest<unknown>('/api/v1/me/team/approvals');
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/team/approvals');
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      const leaves = Array.isArray(data.leaves)
+        ? (data.leaves as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: 'leave' }))
+        : [];
+      const regularizations = Array.isArray(data.regularizations)
+        ? (data.regularizations as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: 'regularization' }))
+        : [];
+      const changeRequests = Array.isArray(data.changeRequests)
+        ? (data.changeRequests as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: 'profile_change' }))
+        : [];
+      return [...leaves, ...regularizations, ...changeRequests];
+    }
     return asArray<Record<string, unknown>>(res, ['approvals', 'items', 'leaves']);
+  },
+
+  async actionTeamApproval(
+    id: string,
+    action: 'approve' | 'reject',
+    requestKind: 'leave' | 'regularization' | 'profile_change' = 'leave'
+  ) {
+    const segment =
+      requestKind === 'regularization'
+        ? 'regularizations'
+        : requestKind === 'profile_change'
+          ? 'profile-changes'
+          : 'leaves';
+    return apiRequest<Record<string, unknown>>(`/api/v1/me/team/${segment}/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      body: { action },
+    });
   },
 
   async actionTeamLeave(id: string, action: 'approve' | 'reject') {
@@ -323,18 +372,24 @@ export const hrmsApi = {
   async requestEwaDrawdown(amount: number) {
     return apiRequest<Record<string, unknown>>('/api/me/ewa/drawdown', {
       method: 'POST',
-      body: { amount },
+      body: { requestedAmountInr: amount, amount },
     });
   },
 
   async getDirectory() {
-    const res = await apiRequest<unknown>('/api/v1/me/team');
-    return asArray<Record<string, unknown>>(res, ['members', 'team', 'employees', 'items']);
+    const res = await apiRequest<unknown>('/api/v1/me/employees');
+    return asArray<Record<string, unknown>>(res, ['employees', 'members', 'team', 'items']);
   },
 
   async getAssets() {
     const res = await apiRequest<unknown>('/api/v1/me/assets');
-    return asArray<Record<string, unknown>>(res, ['assets', 'assignments', 'items']);
+    const direct = asArray<Record<string, unknown>>(res, ['assets', 'assignments', 'items']);
+    if (direct.length > 0) return direct;
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    if (data && typeof data === 'object' && Array.isArray(data.assignedAssets)) {
+      return data.assignedAssets as Record<string, unknown>[];
+    }
+    return [];
   },
 
   async getDocuments() {
@@ -372,7 +427,7 @@ export const hrmsApi = {
   async updateLanguagePreference(language: string) {
     return apiRequest<Record<string, unknown>>('/api/me/vernacular/preference', {
       method: 'PUT',
-      body: { language },
+      body: { preferredLocale: language, language },
     });
   },
 

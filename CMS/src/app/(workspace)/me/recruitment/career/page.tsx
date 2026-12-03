@@ -53,7 +53,12 @@ export default function MeCareerPage() {
 
   const submitMutation = useMutation({
     mutationFn: async (payload: any) => {
-      return await api.post("/hr/recruitment/referrals", payload);
+      return await api.post("/hr/recruitment/referrals", {
+        ...payload,
+        candidateName: payload.candidateName || payload.refereeName,
+        candidateEmail: payload.candidateEmail || payload.refereeEmail,
+        candidatePhone: payload.candidatePhone || payload.refereePhone,
+      });
     },
     onSuccess: () => {
       toast.success("Referral submitted successfully!");

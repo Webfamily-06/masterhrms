@@ -61,43 +61,7 @@ export default function MyDailyReportPage() {
     queryFn: async () => {
       const res = await api.get('/attendance/my-daily-reports');
       const data = res?.data || res || [];
-      return Array.isArray(data) && data.length > 0
-        ? data
-        : [
-            {
-              id: 'dr-1',
-              date: format(new Date(), 'yyyy-MM-dd'),
-              hours: 8,
-              tasksCompleted: 4,
-              summary: 'Completed client API endpoints, resolved 2 blocking tickets in Sprint backlog.',
-              blockers: 'None. Awaiting staging deployment keys.',
-              planForTomorrow: 'Proceed with performance profiling and unit tests.',
-              status: 'submitted',
-              submittedAt: new Date().toISOString(),
-            },
-            {
-              id: 'dr-2',
-              date: format(new Date(Date.now() - 86400000), 'yyyy-MM-dd'),
-              hours: 8.5,
-              tasksCompleted: 5,
-              summary: 'Refactored auth token renewal logic and improved error state handling.',
-              blockers: 'None.',
-              planForTomorrow: 'Begin integration review.',
-              status: 'approved',
-              submittedAt: new Date(Date.now() - 86400000).toISOString(),
-            },
-            {
-              id: 'dr-3',
-              date: format(new Date(Date.now() - 172800000), 'yyyy-MM-dd'),
-              hours: 7.5,
-              tasksCompleted: 3,
-              summary: 'Drafted architecture specs and participated in daily standup.',
-              blockers: 'VPN connection drop in the morning.',
-              planForTomorrow: 'Complete component testing.',
-              status: 'approved',
-              submittedAt: new Date(Date.now() - 172800000).toISOString(),
-            },
-          ];
+      return Array.isArray(data) ? data : [];
     },
   });
 

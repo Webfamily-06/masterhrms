@@ -25,8 +25,8 @@ function MeRecruitmentOverviewPage() {
     queryKey: ["me-recruitment-jobs-overview"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/v1/recruitment/job-postings");
-        return Array.isArray(res?.data) ? res.data : [];
+        const res: any = await api.get("/me/recruitment/job-postings");
+        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       } catch {
         return [];
       }
@@ -83,7 +83,7 @@ function MeRecruitmentOverviewPage() {
       <StatsOverviewGrid>
         <StatCard
           title="Open Postings"
-          value={jobs.length || 6}
+          value={jobs.length}
           icon={<Briefcase className="h-5 w-5" />}
           description="Active internal requisitions"
         />

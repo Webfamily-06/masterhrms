@@ -32,12 +32,19 @@ export default function MeOnboardingPage() {
   });
 
   const markCompleteMutation = useMutation({
-    mutationFn: async (taskId: string) => {
-      return await api.post(`/hr/recruitment/candidate-onboarding/tasks/${taskId}`, { status: "verified" });
+    mutationFn: async (task: any) => {
+      const onboardingId = task.onboardingId || task.onboarding?.id;
+      if (!onboardingId) throw new Error("Missing onboarding reference for task");
+      return await api.put(`/hr/recruitment/candidate-onboarding/${onboardingId}/tasks/${task.id}`, {
+        status: "verified",
+      });
     },
     onSuccess: () => {
       toast.success("Task marked as completed");
       queryClient.invalidateQueries({ queryKey: ["me-onboarding-tasks"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Failed to update onboarding task");
     },
   });
 
@@ -93,7 +100,7 @@ export default function MeOnboardingPage() {
                       {task.status !== "verified" && (
                         <Button
                           size="sm"
-                          onClick={() => markCompleteMutation.mutate(task.id)}
+                          onClick={() => markCompleteMutation.mutate(task)}
                           className="text-xs gap-1 bg-primary hover:bg-primary/90 text-primary-foreground"
                         >
                           <CheckCircle2 className="h-3 w-3" /> Mark Done

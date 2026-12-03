@@ -51,7 +51,7 @@ export default function EmployeeCertificationsPage() {
     queryKey: ["my-training-certifications"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/training/certifications");
+        const res: any = await api.get("/api/v1/me/training/certifications");
         return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       } catch {
         return [];
@@ -69,7 +69,7 @@ export default function EmployeeCertificationsPage() {
     return c.employeeId === currentEmpId || c.employee?.id === currentEmpId || c.employee?.email === currentEmail;
   });
 
-  const displayList = myCerts.length > 0 ? myCerts : allCerts;
+  const displayList = allCerts;
 
   const filtered = displayList.filter((c: any) => {
     if (!search.trim()) return true;

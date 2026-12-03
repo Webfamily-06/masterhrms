@@ -191,13 +191,14 @@ export default function HrDocumentsPage() {
   const { data: documents = [], isLoading } = useQuery<HrDocumentItem[]>({
     queryKey: ["hr-company-documents"],
     queryFn: async () => {
-      const res = await api.get("/hr/documents");
+      const res = await api.get(isEmployeePortal ? "/me/documents" : "/hr/documents");
       return unwrapArray<HrDocumentItem>(res);
     },
   });
 
   const { data: categories = [] } = useQuery<CategoryOption[]>({
     queryKey: ["hr-document-categories-for-vault"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/documents/categories");
       return unwrapArray<CategoryOption>(res);

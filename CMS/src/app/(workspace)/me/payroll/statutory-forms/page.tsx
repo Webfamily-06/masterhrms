@@ -1,7 +1,7 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, getAuthToken } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,31 @@ export default function MeStatutoryFormsPage() {
 
   const employeeInfo = formsData?.employeeInfo;
   const forms = formsData?.availableForms || [];
+
+  const handleDownloadForm = async (code: string) => {
+    try {
+      const token = getAuthToken();
+      const resp = await fetch(`/api/v1/me/payroll/statutory-forms/${encodeURIComponent(code)}/download`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.error || "Download failed");
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${code}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`${code} downloaded`);
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to download ${code}`);
+    }
+  };
 
   return (
     <div className="w-full space-y-6">
@@ -77,7 +102,7 @@ export default function MeStatutoryFormsPage() {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => toast.success(`Downloading ${f.code} document...`)}
+                  onClick={() => handleDownloadForm(f.code)}
                   className="gap-1"
                 >
                   <Download className="h-3.5 w-3.5" /> Download PDF

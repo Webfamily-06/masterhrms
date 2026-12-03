@@ -30,8 +30,8 @@ function HrRecruitmentOverviewPage() {
     queryKey: ["hr-recruitment-jobs-overview"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/v1/recruitment/job-postings");
-        return Array.isArray(res?.data) ? res.data : [];
+        const res: any = await api.get("/hr/recruitment/job-postings");
+        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       } catch {
         return [];
       }
@@ -109,7 +109,7 @@ function HrRecruitmentOverviewPage() {
       <StatsOverviewGrid>
         <StatCard
           title="Active Requisitions"
-          value={jobs.length || 14}
+          value={jobs.length}
           icon={<Briefcase className="h-5 w-5" />}
           description="Open job vacancies"
         />

@@ -56,7 +56,10 @@ export default function MeInterviewsPage() {
 
   const submitScorecardMutation = useMutation({
     mutationFn: async (payload: any) => {
-      return await api.post(`/hr/recruitment/interviews/${selectedInterview.id}/scorecard`, payload);
+      return await api.post(`/hr/recruitment/interviews/${selectedInterview.id}/scorecard`, {
+        ...payload,
+        score: Number(payload.score ?? payload.rating ?? 4),
+      });
     },
     onSuccess: () => {
       toast.success("Interview feedback submitted successfully");

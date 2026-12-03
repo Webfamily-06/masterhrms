@@ -118,10 +118,33 @@ meRecruitmentRouter.get("/interviews", requireAuth, async (req: AuthRequest, res
 meRecruitmentRouter.get("/onboarding", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const userId = req.user?.userId || (req.user as any)?.id;
+    const userEmail = req.user?.email ? String(req.user.email).trim() : "";
     const db = getTenantDb();
 
+    const employee = userId
+      ? await db.employee.findFirst({ where: { tenantId, userId }, select: { id: true } })
+      : null;
+
+    const onboardingFilters: any[] = [];
+    if (employee) {
+      onboardingFilters.push({ hrOwnerId: employee.id }, { buddyId: employee.id });
+    }
+    if (userEmail) {
+      onboardingFilters.push({ candidate: { email: userEmail } });
+    }
+
+    if (onboardingFilters.length === 0) {
+      return res.json([]);
+    }
+
     const tasks = await db.candidateOnboardingTask.findMany({
-      where: { tenantId },
+      where: {
+        tenantId,
+        onboarding: {
+          OR: onboardingFilters,
+        },
+      },
       include: {
         onboarding: {
           include: {
@@ -146,10 +169,31 @@ meRecruitmentRouter.get("/onboarding", requireAuth, async (req: AuthRequest, res
 meRecruitmentRouter.get("/assessments", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const userId = req.user?.userId || (req.user as any)?.id;
+    const userEmail = req.user?.email ? String(req.user.email).trim() : "";
     const db = getTenantDb();
 
+    const employee = userId
+      ? await db.employee.findFirst({ where: { tenantId, userId }, select: { id: true } })
+      : null;
+
+    const assessmentFilters: any[] = [];
+    if (employee) {
+      assessmentFilters.push({ evaluatorId: employee.id });
+    }
+    if (userEmail) {
+      assessmentFilters.push({ candidate: { email: userEmail } });
+    }
+
+    if (assessmentFilters.length === 0) {
+      return res.json([]);
+    }
+
     const assessments = await db.candidateAssessment.findMany({
-      where: { tenantId },
+      where: {
+        tenantId,
+        OR: assessmentFilters,
+      },
       include: {
         template: true,
         candidate: true,

@@ -16,7 +16,8 @@ export default function MePerformanceCyclesPage() {
     queryKey: ["me-performance-cycles"],
     queryFn: async () => {
       const res = await api.get("/api/v1/hr/performance/cycles");
-      return Array.isArray(res.data) ? res.data : [];
+      const list = Array.isArray(res) ? res : (res as any)?.data;
+      return Array.isArray(list) ? list : [];
     },
   });
 

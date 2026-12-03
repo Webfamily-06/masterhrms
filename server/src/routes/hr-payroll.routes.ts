@@ -28,9 +28,6 @@ import { LeaveEncashmentCompOffService } from "../services/leave-encashment-comp
 
 export const hrPayrollRouter = Router();
 
-// Apply Auth & Tenant Context to all HR Payroll Endpoints
-hrPayrollRouter.use(requireAuth, resolveTenantContext);
-
 const HR_PAYROLL_ADMIN_ROLES = [
   "super_admin",
   "tenant_admin",
@@ -49,6 +46,9 @@ function requirePayrollAdmin(req: AuthRequest, res: Response, next: any) {
   if (roles.some((r) => HR_PAYROLL_ADMIN_ROLES.includes(String(r).toLowerCase()))) return next();
   return res.status(403).json({ error: "Forbidden: HR or Payroll Admin role required." });
 }
+
+// Apply Auth, Tenant Context, and Payroll Admin RBAC to all HR Payroll Endpoints
+hrPayrollRouter.use(requireAuth, resolveTenantContext, requirePayrollAdmin);
 
 function isBasicEntryName(name?: string | null, code?: string | null): boolean {
   const c = String(code || "").trim().toUpperCase();
@@ -149,7 +149,7 @@ function normalizePayslipBreakdown(ps: any, snap?: any) {
 // 1. PAYROLL RUNS LIFECYCLE (HR-PAY-02) — FULL REST CRUD
 // =========================================================================
 
-const EMPLOYEE_AVATAR_SELECT = {
+export const EMPLOYEE_AVATAR_SELECT = {
   id: true,
   employeeCode: true,
   firstName: true,
@@ -2424,7 +2424,7 @@ hrPayrollRouter.post("/runs/:id/publish", async (req: AuthRequest, res: Response
 /**
  * GET /payslips — List payslips with month, year, employee, status, search filters & counts
  */
-function enrichPayslip(ps: any) {
+export function enrichPayslip(ps: any) {
   const norm = normalizePayslipBreakdown(ps);
   const bd = norm.bd;
   const year = Number(ps.periodYear || new Date().getFullYear());
@@ -2641,15 +2641,23 @@ function fmtDateShortMon(raw?: string | Date | null): string {
 /**
  * GET /payslips/:id/download/pdf — Reference-layout Payslip PDF with Tenant Logo, Company Details & INR
  */
-hrPayrollRouter.get("/payslips/:id/download/pdf", async (req: AuthRequest, res: Response) => {
+export async function servePayslipPdf(
+  req: AuthRequest,
+  res: Response,
+  scope?: { employeeId?: string; publishedOnly?: boolean }
+) {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
 
+    const where: any = { id: req.params.id, tenantId };
+    if (scope?.employeeId) where.employeeId = scope.employeeId;
+    if (scope?.publishedOnly) where.isPublished = true;
+
     const db = getTenantDb();
     const [raw, tenant, companySettings] = await Promise.all([
       db.payslip.findFirst({
-        where: { id: req.params.id, tenantId },
+        where,
         include: {
           employee: {
             select: {
@@ -2986,19 +2994,31 @@ hrPayrollRouter.get("/payslips/:id/download/pdf", async (req: AuthRequest, res: 
     console.error("[hr-payroll] PDF download error:", err);
     return res.status(500).json({ error: err.message || "Failed to generate PDF payslip" });
   }
-});
+}
+
+hrPayrollRouter.get("/payslips/:id/download/pdf", (req: AuthRequest, res: Response) =>
+  servePayslipPdf(req, res)
+);
 
 /**
  * GET /payslips/:id/download/excel — Real Excel (.xlsx) payslip (INR) from live DB data
  */
-hrPayrollRouter.get("/payslips/:id/download/excel", async (req: AuthRequest, res: Response) => {
+export async function servePayslipExcel(
+  req: AuthRequest,
+  res: Response,
+  scope?: { employeeId?: string; publishedOnly?: boolean }
+) {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
 
+    const where: any = { id: req.params.id, tenantId };
+    if (scope?.employeeId) where.employeeId = scope.employeeId;
+    if (scope?.publishedOnly) where.isPublished = true;
+
     const db = getTenantDb();
     const raw = await db.payslip.findFirst({
-      where: { id: req.params.id, tenantId },
+      where,
       include: { employee: { select: EMPLOYEE_AVATAR_SELECT } },
     });
     if (!raw) return res.status(404).json({ error: "Payslip not found" });
@@ -3065,7 +3085,11 @@ hrPayrollRouter.get("/payslips/:id/download/excel", async (req: AuthRequest, res
     console.error("[hr-payroll] Excel download error:", err);
     return res.status(500).json({ error: err.message || "Failed to generate Excel payslip" });
   }
-});
+}
+
+hrPayrollRouter.get("/payslips/:id/download/excel", (req: AuthRequest, res: Response) =>
+  servePayslipExcel(req, res)
+);
 
 /**
  * GET /payslips/:id — Single payslip detail

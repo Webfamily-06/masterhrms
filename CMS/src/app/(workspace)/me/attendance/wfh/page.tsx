@@ -72,15 +72,15 @@ export default function EmployeeWorkFromHomePage() {
   const currentEmail = profile?.email;
 
   const myRecords = allRecords.filter((r: any) => {
-    if (!currentEmpId && !currentEmail) return true;
+    if (!currentEmpId && !currentEmail) return false;
     return r.employeeId === currentEmpId || r.employee?.id === currentEmpId || r.employee?.email === currentEmail;
   });
 
-  const displayList = myRecords.length > 0 ? myRecords : allRecords;
+  const displayList = myRecords;
 
   // Mutation
   const createMut = useMutation({
-    mutationFn: (payload: any) => api.post("/wfh", { ...payload, employeeId: profile?.id }),
+    mutationFn: (payload: any) => api.post("/wfh", payload),
     onSuccess: () => {
       toast.success("Work from home application submitted!");
       qc.invalidateQueries({ queryKey: ["my-wfh-requests"] });

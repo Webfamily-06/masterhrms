@@ -156,7 +156,7 @@ export default function HrTransfersPage() {
   const { data: transfers = [], isLoading } = useQuery({
     queryKey: ["hr-lifecycle-transfers"],
     queryFn: async () => {
-      const res = await api.get("/hr/lifecycle/transfers");
+      const res = await api.get(isEmployeePortal ? "/me/lifecycle/transfers" : "/hr/lifecycle/transfers");
       return unwrapArray(res);
     },
   });
@@ -164,6 +164,7 @@ export default function HrTransfersPage() {
   const { data: employees = [] } = useQuery({
     queryKey: ["hr-employees-list-quick"],
     queryFn: async () => {
+      if (isEmployeePortal) return [];
       const res = await api.get("/hr/employees?limit=300");
       return unwrapArray(res);
     },
@@ -195,7 +196,7 @@ export default function HrTransfersPage() {
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: async (payload: any) => api.post("/hr/lifecycle/transfers", payload),
+    mutationFn: async (payload: any) => api.post(isEmployeePortal ? "/me/lifecycle/transfers/request" : "/hr/lifecycle/transfers", payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-lifecycle-transfers"] });
       toast.success("Employee transfer created.");

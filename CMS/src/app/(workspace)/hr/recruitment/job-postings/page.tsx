@@ -262,12 +262,16 @@ export default function HrJobPostingsPage() {
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="space-y-1">
-                          <Link
-                            href={`/hr/recruitment/job-postings/${job.id}`}
-                            className="text-xs font-semibold text-foreground hover:text-emerald-600 transition-colors block"
-                          >
-                            {job.title}
-                          </Link>
+                          {isEmployeePortal ? (
+                            <span className="text-xs font-semibold text-foreground block">{job.title}</span>
+                          ) : (
+                            <Link
+                              href={`/hr/recruitment/job-postings/${job.id}`}
+                              className="text-xs font-semibold text-foreground hover:text-emerald-600 transition-colors block"
+                            >
+                              {job.title}
+                            </Link>
+                          )}
                           <span className="inline-flex items-center px-2 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20 text-[10px] font-semibold tracking-wide">
                             {job.jobCode || `JOB-${String(idx + 1).padStart(5, "0")}`}
                           </span>
@@ -316,15 +320,15 @@ export default function HrJobPostingsPage() {
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center justify-end gap-1.5">
-                          <Link
-                            href={`/hr/recruitment/job-postings/${job.id}`}
-                            title="View Job Posting"
-                            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-sky-600 hover:bg-sky-500/10 transition-colors"
-                          >
-                            <i className="ph ph-eye text-[15px]" />
-                          </Link>
                           {!isEmployeePortal && (
                             <>
+                              <Link
+                                href={`/hr/recruitment/job-postings/${job.id}`}
+                                title="View Job Posting"
+                                className="h-7 w-7 inline-flex items-center justify-center rounded-md text-sky-600 hover:bg-sky-500/10 transition-colors"
+                              >
+                                <i className="ph ph-eye text-[15px]" />
+                              </Link>
                               <Link
                                 href={`/hr/recruitment/job-postings/${job.id}/edit`}
                                 title="Edit Job Posting"

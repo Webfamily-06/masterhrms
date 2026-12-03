@@ -81,16 +81,17 @@ export default function BiometricUnlockScreen() {
         return;
       }
 
+      const sessionId = useAppStore.getState().sessionId;
       if (refreshToken) {
         try {
-          const refreshed = await hrmsApi.refreshAccessToken(refreshToken);
+          const refreshed = await hrmsApi.refreshAccessToken(refreshToken, sessionId);
           const nextToken = String(refreshed.token || token);
           await setSession({
             token: nextToken,
             refreshToken:
               typeof refreshed.refreshToken === 'string' ? refreshed.refreshToken : refreshToken,
             sessionId:
-              typeof refreshed.sessionId === 'string' ? refreshed.sessionId : undefined,
+              typeof refreshed.sessionId === 'string' ? refreshed.sessionId : sessionId || undefined,
             user,
           });
         } catch {

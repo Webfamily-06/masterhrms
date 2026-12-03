@@ -4,6 +4,7 @@ import { Stack } from 'expo-router';
 import { DarkTheme as NavDarkTheme, DefaultTheme as NavDefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import * as SplashScreen from 'expo-splash-screen';
 import NetInfo from '@react-native-community/netinfo';
+import { hrmsApi } from '@/services/hrms-api';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -45,6 +46,7 @@ export default function RootLayout() {
   const hydrate = useAppStore((s) => s.hydrate);
   const hydrated = useAppStore((s) => s.hydrated);
   const setOnline = useAppStore((s) => s.setOnline);
+  const clearOfflineQueue = useAppStore((s) => s.clearOfflineQueue);
   const themeMode = useAppStore((s) => s.themeMode);
   const systemScheme = useColorScheme();
 
@@ -56,10 +58,16 @@ export default function RootLayout() {
     const unsub = NetInfo.addEventListener((state) => {
       if (typeof state.isConnected === 'boolean') {
         setOnline(state.isConnected);
+        if (state.isConnected) {
+          const pending = useAppStore.getState().offlineQueue;
+          if (pending.length > 0 && useAppStore.getState().token) {
+            void hrmsApi.syncOfflinePunches(pending).then(() => clearOfflineQueue()).catch(() => {});
+          }
+        }
       }
     });
     return () => unsub();
-  }, [setOnline]);
+  }, [setOnline, clearOfflineQueue]);
 
   useEffect(() => {
     if ((fontsLoaded || fontError) && hydrated) {

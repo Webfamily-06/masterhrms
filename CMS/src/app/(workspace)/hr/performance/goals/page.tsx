@@ -151,13 +151,14 @@ export default function HrPerformanceGoalsPage() {
   const { data: goals = [], isLoading } = useQuery<GoalRecord[]>({
     queryKey: ["hr-performance-goals"],
     queryFn: async () => {
-      const res = await api.get("/hr/performance/goals");
+      const res = await api.get(isEmployeePortal ? "/me/performance/goals" : "/hr/performance/goals");
       return unwrapArray<GoalRecord>(res);
     },
   });
 
   const { data: employees = [] } = useQuery<any[]>({
     queryKey: ["hr-employees-list-goals"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/employees?limit=300");
       return unwrapArray(res);
@@ -166,6 +167,7 @@ export default function HrPerformanceGoalsPage() {
 
   const { data: goalTypes = [] } = useQuery<GoalTypeRecord[]>({
     queryKey: ["hr-performance-goal-types"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/performance/goal-types");
       return unwrapArray<GoalTypeRecord>(res);

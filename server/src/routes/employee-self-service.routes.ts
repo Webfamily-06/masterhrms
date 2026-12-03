@@ -18,10 +18,44 @@ import { LeaveService, LeaveHttpError } from "../services/leave.service";
 
 export const employeeSelfServiceRouter = Router();
 
-// Apply auth, workspace tenant context, and employee resolution to all /api/v1/me/* endpoints
+// Apply auth and workspace tenant context to all /api/v1/me/* endpoints,
+// and run requireEmployee ONLY on paths handled directly by employeeSelfServiceRouter
+// so delegated routers (platformFoundationRouter, meAssetsRouter, meDocumentsRouter, etc.) are never blocked.
 employeeSelfServiceRouter.use(requireAuth);
 employeeSelfServiceRouter.use(resolveTenantContext);
-employeeSelfServiceRouter.use(requireEmployee as any);
+const ESS_DIRECT_PREFIXES = [
+  "/profile",
+  "/dashboard",
+  "/attendance/check-in",
+  "/attendance/check-out",
+  "/regularizations",
+  "/leaves",
+  "/leave-balance",
+  "/payslips",
+  "/tax-declaration",
+  "/okrs",
+  "/awards",
+  "/trainings",
+  "/documents/request",
+  "/document-requests",
+  "/assets/request",
+  "/assets-overview",
+  "/resignation",
+  "/tickets",
+  "/team",
+  "/organization",
+  "/employees",
+  "/finance-widgets",
+  "/widgets",
+  "/live-activities",
+];
+employeeSelfServiceRouter.use((req, res, next) => {
+  const handlesPath = ESS_DIRECT_PREFIXES.some(
+    (prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`)
+  );
+  if (!handlesPath) return next();
+  return (requireEmployee as any)(req, res, next);
+});
 
 /**
  * GET /api/v1/me/profile
@@ -1619,10 +1653,10 @@ employeeSelfServiceRouter.get("/trainings", async (req: EmployeeAuthRequest, res
 });
 
 /**
- * GET /api/v1/me/documents
- * Returns employee document requests and letters
+ * GET /api/v1/me/document-requests
+ * Legacy document request list (kept distinct from /me/documents which serves CompanyDocument[]).
  */
-employeeSelfServiceRouter.get("/documents", async (req: EmployeeAuthRequest, res: Response) => {
+employeeSelfServiceRouter.get("/document-requests", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
 
@@ -1680,10 +1714,10 @@ employeeSelfServiceRouter.post("/documents/request", async (req: EmployeeAuthReq
 // ==========================================
 
 /**
- * GET /api/v1/me/assets
- * Lists assigned physical assets and pending equipment requests
+ * GET /api/v1/me/assets-overview
+ * Legacy summary of assigned physical assets and pending equipment requests (distinct from GET /me/assets flat assignments)
  */
-employeeSelfServiceRouter.get("/assets", async (req: EmployeeAuthRequest, res: Response) => {
+employeeSelfServiceRouter.get("/assets-overview", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
 

@@ -1,6 +1,6 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -44,14 +44,40 @@ export default function MeTaxPage() {
   // Form State
   const [formState, setFormState] = useState({
     taxRegime: declaration?.taxRegime || "new",
-    section80C: declaration ? Number(declaration.section80C) : 150000,
-    section80D: declaration ? Number(declaration.section80D) : 25000,
+    section80C: declaration ? Number(declaration.section80C) : 0,
+    section80D: declaration ? Number(declaration.section80D) : 0,
     section80G: declaration ? Number(declaration.section80G) : 0,
-    houseRentPaid: declaration ? Number(declaration.houseRentPaid) : 180000,
+    houseRentPaid: declaration ? Number(declaration.houseRentPaid) : 0,
     landlordPan: declaration?.landlordPan || "",
     landlordName: declaration?.landlordName || "",
     homeLoanInterest: declaration ? Number(declaration.homeLoanInterest) : 0,
   });
+
+  useEffect(() => {
+    if (!declaration) {
+      setFormState({
+        taxRegime: "new",
+        section80C: 0,
+        section80D: 0,
+        section80G: 0,
+        houseRentPaid: 0,
+        landlordPan: "",
+        landlordName: "",
+        homeLoanInterest: 0,
+      });
+      return;
+    }
+    setFormState({
+      taxRegime: declaration.taxRegime || "new",
+      section80C: Number(declaration.section80C || 0),
+      section80D: Number(declaration.section80D || 0),
+      section80G: Number(declaration.section80G || 0),
+      houseRentPaid: Number(declaration.houseRentPaid || 0),
+      landlordPan: declaration.landlordPan || "",
+      landlordName: declaration.landlordName || "",
+      homeLoanInterest: Number(declaration.homeLoanInterest || 0),
+    });
+  }, [declaration, selectedFy]);
 
   const submitMutation = useMutation({
     mutationFn: async (payload: any) => {

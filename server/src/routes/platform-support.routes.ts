@@ -3,7 +3,7 @@ import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = rawPrisma || proxiedPrisma;
 import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
-import { isTenantAdminRole, writeSuperAuditLog } from "../lib/super-audit";
+import { isTenantAdminRole, isWorkspaceAdminUser, writeSuperAuditLog } from "../lib/super-audit";
 
 export const platformSupportRouter = Router();
 
@@ -111,6 +111,12 @@ platformSupportRouter.post("/tickets", requireAuth, async (req: AuthRequest, res
       const exists = await prisma.tenant.findUnique({ where: { id: targetTenantId }, select: { id: true } });
       if (!exists) return res.status(404).json({ error: "Target tenant workspace not found." });
     } else {
+      if (!isWorkspaceAdminUser(req)) {
+        return res.status(403).json({
+          error: "Only Workspace Admins can submit support tickets to Platform Super Admin.",
+          code: "WORKSPACE_ADMIN_REQUIRED",
+        });
+      }
       // Non-super users can ONLY raise tickets for their own workspace (body.tenantId ignored)
       targetTenantId = req.user?.tenantId || null;
       if (!targetTenantId) {

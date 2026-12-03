@@ -16,6 +16,9 @@ import { Radius } from '@/theme/tokens';
 
 interface TodoItem {
   id: string;
+  sourceDomain: string;
+  sourceId: string;
+  canComplete: boolean;
   title: string;
   category: string;
   priority: string;
@@ -32,8 +35,12 @@ function normalizeTodo(row: Record<string, unknown>, idx: number): TodoItem {
     typeof row.completed === 'boolean'
       ? row.completed
       : statusStr === 'done' || statusStr === 'completed';
+  const id = asStr(row.id) || asStr(row._id) || `td-${idx}`;
   return {
-    id: asStr(row.id) || asStr(row._id) || `td-${idx}`,
+    id,
+    sourceDomain: asStr(row.sourceDomain, 'todo'),
+    sourceId: asStr(row.sourceId) || id,
+    canComplete: typeof row.canComplete === 'boolean' ? row.canComplete : asStr(row.sourceDomain, 'todo') !== 'approval',
     title: asStr(row.title) || asStr(row.text, 'To-Do Item'),
     category: asStr(row.category, 'Personal'),
     priority: asStr(row.priority, 'MEDIUM').toUpperCase(),
@@ -86,8 +93,8 @@ export default function TodoAppScreen() {
   });
 
   const toggleMutation = useMutation({
-    mutationFn: ({ id, completed }: { id: string; completed: boolean }) =>
-      hrmsApi.toggleTodoItem(id, completed),
+    mutationFn: (vars: { id: string; sourceDomain: string; sourceId: string; completed: boolean }) =>
+      hrmsApi.toggleTodoItem(vars, vars.completed),
     onSuccess: async () => {
       setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['app-todos'] });
@@ -187,7 +194,18 @@ export default function TodoAppScreen() {
           visibleTodos.map((t) => (
             <Pressable
               key={t.id}
-              onPress={() => toggleMutation.mutate({ id: t.id, completed: !t.completed })}
+              onPress={() => {
+                if (!t.canComplete) {
+                  setActionError('Approval items must be decided in the Requests tab.');
+                  return;
+                }
+                toggleMutation.mutate({
+                  id: t.id,
+                  sourceDomain: t.sourceDomain,
+                  sourceId: t.sourceId,
+                  completed: !t.completed,
+                });
+              }}
             >
               <AppCard padding={14} style={styles.todoRow}>
                 {t.completed ? (

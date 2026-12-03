@@ -146,7 +146,7 @@ export default function HrPromotionsPage() {
   const { data: promotions = [], isLoading } = useQuery({
     queryKey: ["hr-lifecycle-promotions"],
     queryFn: async () => {
-      const res = await api.get("/hr/lifecycle/promotions");
+      const res = await api.get(isEmployeePortal ? "/me/lifecycle/promotions" : "/hr/lifecycle/promotions");
       return unwrapArray(res);
     },
   });
@@ -154,6 +154,7 @@ export default function HrPromotionsPage() {
   const { data: employees = [] } = useQuery({
     queryKey: ["hr-employees-list-quick"],
     queryFn: async () => {
+      if (isEmployeePortal) return [];
       const res = await api.get("/hr/employees?limit=300");
       return unwrapArray(res);
     },
@@ -162,6 +163,7 @@ export default function HrPromotionsPage() {
   const { data: designations = [] } = useQuery({
     queryKey: ["hr-designations-list-quick"],
     queryFn: async () => {
+      if (isEmployeePortal) return [];
       const res = await api.get("/hr/organization/designations?limit=200");
       return unwrapArray(res);
     },

@@ -113,6 +113,7 @@ export default function HrPayrollPayslipsPage() {
 
   const { data: employees = [] } = useQuery<EmployeeOption[]>({
     queryKey: ["hr-employees-dropdown"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/employees", { params: { limit: 200 } });
       const raw = res?.employees ?? res?.data?.employees ?? res?.data ?? res;
@@ -121,14 +122,17 @@ export default function HrPayrollPayslipsPage() {
   });
 
   const { data: payslipsRes, isLoading } = useQuery<PayslipsResponse>({
-    queryKey: ["hr-payroll-payslips", selectedYear, selectedMonth, activeTab, appliedFilters],
+    queryKey: ["hr-payroll-payslips", isEmployeePortal, selectedYear, selectedMonth, activeTab, appliedFilters],
     queryFn: async () => {
-      const res = await api.get("/api/v1/hr/payroll/payslips", {
+      const endpoint = isEmployeePortal ? "/api/v1/me/payroll/payslips" : "/api/v1/hr/payroll/payslips";
+      const res = await api.get(endpoint, {
         params: {
           year: selectedYear,
           month: selectedMonth,
           ...(activeTab !== "all" ? { status: activeTab } : {}),
-          ...(appliedFilters.employeeId !== "all" ? { employeeId: appliedFilters.employeeId } : {}),
+          ...(!isEmployeePortal && appliedFilters.employeeId !== "all"
+            ? { employeeId: appliedFilters.employeeId }
+            : {}),
           ...(appliedFilters.search ? { search: appliedFilters.search } : {}),
         },
       });
@@ -166,7 +170,10 @@ export default function HrPayrollPayslipsPage() {
     const fileName = `Payslip_${safeName}_${ps.periodYear}_${String(ps.periodMonth).padStart(2, "0")}.pdf`;
     try {
       setDownloadingKey(`pdf-${ps.id}`);
-      await api.download(`/api/v1/hr/payroll/payslips/${ps.id}/download/pdf`, fileName);
+      const pdfEndpoint = isEmployeePortal
+        ? `/api/v1/me/payroll/payslips/${ps.id}/download/pdf`
+        : `/api/v1/hr/payroll/payslips/${ps.id}/download/pdf`;
+      await api.download(pdfEndpoint, fileName);
       queryClient.invalidateQueries({ queryKey: ["hr-payroll-payslips"] });
       if (selectedStub?.id === ps.id) {
         setSelectedStub({ ...ps, displayStatus: "downloaded" });
@@ -187,7 +194,10 @@ export default function HrPayrollPayslipsPage() {
     const fileName = `Payslip_${safeName}_${ps.periodYear}_${String(ps.periodMonth).padStart(2, "0")}.xlsx`;
     try {
       setDownloadingKey(`xlsx-${ps.id}`);
-      await api.download(`/api/v1/hr/payroll/payslips/${ps.id}/download/excel`, fileName);
+      const excelEndpoint = isEmployeePortal
+        ? `/api/v1/me/payroll/payslips/${ps.id}/download/excel`
+        : `/api/v1/hr/payroll/payslips/${ps.id}/download/excel`;
+      await api.download(excelEndpoint, fileName);
       queryClient.invalidateQueries({ queryKey: ["hr-payroll-payslips"] });
       if (selectedStub?.id === ps.id) {
         setSelectedStub({ ...ps, displayStatus: "downloaded" });
@@ -240,16 +250,18 @@ export default function HrPayrollPayslipsPage() {
           <h1 className="text-xl font-bold tracking-tight text-foreground">Payslips</h1>
           <p className="text-sm text-muted-foreground">Browse and download employee payslips.</p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={downloadingKey === "bulk-xlsx"}
-          onClick={handleBulkExportExcel}
-          className="h-9 gap-1.5 self-start sm:self-auto"
-        >
-          <i className="ph ph-file-xls text-base text-emerald-600" />
-          <span>{downloadingKey === "bulk-xlsx" ? "Exporting..." : "Export Excel"}</span>
-        </Button>
+        {!isEmployeePortal && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={downloadingKey === "bulk-xlsx"}
+            onClick={handleBulkExportExcel}
+            className="h-9 gap-1.5 self-start sm:self-auto"
+          >
+            <i className="ph ph-file-xls text-base text-emerald-600" />
+            <span>{downloadingKey === "bulk-xlsx" ? "Exporting..." : "Export Excel"}</span>
+          </Button>
+        )}
       </div>
 
       {/* 12-Month Horizontal Selector */}
@@ -318,19 +330,21 @@ export default function HrPayrollPayslipsPage() {
                 ))}
               </select>
 
-              <select
-                value={employeeInput}
-                onChange={(e) => setEmployeeInput(e.target.value)}
-                className="h-9 w-full sm:w-52 rounded-lg border border-input bg-background px-3 text-sm text-foreground"
-                aria-label="Filter by employee"
-              >
-                <option value="all">All Employees</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {`${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email}
-                  </option>
-                ))}
-              </select>
+              {!isEmployeePortal && (
+                <select
+                  value={employeeInput}
+                  onChange={(e) => setEmployeeInput(e.target.value)}
+                  className="h-9 w-full sm:w-52 rounded-lg border border-input bg-background px-3 text-sm text-foreground"
+                  aria-label="Filter by employee"
+                >
+                  <option value="all">All Employees</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {`${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div className="flex items-center gap-2 shrink-0">

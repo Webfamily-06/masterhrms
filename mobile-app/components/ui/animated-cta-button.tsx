@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { LayoutChangeEvent, Platform, Pressable, StyleSheet, View, ViewStyle } from 'react-native';
+import {
+  ActivityIndicator,
+  LayoutChangeEvent,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+  ViewStyle,
+} from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { ArrowRight, Sparkles } from 'lucide-react-native';
 import Animated, {
@@ -10,7 +18,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Polygon, Rect, Stop } from 'react-native-svg';
 import { AppText } from '@/components/ui/app-text';
 import { Motion, Radius, Shadows } from '@/theme/tokens';
 
@@ -22,6 +30,8 @@ interface AnimatedCtaButtonProps {
   variant?: 'blue-violet' | 'brand-tri';
   isFinal?: boolean;
   disabled?: boolean;
+  loading?: boolean;
+  centerLabel?: boolean;
   style?: ViewStyle;
   testID?: string;
 }
@@ -32,9 +42,12 @@ export function AnimatedCtaButton({
   variant = 'blue-violet',
   isFinal = false,
   disabled = false,
+  loading = false,
+  centerLabel = false,
   style,
   testID,
 }: AnimatedCtaButtonProps) {
+  const isDisabled = disabled || loading;
   const [box, setBox] = useState({ w: 220, h: 54 });
   const pressScale = useSharedValue(1);
   const shimmerX = useSharedValue(-160);
@@ -72,7 +85,7 @@ export function AnimatedCtaButton({
   }));
 
   const arrowStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: arrowX.get() }],
+    transform: [{ translateX: loading ? 0 : arrowX.get() }],
   }));
 
   const handleLayout = (e: LayoutChangeEvent) => {
@@ -83,7 +96,7 @@ export function AnimatedCtaButton({
   };
 
   const handlePress = () => {
-    if (disabled) return;
+    if (isDisabled) return;
     if (Platform.OS !== 'web') {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
@@ -95,19 +108,19 @@ export function AnimatedCtaButton({
       ? ['#0D6EFD', '#7C3AED', '#FF6B00']
       : ['#0D6EFD', '#2563EB', '#7C3AED'];
 
-  const gradId = `ctaGrad-${variant}-${isFinal ? 'f' : 'n'}`;
+  const gradId = `ctaGrad-${variant}-${isFinal ? 'f' : 'n'}-${centerLabel ? 'c' : 'l'}`;
 
   return (
     <AnimatedPressable
       testID={testID}
-      disabled={disabled}
+      disabled={isDisabled}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
       onLayout={handleLayout}
       onPress={handlePress}
       onPressIn={() => {
-        if (!disabled) {
+        if (!isDisabled) {
           pressScale.set(withTiming(Motion.pressScale, { duration: Motion.pressDuration }));
         }
       }}
@@ -116,8 +129,9 @@ export function AnimatedCtaButton({
       }}
       style={[
         styles.button,
-        variant === 'brand-tri' || isFinal ? Shadows.orangeGlow : Shadows.blueGlow,
-        disabled ? styles.disabled : undefined,
+        centerLabel ? styles.buttonCentered : undefined,
+        centerLabel ? Shadows.blueGlow : variant === 'brand-tri' || isFinal ? Shadows.orangeGlow : Shadows.blueGlow,
+        isDisabled ? styles.disabled : undefined,
         btnAnimStyle,
         style,
       ]}
@@ -131,27 +145,54 @@ export function AnimatedCtaButton({
         <Defs>
           <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
             <Stop offset="0%" stopColor={gradColors[0]} />
-            <Stop offset="55%" stopColor={gradColors[1]} />
+            <Stop offset="58%" stopColor={gradColors[1]} />
             <Stop offset="100%" stopColor={gradColors[2]} />
           </LinearGradient>
         </Defs>
         <Rect x={0} y={0} width={box.w} height={box.h} rx={box.h / 2} fill={`url(#${gradId})`} />
+        {variant === 'brand-tri' ? (
+          <Polygon
+            points={`${Math.round(box.w * 0.7)},0 ${Math.round(box.w * 0.86)},0 ${Math.round(
+              box.w * 0.78
+            )},${box.h} ${Math.round(box.w * 0.62)},${box.h}`}
+            fill="rgba(255, 255, 255, 0.14)"
+          />
+        ) : null}
       </Svg>
 
       <Animated.View pointerEvents="none" style={[styles.shimmer, shimmerStyle]} />
 
-      <View style={styles.inner}>
-        <AppText variant="bodySemiBold" color="#FFFFFF" style={styles.label}>
-          {label}
-        </AppText>
-        <Animated.View style={[styles.iconCircle, arrowStyle]}>
-          {isFinal ? (
-            <Sparkles size={16} color="#FFFFFF" strokeWidth={2.3} />
-          ) : (
-            <ArrowRight size={17} color="#FFFFFF" strokeWidth={2.4} />
-          )}
-        </Animated.View>
-      </View>
+      {centerLabel ? (
+        <View style={styles.centeredInner}>
+          <AppText variant="bodySemiBold" color="#FFFFFF" style={styles.centeredLabel}>
+            {label}
+          </AppText>
+          <Animated.View style={[styles.iconCircle, styles.iconCircleRight, arrowStyle]}>
+            {loading ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : isFinal ? (
+              <Sparkles size={16} color="#FFFFFF" strokeWidth={2.3} />
+            ) : (
+              <ArrowRight size={17} color="#FFFFFF" strokeWidth={2.4} />
+            )}
+          </Animated.View>
+        </View>
+      ) : (
+        <View style={styles.inner}>
+          <AppText variant="bodySemiBold" color="#FFFFFF" style={styles.label}>
+            {label}
+          </AppText>
+          <Animated.View style={[styles.iconCircle, arrowStyle]}>
+            {loading ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : isFinal ? (
+              <Sparkles size={16} color="#FFFFFF" strokeWidth={2.3} />
+            ) : (
+              <ArrowRight size={17} color="#FFFFFF" strokeWidth={2.4} />
+            )}
+          </Animated.View>
+        </View>
+      )}
     </AnimatedPressable>
   );
 }
@@ -165,15 +206,19 @@ const styles = StyleSheet.create({
     paddingLeft: 22,
     paddingRight: 8,
   },
+  buttonCentered: {
+    paddingLeft: 8,
+    paddingRight: 8,
+  },
   disabled: {
-    opacity: 0.72,
+    opacity: 0.78,
   },
   shimmer: {
     position: 'absolute',
     top: -16,
     bottom: -16,
     width: 54,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
   },
   inner: {
     flexDirection: 'row',
@@ -181,10 +226,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  centeredInner: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   label: {
     fontSize: 15.5,
     fontWeight: '700',
     letterSpacing: -0.2,
+  },
+  centeredLabel: {
+    fontSize: 16.5,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+    textAlign: 'center',
   },
   iconCircle: {
     width: 38,
@@ -192,8 +249,12 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.22)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.32)',
+    borderColor: 'rgba(255, 255, 255, 0.34)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iconCircleRight: {
+    position: 'absolute',
+    right: 0,
   },
 });

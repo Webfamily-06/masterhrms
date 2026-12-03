@@ -95,3 +95,29 @@ meTrainingRouter.patch("/trainings/:id/progress", requireAuth, async (req: AuthR
     return res.status(400).json({ error: err.message });
   }
 });
+
+// My Certifications (strictly scoped to caller employee)
+meTrainingRouter.get("/certifications", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const employee = await resolveEmployee(req);
+    if (!employee) return res.json([]);
+
+    const db = getTenantDb();
+    const certs = await db.courseEnrollment.findMany({
+      where: {
+        tenantId,
+        employeeId: employee.id,
+        certificateId: { not: null },
+      },
+      include: {
+        course: true,
+        employee: { include: { department: true } },
+      },
+      orderBy: { certifiedAt: "desc" },
+    });
+    return res.json(certs);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});

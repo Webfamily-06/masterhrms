@@ -24,8 +24,8 @@ function HrTrainingOverviewPage() {
     queryKey: ["hr-trainings-overview"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/v1/hr/training/trainings");
-        return Array.isArray(res?.data) ? res.data : [];
+        const res: any = await api.get("/api/v1/hr/training/employee-trainings");
+        return Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
       } catch {
         return [];
       }
@@ -75,7 +75,7 @@ function HrTrainingOverviewPage() {
       <StatsOverviewGrid>
         <StatCard
           title="Active Programs"
-          value={trainings.length || 8}
+          value={trainings.length}
           icon={<Layers className="h-5 w-5" />}
           description="Corporate learning tracks"
         />

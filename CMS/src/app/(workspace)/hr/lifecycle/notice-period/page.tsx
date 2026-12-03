@@ -73,7 +73,7 @@ export default function HrNoticePeriodTrackerPage() {
       try {
         const params = new URLSearchParams();
         if (statusFilter !== "all") params.append("status", statusFilter);
-        const res: any = await api.get(`/offboarding?${params.toString()}`);
+        const res: any = await api.get(`/offboarding/exits?${params.toString()}`);
         return res?.data || res?.exits || (Array.isArray(res) ? res : []);
       } catch {
         return [];
@@ -100,7 +100,7 @@ export default function HrNoticePeriodTrackerPage() {
   // Create Exit Mutation
   const createExitMut = useMutation({
     mutationFn: async (payload: any) => {
-      return await api.post("/offboarding", payload);
+      return await api.post("/offboarding/exits", payload);
     },
     onSuccess: () => {
       toast.success("Employee notice period registered successfully!");
@@ -117,7 +117,7 @@ export default function HrNoticePeriodTrackerPage() {
   // Department Clearance Mutation
   const clearanceMut = useMutation({
     mutationFn: async ({ id, department, approved, notes }: { id: string; department: string; approved: boolean; notes?: string }) => {
-      return await api.post(`/offboarding/${id}/clearance`, { department, approved, notes });
+      return await api.put(`/offboarding/exits/${id}/clearance`, { department, approved, notes });
     },
     onSuccess: (res: any) => {
       toast.success(res?.message || "Clearance status updated.");

@@ -138,6 +138,12 @@ function HelpdeskPage() {
   const { data: profile } = useCurrentProfile(user);
   const tenantId = profile?.tenant_id || "default";
   const qc = useQueryClient();
+  const isHelpdeskAdmin = useMemo(() => {
+    const roles = (profile?.roles || []).map((r: string) => String(r).toLowerCase());
+    return roles.some((r: string) =>
+      ["super_admin", "tenant_admin", "workspace_admin", "admin", "company_admin", "hr_admin", "hr_manager", "hr", "manager"].includes(r)
+    );
+  }, [profile?.roles]);
 
   const [activeTab, setActiveTab] = useState<"tickets" | "dashboard" | "sla">("tickets");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -183,6 +189,7 @@ function HelpdeskPage() {
   // Queries
   const { data: employees = [] } = useQuery({
     queryKey: ["employees"],
+    enabled: isHelpdeskAdmin,
     queryFn: async () => {
       try {
         const res = await api.get("/employees");
@@ -571,7 +578,7 @@ function HelpdeskPage() {
                                 <span>Thread ({t.comments?.length || 0})</span>
                               </Button>
 
-                              {t.status !== "resolved" && t.status !== "closed" && (
+                              {isHelpdeskAdmin && t.status !== "resolved" && t.status !== "closed" && (
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -583,18 +590,20 @@ function HelpdeskPage() {
                                 </Button>
                               )}
 
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                onClick={() => {
-                                  if (confirm(`Delete ticket ${t.ticketCode}?`)) {
-                                    deleteTicketMut.mutate(t.id);
-                                  }
-                                }}
-                                className="size-6 text-rose-600 hover:bg-rose-50"
-                              >
-                                <Trash2 className="size-3" />
-                              </Button>
+                              {isHelpdeskAdmin && (
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    if (confirm(`Delete ticket ${t.ticketCode}?`)) {
+                                      deleteTicketMut.mutate(t.id);
+                                    }
+                                  }}
+                                  className="size-6 text-rose-600 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="size-3" />
+                                </Button>
+                              )}
                             </div>
                           </TableCell>
                         </TableRow>
@@ -740,35 +749,39 @@ function HelpdeskPage() {
                         {sla.escalatesTo}
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="size-7"
-                            onClick={() => {
-                              setEditingSla(sla);
-                              setSlaForm({
-                                priority: sla.priority,
-                                description: sla.description,
-                                firstResponseTime: sla.firstResponseTime,
-                                resolutionTime: sla.resolutionTime,
-                                escalationTime: sla.escalationTime,
-                                escalatesTo: sla.escalatesTo,
-                              });
-                              setIsSlaModalOpen(true);
-                            }}
-                          >
-                            <Edit2 className="size-3.5" />
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="size-7 text-rose-500"
-                            onClick={() => handleDeleteSla(sla.id)}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        </div>
+                        {isHelpdeskAdmin ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-7"
+                              onClick={() => {
+                                setEditingSla(sla);
+                                setSlaForm({
+                                  priority: sla.priority,
+                                  description: sla.description,
+                                  firstResponseTime: sla.firstResponseTime,
+                                  resolutionTime: sla.resolutionTime,
+                                  escalationTime: sla.escalationTime,
+                                  escalatesTo: sla.escalatesTo,
+                                });
+                                setIsSlaModalOpen(true);
+                              }}
+                            >
+                              <Edit2 className="size-3.5" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-7 text-rose-500"
+                              onClick={() => handleDeleteSla(sla.id)}
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">Read-only</span>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -792,27 +805,29 @@ function HelpdeskPage() {
           </DialogHeader>
 
           <div className="space-y-3 py-2">
-            <div>
-              <Label className="text-xs font-bold">Requester Staff Employee</Label>
-              <Select
-                value={ticketForm.employeeId}
-                onValueChange={(val) => setTicketForm({ ...ticketForm, employeeId: val })}
-              >
-                <SelectTrigger className="mt-1 text-xs">
-                  <SelectValue placeholder="Select employee..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="me" className="text-xs font-semibold text-primary">
-                    Me (Current Authenticated Employee)
-                  </SelectItem>
-                  {employees.map((e: any) => (
-                    <SelectItem key={e.id} value={e.id} className="text-xs">
-                      {e.firstName} {e.lastName} ({e.employeeCode})
+            {isHelpdeskAdmin && (
+              <div>
+                <Label className="text-xs font-bold">Requester Staff Employee</Label>
+                <Select
+                  value={ticketForm.employeeId}
+                  onValueChange={(val) => setTicketForm({ ...ticketForm, employeeId: val })}
+                >
+                  <SelectTrigger className="mt-1 text-xs">
+                    <SelectValue placeholder="Select employee..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="me" className="text-xs font-semibold text-primary">
+                      Me (Current Authenticated Employee)
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+                    {employees.map((e: any) => (
+                      <SelectItem key={e.id} value={e.id} className="text-xs">
+                        {e.firstName} {e.lastName} ({e.employeeCode})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div>
               <Label className="text-xs font-bold">Ticket Subject *</Label>

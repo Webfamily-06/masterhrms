@@ -148,7 +148,7 @@ export default function HrTrainingSessionsPage() {
   const { data: sessions = [], isLoading } = useQuery<SessionRecord[]>({
     queryKey: ["hr-training-sessions"],
     queryFn: async () => {
-      const res = await api.get("/hr/training/sessions");
+      const res = await api.get(isEmployeePortal ? "/me/training/sessions" : "/hr/training/sessions");
       return unwrapArray<SessionRecord>(res);
     },
   });
@@ -156,7 +156,7 @@ export default function HrTrainingSessionsPage() {
   const { data: programs = [] } = useQuery<ProgramOption[]>({
     queryKey: ["hr-training-programs"],
     queryFn: async () => {
-      const res = await api.get("/hr/training/programs");
+      const res = await api.get(isEmployeePortal ? "/me/training/programs" : "/hr/training/programs");
       return unwrapArray<ProgramOption>(res);
     },
   });
@@ -164,6 +164,7 @@ export default function HrTrainingSessionsPage() {
   const { data: employees = [] } = useQuery<any[]>({
     queryKey: ["hr-employees-list-training-sessions"],
     queryFn: async () => {
+      if (isEmployeePortal) return [];
       const res = await api.get("/hr/employees?limit=300");
       return unwrapArray(res);
     },
@@ -591,7 +592,7 @@ export default function HrTrainingSessionsPage() {
                             size="sm"
                             className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
                             title="View Session Details"
-                            onClick={() => router.push(`/hr/training/sessions/${session.id}`)}
+                            onClick={() => { if (!isEmployeePortal) router.push(`/hr/training/sessions/${session.id}`); }}
                           >
                             <Eye className="h-4 w-4" />
                           </Button>

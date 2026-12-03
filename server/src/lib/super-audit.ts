@@ -152,6 +152,32 @@ export function isTenantAdminRole(roles: string[] | undefined | null): boolean {
   return (roles || []).some((r) => TENANT_ADMIN_ROLE_KEYS.has(String(r).toLowerCase().replace(/[-_\s]/g, "")));
 }
 
+/** Strict Workspace / Tenant Administrator roles (excludes HR Manager / HR Admin / Manager / Employee). */
+const STRICT_WORKSPACE_ADMIN_ROLE_KEYS = new Set([
+  "superadmin",
+  "tenantadmin",
+  "workspaceadmin",
+  "organizationadmin",
+  "companyadmin",
+  "admin",
+  "owner",
+  "administrator",
+]);
+
+export function isWorkspaceAdminUser(req: AuthRequest): boolean {
+  const user = req.user;
+  if (!user) return false;
+  const candidates = [...(user.roles || [])];
+  const singleRole = String((user as any).role || "").trim();
+  if (singleRole) candidates.push(singleRole);
+  const wsRole = String(user.workspaceRole || "").trim();
+  if (wsRole) candidates.push(wsRole);
+
+  return candidates.some((r) =>
+    STRICT_WORKSPACE_ADMIN_ROLE_KEYS.has(String(r).toLowerCase().replace(/[-_\s]/g, ""))
+  );
+}
+
 export function requireTenantAdmin(req: AuthRequest, res: Response, next: NextFunction) {
   if (!req.user) return res.status(401).json({ error: "Unauthorized" });
   if (!isTenantAdminRole(req.user.roles)) {

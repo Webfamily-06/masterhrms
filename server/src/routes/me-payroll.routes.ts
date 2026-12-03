@@ -1,11 +1,18 @@
 import { Router, Response } from "express";
 import Decimal from "decimal.js";
+import PDFDocument from "pdfkit";
 import { getTenantDb } from "../context/tenant-context";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import { getCurrentFinancialYear, normalizeFinancialYear } from "../utils/financial-year";
+import {
+  EMPLOYEE_AVATAR_SELECT,
+  enrichPayslip,
+  servePayslipPdf,
+  servePayslipExcel,
+} from "./hr-payroll.routes";
 
 export const mePayrollRouter = Router();
 
@@ -49,32 +56,67 @@ mePayrollRouter.get("/payslips", async (req: AuthRequest, res: Response) => {
     const employee = await resolveCurrentEmployee(req);
     if (!employee) return res.status(404).json({ error: "Employee profile not found" });
 
+    const { periodMonth, month, periodYear, year, status, search } = req.query;
+    const resolvedMonth = periodMonth || month;
+    const resolvedYear = periodYear || year;
+    const where: any = {
+      tenantId,
+      employeeId: employee.id,
+      isPublished: true, // STRICT: only published payslips visible to employee
+    };
+    if (resolvedMonth) where.periodMonth = Number(resolvedMonth);
+    if (resolvedYear) where.periodYear = Number(resolvedYear);
+
     const db = getTenantDb();
-    const payslips = await db.payslip.findMany({
-      where: {
-        tenantId,
-        employeeId: employee.id,
-        isPublished: true, // STRICT: only published payslips visible to employee
+    const rawPayslips = await db.payslip.findMany({
+      where,
+      include: {
+        employee: { select: EMPLOYEE_AVATAR_SELECT },
       },
-      orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
-      select: {
-        id: true,
-        periodMonth: true,
-        periodYear: true,
-        grossSalary: true,
-        deductions: true,
-        netSalary: true,
-        isPasswordProtected: true,
-        pdfUrl: true,
-        createdAt: true,
-        publishedAt: true,
-      },
+      orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
     });
 
-    return res.json({ payslips });
+    const enriched = rawPayslips.map(enrichPayslip);
+    const counts = {
+      all: enriched.length,
+      generated: enriched.filter((p: any) => p.displayStatus === "generated").length,
+      downloaded: enriched.filter((p: any) => p.displayStatus === "downloaded").length,
+    };
+
+    let filtered = enriched;
+    if (status && status !== "all") {
+      filtered = filtered.filter((p: any) => p.displayStatus === String(status).toLowerCase());
+    }
+    if (search && String(search).trim()) {
+      const q = String(search).trim().toLowerCase();
+      filtered = filtered.filter((p: any) => {
+        const period = `${p.periodYear}-${String(p.periodMonth).padStart(2, "0")}`;
+        return period.includes(q) || String(p.displayStatus || "").toLowerCase().includes(q);
+      });
+    }
+
+    return res.json({ payslips: filtered, counts });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
+});
+
+/**
+ * GET /payslips/:id/download/pdf — Download own published payslip PDF
+ */
+mePayrollRouter.get("/payslips/:id/download/pdf", async (req: AuthRequest, res: Response) => {
+  const employee = await resolveCurrentEmployee(req);
+  if (!employee) return res.status(404).json({ error: "Employee profile not found" });
+  return servePayslipPdf(req, res, { employeeId: employee.id, publishedOnly: true });
+});
+
+/**
+ * GET /payslips/:id/download/excel — Download own published payslip Excel
+ */
+mePayrollRouter.get("/payslips/:id/download/excel", async (req: AuthRequest, res: Response) => {
+  const employee = await resolveCurrentEmployee(req);
+  if (!employee) return res.status(404).json({ error: "Employee profile not found" });
+  return servePayslipExcel(req, res, { employeeId: employee.id, publishedOnly: true });
 });
 
 /**
@@ -316,6 +358,73 @@ mePayrollRouter.get("/reimbursements-loans", async (req: AuthRequest, res: Respo
 });
 
 /**
+ * POST /reimbursements — Employee submits a new expense reimbursement claim
+ */
+mePayrollRouter.post("/reimbursements", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    const actorId = req.user?.userId || "employee";
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
+
+    const employee = await resolveCurrentEmployee(req);
+    if (!employee) return res.status(404).json({ error: "Employee profile not found" });
+
+    const { title, merchant, amount, expenseDate, description } = req.body || {};
+    const numAmount = Number(amount);
+    if (!title || !String(title).trim() || !Number.isFinite(numAmount) || numAmount <= 0) {
+      return res.status(400).json({ error: "Claim title and valid positive amount are required." });
+    }
+
+    const db = getTenantDb();
+    let cat = await db.expenseCategory.findFirst({ where: { tenantId } });
+    if (!cat) {
+      cat = await db.expenseCategory.create({
+        data: {
+          tenantId,
+          code: "PAYROLL_REIMB",
+          name: "Payroll Reimbursement",
+        },
+      });
+    }
+
+    const created = await db.expenseClaim.create({
+      data: {
+        tenantId,
+        employeeId: employee.id,
+        categoryId: cat.id,
+        claimCode: `CLM-${Date.now().toString().slice(-6)}`,
+        merchant: String(merchant || title).trim().slice(0, 120),
+        title: String(title).trim().slice(0, 150),
+        amount: new Decimal(numAmount),
+        expenseDate: expenseDate ? new Date(expenseDate) : new Date(),
+        description: description ? String(description).trim() : null,
+        status: "pending",
+        reimbursementMethod: "payroll_addition",
+      },
+      include: { category: true },
+    });
+
+    await AuditService.log({
+      tenantId,
+      actorId,
+      action: "EXPENSE_CLAIM_SUBMITTED",
+      resourceType: "ExpenseClaim",
+      resourceId: created.id,
+      details: { claimCode: created.claimCode, amount: numAmount },
+    }).catch(() => {});
+
+    return res.status(201).json({
+      claim: {
+        ...created,
+        amount: Number(created.amount || 0),
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to submit reimbursement claim" });
+  }
+});
+
+/**
  * POST /loans/request — Employee submits a loan request
  */
 mePayrollRouter.post("/loans/request", async (req: AuthRequest, res: Response) => {
@@ -404,5 +513,78 @@ mePayrollRouter.get("/statutory-forms", async (req: AuthRequest, res: Response) 
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /statutory-forms/:code/download — Generate & stream prefilled statutory certificate PDF
+ */
+mePayrollRouter.get("/statutory-forms/:code/download", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
+
+    const employee = await resolveCurrentEmployee(req);
+    if (!employee) return res.status(404).json({ error: "Employee profile not found" });
+
+    const code = String(req.params.code || "FORM_16").toUpperCase();
+    const db = getTenantDb();
+    const [tenant, payslips, taxDecl] = await Promise.all([
+      db.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
+      db.payslip.findMany({
+        where: { tenantId, employeeId: employee.id, isPublished: true },
+        orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
+        take: 12,
+      }),
+      db.employeeTaxDeclaration.findFirst({
+        where: { tenantId, employeeId: employee.id },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+
+    const ytdGross = payslips.reduce((sum: number, p: any) => sum + Number(p.grossSalary || 0), 0);
+    const ytdDeductions = payslips.reduce((sum: number, p: any) => sum + Number(p.deductions || 0), 0);
+    const ytdNet = payslips.reduce((sum: number, p: any) => sum + Number(p.netSalary || 0), 0);
+
+    const doc = new PDFDocument({ margin: 48, size: "A4" });
+    const chunks: Buffer[] = [];
+    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
+    doc.on("end", () => {
+      const pdfBuffer = Buffer.concat(chunks);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${code}-${employee.employeeCode || employee.id}.pdf"`);
+      res.send(pdfBuffer);
+    });
+
+    doc.fontSize(18).font("Helvetica-Bold").text(tenant?.name || "Master HRMS Employer", { align: "left" });
+    doc.moveDown(0.3);
+    doc.fontSize(13).font("Helvetica-Bold").text(`Statutory Certificate: ${code.replace(/_/g, " ")}`);
+    doc.fontSize(9).font("Helvetica").fillColor("#555555").text(`Generated on ${new Date().toISOString().slice(0, 10)}`);
+    doc.moveDown(1);
+
+    doc.fillColor("#000000").fontSize(11).font("Helvetica-Bold").text("Employee Details");
+    doc.fontSize(10).font("Helvetica");
+    doc.text(`Name: ${employee.firstName} ${employee.lastName}`);
+    doc.text(`Employee Code: ${employee.employeeCode || "N/A"}`);
+    doc.text(`PAN: ${employee.pan || "Not Provided"}`);
+    doc.text(`UAN: ${employee.uan || "Not Provided"}`);
+    doc.moveDown(1);
+
+    doc.fontSize(11).font("Helvetica-Bold").text("Payroll & Statutory Summary (Last 12 Published Payslips)");
+    doc.fontSize(10).font("Helvetica");
+    doc.text(`Published Payslips Included: ${payslips.length}`);
+    doc.text(`Total Gross Earnings: INR ${ytdGross.toLocaleString("en-IN")}`);
+    doc.text(`Total Deductions (PF/Tax/PT): INR ${ytdDeductions.toLocaleString("en-IN")}`);
+    doc.text(`Total Net Disbursed: INR ${ytdNet.toLocaleString("en-IN")}`);
+    if (taxDecl) {
+      doc.moveDown(0.5);
+      doc.text(`Declared Tax Regime: ${String((taxDecl as any).regime || "new").toUpperCase()} (${(taxDecl as any).financialYear || getCurrentFinancialYear()})`);
+      doc.text(`Declared Chapter VI-A / 80C: INR ${Number((taxDecl as any).section80C || 0).toLocaleString("en-IN")}`);
+    }
+    doc.moveDown(1.5);
+    doc.fontSize(8).fillColor("#666666").text("System-generated statutory summary statement from Master HRMS Employee Self-Service.");
+    doc.end();
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to generate statutory form" });
   }
 });

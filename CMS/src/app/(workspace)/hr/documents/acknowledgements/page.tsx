@@ -208,6 +208,7 @@ export default function HrDocumentAcknowledgementsPage() {
 
   const { data: employees = [] } = useQuery<EmployeeOption[]>({
     queryKey: ["hr-employees-list-for-ack"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/employees?limit=500");
       return unwrapArray<EmployeeOption>(res);

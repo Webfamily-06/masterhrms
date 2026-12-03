@@ -100,25 +100,25 @@ function MeAttendanceOverviewPage() {
       <StatsOverviewGrid>
         <StatCard
           title="Days Present"
-          value={presentCount || 22}
+          value={presentCount}
           icon={<CheckCircle2 className="h-5 w-5" />}
           description="Recorded this month"
         />
         <StatCard
           title="On-Time Rate"
-          value="96.4%"
+          value={records.length ? `${Math.round((presentCount / records.length) * 100)}%` : "0%"}
           icon={<Clock className="h-5 w-5" />}
           description="Punctuality score"
         />
         <StatCard
           title="Late Marks"
-          value={lateCount || 1}
+          value={lateCount}
           icon={<AlertCircle className="h-5 w-5" />}
           description="Within allowable grace"
         />
         <StatCard
           title="Avg. Daily Hours"
-          value="8.2 hrs"
+          value={records.length ? `${(records.reduce((s, r) => s + Number(r.hours || 0), 0) / records.length).toFixed(1)} hrs` : "0 hrs"}
           icon={<FileSpreadsheet className="h-5 w-5" />}
           description="Standard 8-hour shift"
         />

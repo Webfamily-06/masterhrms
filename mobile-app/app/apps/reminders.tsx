@@ -42,8 +42,8 @@ function normalizeReminder(row: Record<string, unknown>, idx: number): Reminder 
     id: asStr(row.id) || asStr(row._id) || `rem-${idx}`,
     message: asStr(row.message) || asStr(row.title, 'Reminder'),
     priority,
-    status: asStr(row.status, 'PENDING').toUpperCase(),
-    dueAt: formatDueAt(row.dueAt || row.remindAt),
+    status: asStr(row.status) ? asStr(row.status).toUpperCase() : row.completed ? 'COMPLETED' : 'PENDING',
+    dueAt: formatDueAt(row.dueDate || row.dueAt || row.remindAt),
   };
 }
 

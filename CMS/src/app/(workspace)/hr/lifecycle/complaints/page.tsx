@@ -214,7 +214,7 @@ export default function HrComplaintsPage() {
   const { data: complaints = [], isLoading } = useQuery({
     queryKey: ["hr-lifecycle-complaints"],
     queryFn: async () => {
-      const res = await api.get("/hr/lifecycle/complaints");
+      const res = await api.get(isEmployeePortal ? "/me/lifecycle/complaints" : "/hr/lifecycle/complaints");
       return unwrapArray(res);
     },
   });
@@ -222,6 +222,7 @@ export default function HrComplaintsPage() {
   const { data: employees = [] } = useQuery({
     queryKey: ["hr-employees-list-quick"],
     queryFn: async () => {
+      if (isEmployeePortal) return [];
       const res = await api.get("/hr/employees?limit=300");
       return unwrapArray(res);
     },
@@ -229,7 +230,7 @@ export default function HrComplaintsPage() {
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: async (payload: any) => api.post("/hr/lifecycle/complaints", payload),
+    mutationFn: async (payload: any) => api.post(isEmployeePortal ? "/me/lifecycle/complaints" : "/hr/lifecycle/complaints", payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-lifecycle-complaints"] });
       toast.success("Complaint recorded successfully.");

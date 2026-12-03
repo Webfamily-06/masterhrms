@@ -1,17 +1,19 @@
 import { AppState, Linking, Platform } from 'react-native';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Camera } from 'expo-camera';
 import * as Location from 'expo-location';
 import * as MediaLibrary from 'expo-media-library';
-import {
-  AndroidImportance,
-  getPermissionsAsync as getNotificationPermissionsAsync,
-  IosAuthorizationStatus,
-  NotificationPermissionsStatus,
-  requestPermissionsAsync as requestNotificationPermissionsAsync,
-  setNotificationChannelAsync,
-} from 'expo-notifications';
+import type { NotificationPermissionsStatus } from 'expo-notifications';
 import { getBiometricCapabilities, promptBiometricUnlock } from '@/services/biometric';
 import { getSecureItem, setSecureItem, STORAGE_KEYS } from '@/services/storage';
+
+function isAndroidExpoGo(): boolean {
+  if (Platform.OS !== 'android') return false;
+  return (
+    Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+    Constants.appOwnership === 'expo'
+  );
+}
 
 export type PermissionId = 'location' | 'camera' | 'biometrics' | 'notifications' | 'media';
 
@@ -110,20 +112,18 @@ export function mapExpoPermission(
 
 export function mapNotificationPermission(res: NotificationPermissionsStatus): PermissionItemState {
   const iosStatus = res.ios?.status;
-  const iosGranted =
-    iosStatus === IosAuthorizationStatus.AUTHORIZED ||
-    iosStatus === IosAuthorizationStatus.PROVISIONAL ||
-    iosStatus === IosAuthorizationStatus.EPHEMERAL;
+  // IosAuthorizationStatus enum values: AUTHORIZED=2, PROVISIONAL=3, EPHEMERAL=4, DENIED=1, NOT_DETERMINED=0
+  const iosGranted = iosStatus === 2 || iosStatus === 3 || iosStatus === 4;
 
   if (res.granted || res.status === 'granted' || iosGranted) {
     return { id: 'notifications', status: 'granted', canAskAgain: true };
   }
 
-  if (iosStatus === IosAuthorizationStatus.NOT_DETERMINED || res.status === 'undetermined') {
+  if (iosStatus === 0 || res.status === 'undetermined') {
     return { id: 'notifications', status: 'undetermined', canAskAgain: true };
   }
 
-  const canAskAgain = res.canAskAgain !== false && iosStatus !== IosAuthorizationStatus.DENIED;
+  const canAskAgain = res.canAskAgain !== false && iosStatus !== 1;
   return {
     id: 'notifications',
     status: canAskAgain ? 'denied' : 'blocked',
@@ -216,6 +216,7 @@ export async function checkPermission(id: PermissionId): Promise<PermissionItemS
           }
           return { id, status: 'undetermined', canAskAgain: true };
         }
+        const { getPermissionsAsync: getNotificationPermissionsAsync } = await import('expo-notifications');
         const res = await getNotificationPermissionsAsync();
         return mapNotificationPermission(res);
       }
@@ -229,8 +230,25 @@ export async function checkPermission(id: PermissionId): Promise<PermissionItemS
             canAskAgain: true,
           };
         }
-        const res = await MediaLibrary.getPermissionsAsync(false, ['photo']);
-        return mapExpoPermission(id, res);
+        if (isAndroidExpoGo()) {
+          return {
+            id,
+            status: 'unavailable',
+            canAskAgain: false,
+            detail: 'Unavailable in Android Expo Go — use a development build for full media library access.',
+          };
+        }
+        try {
+          const res = await MediaLibrary.getPermissionsAsync(false, ['photo']);
+          return mapExpoPermission(id, res);
+        } catch {
+          return {
+            id,
+            status: 'unavailable',
+            canAskAgain: false,
+            detail: 'Unavailable in this runtime — use a development build for full media library access.',
+          };
+        }
       }
     }
   } catch {
@@ -347,6 +365,12 @@ export async function requestPermission(id: PermissionId): Promise<PermissionIte
           return { id, status: 'denied', canAskAgain: true };
         }
 
+        const {
+          AndroidImportance,
+          requestPermissionsAsync: requestNotificationPermissionsAsync,
+          setNotificationChannelAsync,
+        } = await import('expo-notifications');
+
         // Android 13+ requires creating at least one notification channel before requesting runtime permission
         if (Platform.OS === 'android') {
           await setNotificationChannelAsync('default', {
@@ -371,8 +395,25 @@ export async function requestPermission(id: PermissionId): Promise<PermissionIte
           await setSecureItem(STORAGE_KEYS.WEB_MEDIA_PERMISSION_GRANTED, 'true');
           return { id, status: 'granted', canAskAgain: true };
         }
-        const res = await MediaLibrary.requestPermissionsAsync(false, ['photo']);
-        return mapExpoPermission(id, res);
+        if (isAndroidExpoGo()) {
+          return {
+            id,
+            status: 'unavailable',
+            canAskAgain: false,
+            detail: 'Media library permission is unavailable in Android Expo Go — create a development build to test.',
+          };
+        }
+        try {
+          const res = await MediaLibrary.requestPermissionsAsync(false, ['photo']);
+          return mapExpoPermission(id, res);
+        } catch {
+          return {
+            id,
+            status: 'unavailable',
+            canAskAgain: false,
+            detail: 'Media library permission is unavailable in this runtime.',
+          };
+        }
       }
     }
   } catch {

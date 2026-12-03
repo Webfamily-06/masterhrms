@@ -94,7 +94,7 @@ export default function HomeDashboardScreen() {
   const shift = dash?.shiftToday || null;
   const tasks = dash?.tasks || [];
   const meetings = dash?.meetings || [];
-  const announcements = dash?.announcements || [];
+  const announcements = dash?.announcements || (dash as unknown as { recentAnnouncements?: typeof dash.announcements })?.recentAnnouncements || [];
 
   const todayHours = Number(summary.todayHours || 0);
   const weekHours = Number(summary.weekHours || 0);
@@ -399,7 +399,7 @@ export default function HomeDashboardScreen() {
                 <View style={styles.leaveNumbers}>
                   <View>
                     <AppText variant="h2" color={theme.brandPrimary} tabular>
-                      {leaveSummary.available ?? 0}
+                      {(leaveSummary.available ?? (leaveSummary as unknown as { remaining?: number }).remaining ?? 0)}
                     </AppText>
                     <AppText variant="micro" color={theme.textSecondary}>
                       Available
@@ -443,7 +443,15 @@ export default function HomeDashboardScreen() {
                   return (
                     <Pressable
                       key={t.id}
-                      onPress={() => setCompletedTaskIds((prev) => ({ ...prev, [t.id]: !done }))}
+                      onPress={() => {
+                        const nextDone = !done;
+                        setCompletedTaskIds((prev) => ({ ...prev, [t.id]: nextDone }));
+                        void hrmsApi.toggleTask(t.id, nextDone)
+                          .then(() => queryClient.invalidateQueries({ queryKey: ['me-dashboard'] }))
+                          .catch(() => {
+                            setCompletedTaskIds((prev) => ({ ...prev, [t.id]: done }));
+                          });
+                      }}
                       style={[styles.taskRow, { backgroundColor: theme.bgCanvas }]}
                     >
                       {done ? (
@@ -491,7 +499,7 @@ export default function HomeDashboardScreen() {
                         {m.title}
                       </AppText>
                       <AppText variant="caption" color={theme.textSecondary}>
-                        {m.timeLabel || 'Scheduled'}{m.category ? ` · ${m.category}` : ''}
+                        {m.timeLabel || (m.startTime ? new Date(m.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Scheduled')}{m.category ? ` · ${m.category}` : ''}
                       </AppText>
                     </View>
                   </View>

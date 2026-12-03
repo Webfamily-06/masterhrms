@@ -71,7 +71,7 @@ export default function HrReferralsPage() {
   // Submit Referral Mutation
   const submitMutation = useMutation({
     mutationFn: async (payload: any) => {
-      return await api.post("/hr/recruitment/referrals", payload);
+      return await api.post("/hr/recruitment/referrals", { ...payload, candidateName: payload.candidateName || payload.refereeName, candidateEmail: payload.candidateEmail || payload.refereeEmail, candidatePhone: payload.candidatePhone || payload.refereePhone });
     },
     onSuccess: () => {
       toast.success("Employee referral submitted and candidate added to talent pipeline");
@@ -93,7 +93,7 @@ export default function HrReferralsPage() {
   // Update Status Mutation
   const updateStatusMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      return await api.post(`/hr/recruitment/referrals/${id}/status`, { status });
+      return await api.put(`/hr/recruitment/referrals/${id}/status`, { status });
     },
     onSuccess: () => {
       toast.success("Referral status updated");

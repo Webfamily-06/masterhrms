@@ -62,64 +62,13 @@ export default function HrDailyReportsPage() {
   });
 
   const metrics = reportData?.metrics || {
-    totalPresent: 300,
-    completedTasks: 100,
-    totalAbsent: 15,
-    pendingTasks: 125,
+    totalPresent: 0,
+    completedTasks: 0,
+    totalAbsent: 0,
+    pendingTasks: 0,
   };
 
-  const records: any[] = reportData?.records || [
-    {
-      id: 'rep-01',
-      name: 'Sarah Connor',
-      email: 'sarah.connor@masterhrms.com',
-      department: 'Engineering',
-      date: selectedDate,
-      hours: 8.5,
-      status: 'present',
-      tasksCompleted: 4,
-    },
-    {
-      id: 'rep-02',
-      name: 'James Rodriguez',
-      email: 'james.r@masterhrms.com',
-      department: 'Product',
-      date: selectedDate,
-      hours: 7.8,
-      status: 'present',
-      tasksCompleted: 3,
-    },
-    {
-      id: 'rep-03',
-      name: 'Priya Sharma',
-      email: 'priya.s@masterhrms.com',
-      department: 'Human Resources',
-      date: selectedDate,
-      hours: 8.0,
-      status: 'present',
-      tasksCompleted: 5,
-    },
-    {
-      id: 'rep-04',
-      name: 'David Kim',
-      email: 'david.k@masterhrms.com',
-      department: 'Marketing',
-      date: selectedDate,
-      hours: 4.0,
-      status: 'half_day',
-      tasksCompleted: 2,
-    },
-    {
-      id: 'rep-05',
-      name: 'Elena Rostova',
-      email: 'elena.r@masterhrms.com',
-      department: 'Finance',
-      date: selectedDate,
-      hours: 0,
-      status: 'absent',
-      tasksCompleted: 0,
-    },
-  ];
+  const records: any[] = Array.isArray(reportData?.records) ? reportData.records : [];
 
   const monthlyTrends: any[] = reportData?.monthlyTrends || [
     { month: 'Jan', present: 220, absent: 14 },

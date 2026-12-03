@@ -215,6 +215,7 @@ export default function HrMeetingActionItemsPage() {
 
   const { data: employees = [] } = useQuery<EmployeeOption[]>({
     queryKey: ["hr-employees-for-action-items"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/employees?limit=500");
       return unwrapArray<EmployeeOption>(res);
@@ -258,10 +259,13 @@ export default function HrMeetingActionItemsPage() {
       progress: number;
       progressNotes?: string;
     }) => {
-      return api.patch(`/hr/meetings/action-items/${id}/progress`, {
-        progress,
-        progressNotes: notes,
-      });
+      return api.patch(
+        isEmployeePortal ? `/me/meetings/action-items/${id}` : `/hr/meetings/action-items/${id}/progress`,
+        {
+          progress,
+          progressNotes: notes,
+        },
+      );
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-meeting-action-items"] });

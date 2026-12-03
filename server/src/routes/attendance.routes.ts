@@ -1043,3 +1043,111 @@ attendanceRouter.get("/daily-report", requireAuth, async (req: AuthRequest, res:
   }
 });
 
+// GET /api/attendance/my-daily-reports — Employee personal daily work report log
+attendanceRouter.get("/my-daily-reports", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const userId = req.user?.userId;
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
+
+    const rows = await prisma.workspaceTodo.findMany({
+      where: { tenantId, userId, tag: "daily_report" },
+      orderBy: [{ dueDate: "desc" }, { createdAt: "desc" }],
+      take: 60,
+    });
+
+    const reports = rows.map((row) => {
+      let parsed: any = {};
+      try {
+        parsed = row.description ? JSON.parse(row.description) : {};
+      } catch {
+        parsed = { summary: row.description || "" };
+      }
+      return {
+        id: row.id,
+        date: parsed.date || (row.dueDate ? row.dueDate.toISOString().slice(0, 10) : row.createdAt.toISOString().slice(0, 10)),
+        hours: Number(parsed.hours ?? 8),
+        tasksCompleted: Number(parsed.tasksCompleted ?? 0),
+        summary: parsed.summary || row.title,
+        blockers: parsed.blockers || "",
+        planForTomorrow: parsed.planForTomorrow || "",
+        status: parsed.status || (row.completed ? "submitted" : "draft"),
+        submittedAt: parsed.submittedAt || row.updatedAt.toISOString(),
+      };
+    });
+
+    return res.json({ success: true, data: reports });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load daily reports" });
+  }
+});
+
+// POST /api/attendance/daily-report — Submit or save employee daily work report
+attendanceRouter.post("/daily-report", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const userId = req.user?.userId;
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
+
+    const {
+      date,
+      hours = 8,
+      tasksCompleted = 0,
+      summary,
+      blockers = "",
+      planForTomorrow = "",
+      status = "submitted",
+    } = req.body || {};
+
+    if (!summary || !String(summary).trim()) {
+      return res.status(400).json({ error: "Work summary is required." });
+    }
+
+    const reportDate = String(date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const parsedStatus = status === "draft" ? "draft" : "submitted";
+    const dueDate = new Date(`${reportDate}T00:00:00.000Z`);
+    const payloadJson = JSON.stringify({
+      date: reportDate,
+      hours: Number(hours) || 0,
+      tasksCompleted: Number(tasksCompleted) || 0,
+      summary: String(summary).trim(),
+      blockers: String(blockers || "").trim(),
+      planForTomorrow: String(planForTomorrow || "").trim(),
+      status: parsedStatus,
+      submittedAt: new Date().toISOString(),
+    });
+
+    const created = await prisma.workspaceTodo.create({
+      data: {
+        tenantId,
+        userId,
+        title: `Daily Report (${reportDate})`.slice(0, 250),
+        description: payloadJson,
+        tag: "daily_report",
+        priority: "medium",
+        completed: parsedStatus === "submitted",
+        dueDate: isNaN(dueDate.getTime()) ? new Date() : dueDate,
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        id: created.id,
+        date: reportDate,
+        hours: Number(hours) || 0,
+        tasksCompleted: Number(tasksCompleted) || 0,
+        summary: String(summary).trim(),
+        blockers: String(blockers || "").trim(),
+        planForTomorrow: String(planForTomorrow || "").trim(),
+        status: parsedStatus,
+        submittedAt: created.createdAt.toISOString(),
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to save daily report" });
+  }
+});
+

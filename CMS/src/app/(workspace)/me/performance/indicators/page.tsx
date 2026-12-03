@@ -15,7 +15,8 @@ export default function MePerformanceIndicatorsPage() {
     queryKey: ["me-performance-indicators"],
     queryFn: async () => {
       const res = await api.get("/api/v1/hr/performance/indicators");
-      return Array.isArray(res.data) ? res.data : [];
+      const list = Array.isArray(res) ? res : (res as any)?.data;
+      return Array.isArray(list) ? list : [];
     },
   });
 

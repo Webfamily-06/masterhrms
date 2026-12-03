@@ -168,7 +168,7 @@ export default function HrEmployeeTrainingsPage() {
   const { data: enrollments = [], isLoading } = useQuery<EnrollmentItem[]>({
     queryKey: ["hr-employee-trainings"],
     queryFn: async () => {
-      const res = await api.get("/hr/training/employee-trainings");
+      const res = await api.get(isEmployeePortal ? "/me/training/trainings" : "/hr/training/employee-trainings");
       return unwrapArray<EnrollmentItem>(res);
     },
   });
@@ -176,7 +176,7 @@ export default function HrEmployeeTrainingsPage() {
   const { data: programs = [] } = useQuery<ProgramOption[]>({
     queryKey: ["hr-training-programs"],
     queryFn: async () => {
-      const res = await api.get("/hr/training/programs");
+      const res = await api.get(isEmployeePortal ? "/me/training/programs" : "/hr/training/programs");
       return unwrapArray<ProgramOption>(res);
     },
   });
@@ -184,6 +184,7 @@ export default function HrEmployeeTrainingsPage() {
   const { data: employees = [] } = useQuery<any[]>({
     queryKey: ["hr-employees-list-emp-trainings"],
     queryFn: async () => {
+      if (isEmployeePortal) return [];
       const res = await api.get("/hr/employees?limit=300");
       return unwrapArray(res);
     },
@@ -689,9 +690,9 @@ export default function HrEmployeeTrainingsPage() {
                             size="sm"
                             className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
                             title="View Training Details"
-                            onClick={() =>
-                              router.push(`/hr/training/employee-trainings/${item.id}`)
-                            }
+                            onClick={() => {
+                              if (!isEmployeePortal) router.push(`/hr/training/employee-trainings/${item.id}`);
+                            }}
                           >
                             <Eye className="h-4 w-4" />
                           </Button>

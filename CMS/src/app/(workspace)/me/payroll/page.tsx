@@ -25,8 +25,8 @@ function MePayrollOverviewPage() {
     queryKey: ["me-payslips-overview"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/v1/payroll/my-payslips");
-        return Array.isArray(res?.data) ? res.data : [];
+        const res: any = await api.get("/api/v1/me/payroll/payslips");
+        return Array.isArray(res?.payslips) ? res.payslips : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       } catch {
         return [];
       }
@@ -34,6 +34,10 @@ function MePayrollOverviewPage() {
   });
 
   const payslips: any[] = payslipsData || [];
+  const latestPayslip = payslips[0] || null;
+  const latestNetSalary = Number(latestPayslip?.netSalary || latestPayslip?.netPay || 0);
+  const ytdEarnings = payslips.reduce((sum, p) => sum + Number(p?.grossSalary || p?.grossPay || 0), 0);
+  const latestTax = Number(latestPayslip?.tds || latestPayslip?.taxDeducted || latestPayslip?.deductions || 0);
 
   const modules = [
     {
@@ -83,25 +87,25 @@ function MePayrollOverviewPage() {
       <StatsOverviewGrid>
         <StatCard
           title="Latest Net Salary"
-          value="$6,450.00"
+          value={latestPayslip ? `₹${latestNetSalary.toLocaleString("en-IN")}` : "₹0"}
           icon={<DollarSign className="h-5 w-5" />}
           description="Disbursed for last cycle"
         />
         <StatCard
           title="YTD Total Earnings"
-          value="$77,400.00"
+          value={`₹${ytdEarnings.toLocaleString("en-IN")}`}
           icon={<TrendingUp className="h-5 w-5" />}
           description="Fiscal year to date"
         />
         <StatCard
           title="Tax Withholding"
-          value="$1,120.00 / mo"
+          value={latestPayslip ? `₹${latestTax.toLocaleString("en-IN")}` : "₹0"}
           icon={<CreditCard className="h-5 w-5" />}
           description="Standard federal & state tax"
         />
         <StatCard
           title="Total Payslips"
-          value={payslips.length || 12}
+          value={payslips.length}
           icon={<Receipt className="h-5 w-5" />}
           description="Available for download"
         />

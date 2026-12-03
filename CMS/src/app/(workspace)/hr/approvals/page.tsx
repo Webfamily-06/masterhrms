@@ -84,7 +84,7 @@ function HrApprovalsPage() {
 
   const decisionMutation = useMutation({
     mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) => {
-      return await api.post(`/api/v1/shared/approvals/${id}/${action}`, { comments });
+      return await api.post(`/api/v1/shared/approvals/${id}/${action}`, { comment: comments, comments });
     },
     onSuccess: (_, vars) => {
       toast.success(vars.action === "approve" ? "Request approved" : "Request rejected");
