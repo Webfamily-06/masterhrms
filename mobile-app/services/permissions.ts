@@ -2,14 +2,17 @@ import { AppState, Linking, Platform } from 'react-native';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Camera } from 'expo-camera';
 import * as Location from 'expo-location';
-import * as MediaLibrary from 'expo-media-library';
 import type { NotificationPermissionsStatus } from 'expo-notifications';
 import { getBiometricCapabilities, promptBiometricUnlock } from '@/services/biometric';
 import { getSecureItem, setSecureItem, STORAGE_KEYS } from '@/services/storage';
 
 function isAndroidExpoGo(): boolean {
   if (Platform.OS !== 'android') return false;
+  const hasExpoGoModule = Boolean(
+    (globalThis as { expo?: { modules?: { ExpoGo?: unknown } } }).expo?.modules?.ExpoGo
+  );
   return (
+    hasExpoGoModule ||
     Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
     Constants.appOwnership === 'expo'
   );
@@ -239,6 +242,7 @@ export async function checkPermission(id: PermissionId): Promise<PermissionItemS
           };
         }
         try {
+          const MediaLibrary = await import('expo-media-library');
           const res = await MediaLibrary.getPermissionsAsync(false, ['photo']);
           return mapExpoPermission(id, res);
         } catch {
@@ -404,6 +408,7 @@ export async function requestPermission(id: PermissionId): Promise<PermissionIte
           };
         }
         try {
+          const MediaLibrary = await import('expo-media-library');
           const res = await MediaLibrary.requestPermissionsAsync(false, ['photo']);
           return mapExpoPermission(id, res);
         } catch {
