@@ -10,6 +10,7 @@ const tenant_1 = require("../lib/tenant");
 const entitlements_1 = require("../middleware/entitlements");
 const ai_automation_service_1 = require("../services/ai-automation.service");
 const ai_document_service_1 = require("../services/ai-document.service");
+const support_chatbot_service_1 = require("../services/support-chatbot.service");
 exports.aiRouter = (0, express_1.Router)();
 // Step 3.3.5: Enforce Request-Scoped Tenant Context on all AI endpoints.
 // The OCR save path writes tenant-owned Purchase/Product/Supplier rows through the
@@ -394,122 +395,80 @@ exports.aiRouter.delete("/history/:id", auth_1.requireAuth, async (req, res) => 
     }
 });
 // -------------------------------------------------------------
-// 3. AI QUICK COPILOT TEMPLATES & ASK
+// 3. AI QUICK COPILOT TEMPLATES, LIVE SUPPORT CHAT & TICKET ESCALATION
 // -------------------------------------------------------------
 exports.aiRouter.get("/quick-templates", auth_1.requireAuth, (req, res) => {
-    return res.json([
-        {
-            id: "leave-rules",
-            title: "Leave Policy & Quotas",
-            prompt: "What are the standard leave rules and approval workflow in Master ERP?",
-            category: "HR Policy",
-        },
-        {
-            id: "gst-invoicing",
-            title: "GST Tax Rules for Invoices",
-            prompt: "How does Master ERP handle GST tax calculations and invoice itemization?",
-            category: "Finance",
-        },
-        {
-            id: "payroll-structure",
-            title: "Salary Allowances & Deductions",
-            prompt: "Explain how payroll allowances and PF/TDS deductions are calculated.",
-            category: "Payroll",
-        },
-        {
-            id: "draft-announcement",
-            title: "Draft Company Circular",
-            prompt: "Draft a professional company announcement welcoming new employees to the team.",
-            category: "Productivity",
-        },
-        {
-            id: "job-desc",
-            title: "Generate Job Description",
-            prompt: "Generate a job description for a Senior Full Stack React & Node.js Developer.",
-            category: "Recruitment",
-        },
-    ]);
+    return res.json((0, support_chatbot_service_1.getQuickTemplates)(req));
 });
 exports.aiRouter.post("/ask", auth_1.requireAuth, async (req, res) => {
     try {
-        const { prompt } = req.body;
-        if (!prompt || typeof prompt !== "string") {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { prompt, history, currentPath } = req.body || {};
+        if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
             return res.status(400).json({ error: "Prompt is required" });
         }
-        const lower = prompt.toLowerCase();
-        let reply = "";
-        if (lower.includes("leave") || lower.includes("vacation") || lower.includes("sick")) {
-            reply = `**Leave Management Policy**:
-${ERP_KNOWLEDGE_BASE.leave}
-- **Employee Action**: Submit leave request from the Leave page.
-- **Manager Action**: Approve/Reject with 1-click status updates and WhatsApp notifications.`;
-        }
-        else if (lower.includes("attendance") || lower.includes("clock") || lower.includes("check-in") || lower.includes("biometric")) {
-            reply = `⏰ **Attendance & Biometric Sync**:
-${ERP_KNOWLEDGE_BASE.attendance}
-- **Biometric Integration**: ${ERP_KNOWLEDGE_BASE.biometric}`;
-        }
-        else if (lower.includes("payroll") || lower.includes("salary") || lower.includes("payslip") || lower.includes("pf") || lower.includes("tax")) {
-            reply = `**Payroll & Compensation**:
-${ERP_KNOWLEDGE_BASE.payroll}
-- **Tax Breakdown**: ${ERP_KNOWLEDGE_BASE.gst}`;
-        }
-        else if (lower.includes("accounting") || lower.includes("ledger") || lower.includes("balance sheet") || lower.includes("debit") || lower.includes("credit")) {
-            reply = `**Double-Entry General Ledger**:
-${ERP_KNOWLEDGE_BASE.accounting}
-- **Chart of Accounts**: Standard 5-tier classification (Assets, Liabilities, Equity, Revenue, Expenses).
-- **Journal Entries**: Strict balance validation prevents un-posted transactions.`;
-        }
-        else if (lower.includes("announcement") || lower.includes("circular")) {
-            reply = `**Draft Company Announcement**:
-
-**Subject**: Welcome to Our Growing Team & Quarterly Highlights!
-
-Dear Team,
-
-We are thrilled to welcome our newest team members joining us this month across Engineering, Sales, and Operations! 
-
-Please join us in giving them a warm welcome. Let's continue pushing forward on our OKR objectives and delivering excellence.
-
-Best regards,  
-**People & Operations Team**`;
-        }
-        else if (lower.includes("job") || lower.includes("recruitment") || lower.includes("developer")) {
-            reply = `**Draft Job Description**:
-
-**Job Title**: Senior Full Stack Developer (React & Node.js)  
-**Location**: Hybrid / Remote  
-**Employment Type**: Full-Time  
-
-**Responsibilities**:
-- Architect and develop scalable SaaS features using React, TypeScript, and Node.js Express.
-- Design database schemas with Prisma ORM and MySQL.
-- Build high-performance REST APIs and real-time WebSocket messaging.
-
-**Requirements**:
-- 3+ years experience with React, TypeScript, and Node.js.
-- Strong knowledge of relational databases and multi-tenant systems.
-- Competitive salary + stock options + comprehensive health benefits.`;
-        }
-        else {
-            reply = `**Master ERP AI Assistant**:
-
-Thank you for your question! Here is how you can achieve this in Master ERP:
-1. **Real-time Navigation**: Use the sidebar menu to navigate directly to the relevant module.
-2. **Instant Sync**: All entries are stored securely in MySQL with real-time tenant data isolation.
-3. **Automated Exports**: You can generate PDF passports, payslips, and Excel sheets directly with 1-click.
-
-Is there a specific policy, accounting calculation, or document template you would like me to draft?`;
-        }
+        const result = await (0, support_chatbot_service_1.answerSupportChatbotQuery)(req, tenantId, {
+            prompt: prompt.trim(),
+            history: Array.isArray(history) ? history : [],
+            currentPath: typeof currentPath === "string" ? currentPath : undefined,
+        });
         return res.json({
             success: true,
-            prompt,
-            response: reply,
+            prompt: prompt.trim(),
+            response: result.response,
+            mode: result.mode,
+            provider: result.provider,
+            intent: result.intent,
+            suggestedActions: result.suggestedActions,
+            canEscalatePlatform: result.canEscalatePlatform,
+            hasEmployeeProfile: result.hasEmployeeProfile,
             timestamp: new Date().toISOString(),
         });
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to process AI request" });
+        const status = err?.status || err?.statusCode || 500;
+        return res.status(status).json({ error: err.message || "Failed to process AI request" });
+    }
+});
+exports.aiRouter.post("/support-ticket", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { scope, subject, category, priority, description } = req.body || {};
+        const created = await (0, support_chatbot_service_1.createChatbotSupportTicket)(req, tenantId, {
+            scope,
+            subject,
+            category,
+            priority,
+            description,
+        });
+        return res.status(201).json({
+            success: true,
+            data: created,
+        });
+    }
+    catch (err) {
+        const status = err?.status || err?.statusCode || 500;
+        return res.status(status).json({ error: err.message || "Failed to create support ticket" });
+    }
+});
+exports.aiRouter.get("/support-tickets/recent", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const data = await (0, support_chatbot_service_1.listRecentChatbotTickets)(req, tenantId);
+        return res.json({
+            success: true,
+            data,
+        });
+    }
+    catch (err) {
+        const status = err?.status || err?.statusCode || 500;
+        return res.status(status).json({ error: err.message || "Failed to load support tickets" });
     }
 });
 // -------------------------------------------------------------

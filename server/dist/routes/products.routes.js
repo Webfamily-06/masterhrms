@@ -15,7 +15,7 @@ const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
 exports.productsRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context and Product POS Entitlement on all product catalog & inventory endpoints
-exports.productsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("product_pos"));
+exports.productsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
 // Helper to ensure default warehouse exists
 async function ensureDefaultWarehouse(tenantId) {
     let wh = await prisma_1.prisma.warehouse.findFirst({

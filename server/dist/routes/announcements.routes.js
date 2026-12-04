@@ -55,87 +55,6 @@ async function ensureSeedCategories(tenantId, db) {
         console.error("[ensureSeedCategories] error:", err);
     }
 }
-// Auto-seed initial enterprise announcements if none exist for tenant
-async function ensureSeedAnnouncements(tenantId, db) {
-    try {
-        const count = await db.announcement.count({ where: { tenantId } });
-        if (count > 0)
-            return;
-        await ensureSeedCategories(tenantId, db);
-        const now = new Date();
-        const nextMonth = new Date();
-        nextMonth.setDate(nextMonth.getDate() + 30);
-        await db.announcement.createMany({
-            data: [
-                {
-                    tenantId,
-                    title: "Annual Company Strategy & Product Roadmap 2026 Kickoff",
-                    summary: "Join us this Friday at 4:00 PM for the All-Hands meeting to review our global expansion, new product suites, and Q1 goals.",
-                    content: `Dear Team,\n\nWe are thrilled to announce our 2026 Annual All-Hands Kickoff meeting! Over the past year, we have scaled our customer base and launched state-of-the-art enterprise modules.\n\n### Key Agenda:\n1. 2025 Retrospective & Key Milestones Achieved.\n2. 2026 Product Strategy & Global Expansion.\n3. Department Highlights & Team Recognition.\n4. Open Q&A with Executive Leadership.\n\n**Date & Time:** Friday, 4:00 PM - 5:30 PM (IST)\n**Location:** Main Townhall & Global Virtual Stream`,
-                    category: "company_news",
-                    priority: "high",
-                    status: "published",
-                    targetType: "all_company",
-                    isPinned: true,
-                    publishDate: now,
-                    expiryDate: nextMonth,
-                    authorName: "Executive Office / CEO",
-                    viewCount: 142,
-                    acknowledgementRequired: false,
-                },
-                {
-                    tenantId,
-                    title: "Mandatory Cybersecurity & SOC2 Compliance Policy Update",
-                    summary: "All employees are required to review the updated SOC2 Type II data protection policy and complete digital acknowledgement by month-end.",
-                    content: `Attention All Employees,\n\nAs part of our continuous commitment to data privacy and SOC2 Type II compliance, we have updated our internal Security & Clean Desk Policy.\n\n### Compliance Requirements:\n- Enable Multi-Factor Authentication (MFA) on all company accounts.\n- Never share client credentials or sensitive PII over unencrypted channels.\n- Lock workstations when away from your desk.\n\n**Please click the 'Acknowledge Policy' button below to record your formal compliance signature.**`,
-                    category: "policy_update",
-                    priority: "urgent",
-                    status: "published",
-                    targetType: "all_company",
-                    isPinned: true,
-                    publishDate: now,
-                    expiryDate: nextMonth,
-                    authorName: "Information Security & Compliance",
-                    viewCount: 210,
-                    acknowledgementRequired: true,
-                },
-                {
-                    tenantId,
-                    title: "Diwali & Festive Season Holiday Schedule",
-                    summary: "Official announcement regarding upcoming festive holidays and emergency support rostering schedule.",
-                    content: `Dear Colleagues,\n\nIn celebration of the upcoming festive season, please note the official office holiday schedule.\n\n- **Office Closure:** Oct 20th - Oct 22nd\n- **Emergency On-Call Support:** Managed via Shift Rostering schedule.\n- **Regular Business Resumes:** Oct 23rd at 9:00 AM.\n\nWishing you and your families a joyous and prosperous festive season!`,
-                    category: "holiday",
-                    priority: "normal",
-                    status: "published",
-                    targetType: "all_company",
-                    isPinned: false,
-                    publishDate: now,
-                    authorName: "Human Resources Department",
-                    viewCount: 88,
-                    acknowledgementRequired: false,
-                },
-                {
-                    tenantId,
-                    title: "Employee Wellness Program & Annual Health Checkups",
-                    summary: "Complimentary comprehensive annual health checkups scheduled at our partner hospital network starting next week.",
-                    content: `Hi Everyone,\n\nYour health and wellbeing are our top priority. We are pleased to launch our Annual Health & Wellness Program in partnership with Apollo Healthcare.\n\n### Included Benefits:\n- Full executive health screening & blood work panel.\n- Eye care & dental checkups.\n- 1-on-1 nutritional consultation.\n\nSlots are available on a first-come, first-served basis. Coordinate with your department HR partner to reserve your preferred date.`,
-                    category: "event",
-                    priority: "normal",
-                    status: "published",
-                    targetType: "all_company",
-                    isPinned: false,
-                    publishDate: now,
-                    authorName: "People & Culture Team",
-                    viewCount: 65,
-                    acknowledgementRequired: false,
-                },
-            ],
-        });
-    }
-    catch (err) {
-        console.error("[ensureSeedAnnouncements] error:", err);
-    }
-}
 // Lifecycle synchronization: converts scheduled to published and published to expired
 async function syncAnnouncementLifecycle(tenantId, db) {
     const now = new Date();
@@ -200,23 +119,46 @@ async function getEligibleEmployees(tenantId, targetType, targetDepartmentId, ta
         },
     });
 }
-// In-app notifications helper
+// In-app notifications helper — STRICTLY scoped to recipients belonging to this tenantId ONLY
 async function notifyEligibleEmployees(tenantId, announcement, db) {
     try {
         const eligible = await getEligibleEmployees(tenantId, announcement.targetType, announcement.targetDepartmentId, announcement.targetBranchId, db);
-        const notificationsToCreate = eligible
-            .filter((emp) => emp.userId)
-            .map((emp) => ({
+        // Collect candidate userIds from active employees of THIS tenant
+        const candidateUserIds = new Set(eligible.map((emp) => emp.userId).filter((uid) => Boolean(uid)));
+        // For all_company announcements, also include active workspace users whose Profile belongs strictly to THIS tenant
+        if (announcement.targetType === "all_company") {
+            const tenantProfiles = await db.profile.findMany({
+                where: { tenantId },
+                select: { userId: true },
+            });
+            for (const p of tenantProfiles) {
+                if (p.userId)
+                    candidateUserIds.add(p.userId);
+            }
+        }
+        if (candidateUserIds.size === 0)
+            return;
+        // Cross-verify every recipient user belongs strictly to THIS tenantId (prevents any cross-tenant leak)
+        const verifiedProfiles = await db.profile.findMany({
+            where: {
+                tenantId,
+                userId: { in: Array.from(candidateUserIds) },
+            },
+            select: { userId: true },
+        });
+        const verifiedUserIds = Array.from(new Set(verifiedProfiles.map((p) => p.userId).filter(Boolean)));
+        const notificationsToCreate = verifiedUserIds.map((userId) => ({
             tenantId,
-            userId: emp.userId,
+            userId,
             title: announcement.priority === "urgent"
-                ? `🚨 Urgent Notice: ${announcement.title}`
-                : `📢 New Announcement: ${announcement.title}`,
+                ? `Urgent Notice: ${announcement.title}`
+                : `New Announcement: ${announcement.title}`,
             body: announcement.summary || (announcement.content ? announcement.content.slice(0, 150) : "A new company announcement has been published."),
             module: "ANNOUNCEMENT",
             channel: "IN_APP",
             linkTo: "/me/organization/announcements",
             metadataJson: {
+                tenantId,
                 announcementId: announcement.id,
                 priority: announcement.priority,
                 category: announcement.category,
@@ -231,6 +173,7 @@ async function notifyEligibleEmployees(tenantId, announcement, db) {
             for (const item of notificationsToCreate) {
                 (0, socket_1.broadcastToUser)(item.userId, "announcement:published", {
                     id: announcement.id,
+                    tenantId,
                     type: "official_announcement",
                     title: announcement.title,
                     summary: announcement.summary,
@@ -238,6 +181,18 @@ async function notifyEligibleEmployees(tenantId, announcement, db) {
                     category: announcement.category,
                     acknowledgementRequired: announcement.acknowledgementRequired,
                     publishDate: announcement.publishDate,
+                });
+                (0, socket_1.broadcastToUser)(item.userId, "notification:new", {
+                    id: `ann-${announcement.id}-${item.userId}`,
+                    tenantId,
+                    userId: item.userId,
+                    title: item.title,
+                    body: item.body,
+                    description: item.body,
+                    module: "ANNOUNCEMENT",
+                    type: "system",
+                    linkTo: item.linkTo,
+                    createdAt: new Date().toISOString(),
                 });
             }
         }
@@ -416,23 +371,26 @@ exports.announcementsRouter.delete("/categories/:id", async (req, res) => {
 // =========================================================================
 /**
  * GET /api/announcements
- * Lists announcements for current tenant with status, category, search, priority, branch, department, and pin sorting.
+ * Lists announcements STRICTLY for the current tenant (zero cross-tenant leakage, zero auto-seeded demo notices).
  */
 exports.announcementsRouter.get("/", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId;
+        const tenantId = req.tenantId || req.user?.tenantId;
         if (!tenantId)
             return res.status(400).json({ error: "Tenant context is required." });
         const db = (0, tenant_context_1.getTenantDb)(req);
-        await ensureSeedAnnouncements(tenantId, db);
+        await ensureSeedCategories(tenantId, db);
         await syncAnnouncementLifecycle(tenantId, db);
         const { category, priority, status, search, departmentId, branchId } = req.query;
+        const andFilters = [];
         const where = { tenantId };
         if (category && category !== "all") {
-            where.OR = [
-                { category: String(category) },
-                { categoryId: String(category) },
-            ];
+            andFilters.push({
+                OR: [
+                    { category: String(category) },
+                    { categoryId: String(category) },
+                ],
+            });
         }
         if (priority && priority !== "all") {
             where.priority = String(priority);
@@ -441,29 +399,34 @@ exports.announcementsRouter.get("/", async (req, res) => {
             where.status = String(status);
         }
         if (departmentId && departmentId !== "all") {
-            where.OR = [
-                { targetType: "all_company" },
-                { targetDepartmentId: String(departmentId) },
-            ];
+            andFilters.push({
+                OR: [
+                    { targetType: "all_company" },
+                    { targetDepartmentId: String(departmentId) },
+                ],
+            });
         }
         if (branchId && branchId !== "all") {
-            where.OR = [
-                { targetType: "all_company" },
-                { targetBranchId: String(branchId) },
-            ];
+            andFilters.push({
+                OR: [
+                    { targetType: "all_company" },
+                    { targetBranchId: String(branchId) },
+                ],
+            });
         }
         if (search) {
             const q = String(search);
-            where.AND = [
-                {
-                    OR: [
-                        { title: { contains: q, mode: "insensitive" } },
-                        { summary: { contains: q, mode: "insensitive" } },
-                        { content: { contains: q, mode: "insensitive" } },
-                        { authorName: { contains: q, mode: "insensitive" } },
-                    ],
-                },
-            ];
+            andFilters.push({
+                OR: [
+                    { title: { contains: q, mode: "insensitive" } },
+                    { summary: { contains: q, mode: "insensitive" } },
+                    { content: { contains: q, mode: "insensitive" } },
+                    { authorName: { contains: q, mode: "insensitive" } },
+                ],
+            });
+        }
+        if (andFilters.length > 0) {
+            where.AND = andFilters;
         }
         const pagination = (0, pagination_1.parsePaginationParams)(req, "publishDate", 10);
         const [total, announcements] = await Promise.all([
@@ -813,18 +776,36 @@ exports.announcementsRouter.post("/", async (req, res) => {
         if (status === "scheduled" || (pubDate > new Date() && status !== "draft")) {
             initialStatus = "scheduled";
         }
-        // Resolve category slug
+        // Resolve category slug & validate tenant ownership for all target references
         let finalCategorySlug = category || "company_news";
         let finalCategoryId = categoryId || null;
-        if (finalCategoryId && !category) {
-            const catObj = await db.announcementCategory.findUnique({ where: { id: finalCategoryId } });
-            if (catObj)
+        if (finalCategoryId) {
+            const catObj = await db.announcementCategory.findFirst({ where: { id: finalCategoryId, tenantId } });
+            if (!catObj) {
+                finalCategoryId = null;
+            }
+            else if (!category) {
                 finalCategorySlug = catObj.slug;
+            }
         }
-        else if (!finalCategoryId && category) {
+        else if (category) {
             const catObj = await db.announcementCategory.findFirst({ where: { tenantId, slug: category } });
             if (catObj)
                 finalCategoryId = catObj.id;
+        }
+        let safeTargetDepartmentId = null;
+        if (targetDepartmentId) {
+            const dept = await db.department.findFirst({ where: { id: String(targetDepartmentId), tenantId }, select: { id: true } });
+            if (!dept)
+                return res.status(400).json({ error: "Selected department does not belong to this organization." });
+            safeTargetDepartmentId = dept.id;
+        }
+        let safeTargetBranchId = null;
+        if (targetBranchId) {
+            const br = await db.branch.findFirst({ where: { id: String(targetBranchId), tenantId }, select: { id: true } });
+            if (!br)
+                return res.status(400).json({ error: "Selected branch does not belong to this organization." });
+            safeTargetBranchId = br.id;
         }
         const newAnnouncement = await db.announcement.create({
             data: {
@@ -837,8 +818,8 @@ exports.announcementsRouter.post("/", async (req, res) => {
                 priority: priority || "normal",
                 status: initialStatus,
                 targetType: targetType || "all_company",
-                targetDepartmentId: targetDepartmentId || null,
-                targetBranchId: targetBranchId || null,
+                targetDepartmentId: safeTargetDepartmentId,
+                targetBranchId: safeTargetBranchId,
                 isPinned: Boolean(isPinned),
                 publishDate: pubDate,
                 expiryDate: expDate,

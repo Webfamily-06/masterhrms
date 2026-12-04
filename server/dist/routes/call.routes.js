@@ -9,6 +9,7 @@ const incoming_call_push_service_1 = require("../services/incoming-call-push.ser
 const pusher_service_1 = require("../services/pusher.service");
 const webrtc_ice_service_1 = require("../services/webrtc-ice.service");
 const call_lifecycle_service_1 = require("../services/call-lifecycle.service");
+const chat_preferences_service_1 = require("../services/chat-preferences.service");
 exports.callRouter = (0, express_1.Router)();
 // Target user ID resolution helper (supports direct user.id or employee.id)
 async function resolveTargetUserId(tenantId, targetId) {
@@ -201,6 +202,16 @@ exports.callRouter.post("/invite", auth_1.requireAuth, async (req, res) => {
         if (resolvedTargetId === callerId) {
             return res.status(400).json({ success: false, error: "Cannot call yourself." });
         }
+        const blockCheck = await chat_preferences_service_1.ChatPreferencesService.isBlockedBetween(tenantId, callerId, resolvedTargetId);
+        if (blockCheck.blocked) {
+            return res.status(403).json({
+                success: false,
+                code: "CALL_USER_BLOCKED",
+                error: blockCheck.blockedByA
+                    ? "You have blocked this user. Unblock them to place calls."
+                    : "This colleague is unavailable for calls.",
+            });
+        }
         const db = prisma_1.rawPrisma || prisma_1.prisma;
         // Idempotency guard: if Socket.IO `call:invite` already registered this exact `callId`, do not create a duplicate DB session
         if (passedCallId) {
@@ -213,16 +224,22 @@ exports.callRouter.post("/invite", auth_1.requireAuth, async (req, res) => {
                     status: existingActive.status,
                 });
             }
-            const existingHistory = await db.callHistoryRecord.findFirst({
-                where: { tenantId, callSessionId: passedCallId },
-                select: { id: true, status: true },
-            });
-            if (existingHistory) {
+            const [existingHistory, existingLifecycleCall] = await Promise.all([
+                db.callHistoryRecord.findFirst({
+                    where: { tenantId, callSessionId: passedCallId },
+                    select: { id: true, status: true },
+                }),
+                db.call.findFirst({
+                    where: { tenantId, OR: [{ id: passedCallId }, { roomKey: passedCallId }] },
+                    select: { id: true, status: true },
+                }),
+            ]);
+            if (existingHistory || existingLifecycleCall) {
                 return res.status(200).json({
                     success: true,
                     deduplicated: true,
                     callId: passedCallId,
-                    status: existingHistory.status,
+                    status: existingHistory?.status || existingLifecycleCall?.status || "ringing",
                 });
             }
         }
@@ -939,6 +956,16 @@ exports.callRouter.post("/:callId/reject", auth_1.requireAuth, async (req, res) 
             targetUserId: userId,
             reason: "declined",
         }).catch(() => { });
+        void chat_preferences_service_1.ChatPreferencesService.recordCallTimelineEvent({
+            tenantId,
+            callSessionId: callId,
+            threadId: rejectedCall.threadId || existingDbCall?.threadId || session?.threadId || null,
+            callerId: callerId || null,
+            receiverId: userId,
+            callType: rejectedCall.media || session?.callType || "audio",
+            status: "rejected",
+            durationSeconds: 0,
+        });
         return res.json({
             success: true,
             message: "Call rejected successfully",
@@ -1075,6 +1102,16 @@ exports.callRouter.post("/:callId/cancel", auth_1.requireAuth, async (req, res) 
         }
         io?.to(`user:${userId}`).emit("call:cancelled", cancelPayload);
         io?.to(`user:${userId}`).emit("call.cancelled", cancelPayload);
+        void chat_preferences_service_1.ChatPreferencesService.recordCallTimelineEvent({
+            tenantId,
+            callSessionId: callId,
+            threadId: cancelledCall?.threadId || dbCallBefore?.threadId || session?.threadId || null,
+            callerId: dbCallBefore?.startedBy || session?.callerId || userId,
+            receiverId: peerTargets[0] || session?.targetUserId || null,
+            callType: dbCallBefore?.media || session?.callType || "audio",
+            status: terminatedActiveCall ? "completed" : "cancelled",
+            durationSeconds: 0,
+        });
         return res.json({
             success: true,
             message: "Call cancelled successfully",
@@ -1211,6 +1248,16 @@ exports.callRouter.post("/:callId/end", auth_1.requireAuth, async (req, res) => 
         }
         io?.to(`user:${userId}`).emit("call:ended", endPayload);
         io?.to(`user:${userId}`).emit("call.ended", endPayload);
+        void chat_preferences_service_1.ChatPreferencesService.recordCallTimelineEvent({
+            tenantId,
+            callSessionId: callId,
+            threadId: dbCallBefore?.threadId || session?.threadId || null,
+            callerId: dbCallBefore?.startedBy || session?.callerId || userId,
+            receiverId: Array.from(recipientIds)[0] || session?.targetUserId || null,
+            callType: dbCallBefore?.media || session?.callType || "audio",
+            status: durationSeconds > 0 ? "completed" : "missed",
+            durationSeconds,
+        });
         return res.json({
             success: true,
             message: "Call ended successfully",

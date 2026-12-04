@@ -14,7 +14,7 @@ const pagination_1 = require("../lib/pagination");
 const entitlements_1 = require("../middleware/entitlements");
 exports.adjustmentsRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context and Product POS Entitlement on all stock adjustment endpoints
-exports.adjustmentsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("product_pos"));
+exports.adjustmentsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
 /**
  * GET /api/adjustments
  * List physical stock adjustments for the tenant with aggregated metrics (Stocky Rule 0)

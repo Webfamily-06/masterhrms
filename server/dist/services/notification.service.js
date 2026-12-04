@@ -313,6 +313,18 @@ class NotificationService {
             },
         });
     }
+    /**
+     * Clears (deletes) all notifications for an authenticated user in their tenant.
+     */
+    static async clearAll(tenantId, userId) {
+        const db = (0, tenant_context_1.getTenantDb)();
+        return await db.notification.deleteMany({
+            where: {
+                tenantId,
+                userId,
+            },
+        });
+    }
 }
 exports.NotificationService = NotificationService;
 // Serverless-safe: Web Push & Native Push delivery is fire-and-forget at call sites; track it for the current request.

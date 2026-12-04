@@ -10,7 +10,7 @@ const pagination_1 = require("../lib/pagination");
 const entitlements_1 = require("../middleware/entitlements");
 exports.suppliersRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context and Product POS Entitlement on all supplier endpoints
-exports.suppliersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("product_pos"));
+exports.suppliersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
 /**
  * GET /api/suppliers
  * List all suppliers for the active tenant with search and analytics (Stocky Rule 0: Universal Query Contract)

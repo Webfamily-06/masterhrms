@@ -18,6 +18,7 @@ exports.UnifiedCatalogService = exports.CANONICAL_CATALOG_REGISTRY = void 0;
 exports.findCanonicalProduct = findCanonicalProduct;
 const prisma_1 = require("../prisma");
 const commerce_pricing_config_1 = require("../config/commerce-pricing.config");
+const core_modules_1 = require("../lib/core-modules");
 exports.CANONICAL_CATALOG_REGISTRY = [
     // ─── Base Plans (HRMS) ────────────────────────────────────────────────────────
     {
@@ -1076,6 +1077,35 @@ exports.CANONICAL_CATALOG_REGISTRY = [
             "Context-aware workspace insights",
         ],
     },
+    {
+        id: "prod_projects",
+        slug: "projects",
+        name: "Project Management",
+        productType: "STANDALONE_PRODUCT",
+        entitlementKey: "product_projects",
+        targetEngine: "module",
+        description: "Core Project Management Workspace with Kanban, Table & Timeline task views, threaded Discussions, Team Member permissions, Files, Notifications, and App Integrations.",
+        category: "Operations",
+        isPublic: false,
+        status: "ACTIVE",
+        version: "1.0.0",
+        wave: "WAVE_3",
+        navigationMode: "standalone_with_submenu",
+        navigationLabel: "Projects",
+        navigationIcon: "ph-kanban",
+        navigationGroup: "PROJECTS",
+        navigationOrder: 1,
+        navigationRoute: "/projects",
+        navigationChildren: [
+            { label: "Projects Workspace", route: "/projects", requiredAddonSlug: "projects", order: 1 },
+            { label: "Notification Settings", route: "/projects/settings/notifications", requiredAddonSlug: "projects", order: 2 },
+        ],
+        features: [
+            "Kanban Board, Table View & Hourly Timeline Scheduler",
+            "Threaded Project Discussions, Reactions & Member Access Control",
+            "Granular Role-Based CRUD Permissions & Notification Preferences",
+        ],
+    },
     // ─── Feature Add-Ons (Wave 3: Strategy & Regional) ────────────────────────────
     {
         id: "addon_planning",
@@ -1428,6 +1458,7 @@ class UnifiedCatalogService {
             "smart-dashboard",
             "smart-reports",
             "ai-business-advisor",
+            "projects",
             "swot",
             "pestel",
         ]);
@@ -1691,12 +1722,78 @@ class UnifiedCatalogService {
                     allowedAction,
                 }
                 : undefined;
+            const CANONICAL_DEFAULT_ICONS = {
+                pos: "/addons-icons/Inventory.png",
+                crm: "/addons-icons/ContactManagement.png",
+                finance: "/addons-icons/DoubleEntryAccounting.png",
+                "notice-board": "/addons-icons/NoticeBoard.png",
+                "ai-ocr": "/addons-icons/AIDocument.png",
+                "tally-importer": "/addons-icons/DoubleEntryAccounting.png",
+                "multi-currency": "/addons-icons/FinancialGoal.png",
+                contracts: "/addons-icons/ContractTemplate.png",
+                "razorpay-gateway": "/Payment/razorpay.png",
+                "business-plan": "/addons-icons/BusinessModelCanvas.png",
+                "appraisal-cycles": "/addons-icons/PerformanceManagement.png",
+                "compensation-planning": "/addons-icons/BudgetPlanner.png",
+                "preboarding-bgv": "/addons-icons/RecruitmentATS.png",
+                "smart-attendance": "/addons-icons/BiometricAttendance.png",
+                "whatsapp-ess-bot": "/addons-icons/WhatsAppChat.png",
+                "engagement-suite": "/addons-icons/Feedback.png",
+                "benefits-admin": "/addons-icons/GoogleWallet.png",
+                "posh-compliance": "/addons-icons/DigitalCertificate.png",
+                "workforce-planning": "/addons-icons/Planning.png",
+                "exit-intelligence": "/addons-icons/RequestManagement.png",
+                "clra-management": "/addons-icons/Rotas.png",
+                "succession-skills": "/addons-icons/RoadmapCentral.png",
+                "earned-wage-access": "/addons-icons/PettyCash.png",
+                "people-analytics-ai": "/addons-icons/SmartDashboardAnalytics.png",
+                "vernacular-kiosk": "/addons-icons/InnovationCenter.png",
+                "enterprise-integrations": "/addons-icons/APIModule.png",
+                "plant-operations": "/addons-icons/Assets.png",
+            };
+            const BROKEN_LEGACY_ICONS = new Set([
+                "/addons-icons/TallyPrime.png",
+                "/addons-icons/MultiCurrencyFinancials.png",
+                "/addons-icons/Razorpay.png",
+                "/addons-icons/NeuralAIOCR.png",
+                "/addons-icons/ContractLifecycle.png",
+                "/addons-icons/EnterpriseBusinessPlan.png",
+                "/addons-icons/Performance.png",
+                "/addons-icons/Payroll.png",
+                "/addons-icons/Onboarding.png",
+                "/addons-icons/Attendance.png",
+                "/addons-icons/WhatsApp.png",
+                "/addons-icons/Engagement.png",
+                "/addons-icons/Benefits.png",
+                "/addons-icons/Compliance.png",
+                "/addons-icons/Workforce.png",
+                "/addons-icons/Offboarding.png",
+                "/addons-icons/Factory.png",
+                "/addons-icons/Succession.png",
+                "/addons-icons/Analytics.png",
+                "/addons-icons/Vernacular.png",
+                "/addons-icons/Integrations.png",
+            ]);
+            let rawIcon = marketing?.icon || undefined;
+            if (rawIcon && !rawIcon.startsWith("/") && !rawIcon.startsWith("http") && !rawIcon.startsWith("data:")) {
+                if (/\.(png|svg|jpg|jpeg|webp)$/i.test(rawIcon)) {
+                    rawIcon = `/addons-icons/${rawIcon}`;
+                }
+            }
+            if (!rawIcon || BROKEN_LEGACY_ICONS.has(rawIcon)) {
+                rawIcon = CANONICAL_DEFAULT_ICONS[template.slug.toLowerCase()] || rawIcon;
+            }
             let image = undefined;
-            if (marketing?.icon &&
-                (marketing.icon.startsWith("/uploads/") ||
-                    marketing.icon.startsWith("http://") ||
-                    marketing.icon.startsWith("https://"))) {
-                image = marketing.icon;
+            if (rawIcon &&
+                (rawIcon.startsWith("/addons-icons/") ||
+                    rawIcon.startsWith("/Payment/") ||
+                    rawIcon.startsWith("/Integration/") ||
+                    rawIcon.startsWith("/images/") ||
+                    rawIcon.startsWith("/uploads/") ||
+                    rawIcon.startsWith("http://") ||
+                    rawIcon.startsWith("https://") ||
+                    rawIcon.startsWith("data:"))) {
+                image = rawIcon;
             }
             result.push({
                 id: template.id,
@@ -1716,7 +1813,7 @@ class UnifiedCatalogService {
                 features: Array.isArray(marketing?.features) && marketing.features.length > 0
                     ? marketing.features
                     : template.features,
-                icon: marketing?.icon || undefined,
+                icon: rawIcon || undefined,
                 image,
                 screenshots: Array.isArray(marketing?.screenshots) ? marketing.screenshots : undefined,
                 prices,
@@ -1732,6 +1829,14 @@ class UnifiedCatalogService {
                 navigationChildren: template.navigationChildren,
                 eligibility,
                 wave: template.wave,
+                layer: template.productType === "BASE_PLAN"
+                    ? "base_plan"
+                    : (0, core_modules_1.resolveCoreModuleKey)(template.slug)
+                        ? "core_module"
+                        : "addon",
+                parentCoreModule: template.targetEngine === "addon"
+                    ? (0, core_modules_1.getAddonParentCoreModule)(template.slug)
+                    : null,
             });
         }
         const summary = {

@@ -561,7 +561,7 @@ class CalendarService {
                         id: `event-${ce.id}`,
                         title: ce.title,
                         description: ce.description || undefined,
-                        category: "event",
+                        category: ce.category || "event",
                         startDate: ce.startDate.toISOString(),
                         endDate: ce.endDate.toISOString(),
                         allDay: ce.allDay,

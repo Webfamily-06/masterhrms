@@ -992,12 +992,21 @@ exports.hrDocumentsRouter.get("/contracts/overview", auth_js_1.requireAuth, asyn
 exports.hrDocumentsRouter.get("/contracts", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const isAdmin = (0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.documents", "documents.manage", "contracts.manage"]);
+        let scopedEmployeeId = req.query.employeeId && req.query.employeeId !== "all" ? String(req.query.employeeId) : undefined;
+        if (!isAdmin) {
+            const callerEmp = await prisma_js_1.prisma.employee.findFirst({
+                where: { tenantId, userId: req.user?.userId },
+                select: { id: true },
+            });
+            if (!callerEmp)
+                return res.json([]);
+            scopedEmployeeId = callerEmp.id;
+        }
         const contracts = await prisma_js_1.prisma.employeeContract.findMany({
             where: {
                 tenantId,
-                ...(req.query.employeeId && req.query.employeeId !== "all"
-                    ? { employeeId: String(req.query.employeeId) }
-                    : {}),
+                ...(scopedEmployeeId ? { employeeId: scopedEmployeeId } : {}),
                 ...(req.query.contractTypeId && req.query.contractTypeId !== "all"
                     ? { contractTypeId: String(req.query.contractTypeId) }
                     : {}),
@@ -1336,15 +1345,24 @@ const ACK_INCLUDE = {
 exports.hrDocumentsRouter.get("/acknowledgements", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const isAdmin = (0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.documents", "documents.manage"]);
+        let scopedEmployeeId = req.query.employeeId && req.query.employeeId !== "all" ? String(req.query.employeeId) : undefined;
+        if (!isAdmin) {
+            const callerEmp = await prisma_js_1.prisma.employee.findFirst({
+                where: { tenantId, userId: req.user?.userId },
+                select: { id: true },
+            });
+            if (!callerEmp)
+                return res.json([]);
+            scopedEmployeeId = callerEmp.id;
+        }
         const acks = await prisma_js_1.prisma.documentAcknowledgement.findMany({
             where: {
                 tenantId,
                 ...(req.query.documentId && req.query.documentId !== "all"
                     ? { documentId: String(req.query.documentId) }
                     : {}),
-                ...(req.query.employeeId && req.query.employeeId !== "all"
-                    ? { employeeId: String(req.query.employeeId) }
-                    : {}),
+                ...(scopedEmployeeId ? { employeeId: scopedEmployeeId } : {}),
             },
             include: ACK_INCLUDE,
             orderBy: { createdAt: "desc" },

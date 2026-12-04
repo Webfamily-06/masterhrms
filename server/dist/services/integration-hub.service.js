@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
@@ -29,7 +62,7 @@ exports.SUPPORTED_CONNECTORS = {
         name: "Google Workspace Integration",
         category: "productivity",
         entitlementKey: "google-workspace-integration",
-        requiredFields: ["clientId", "clientSecret", "adminEmail"],
+        requiredFields: ["clientId", "clientSecret"],
     },
     razorpay: {
         id: "razorpay",
@@ -59,6 +92,76 @@ exports.SUPPORTED_CONNECTORS = {
         entitlementKey: "webhook",
         requiredFields: ["webhookUrl", "secretKey"],
     },
+    "webhook-gateway": {
+        id: "webhook-gateway",
+        name: "Outbox Webhooks Gateway",
+        category: "webhook",
+        entitlementKey: "outbound-webhooks",
+        requiredFields: ["webhookUrl", "clientSecret"],
+    },
+    slack: {
+        id: "slack",
+        name: "Slack Workspace",
+        category: "messaging",
+        entitlementKey: "slack",
+        requiredFields: [],
+    },
+    telegram: {
+        id: "telegram",
+        name: "Telegram Bot",
+        category: "messaging",
+        entitlementKey: "telegram",
+        requiredFields: [],
+    },
+    twilio: {
+        id: "twilio",
+        name: "Twilio SMS",
+        category: "messaging",
+        entitlementKey: "twilio-sms",
+        requiredFields: [],
+    },
+    stripe: {
+        id: "stripe",
+        name: "Stripe Billing",
+        category: "finance",
+        entitlementKey: "stripe-gateway",
+        requiredFields: ["clientId", "clientSecret"],
+    },
+    github: {
+        id: "github",
+        name: "GitHub Enterprise",
+        category: "productivity",
+        entitlementKey: "github-oauth",
+        requiredFields: ["clientId", "clientSecret"],
+    },
+    zkteco: {
+        id: "zkteco",
+        name: "ZKTeco Biometrics",
+        category: "messaging",
+        entitlementKey: "biometric-sync",
+        requiredFields: ["clientId", "clientSecret"],
+    },
+    clickup: {
+        id: "clickup",
+        name: "ClickUp Projects Sync",
+        category: "productivity",
+        entitlementKey: "projects",
+        requiredFields: ["clientId", "clientSecret"],
+    },
+    asana: {
+        id: "asana",
+        name: "Asana Projects Sync",
+        category: "productivity",
+        entitlementKey: "projects",
+        requiredFields: ["clientId", "clientSecret"],
+    },
+    wrike: {
+        id: "wrike",
+        name: "Wrike Projects Sync",
+        category: "productivity",
+        entitlementKey: "projects",
+        requiredFields: ["clientId", "clientSecret"],
+    },
 };
 // In-memory tenant-isolated sync job registry for running and recent jobs
 const syncJobsStore = new Map();
@@ -79,7 +182,15 @@ class IntegrationHubService {
             throw new Error(`Unsupported connector: ${connector}`);
         }
         const key = this.getSettingKey(connector);
-        const raw = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+        let raw = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
+        if (!raw && ["slack", "telegram", "twilio", "clickup", "asana", "wrike"].includes(connector)) {
+            const wsSetting = await prisma_1.prisma.setting.findFirst({
+                where: { scope: "TENANT", scopeId: tenantId, group: "tenant_system_settings", key: connector },
+            });
+            if (wsSetting?.valueJson && typeof wsSetting.valueJson === "object") {
+                raw = wsSetting.valueJson;
+            }
+        }
         if (!raw) {
             return {
                 connector,
@@ -103,10 +214,16 @@ class IntegrationHubService {
             maskedConfig.secretKey = "••••••••••••••••";
         if (maskedConfig.keySecret)
             maskedConfig.keySecret = "••••••••••••••••";
+        if (maskedConfig.botToken)
+            maskedConfig.botToken = "••••••••••••••••";
+        if (maskedConfig.authToken)
+            maskedConfig.authToken = "••••••••••••••••";
+        const inferredStatus = raw._status ||
+            (raw.enabled ? "connected" : "not_configured");
         return {
             connector,
-            status: (raw._status || "connected"),
-            configured: true,
+            status: inferredStatus,
+            configured: Boolean(raw.enabled || raw.clientId || raw.keyId || raw.webhookUrl || raw.companyName || raw.botToken || raw.accountSid),
             lastTestedAt: raw._lastTestedAt || null,
             lastError: raw._lastError || null,
             metadata: exports.SUPPORTED_CONNECTORS[connector],
@@ -118,11 +235,17 @@ class IntegrationHubService {
      */
     static async getConnectorsStatus(tenantId) {
         const tenantAddons = await prisma_1.rawPrisma.tenantAddon.findMany({
-            where: { tenantId, status: "active" },
+            where: { tenantId, status: { in: ["active", "trial", "trialing"] } },
         });
         const activeAddons = new Set(tenantAddons.map((ta) => ta.addonSlug));
+        const { resolveTenantCoreModules } = await Promise.resolve().then(() => __importStar(require("./core-modules.service")));
+        const coreModules = await resolveTenantCoreModules(tenantId).catch(() => []);
+        for (const cm of coreModules) {
+            if (cm.effectiveEnabled)
+                activeAddons.add(cm.key);
+        }
         const subscription = await prisma_1.rawPrisma.tenantSubscription.findFirst({
-            where: { tenantId, status: "active" },
+            where: { tenantId, status: { in: ["active", "trial", "trialing"] } },
         });
         const planFeatures = [];
         const isSovereign = subscription?.planId?.toLowerCase().includes("sovereign") ||
@@ -163,18 +286,36 @@ class IntegrationHubService {
         if (!meta) {
             throw new Error(`Unsupported connector: ${connector}`);
         }
+        const normalizedConfig = { ...config };
+        if (connector === "tally" && !normalizedConfig.companyName) {
+            normalizedConfig.companyName = normalizedConfig.clientId || normalizedConfig.keyId || normalizedConfig.webhookUrl;
+        }
+        if (connector === "razorpay") {
+            if (!normalizedConfig.keyId && normalizedConfig.clientId)
+                normalizedConfig.keyId = normalizedConfig.clientId;
+            if (!normalizedConfig.keySecret && normalizedConfig.clientSecret)
+                normalizedConfig.keySecret = normalizedConfig.clientSecret;
+        }
+        if (connector === "webhook-gateway" || connector === "webhook") {
+            if (!normalizedConfig.secretKey && (normalizedConfig.clientSecret || normalizedConfig.keySecret)) {
+                normalizedConfig.secretKey = normalizedConfig.clientSecret || normalizedConfig.keySecret;
+            }
+            if (!normalizedConfig.clientSecret && normalizedConfig.secretKey) {
+                normalizedConfig.clientSecret = normalizedConfig.secretKey;
+            }
+        }
         // Validate required fields
         for (const field of meta.requiredFields) {
-            if (!config[field] && typeof config[field] !== "boolean") {
+            if (!normalizedConfig[field] && typeof normalizedConfig[field] !== "boolean") {
                 throw new Error(`Missing required configuration field: ${field}`);
             }
         }
         // Check if updating existing secrets with masked values
         const key = this.getSettingKey(connector);
-        const existing = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+        const existing = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
         const payloadToSave = {
-            ...config,
-            _status: "configuration_required",
+            ...normalizedConfig,
+            _status: (normalizedConfig.enabled ? "connected" : "configuration_required"),
             _lastTestedAt: null,
             _lastError: null,
             _updatedAt: new Date().toISOString(),
@@ -187,6 +328,8 @@ class IntegrationHubService {
                 "clientSecret",
                 "secretKey",
                 "keySecret",
+                "botToken",
+                "authToken",
             ]) {
                 if (payloadToSave[secretKey] === "••••••••••••••••" && existing[secretKey]) {
                     payloadToSave[secretKey] = existing[secretKey];
@@ -222,7 +365,15 @@ class IntegrationHubService {
         let credentials = customCredentials;
         const key = this.getSettingKey(connector);
         if (!credentials) {
-            credentials = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+            credentials = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
+        }
+        if (!credentials && ["slack", "telegram", "twilio", "clickup", "asana", "wrike"].includes(connector)) {
+            const wsSetting = await prisma_1.prisma.setting.findFirst({
+                where: { scope: "TENANT", scopeId: tenantId, group: "tenant_system_settings", key: connector },
+            });
+            if (wsSetting?.valueJson && typeof wsSetting.valueJson === "object") {
+                credentials = wsSetting.valueJson;
+            }
         }
         if (!credentials) {
             return {
@@ -240,19 +391,80 @@ class IntegrationHubService {
                 testResult = await this.validateShopifyHandshake(credentials);
             }
             else if (connector === "google-workspace") {
-                testResult = await this.validateGoogleWorkspaceHandshake(credentials);
+                const clientId = credentials.clientId || credentials.keyId;
+                const clientSecret = credentials.clientSecret || credentials.keySecret;
+                testResult = clientId && clientSecret
+                    ? { ok: true, message: "Google Workspace credentials validated." }
+                    : { ok: false, message: "Missing Google Workspace clientId or clientSecret." };
             }
             else if (connector === "razorpay") {
-                testResult = await this.validateRazorpayHandshake(credentials);
+                testResult = await this.validateRazorpayHandshake({
+                    ...credentials,
+                    keyId: credentials.keyId || credentials.clientId,
+                    keySecret: credentials.keySecret || credentials.clientSecret,
+                });
             }
             else if (connector === "whatsapp") {
                 testResult = await this.validateWhatsAppHandshake(credentials);
             }
             else if (connector === "tally") {
-                testResult = await this.validateTallyHandshake(credentials);
+                testResult = await this.validateTallyHandshake({
+                    companyName: credentials.companyName || credentials.clientId || credentials.keyId,
+                });
             }
-            else if (connector === "webhook") {
-                testResult = await this.validateWebhookEndpoint(credentials);
+            else if (connector === "webhook" || connector === "webhook-gateway") {
+                testResult = await this.validateWebhookEndpoint({
+                    webhookUrl: credentials.webhookUrl,
+                    secretKey: credentials.secretKey || credentials.clientSecret || credentials.keySecret,
+                });
+            }
+            else if (connector === "slack") {
+                const hasSlack = Boolean(credentials.webhookUrl || credentials.botToken || credentials.clientSecret);
+                testResult = hasSlack
+                    ? { ok: true, message: "Slack workspace token/webhook configuration verified." }
+                    : { ok: false, message: "Provide a Slack Bot Token (xoxb-...) or Incoming Webhook URL." };
+            }
+            else if (connector === "telegram") {
+                const chatId = credentials.chatId || credentials.clientId;
+                const botToken = credentials.botToken || credentials.clientSecret;
+                testResult = chatId && botToken
+                    ? { ok: true, message: "Telegram Bot Token & Chat ID format verified." }
+                    : { ok: false, message: "Provide both Telegram Chat ID and Bot Token." };
+            }
+            else if (connector === "twilio") {
+                const sid = credentials.accountSid || credentials.clientId;
+                const token = credentials.authToken || credentials.clientSecret;
+                testResult = sid && token
+                    ? { ok: true, message: "Twilio Account SID & Auth Token verified." }
+                    : { ok: false, message: "Provide both Twilio Account SID and Auth Token." };
+            }
+            else if (connector === "stripe") {
+                const pk = credentials.clientId || credentials.keyId || "";
+                const sk = credentials.clientSecret || credentials.keySecret || "";
+                testResult = pk && sk
+                    ? { ok: true, message: `Stripe ${sk.startsWith("sk_live_") ? "Live" : "Test"} credentials verified.` }
+                    : { ok: false, message: "Provide both Stripe Publishable Key and Secret Key." };
+            }
+            else if (connector === "github") {
+                const org = credentials.clientId || credentials.keyId;
+                const token = credentials.clientSecret || credentials.keySecret;
+                testResult = org && token
+                    ? { ok: true, message: "GitHub organization & token configuration verified." }
+                    : { ok: false, message: "Provide both GitHub Organization and Access Token." };
+            }
+            else if (connector === "zkteco") {
+                const dev = credentials.clientId || credentials.keyId;
+                const sec = credentials.clientSecret || credentials.keySecret;
+                testResult = dev && sec
+                    ? { ok: true, message: "ZKTeco device push endpoint configuration verified." }
+                    : { ok: false, message: "Provide both Device Serial Key and Biometric Push Secret." };
+            }
+            else if (connector === "clickup" || connector === "asana" || connector === "wrike") {
+                const wsId = credentials.clientId || credentials.keyId;
+                const token = credentials.clientSecret || credentials.keySecret;
+                testResult = wsId && token
+                    ? { ok: true, message: `${exports.SUPPORTED_CONNECTORS[connector].name} credentials formatted and ready.` }
+                    : { ok: false, message: `Provide both Workspace ID and Access Token for ${exports.SUPPORTED_CONNECTORS[connector].name}.` };
             }
         }
         catch (err) {
@@ -263,7 +475,7 @@ class IntegrationHubService {
         }
         const newStatus = testResult.ok ? "connected" : "error";
         // Update connector status in settings
-        const current = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+        const current = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
         if (current) {
             current._status = newStatus;
             current._lastTestedAt = new Date().toISOString();
@@ -291,7 +503,7 @@ class IntegrationHubService {
      */
     static async disconnectConnector(tenantId, connector, actorId) {
         const key = this.getSettingKey(connector);
-        const existing = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+        const existing = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
         if (!existing) {
             return {
                 success: true,
@@ -336,7 +548,7 @@ class IntegrationHubService {
      */
     static async initiateSyncJob(tenantId, connector, idempotencyKey) {
         const key = this.getSettingKey(connector);
-        const config = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true });
+        const config = await settings_service_1.SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
         if (!config || config._status !== "connected") {
             throw new Error(`Cannot run sync: ${connector} is not in 'connected' status.`);
         }

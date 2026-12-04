@@ -5,12 +5,15 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const tenant_1 = require("../lib/tenant");
 const socket_1 = require("../socket");
 exports.workflowsRouter = (0, express_1.Router)();
 // GET /api/workflows/rules - List all automation rules for tenant
 exports.workflowsRouter.get("/rules", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const rules = await prisma_1.prisma.automationRule.findMany({
             where: { tenantId },
             orderBy: { createdAt: "desc" },
@@ -37,7 +40,9 @@ exports.workflowsRouter.get("/rules", auth_1.requireAuth, tenant_context_middlew
 // POST /api/workflows/rules - Create automation rule
 exports.workflowsRouter.post("/rules", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const body = req.body;
         if (!body.name?.trim()) {
             return res.status(400).json({ error: "Rule name is required." });
@@ -77,7 +82,9 @@ exports.workflowsRouter.post("/rules", auth_1.requireAuth, tenant_context_middle
 // PUT /api/workflows/rules/:id - Update rule
 exports.workflowsRouter.put("/rules/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const body = req.body;
         const existing = await prisma_1.prisma.automationRule.findFirst({ where: { id, tenantId } });
@@ -120,7 +127,9 @@ exports.workflowsRouter.put("/rules/:id", auth_1.requireAuth, tenant_context_mid
 // DELETE /api/workflows/rules/:id - Delete rule
 exports.workflowsRouter.delete("/rules/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const deleted = await prisma_1.prisma.automationRule.deleteMany({ where: { id, tenantId } });
         if (deleted.count === 0)
@@ -136,7 +145,9 @@ exports.workflowsRouter.delete("/rules/:id", auth_1.requireAuth, tenant_context_
 // GET /api/workflows/logs - List execution logs for tenant
 exports.workflowsRouter.get("/logs", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const logs = await prisma_1.prisma.automationLog.findMany({
             where: { tenantId },
             orderBy: { executedAt: "desc" },
@@ -160,7 +171,9 @@ exports.workflowsRouter.get("/logs", auth_1.requireAuth, tenant_context_middlewa
 // POST /api/workflows/rules/:id/trigger - Trigger/test a rule (creates log entry)
 exports.workflowsRouter.post("/rules/:id/trigger", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const { entityDetails } = req.body;
         const rule = await prisma_1.prisma.automationRule.findFirst({ where: { id, tenantId } });

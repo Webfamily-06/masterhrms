@@ -38,6 +38,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.superRouter = void 0;
 const email_1 = require("../lib/email");
+const whatsapp_template_service_1 = require("../services/whatsapp-template.service");
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
@@ -53,6 +54,9 @@ const backup_service_1 = require("../services/backup.service");
 const config_audit_service_1 = require("../services/config-audit.service");
 const language_service_1 = require("../services/language.service");
 const subscription_lifecycle_service_1 = require("../services/subscription-lifecycle.service");
+const r2_tenant_storage_service_1 = require("../services/storage/r2-tenant-storage.service");
+const hrm_permissions_catalog_1 = require("../lib/hrm-permissions-catalog");
+const tenant_lifecycle_sync_service_1 = require("../services/tenant-lifecycle-sync.service");
 const billing_duration_service_1 = require("../services/billing-duration.service");
 const tenant_usage_metrics_service_1 = require("../services/tenant-usage-metrics.service");
 const maintenance_1 = require("../middleware/maintenance");
@@ -69,6 +73,9 @@ const compliance_control_routes_1 = require("./compliance-control.routes");
 const quota_governance_service_1 = require("../services/files/quota-governance.service");
 const canonical_133_addons_seed_1 = require("../seeds/canonical-133-addons.seed");
 const super_audit_1 = require("../lib/super-audit");
+const core_modules_1 = require("../lib/core-modules");
+const core_modules_service_1 = require("../services/core-modules.service");
+const erp_modules_1 = require("../lib/erp-modules");
 exports.superRouter = (0, express_1.Router)();
 // Platform-wide audit trail for every successful privileged Super Admin mutation
 exports.superRouter.use((0, super_audit_1.superAuditMiddleware)("super"));
@@ -91,12 +98,18 @@ exports.superRouter.put("/tenants/:id/policy", auth_1.requireAuth, auth_1.requir
             const rows = await tx.$queryRaw `SELECT id FROM tenants WHERE id = ${req.params.id} FOR UPDATE`;
             if (!rows.length)
                 throw Object.assign(new Error("Workspace not found"), { status: 404 });
+            let dbPlan = null;
             const catalog = await tx.cmsPage.findUnique({ where: { slug: "system-monetization-plans" } });
             const plans = catalog?.content?.plans || [];
-            if (policy.planId && !plans.some((p) => p.id === policy.planId)) {
-                throw Object.assign(new Error("Select a saved subscription plan."), { status: 400 });
+            if (policy.planId) {
+                dbPlan = await tx.subscriptionPlan.findUnique({ where: { id: policy.planId } });
+                if (!dbPlan && !plans.some((p) => p.id === policy.planId)) {
+                    throw Object.assign(new Error("Select a saved subscription plan."), { status: 400 });
+                }
             }
-            await (0, workspace_policy_service_1.syncSubscriptionPlans)(plans, tx);
+            if (!dbPlan && plans.length > 0) {
+                await (0, workspace_policy_service_1.syncSubscriptionPlans)(plans, tx);
+            }
             const slug = `tenant-${req.params.id}-subscription`;
             const previous = await tx.cmsPage.findUnique({ where: { slug } });
             const content = { ...(previous?.content || {}), ...policy };
@@ -135,6 +148,12 @@ exports.superRouter.put("/tenants/:id/policy", auth_1.requireAuth, auth_1.requir
                     after: policy,
                 },
             });
+            await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(req.params.id, {
+                planId: policy.planId,
+                tx,
+                syncRoles: true,
+                replacePlanModuleStates: true,
+            });
             await tx.cmsPage.upsert({ where: { slug },
                 create: { slug, title: "Workspace subscription", content, published: false, updatedBy: req.user.userId },
                 update: { content, published: false, updatedBy: req.user.userId },
@@ -145,9 +164,20 @@ exports.superRouter.put("/tenants/:id/policy", auth_1.requireAuth, auth_1.requir
                     updatedBy: req.user.userId,
                     content: { tenant_id: req.params.id, actor: req.user.userId, before: previous?.content || null, after: policy, at: new Date().toISOString() },
                 } });
-            return (0, workspace_policy_service_1.resolveWorkspacePolicy)(content, plans);
+            const effectivePlans = dbPlan
+                ? [
+                    {
+                        id: dbPlan.id,
+                        name: dbPlan.name,
+                        maxEmployees: dbPlan.maxEmployees,
+                        maxUsers: dbPlan.maxUsers,
+                    },
+                    ...plans,
+                ]
+                : plans;
+            return (0, workspace_policy_service_1.resolveWorkspacePolicy)(content, effectivePlans);
         });
-        (0, workspace_policy_service_1.invalidateWorkspacePolicyCache)(req.params.id);
+        (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(req.params.id);
         if (result.status === "suspended" || (result.expiresAt && new Date(result.expiresAt) <= new Date())) {
             (0, socket_1.getIO)()?.in(`tenant:${req.params.id}`).disconnectSockets(true);
         }
@@ -380,11 +410,12 @@ exports.superRouter.post("/leave-impersonation", auth_1.requireAuth, async (req,
         if (!isOriginalSuperAdmin) {
             return res.status(403).json({ error: "Access denied: Original impersonator lacks Super Admin privileges." });
         }
-        // Reset profile tenantId to null (Super Admin global mode)
+        // Reset profile tenantId to null (Super Admin global mode) and clear any cached impersonated context
         await prisma_1.rawPrisma.profile.updateMany({
             where: { userId: superAdminUser.id },
             data: { tenantId: null },
         });
+        (0, auth_1.invalidateAuthCache)(superAdminUser.id);
         const roles = superAdminUser.roles.map((r) => r.role);
         const token = (0, jwt_1.generateToken)({
             userId: superAdminUser.id,
@@ -420,6 +451,7 @@ exports.superRouter.post("/leave-impersonation", auth_1.requireAuth, async (req,
             message: "Exited impersonation. Returned to Super Admin console.",
             token,
             roles: roles.length ? roles : ["super_admin"],
+            returnPath: "/super/tenants",
         });
     }
     catch (err) {
@@ -1020,10 +1052,45 @@ exports.superRouter.get("/tenants/:id", auth_1.requireAuth, auth_1.requireSuperA
 // POST /api/super/tenants
 exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
     try {
-        const { name, slug, logoUrl, logo_url, planId, email, contactEmail, ownerEmail: rawOwnerEmail, ownerPassword, password, ownerName } = req.body;
+        const { name, slug, logoUrl, logo_url, planId, billingCycle: rawBillingCycle, email, contactEmail, ownerEmail: rawOwnerEmail, ownerPassword, password, ownerName, phone: rawPhone, whatsappNumber: rawWhatsappNumber, dialCode: rawDialCode, billingLegalName, billingEmail: rawBillingEmail, gstin: rawGstin, pan: rawPan, country: rawCountry, state: rawState, city: rawCity, pincode: rawPincode, address: rawAddress, currency: rawCurrency, timezone: rawTimezone, sendWelcomeNotifications = true, } = req.body;
         if (!name || !name.trim()) {
             return res.status(400).json({ error: "Company name is required." });
         }
+        // Mandatory Mobile / WhatsApp Number validation
+        const rawWaInput = String(rawWhatsappNumber || rawPhone || "").trim();
+        const dialPrefix = String(rawDialCode || "").replace(/[^\d+]/g, "");
+        let formattedWhatsappPhone = "";
+        if (rawWaInput.startsWith("+")) {
+            formattedWhatsappPhone = `+${rawWaInput.replace(/\D/g, "")}`;
+        }
+        else if (dialPrefix && rawWaInput) {
+            const cleanDial = dialPrefix.startsWith("+") ? dialPrefix : `+${dialPrefix}`;
+            formattedWhatsappPhone = `${cleanDial}${rawWaInput.replace(/\D/g, "")}`;
+        }
+        else if (rawWaInput) {
+            formattedWhatsappPhone = `+${rawWaInput.replace(/\D/g, "")}`;
+        }
+        const phoneDigitsOnly = formattedWhatsappPhone.replace(/\D/g, "");
+        if (!formattedWhatsappPhone || phoneDigitsOnly.length < 10 || phoneDigitsOnly.length > 15) {
+            return res.status(400).json({
+                error: "A valid Mobile / WhatsApp number (10 to 15 digits including country code) is required for onboarding notifications.",
+            });
+        }
+        // Strict numeric Pincode validation when provided
+        const cleanPincode = String(rawPincode || "").trim();
+        if (cleanPincode && !/^\d{4,10}$/.test(cleanPincode)) {
+            return res.status(400).json({ error: "Pincode / Postal Code must contain numbers only (4 to 10 digits)." });
+        }
+        const cleanGstin = String(rawGstin || "").trim().toUpperCase();
+        const cleanPan = String(rawPan || "").trim().toUpperCase();
+        const cleanCountry = String(rawCountry || "India").trim();
+        const cleanState = String(rawState || "").trim();
+        const cleanCity = String(rawCity || "").trim();
+        const cleanAddress = String(rawAddress || "").trim();
+        const cleanLegalName = String(billingLegalName || name).trim();
+        const fullFormattedAddress = [cleanAddress, cleanCity, cleanState, cleanPincode, cleanCountry]
+            .filter(Boolean)
+            .join(", ");
         const rawSlug = slug || name;
         const finalSlug = rawSlug
             .toLowerCase()
@@ -1039,10 +1106,16 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
         if (existing) {
             return res.status(409).json({ error: `A company with subdomain '${finalSlug}' already exists.` });
         }
+        await (0, hrm_permissions_catalog_1.ensureHrmPermissionsSeeded)();
         let resolvedPlan = null;
         if (planId) {
             resolvedPlan = await prisma_1.rawPrisma.subscriptionPlan.findUnique({ where: { id: planId } });
         }
+        else {
+            const def = await (0, tenant_lifecycle_sync_service_1.resolveDefaultSignupPlan)(prisma_1.rawPrisma);
+            resolvedPlan = def.plan;
+        }
+        const billingCycle = String(rawBillingCycle || "monthly").toLowerCase() === "annual" ? "annual" : "monthly";
         // DEFECT-006: Never synthesize un-loginable *@localhost email; ensure valid TLD domain
         const rawBaseDomain = (0, workspace_host_1.getBaseDomain)();
         const safeEmailDomain = rawBaseDomain.includes(".") ? rawBaseDomain : `${finalSlug}.local`;
@@ -1050,31 +1123,114 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
         if (!zod_1.z.string().email().safeParse(ownerEmail).success) {
             return res.status(400).json({ error: "A valid owner email address is required." });
         }
+        const billingEmail = String(rawBillingEmail || ownerEmail).trim().toLowerCase();
+        if (!zod_1.z.string().email().safeParse(billingEmail).success) {
+            return res.status(400).json({ error: "A valid billing email address is required." });
+        }
         // DEFECT-004: Support explicit ownerPassword or return generated temporaryPassword once
         const explicitPassword = String(ownerPassword || password || "").trim();
         if (explicitPassword && explicitPassword.length < 8) {
             return res.status(400).json({ error: "Owner password must be at least 8 characters long." });
         }
         const generatedPassword = explicitPassword || `Admin#${crypto_1.default.randomBytes(4).toString("hex")}!`;
+        const resolvedOwnerName = String(ownerName || "").trim() || `${name.trim()} Administrator`;
         const allDbPerms = await prisma_1.rawPrisma.permission.findMany({ select: { id: true, code: true, module: true } });
-        const { createdTenant, createdOwnerUser } = await prisma_1.rawPrisma.$transaction(async (tx) => {
+        const { createdTenant, createdOwnerUser, createdCompanyProfile, createdInvoice } = await prisma_1.rawPrisma.$transaction(async (tx) => {
             const createdTenant = await tx.tenant.create({
                 data: {
                     name: name.trim(),
                     slug: finalSlug,
                     logoUrl: logoUrl?.trim() || logo_url?.trim() || null,
+                    phone: formattedWhatsappPhone,
+                    address: fullFormattedAddress || null,
+                    currency: String(rawCurrency || (cleanCountry === "India" ? "INR" : "USD")).trim().toUpperCase().slice(0, 10),
+                    timezone: String(rawTimezone || "Asia/Kolkata").trim(),
                 },
             });
-            await tx.tenantSubscription.create({
+            // Persist structured Billing & Invoice Company Profile
+            const createdCompanyProfile = await tx.companyProfile.create({
+                data: {
+                    tenantId: createdTenant.id,
+                    legalName: cleanLegalName,
+                    tradeName: name.trim(),
+                    phone: formattedWhatsappPhone,
+                    email: billingEmail,
+                    pan: cleanPan || null,
+                    registeredAddress: cleanAddress || null,
+                    registeredCity: cleanCity || null,
+                    registeredState: cleanState || null,
+                    registeredPostalCode: cleanPincode || null,
+                    registeredCountry: cleanCountry || "India",
+                    billingAddress: cleanAddress || null,
+                    billingCity: cleanCity || null,
+                    billingState: cleanState || null,
+                    billingPostalCode: cleanPincode || null,
+                    billingCountry: cleanCountry || "India",
+                    sameAsRegistered: true,
+                },
+            });
+            if (cleanGstin && cleanGstin.length >= 10) {
+                await tx.gSTRegistration.create({
+                    data: {
+                        companyProfileId: createdCompanyProfile.id,
+                        tenantId: createdTenant.id,
+                        gstin: cleanGstin,
+                        legalName: cleanLegalName,
+                        tradeName: name.trim(),
+                        stateCode: /^\d{2}/.test(cleanGstin) ? cleanGstin.slice(0, 2) : "33",
+                        isPrimary: true,
+                        status: "ACTIVE",
+                    },
+                });
+            }
+            const createdSubscription = await tx.tenantSubscription.create({
                 data: {
                     tenantId: createdTenant.id,
                     planId: resolvedPlan ? resolvedPlan.id : null,
                     status: "active",
-                    billingCycle: "monthly",
+                    billingCycle,
                     maxEmployees: resolvedPlan ? resolvedPlan.maxEmployees : 50,
                     maxUsers: resolvedPlan ? resolvedPlan.maxUsers : 10,
                 },
             });
+            // Auto-generate initial BillingInvoice when a paid subscription plan is assigned
+            let createdInvoice = null;
+            if (resolvedPlan) {
+                const basePrice = Number(billingCycle === "annual"
+                    ? resolvedPlan.priceAnnual ?? Number(resolvedPlan.priceMonthly || 0) * 12
+                    : resolvedPlan.priceMonthly || 0);
+                if (basePrice > 0) {
+                    const isIndia = cleanCountry.toLowerCase() === "india";
+                    const taxAmount = isIndia ? Number((basePrice * 0.18).toFixed(2)) : 0;
+                    const totalAmount = Number((basePrice + taxAmount).toFixed(2));
+                    const now = new Date();
+                    const periodEnd = new Date(now);
+                    if (billingCycle === "annual") {
+                        periodEnd.setFullYear(periodEnd.getFullYear() + 1);
+                    }
+                    else {
+                        periodEnd.setMonth(periodEnd.getMonth() + 1);
+                    }
+                    const invoiceNo = `INV-${now.getFullYear()}-${String(Date.now()).slice(-6)}`;
+                    createdInvoice = await tx.billingInvoice.create({
+                        data: {
+                            tenantId: createdTenant.id,
+                            subscriptionId: createdSubscription.id,
+                            invoiceNo,
+                            subtotalAmount: basePrice,
+                            taxAmount,
+                            amount: totalAmount,
+                            currency: createdTenant.currency || "INR",
+                            status: "pending",
+                            planId: resolvedPlan.id,
+                            billingCycle,
+                            paymentMethod: "invoice",
+                            periodStart: now,
+                            periodEnd,
+                        },
+                    });
+                }
+            }
             // DEFECT-013 & DEFECT-014: Seed tenant-scoped WorkspaceRoles (Workspace Admin, HR Manager, Employee) & RolePermissions
             const adminRole = await tx.workspaceRole.create({
                 data: {
@@ -1139,7 +1295,7 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
                     data: {
                         userId: ownerUser.id,
                         email: ownerEmail,
-                        fullName: String(ownerName || "").trim() || `${name.trim()} Administrator`,
+                        fullName: resolvedOwnerName,
                         tenantId: createdTenant.id,
                     },
                 });
@@ -1159,17 +1315,99 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
                 });
                 createdOwnerUser = ownerUser;
             }
-            return { createdTenant, createdOwnerUser };
+            return { createdTenant, createdOwnerUser, createdCompanyProfile, createdInvoice };
         });
+        await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(createdTenant.id, {
+            planId: resolvedPlan?.id || null,
+            syncRoles: true,
+        });
+        // Automatically assign & provision dedicated Cloudflare R2 bucket for this new organization
+        const r2Assignment = await r2_tenant_storage_service_1.R2TenantStorageService.autoProvisionOnTenantCreate(createdTenant.id, req.user?.userId || "super_admin");
+        const workspaceUrl = (0, workspace_host_1.getWorkspaceUrl)(finalSlug);
+        const loginUrl = `${workspaceUrl.replace(/\/+$/, "")}/auth`;
+        const planDisplayName = resolvedPlan?.name || "Starter Workspace";
+        // Dispatch Welcome Email + Welcome WhatsApp (+ Invoice WhatsApp when plan assigned)
+        let welcomeEmailResult = { attempted: false };
+        let welcomeWhatsAppResult = { attempted: false };
+        let invoiceWhatsAppResult = { attempted: false };
+        if (sendWelcomeNotifications !== false) {
+            const [emailRes, waRes] = await Promise.all([
+                (0, email_1.sendWelcomeEmail)({
+                    toEmail: ownerEmail,
+                    userName: resolvedOwnerName,
+                    companyName: name.trim(),
+                    workspaceUrl,
+                    loginUrl,
+                    loginEmail: ownerEmail,
+                    username: ownerEmail,
+                    password: generatedPassword,
+                    planName: planDisplayName,
+                    tenantId: createdTenant.id,
+                    scope: "PLATFORM",
+                }).catch((e) => ({ success: false, error: e?.message })),
+                whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                    eventKey: "tenant.welcome",
+                    toPhone: formattedWhatsappPhone,
+                    variables: {
+                        admin_name: resolvedOwnerName,
+                        company_name: name.trim(),
+                        plan_name: planDisplayName,
+                        login_url: loginUrl,
+                        login_email: ownerEmail,
+                        username: ownerEmail,
+                        password: generatedPassword,
+                    },
+                }),
+            ]);
+            welcomeEmailResult = { attempted: true, ...emailRes };
+            welcomeWhatsAppResult = waRes;
+            if (createdInvoice) {
+                let invoicePdfBuffer = null;
+                try {
+                    const canonical = await (0, invoice_engine_service_1.getAuthoritativeCanonicalInvoice)(createdInvoice.id);
+                    if (canonical) {
+                        invoicePdfBuffer = await (0, invoice_pdf_service_1.generateInvoicePdf)(canonical);
+                    }
+                }
+                catch (pdfErr) {
+                    console.warn("Could not generate initial invoice PDF for WhatsApp attachment:", pdfErr?.message);
+                }
+                const invNo = createdInvoice.invoiceNo || createdInvoice.id;
+                invoiceWhatsAppResult = await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                    eventKey: "billing.invoice_generated",
+                    toPhone: formattedWhatsappPhone,
+                    variables: {
+                        admin_name: resolvedOwnerName,
+                        company_name: name.trim(),
+                        plan_name: planDisplayName,
+                        invoice_number: invNo,
+                        billing_cycle: billingCycle === "annual" ? "Annual" : "Monthly",
+                        total_amount: `${createdInvoice.currency || "INR"} ${Number(createdInvoice.amount).toLocaleString("en-IN")}`,
+                        renewal_url: `${workspaceUrl.replace(/\/+$/, "")}/tenant/subscription`,
+                    },
+                    documentBuffer: invoicePdfBuffer,
+                    documentFilename: `Invoice-${invNo}.pdf`,
+                });
+            }
+        }
         return res.status(201).json({
             ...createdTenant,
+            companyProfile: createdCompanyProfile,
+            initialInvoice: createdInvoice || undefined,
+            r2Storage: r2Assignment || undefined,
             ownerCredentials: createdOwnerUser
                 ? {
+                    loginUrl,
                     email: ownerEmail,
-                    temporaryPassword: explicitPassword ? undefined : generatedPassword,
+                    temporaryPassword: generatedPassword,
                     passwordAutoGenerated: !explicitPassword,
                 }
                 : undefined,
+            notifications: {
+                welcomeEmail: welcomeEmailResult,
+                welcomeWhatsApp: welcomeWhatsAppResult,
+                invoiceWhatsApp: invoiceWhatsAppResult,
+            },
         });
     }
     catch (err) {
@@ -1427,6 +1665,17 @@ exports.superRouter.delete("/tenants/:id", auth_1.requireAuth, auth_1.requireSup
             });
             await tx.userRole.deleteMany({ where: { tenantId: id } });
             await tx.userRoleAssignment.deleteMany({ where: { tenantId: id } });
+            // Remove sales/returns/purchases first so Product FK references in line items never block Tenant cascade delete
+            if (tx.saleReturn?.deleteMany) {
+                await tx.saleReturn.deleteMany({ where: { tenantId: id } });
+            }
+            if (tx.sale?.deleteMany) {
+                await tx.sale.deleteMany({ where: { tenantId: id } });
+            }
+            if (tx.purchase?.deleteMany) {
+                await tx.purchase.deleteMany({ where: { tenantId: id } });
+            }
+            await tx.cmsPage.deleteMany({ where: { slug: { startsWith: `tenant-${id}-` } } });
             // Delete tenant (cascades to all tenant children: subscription, domains, employees, departments, etc.)
             await tx.tenant.delete({ where: { id } });
             // Cleanly remove tenant-exclusive owner/employee User accounts (cascades Profile, sessions, etc.)
@@ -1754,26 +2003,29 @@ exports.superRouter.put("/users/:id/roles", auth_1.requireAuth, auth_1.requireSu
 // GET /api/super/plans
 exports.superRouter.get("/plans", auth_1.requireAuth, auth_1.requireSuperAdmin, async (_req, res) => {
     try {
-        const plans = await prisma_1.rawPrisma.subscriptionPlan.findMany({
-            include: {
-                _count: {
-                    select: { subscriptions: true },
-                },
-                subscriptions: {
-                    select: {
-                        id: true,
-                        tenantId: true,
-                        status: true,
-                        expiresAt: true,
-                        tenant: {
-                            select: { id: true, name: true, slug: true },
+        const [plans, defaultPlanId] = await Promise.all([
+            prisma_1.rawPrisma.subscriptionPlan.findMany({
+                include: {
+                    _count: {
+                        select: { subscriptions: true },
+                    },
+                    subscriptions: {
+                        select: {
+                            id: true,
+                            tenantId: true,
+                            status: true,
+                            expiresAt: true,
+                            tenant: {
+                                select: { id: true, name: true, slug: true },
+                            },
                         },
                     },
                 },
-            },
-            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-        });
-        return res.json(plans);
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+            }),
+            (0, tenant_lifecycle_sync_service_1.getConfiguredDefaultSignupPlanId)(prisma_1.rawPrisma),
+        ]);
+        return res.json(plans.map((p) => ({ ...p, isDefaultSignupPlan: Boolean(defaultPlanId && p.id === defaultPlanId) })));
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to fetch subscription plans" });
@@ -1782,7 +2034,7 @@ exports.superRouter.get("/plans", auth_1.requireAuth, auth_1.requireSuperAdmin, 
 // POST /api/super/plans
 exports.superRouter.post("/plans", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
     try {
-        const { name, description, status = "active", planType = "standard", pricingModel = "fixed", currency = "INR", priceMonthly = 0, priceMonthlyOriginal = null, priceQuarterly = null, priceSemiAnnual = null, priceAnnual = 0, priceAnnualOriginal = null, pricePerUser = null, pricePerUserOriginal = null, billableUsers = 1, durationPrices = null, isTrial = false, trialDays = 3, maxEmployees = null, maxUsers = null, storageLimitGb = null, features = [], includedAddonIds = [], isPopular = false, sortOrder = 0, isPublic = true, } = req.body;
+        const { name, description, status = "active", planType = "standard", pricingModel = "fixed", currency = "INR", priceMonthly = 0, priceMonthlyOriginal = null, priceQuarterly = null, priceSemiAnnual = null, priceAnnual = 0, priceAnnualOriginal = null, pricePerUser = null, pricePerUserOriginal = null, billableUsers = 1, durationPrices = null, isTrial = false, trialDays = 3, maxEmployees = null, maxUsers = null, storageLimitGb = null, features = [], includedAddonIds = [], includedCoreModules = null, isPopular = false, sortOrder = 0, isPublic = true, } = req.body;
         if (!name || typeof name !== "string") {
             return res.status(400).json({ error: "Plan name is required." });
         }
@@ -1849,6 +2101,7 @@ exports.superRouter.post("/plans", auth_1.requireAuth, auth_1.requireSuperAdmin,
                 storageLimitGb: storageLimitGb ? Number(storageLimitGb) : null,
                 features,
                 includedAddonIds,
+                ...(Array.isArray(includedCoreModules) ? { includedCoreModules } : {}),
                 isPopular: Boolean(isPopular),
                 sortOrder: Number(sortOrder) || 0,
                 isPublic: Boolean(isPublic),
@@ -1864,7 +2117,7 @@ exports.superRouter.post("/plans", auth_1.requireAuth, auth_1.requireSuperAdmin,
 exports.superRouter.put("/plans/:id", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
     try {
         const { id } = req.params;
-        const { name, description, status, planType, pricingModel, currency, priceMonthly, priceMonthlyOriginal, priceQuarterly, priceSemiAnnual, priceAnnual, priceAnnualOriginal, pricePerUser, pricePerUserOriginal, billableUsers, durationPrices, isTrial, trialDays, maxEmployees, maxUsers, storageLimitGb, features, includedAddonIds, isPopular, sortOrder, isPublic, } = req.body;
+        const { name, description, status, planType, pricingModel, currency, priceMonthly, priceMonthlyOriginal, priceQuarterly, priceSemiAnnual, priceAnnual, priceAnnualOriginal, pricePerUser, pricePerUserOriginal, billableUsers, durationPrices, isTrial, trialDays, maxEmployees, maxUsers, storageLimitGb, features, includedAddonIds, includedCoreModules, isPopular, sortOrder, isPublic, } = req.body;
         const existing = await prisma_1.rawPrisma.subscriptionPlan.findUnique({ where: { id } });
         if (!existing) {
             return res.status(404).json({ error: "Subscription plan not found." });
@@ -1936,6 +2189,7 @@ exports.superRouter.put("/plans/:id", auth_1.requireAuth, auth_1.requireSuperAdm
                 ...(storageLimitGb !== undefined && { storageLimitGb: storageLimitGb ? Number(storageLimitGb) : null }),
                 ...(features !== undefined && { features }),
                 ...(includedAddonIds !== undefined && { includedAddonIds }),
+                ...(includedCoreModules !== undefined && { includedCoreModules }),
                 ...(isPopular !== undefined && { isPopular: Boolean(isPopular) }),
                 ...(sortOrder !== undefined && { sortOrder: Number(sortOrder) }),
                 ...(isPublic !== undefined && { isPublic: Boolean(isPublic) }),
@@ -2067,6 +2321,7 @@ exports.superRouter.post("/plans/:id/duplicate", auth_1.requireAuth, auth_1.requ
                 storageLimitGb: existing.storageLimitGb,
                 features: existing.features,
                 includedAddonIds: existing.includedAddonIds,
+                includedCoreModules: existing.includedCoreModules,
                 isPopular: false,
                 sortOrder: existing.sortOrder + 1,
                 isPublic: existing.isPublic,
@@ -4190,6 +4445,23 @@ exports.superRouter.post("/transactions/:id/approve", auth_1.requireAuth, auth_1
                         pdfBuffer,
                     });
                 }
+                // Also dispatch WhatsApp Subscription Renewed & Invoice PDF receipt (non-blocking)
+                const waPhone = await whatsapp_template_service_1.WhatsAppTemplateService.resolveTenantWhatsAppPhone(invoice.tenantId);
+                if (waPhone) {
+                    await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                        eventKey: "subscription.renewed",
+                        toPhone: waPhone,
+                        variables: {
+                            company_name: canonical.customer.name || "Company Workspace",
+                            plan_name: canonical.items[0]?.description || "Subscription Plan",
+                            expiry_date: invoice.periodEnd ? new Date(invoice.periodEnd).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" }) : "Active",
+                            invoice_number: canonical.invoiceNo,
+                            total_amount: `${canonical.currency || "INR"} ${Number(canonical.total).toLocaleString("en-IN")}`,
+                        },
+                        documentBuffer: pdfBuffer,
+                        documentFilename: `Invoice-${canonical.invoiceNo}.pdf`,
+                    }).catch(() => { });
+                }
             }
         }
         catch (emailErr) {
@@ -5755,6 +6027,161 @@ exports.superRouter.patch("/languages/:code/toggle", auth_1.requireAuth, auth_1.
     }
     catch (err) {
         return res.status(400).json({ error: err.message || "Failed to toggle language status." });
+    }
+});
+// ==========================================
+// 11. CORE APPLICATION MODULES GOVERNANCE
+// ==========================================
+exports.superRouter.get("/core-modules", auth_1.requireAuth, auth_1.requireSuperAdmin, async (_req, res) => {
+    try {
+        const [globalSettings, tenantMods, tenantCount] = await Promise.all([
+            (0, core_modules_service_1.getGlobalCoreModuleSettings)(),
+            prisma_1.rawPrisma.tenantModule.findMany({
+                select: { tenantId: true, moduleKey: true, isEnabled: true, superAdminOverride: true, source: true },
+            }),
+            prisma_1.rawPrisma.tenant.count(),
+        ]);
+        const modules = core_modules_1.CORE_MODULES.map((mod) => {
+            const cfg = globalSettings[mod.key];
+            const matchingRows = tenantMods.filter((r) => (0, core_modules_1.resolveCoreModuleKey)(r.moduleKey) === mod.key);
+            const forceDisabledCount = matchingRows.filter((r) => r.superAdminOverride === "force_disabled").length;
+            const forceEnabledCount = matchingRows.filter((r) => r.superAdminOverride === "force_enabled").length;
+            const purchasedCount = matchingRows.filter((r) => r.source === "purchased").length;
+            const erpResourcesCount = erp_modules_1.ERP_MODULES.filter((e) => mod.erpModuleKeys.includes(e.key)).reduce((acc, e) => acc + e.resources.length, 0);
+            return {
+                ...mod,
+                globallyAvailable: cfg.globallyAvailable,
+                defaultMode: cfg.defaultMode,
+                monthlyPrice: cfg.monthlyPrice,
+                annualPrice: cfg.annualPrice,
+                currency: cfg.currency,
+                erpResourcesCount,
+                stats: {
+                    totalTenants: tenantCount,
+                    forceDisabledCount,
+                    forceEnabledCount,
+                    purchasedCount,
+                },
+            };
+        });
+        return res.json({ modules });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load Core Modules configuration" });
+    }
+});
+exports.superRouter.put("/core-modules", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const { modules: updates } = req.body || {};
+        if (!updates || typeof updates !== "object") {
+            return res.status(400).json({ error: "modules configuration map is required" });
+        }
+        const updated = await (0, core_modules_service_1.saveGlobalCoreModuleSettings)(updates, req.user?.userId);
+        (0, auth_1.invalidateAuthCache)();
+        (0, workspace_policy_service_1.invalidateWorkspacePolicyCache)();
+        try {
+            const { RealtimeFactory } = await Promise.resolve().then(() => __importStar(require("../services/factories/realtime.factory")));
+            RealtimeFactory.broadcastSettingsUpdate("PLATFORM", null, "core-modules", Object.keys(updates), Date.now());
+        }
+        catch { }
+        return res.json({
+            success: true,
+            message: "Platform Core Modules policy updated",
+            modules: updated,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to update Core Modules policy" });
+    }
+});
+exports.superRouter.get("/tenants/:id/core-modules", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const tenant = await prisma_1.rawPrisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true, name: true, slug: true } });
+        if (!tenant) {
+            return res.status(404).json({ error: "Tenant not found" });
+        }
+        const coreModules = await (0, core_modules_service_1.resolveTenantCoreModules)(tenant.id);
+        return res.json({ tenant, coreModules });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to resolve tenant Core Modules" });
+    }
+});
+const tenantCoreModuleOverrideSchema = zod_1.z.object({
+    superAdminOverride: zod_1.z.enum(["inherit", "force_enabled", "force_disabled"]).optional(),
+    isEnabled: zod_1.z.boolean().optional(),
+    source: zod_1.z.enum(["default", "plan", "purchased", "super_admin"]).optional(),
+    reason: zod_1.z.string().max(400).optional(),
+});
+exports.superRouter.put("/tenants/:id/core-modules/:moduleKey", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const tenantId = req.params.id;
+        const coreKey = (0, core_modules_1.resolveCoreModuleKey)(req.params.moduleKey);
+        if (!coreKey) {
+            return res.status(400).json({ error: "Unknown Core Module key: " + req.params.moduleKey });
+        }
+        const body = tenantCoreModuleOverrideSchema.parse(req.body || {});
+        const tenant = await prisma_1.rawPrisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true } });
+        if (!tenant) {
+            return res.status(404).json({ error: "Tenant not found" });
+        }
+        const nextOverride = body.superAdminOverride ?? "inherit";
+        const nextIsEnabled = nextOverride === "force_disabled"
+            ? false
+            : nextOverride === "force_enabled"
+                ? true
+                : body.isEnabled ?? true;
+        const nextSource = nextOverride === "force_enabled"
+            ? "super_admin"
+            : body.source ?? "default";
+        await prisma_1.rawPrisma.tenantModule.upsert({
+            where: {
+                tenantId_moduleKey: { tenantId, moduleKey: coreKey },
+            },
+            create: {
+                tenantId,
+                moduleKey: coreKey,
+                isEnabled: nextIsEnabled,
+                superAdminOverride: nextOverride,
+                source: nextSource,
+                updatedByUserId: req.user?.userId || null,
+            },
+            update: {
+                isEnabled: nextIsEnabled,
+                superAdminOverride: nextOverride,
+                ...(body.source ? { source: body.source } : nextOverride === "force_enabled" ? { source: "super_admin" } : {}),
+                updatedByUserId: req.user?.userId || null,
+            },
+        });
+        await prisma_1.rawPrisma.subscriptionPolicyAudit.create({
+            data: {
+                tenantId,
+                actorUserId: req.user.userId,
+                before: { moduleKey: coreKey },
+                after: {
+                    moduleKey: coreKey,
+                    superAdminOverride: nextOverride,
+                    isEnabled: nextIsEnabled,
+                    reason: body.reason || "Super Admin Core Module governance update",
+                },
+            },
+        });
+        (0, auth_1.invalidateAuthCache)(undefined, tenantId);
+        (0, workspace_policy_service_1.invalidateWorkspacePolicyCache)(tenantId);
+        try {
+            const { RealtimeFactory } = await Promise.resolve().then(() => __importStar(require("../services/factories/realtime.factory")));
+            RealtimeFactory.broadcastSettingsUpdate("TENANT", tenantId, "modules", [coreKey], Date.now());
+        }
+        catch { }
+        const coreModules = await (0, core_modules_service_1.resolveTenantCoreModules)(tenantId);
+        return res.json({
+            success: true,
+            message: `Core Module '${coreKey}' updated for ${tenant.name}`,
+            coreModules,
+        });
+    }
+    catch (err) {
+        return res.status(err instanceof zod_1.z.ZodError ? 400 : 500).json({ error: err.message || "Failed to update tenant Core Module" });
     }
 });
 // Catch-all for unmatched /api/super/* endpoints so they never fall through to tenant-scoped routers (DEFECT-008)

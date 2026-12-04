@@ -252,7 +252,29 @@ exports.meLifecycleRouter.get("/exit", auth_1.requireAuth, async (req, res) => {
             include: { checklists: true },
             orderBy: { createdAt: "desc" },
         });
-        return res.json(exit);
+        if (!exit)
+            return res.json(null);
+        const clearanceTasks = (exit.checklists || []).map((c) => ({
+            ...c,
+            status: String(c.status || "pending").toLowerCase(),
+            signOffBy: c.completedBy || null,
+        }));
+        const isCleared = clearanceTasks.length > 0
+            ? clearanceTasks.every((c) => c.status === "cleared" || c.status === "completed")
+            : Boolean(exit.itClearance && exit.financeClearance && exit.hrClearance);
+        return res.json({
+            ...exit,
+            resignation: {
+                id: exit.id,
+                intendedLastWorkingDay: exit.lastWorkingDay,
+                resignationDate: exit.resignationDate,
+                reason: exit.reason,
+                status: exit.status,
+            },
+            clearanceTasks,
+            isCleared,
+            exitInterviewScheduled: Boolean(exit.exitInterviewDone || exit.exitInterviewDate),
+        });
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to load exit details." });

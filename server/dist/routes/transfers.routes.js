@@ -12,7 +12,7 @@ const pagination_1 = require("../lib/pagination");
 const entitlements_1 = require("../middleware/entitlements");
 exports.transfersRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context and Product POS Entitlement on all stock transfer endpoints
-exports.transfersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("product_pos"));
+exports.transfersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
 /**
  * GET /api/transfers
  * List all stock transfers for the tenant (Stocky Rule 0: Universal Query Contract)

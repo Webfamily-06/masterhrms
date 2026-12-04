@@ -51,8 +51,8 @@ class UploadSessionService {
                 throw new Error("Cannot upload file into a folder belonging to another workspace.");
             }
         }
-        // 3. Request pre-authorized upload endpoint
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        // 3. Request pre-authorized upload endpoint (tenant-dedicated Cloudflare R2 bucket when active)
+        const storageProvider = await storage_provider_factory_1.StorageProviderFactory.getProviderForTenant(tenantId);
         const uploadAuth = await storageProvider.initiateUpload({
             tenantId,
             fileId,
@@ -126,8 +126,9 @@ class UploadSessionService {
         if (new Date() > session.expiresAt) {
             throw new Error("Upload session has expired. Please initiate a new upload.");
         }
-        // Verify storage object
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        // Verify storage object against this organization's dedicated storage provider
+        const actualSessionTenantId = session.tenantId === "platform" ? null : session.tenantId;
+        const storageProvider = await storage_provider_factory_1.StorageProviderFactory.getProviderForTenant(actualSessionTenantId);
         const verification = await storageProvider.verifyUpload(session.storageKey, Number(session.sizeBytes));
         if (!verification.exists) {
             throw new Error("File object was not found in storage. Upload may have failed or timed out.");
@@ -151,6 +152,7 @@ class UploadSessionService {
                 data: {
                     id: session.fileId,
                     tenantId: session.tenantId === "platform" ? null : session.tenantId,
+                    storageDisk: storageProvider.providerName.toUpperCase(),
                     nameKey,
                     fileName: session.name,
                     fileSize: Number(session.sizeBytes),
@@ -270,7 +272,7 @@ class UploadSessionService {
         });
         // Clean up partial object from storage if possible
         try {
-            const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+            const storageProvider = await storage_provider_factory_1.StorageProviderFactory.getProviderForTenant(actualTenantId);
             await storageProvider.deleteObject(session.storageKey);
         }
         catch { }

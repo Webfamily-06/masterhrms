@@ -13,6 +13,7 @@ const prisma_1 = require("../../prisma");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 const integrity_hasher_1 = require("../storage/integrity-hasher");
 const supabase_js_1 = require("@supabase/supabase-js");
+const r2_tenant_storage_service_1 = require("../storage/r2-tenant-storage.service");
 let supabaseMediaClient = null;
 function getSupabaseMediaClient() {
     const supabaseUrl = process.env.SUPABASE_URL;
@@ -349,9 +350,21 @@ class MediaService {
                 throw new Error(`Failed to write uploaded media to persistent storage: ${fsErr?.message || "disk error"}`);
             }
         }
-        // Mirror to Supabase Storage when configured (ensures Vercel serverless durability across lambdas)
+        // Primary Cloud Target: Dedicated Cloudflare R2 bucket for this organization (or Super Admin master bucket)
         let storageDisk = "LOCAL";
-        const supa = Date.now() >= supabaseStorageSkipUntil ? getSupabaseMediaClient() : null;
+        try {
+            const r2Provider = await r2_tenant_storage_service_1.R2TenantStorageService.getProviderForScope(options.tenantId || null);
+            if (r2Provider) {
+                const r2Key = `media/${relativeFilePath}`;
+                await r2Provider.uploadBuffer(r2Key, buffer, validation.mimeType);
+                storageDisk = "R2";
+            }
+        }
+        catch (r2Err) {
+            console.warn("⚠️ [MediaService] Dedicated Cloudflare R2 mirror warning:", r2Err?.message);
+        }
+        // Secondary Mirror: Supabase Storage when configured and R2 not active
+        const supa = storageDisk !== "R2" && Date.now() >= supabaseStorageSkipUntil ? getSupabaseMediaClient() : null;
         if (supa) {
             try {
                 const storageKey = `media/${options.tenantId || "global"}/${relativeFilePath}`;
@@ -431,6 +444,20 @@ class MediaService {
      */
     static async fetchCloudMediaBuffer(tenantId, relativeFilePath, mediaId) {
         const cleanRel = String(relativeFilePath || "").replace(/^[/\\]+/, "");
+        // 1. Check dedicated Cloudflare R2 bucket first when active
+        if (cleanRel) {
+            try {
+                const r2Provider = await r2_tenant_storage_service_1.R2TenantStorageService.getProviderForScope(tenantId || null);
+                if (r2Provider) {
+                    const r2Buf = (await r2Provider.getObjectBuffer(`media/${cleanRel}`)) ||
+                        (await r2Provider.getObjectBuffer(cleanRel));
+                    if (r2Buf) {
+                        return r2Buf;
+                    }
+                }
+            }
+            catch { }
+        }
         const supa = getSupabaseMediaClient();
         if (supa && cleanRel) {
             try {

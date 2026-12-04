@@ -17,9 +17,11 @@ const workspace_host_1 = require("../lib/workspace-host");
 const invoice_engine_service_1 = require("../services/invoice-engine.service");
 const invoice_pdf_service_1 = require("../services/invoice-pdf.service");
 const email_1 = require("../lib/email");
+const whatsapp_template_service_1 = require("../services/whatsapp-template.service");
 const gateway_verification_service_1 = require("../services/gateway-verification.service");
 const branding_resolver_service_1 = require("../services/branding/branding-resolver.service");
 const settings_service_1 = require("../services/settings/settings.service");
+const tenant_lifecycle_sync_service_1 = require("../services/tenant-lifecycle-sync.service");
 exports.billingRouter = (0, express_1.Router)();
 async function resolveWorkspaceBillingContext(tenantId) {
     const scope = tenantId ? "TENANT" : "PLATFORM";
@@ -458,6 +460,12 @@ exports.billingRouter.post("/change-plan", auth_1.requireAuth, async (req, res) 
                     discountApplied: discountAmount,
                 });
             }
+            await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(tenantId, {
+                planId: plan.id,
+                syncRoles: true,
+                replacePlanModuleStates: true,
+            });
+            await (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(tenantId);
             (0, socket_1.broadcastToTenant)(tenantId, "subscription:activated", {
                 invoiceId: invoice.id,
                 planId: plan.id,
@@ -796,6 +804,12 @@ exports.billingRouter.post("/verify", auth_1.requireAuth, async (req, res) => {
                 storageLimitGb: plan?.storageLimitGb ?? undefined,
             },
         });
+        await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(tenantId, {
+            planId: invoice.planId,
+            syncRoles: true,
+            replacePlanModuleStates: true,
+        });
+        await (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(tenantId);
         (0, socket_1.broadcastToTenant)(tenantId, "subscription:activated", {
             invoiceId: invoice.id,
             planId: invoice.planId,
@@ -827,6 +841,24 @@ exports.billingRouter.post("/verify", auth_1.requireAuth, async (req, res) => {
                     });
                     mailSuccess = !!mailRes?.success;
                     mailError = mailRes?.error || null;
+                }
+                // Dispatch WhatsApp Subscription Renewed & Tax Invoice PDF receipt (non-blocking)
+                const waPhone = await whatsapp_template_service_1.WhatsAppTemplateService.resolveTenantWhatsAppPhone(invoice.tenantId);
+                if (waPhone) {
+                    const invNo = invoice.invoiceNo || invoice.id;
+                    await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                        eventKey: "subscription.renewed",
+                        toPhone: waPhone,
+                        variables: {
+                            company_name: canonical.customer.name || "Company Workspace",
+                            plan_name: plan?.name || canonical.items[0]?.description || "Subscription Plan",
+                            expiry_date: invoice.periodEnd ? new Date(invoice.periodEnd).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" }) : "Active",
+                            invoice_number: invNo,
+                            total_amount: `${invoice.currency || "INR"} ${Number(invoice.amount).toLocaleString("en-IN")}`,
+                        },
+                        documentBuffer: pdfBuffer,
+                        documentFilename: `Invoice-${invNo}.pdf`,
+                    }).catch(() => { });
                 }
             }
         }
@@ -1324,6 +1356,12 @@ async function handleRazorpayWebhook(req, res) {
                             storageLimitGb: plan?.storageLimitGb ?? undefined,
                         },
                     });
+                    await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(invoice.tenantId, {
+                        planId: invoice.planId,
+                        syncRoles: true,
+                        replacePlanModuleStates: true,
+                    });
+                    await (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(invoice.tenantId);
                     (0, socket_1.broadcastToTenant)(invoice.tenantId, "subscription:activated", {
                         invoiceId: invoice.id,
                         planId: invoice.planId,
@@ -1348,6 +1386,23 @@ async function handleRazorpayWebhook(req, res) {
                                 paidAt: now,
                                 pdfBuffer,
                             });
+                            const waPhone = await whatsapp_template_service_1.WhatsAppTemplateService.resolveTenantWhatsAppPhone(invoice.tenantId);
+                            if (waPhone) {
+                                const invNo = invoice.invoiceNo || invoice.id;
+                                await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                                    eventKey: "subscription.renewed",
+                                    toPhone: waPhone,
+                                    variables: {
+                                        company_name: canonical.customer.name || "Company Workspace",
+                                        plan_name: plan?.name || canonical.items[0]?.description || "Subscription Plan",
+                                        expiry_date: invoice.periodEnd ? new Date(invoice.periodEnd).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" }) : "Active",
+                                        invoice_number: invNo,
+                                        total_amount: `${invoice.currency || "INR"} ${Number(invoice.amount).toLocaleString("en-IN")}`,
+                                    },
+                                    documentBuffer: pdfBuffer,
+                                    documentFilename: `Invoice-${invNo}.pdf`,
+                                }).catch(() => { });
+                            }
                         }
                     }
                     catch (mailErr) {

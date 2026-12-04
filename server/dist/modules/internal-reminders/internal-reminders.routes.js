@@ -18,6 +18,7 @@ exports.internalRemindersRouter.get("/", async (req, res) => {
         const tenantId = req.user?.tenantId || req.tenantId;
         const userId = req.user?.userId;
         const filters = {
+            mine: req.query.mine === "true",
             entityType: req.query.entityType ? String(req.query.entityType) : undefined,
             completed: req.query.completed !== undefined ? req.query.completed === "true" : undefined,
             priority: req.query.priority ? String(req.query.priority) : undefined,

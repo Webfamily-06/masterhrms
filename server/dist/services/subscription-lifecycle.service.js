@@ -6,6 +6,7 @@ const prisma_1 = require("../prisma");
 const socket_1 = require("../socket");
 const email_1 = require("../lib/email");
 const workspace_host_1 = require("../lib/workspace-host");
+const whatsapp_template_service_1 = require("./whatsapp-template.service");
 /**
  * Handle tenant workspace suspension:
  * - Update database status to 'suspended'
@@ -160,6 +161,24 @@ async function handleTenantSuspension(options) {
                 emailsSent++;
         }
     }
+    // 5b. Dispatch WhatsApp Account Suspended Notice (non-blocking)
+    try {
+        const waPhone = await whatsapp_template_service_1.WhatsAppTemplateService.resolveTenantWhatsAppPhone(tenantId);
+        if (waPhone) {
+            await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                eventKey: "tenant.suspended",
+                toPhone: waPhone,
+                variables: {
+                    company_name: tenant.name,
+                    tenant_id: tenant.id,
+                    suspension_date: suspensionDateStr,
+                    suspension_reason: suspensionReason,
+                    renewal_url: `${(0, workspace_host_1.getWorkspaceUrl)(tenant.slug)}/tenant/subscription`,
+                },
+            });
+        }
+    }
+    catch { }
     // 6. Send Suspension Notice to Platform Super Admin
     if (superAdminEmail && superAdminEmail !== tenantAdminEmail) {
         const superCycleKey = `super_suspend_${now.toISOString().slice(0, 10)}`;
@@ -294,6 +313,22 @@ async function handleTenantReactivation(options) {
             },
         });
     }
+    // Also dispatch WhatsApp Account Reactivated Notice (non-blocking)
+    try {
+        const waPhone = await whatsapp_template_service_1.WhatsAppTemplateService.resolveTenantWhatsAppPhone(tenantId);
+        if (waPhone) {
+            await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                eventKey: "tenant.reactivated",
+                toPhone: waPhone,
+                variables: {
+                    company_name: tenant.name,
+                    plan_name: sub.plan?.name || "Active Plan",
+                    login_url: `${(0, workspace_host_1.getWorkspaceUrl)(tenant.slug)}/auth`,
+                },
+            });
+        }
+    }
+    catch { }
     return {
         success: true,
         status: "active",

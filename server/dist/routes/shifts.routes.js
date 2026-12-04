@@ -8,6 +8,21 @@ const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const tenant_1 = require("../lib/tenant");
 const shift_schema_1 = require("../schemas/shift.schema");
 exports.shiftsRouter = (0, express_1.Router)();
+const SHIFT_ADMIN_PERMS = ["hrm.shifts", "hrm.attendance", "shifts.manage"];
+const requireShiftAdmin = (0, hr_rbac_middleware_1.requireHrOrAdmin)({
+    allowedPermissions: SHIFT_ADMIN_PERMS,
+    deniedMessage: "Access denied: HR Administrator or Manager privileges are required for shift management.",
+});
+async function resolveShiftEmployeeId(tenantId, req) {
+    const userId = req.user?.userId || req.user?.id;
+    if (!userId)
+        return null;
+    const emp = await prisma_1.prisma.employee.findFirst({
+        where: { tenantId, userId },
+        select: { id: true },
+    });
+    return emp?.id || null;
+}
 // Default standard seed shifts for new workspaces
 const DEFAULT_SEED_SHIFTS = [
     { name: "General Shift", code: "GEN", startTime: "09:30", endTime: "18:30", breakMinutes: 60, allowance: 0, color: "blue", isOvertimeEligible: true },
@@ -33,7 +48,7 @@ exports.shiftsRouter.get("/", auth_1.requireAuth, async (req, res) => {
     }
 });
 // POST /api/shifts (Create shift definition)
-exports.shiftsRouter.post("/", auth_1.requireAuth, async (req, res) => {
+exports.shiftsRouter.post("/", auth_1.requireAuth, requireShiftAdmin, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -67,7 +82,7 @@ exports.shiftsRouter.post("/", auth_1.requireAuth, async (req, res) => {
     }
 });
 // PUT /api/shifts/:id (Update shift definition)
-exports.shiftsRouter.put("/:id", auth_1.requireAuth, async (req, res) => {
+exports.shiftsRouter.put("/:id", auth_1.requireAuth, requireShiftAdmin, async (req, res) => {
     try {
         const { id } = req.params;
         const tenantId = req.user?.tenantId;
@@ -104,7 +119,7 @@ exports.shiftsRouter.put("/:id", auth_1.requireAuth, async (req, res) => {
     }
 });
 // DELETE /api/shifts/:id (Delete shift definition)
-exports.shiftsRouter.delete("/:id", auth_1.requireAuth, async (req, res) => {
+exports.shiftsRouter.delete("/:id", auth_1.requireAuth, requireShiftAdmin, async (req, res) => {
     try {
         const { id } = req.params;
         const tenantId = req.user?.tenantId;
@@ -136,7 +151,13 @@ exports.shiftsRouter.get("/roster", auth_1.requireAuth, async (req, res) => {
         const start = startDate ? new Date(String(startDate)) : new Date(Date.now() - 7 * 24 * 3600 * 1000);
         const end = endDate ? new Date(String(endDate)) : new Date(Date.now() + 14 * 24 * 3600 * 1000);
         const empWhere = { tenantId, status: "active" };
-        if (departmentId && departmentId !== "all") {
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS)) {
+            const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
+            if (!callerEmpId)
+                return res.json([]);
+            empWhere.id = callerEmpId;
+        }
+        else if (departmentId && departmentId !== "all") {
             empWhere.departmentId = String(departmentId);
         }
         const employees = await prisma_1.prisma.employee.findMany({
@@ -172,7 +193,7 @@ exports.shiftsRouter.get("/roster", auth_1.requireAuth, async (req, res) => {
     }
 });
 // POST /api/shifts/roster/assign (Assign shift for single day)
-exports.shiftsRouter.post("/roster/assign", auth_1.requireAuth, async (req, res) => {
+exports.shiftsRouter.post("/roster/assign", auth_1.requireAuth, requireShiftAdmin, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -337,6 +358,12 @@ exports.shiftsRouter.get("/swaps", auth_1.requireAuth, async (req, res) => {
             return res.status(400).json({ error: "Tenant context is required." });
         const { status } = req.query;
         const where = { tenantId };
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS)) {
+            const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
+            if (!callerEmpId)
+                return res.json([]);
+            where.OR = [{ requesterEmployeeId: callerEmpId }, { targetEmployeeId: callerEmpId }];
+        }
         if (status && status !== "all") {
             where.status = String(status);
         }
@@ -365,16 +392,19 @@ exports.shiftsRouter.post("/swaps", auth_1.requireAuth, async (req, res) => {
         if (!tenantId)
             return res.status(400).json({ error: "Tenant context is required." });
         const { requesterEmployeeId, targetEmployeeId, shiftDate, reason } = req.body;
-        if (!requesterEmployeeId || !targetEmployeeId || !shiftDate || !reason) {
+        const isAdmin = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS);
+        const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
+        const effectiveRequesterId = isAdmin ? String(requesterEmployeeId || callerEmpId || "") : callerEmpId;
+        if (!effectiveRequesterId || !targetEmployeeId || !shiftDate || !reason) {
             return res.status(400).json({ error: "Requester, target peer, date, and reason are required." });
         }
-        if (requesterEmployeeId === targetEmployeeId) {
+        if (effectiveRequesterId === targetEmployeeId) {
             return res.status(400).json({ error: "Cannot request a shift swap with yourself." });
         }
         const swap = await prisma_1.prisma.shiftSwapRequest.create({
             data: {
                 tenantId,
-                requesterEmployeeId,
+                requesterEmployeeId: effectiveRequesterId,
                 targetEmployeeId,
                 shiftDate: new Date(shiftDate),
                 reason,
@@ -397,9 +427,17 @@ exports.shiftsRouter.put("/swaps/:id/peer-action", auth_1.requireAuth, async (re
         const { id } = req.params;
         const { action } = req.body; // accept or decline
         const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context is required." });
         const swap = await prisma_1.prisma.shiftSwapRequest.findUnique({ where: { id } });
-        if (!swap || (tenantId && swap.tenantId !== tenantId)) {
+        if (!swap || swap.tenantId !== tenantId) {
             return res.status(404).json({ error: "Swap request not found." });
+        }
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS)) {
+            const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
+            if (!callerEmpId || swap.targetEmployeeId !== callerEmpId) {
+                return res.status(403).json({ error: "Forbidden: Only the target peer or HR Admin can respond to this swap request." });
+            }
         }
         if (swap.status !== "pending_peer") {
             return res.status(400).json({ error: `Cannot perform peer action. Current status is '${swap.status}'.` });
@@ -502,27 +540,27 @@ async function handleShiftSwapManagerAction(req, res) {
     }
 }
 // PUT /api/shifts/swaps/:id/manager-action (Manager approves and executes swap)
-exports.shiftsRouter.put("/swaps/:id/manager-action", auth_1.requireAuth, handleShiftSwapManagerAction);
+exports.shiftsRouter.put("/swaps/:id/manager-action", auth_1.requireAuth, requireShiftAdmin, handleShiftSwapManagerAction);
 // PUT & POST /api/shifts/swaps/:id/approve (FN-017 Canonical Route Alias)
-exports.shiftsRouter.put("/swaps/:id/approve", auth_1.requireAuth, async (req, res) => {
+exports.shiftsRouter.put("/swaps/:id/approve", auth_1.requireAuth, requireShiftAdmin, async (req, res) => {
     req.body = { ...req.body, action: "approve" };
     return handleShiftSwapManagerAction(req, res);
 });
-exports.shiftsRouter.post("/swaps/:id/approve", auth_1.requireAuth, async (req, res) => {
+exports.shiftsRouter.post("/swaps/:id/approve", auth_1.requireAuth, requireShiftAdmin, async (req, res) => {
     req.body = { ...req.body, action: "approve" };
     return handleShiftSwapManagerAction(req, res);
 });
 // PUT & POST /api/shifts/swaps/:id/reject (Canonical Rejection Route Alias)
-exports.shiftsRouter.put("/swaps/:id/reject", auth_1.requireAuth, async (req, res) => {
+exports.shiftsRouter.put("/swaps/:id/reject", auth_1.requireAuth, requireShiftAdmin, async (req, res) => {
     req.body = { ...req.body, action: "reject" };
     return handleShiftSwapManagerAction(req, res);
 });
-exports.shiftsRouter.post("/swaps/:id/reject", auth_1.requireAuth, async (req, res) => {
+exports.shiftsRouter.post("/swaps/:id/reject", auth_1.requireAuth, requireShiftAdmin, async (req, res) => {
     req.body = { ...req.body, action: "reject" };
     return handleShiftSwapManagerAction(req, res);
 });
 // POST /api/shifts/reconcile (Roster-to-Attendance Auto-Reconciliation)
-exports.shiftsRouter.post("/reconcile", auth_1.requireAuth, async (req, res) => {
+exports.shiftsRouter.post("/reconcile", auth_1.requireAuth, requireShiftAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -533,7 +571,13 @@ exports.shiftsRouter.post("/reconcile", auth_1.requireAuth, async (req, res) => 
         const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
         const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
         const empWhere = { tenantId, status: "active" };
-        if (departmentId && departmentId !== "all") {
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS)) {
+            const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
+            if (!callerEmpId)
+                return res.json([]);
+            empWhere.id = callerEmpId;
+        }
+        else if (departmentId && departmentId !== "all") {
             empWhere.departmentId = String(departmentId);
         }
         const employees = await prisma_1.prisma.employee.findMany({

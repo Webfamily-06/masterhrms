@@ -6,10 +6,14 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
+const tenant_1 = require("../lib/tenant");
 const socket_1 = require("../socket");
 const pagination_1 = require("../lib/pagination");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
+const ledger_posting_service_1 = require("../services/ledger-posting.service");
+const calendar_sync_service_1 = require("../services/ecosystem/calendar-sync.service");
+const ecosystem_dispatch_service_1 = require("../services/ecosystem/ecosystem-dispatch.service");
 exports.crmRouter = (0, express_1.Router)();
 // Enforce Product CRM Entitlement on all authenticated workspace CRM operations
 exports.crmRouter.use((req, res, next) => {
@@ -20,7 +24,11 @@ exports.crmRouter.use((req, res, next) => {
     return (0, auth_1.requireAuth)(req, res, (err) => {
         if (err)
             return next(err);
-        return (0, entitlements_1.requireEntitlement)("product_crm")(req, res, next);
+        return (0, tenant_context_middleware_1.resolveTenantContext)(req, res, (ctxErr) => {
+            if (ctxErr)
+                return next(ctxErr);
+            return (0, entitlements_1.requireCoreModule)("crm")(req, res, next);
+        });
     });
 });
 // ==========================================
@@ -29,7 +37,9 @@ exports.crmRouter.use((req, res, next) => {
 // GET /api/crm/leads - List all leads for tenant
 exports.crmRouter.get("/leads", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, auth_1.requirePermission)("crm.leads.view"), async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const pagination = (0, pagination_1.parsePaginationParams)(req, "createdAt", 20);
         const [total, dbLeads] = await Promise.all([
             prisma_1.prisma.crmLead.count({ where: { tenantId } }),
@@ -69,7 +79,9 @@ exports.crmRouter.get("/leads", auth_1.requireAuth, tenant_context_middleware_1.
 // GET /api/crm/leads/:id - Fetch single lead by id
 exports.crmRouter.get("/leads/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, auth_1.requirePermission)("crm.leads.view"), async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const l = await prisma_1.prisma.crmLead.findFirst({
             where: { id, tenantId },
@@ -102,7 +114,9 @@ exports.crmRouter.get("/leads/:id", auth_1.requireAuth, tenant_context_middlewar
 // POST /api/crm/leads - Create new lead
 exports.crmRouter.post("/leads", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, auth_1.requirePermission)("crm.leads.create"), async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const body = req.body;
         const name = body.name || body.contactName || body.title || "New Prospect";
         const lead = await prisma_1.prisma.crmLead.create({
@@ -153,7 +167,9 @@ exports.crmRouter.post("/leads", auth_1.requireAuth, tenant_context_middleware_1
 // PUT /api/crm/leads/:id - Update lead details or drag-and-drop stage
 exports.crmRouter.put("/leads/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, auth_1.requirePermission)("crm.leads.edit"), async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const body = req.body;
         const existing = await prisma_1.prisma.crmLead.findFirst({ where: { id, tenantId } });
@@ -219,7 +235,9 @@ exports.crmRouter.put("/leads/:id", auth_1.requireAuth, tenant_context_middlewar
 // DELETE /api/crm/leads/:id - Remove lead
 exports.crmRouter.delete("/leads/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, auth_1.requirePermission)("crm.leads.delete"), async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const existing = await prisma_1.prisma.crmLead.findFirst({ where: { id, tenantId } });
         if (!existing) {
@@ -247,7 +265,9 @@ exports.crmRouter.delete("/leads/:id", auth_1.requireAuth, tenant_context_middle
 // POST /api/crm/leads/:id/convert - Convert qualified lead into active CrmDeal (FN-041)
 exports.crmRouter.post("/leads/:id/convert", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, auth_1.requirePermission)("crm.leads.edit"), async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const { dealName, customerName, stage = "Proposal", value, closeDate, owner, notes } = req.body;
         const lead = await prisma_1.prisma.crmLead.findFirst({
@@ -317,7 +337,9 @@ exports.crmRouter.post("/leads/:id/convert", auth_1.requireAuth, tenant_context_
 // GET /api/crm/deals - List deals with pagination, stage/status filter, search
 exports.crmRouter.get("/deals", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const pagination = (0, pagination_1.parsePagination)(req.query, ["createdAt", "value", "stage", "name", "closeDate"]);
         const { stage, status } = req.query;
         const search = pagination.search;
@@ -375,7 +397,9 @@ exports.crmRouter.get("/deals", auth_1.requireAuth, tenant_context_middleware_1.
 // GET /api/crm/deals/:id - Single deal
 exports.crmRouter.get("/deals/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const deal = await prisma_1.prisma.crmDeal.findFirst({
             where: { id, tenantId },
@@ -409,7 +433,9 @@ exports.crmRouter.get("/deals/:id", auth_1.requireAuth, tenant_context_middlewar
 // POST /api/crm/deals - Create deal
 exports.crmRouter.post("/deals", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const body = req.body;
         if (!body.name || !body.customer) {
             return res.status(400).json({ error: "Deal name and customer are required" });
@@ -451,6 +477,20 @@ exports.crmRouter.post("/deals", auth_1.requireAuth, tenant_context_middleware_1
             entityId: deal.id,
             newState: { name: deal.name, value: Number(deal.value), stage: deal.stage, customer: deal.customer },
         }).catch(() => { });
+        if (deal.closeDate) {
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                userId: req.user?.userId || req.user?.id || null,
+                sourceModule: "crm_deal",
+                sourceId: deal.id,
+                sourceUrl: "/deals",
+                title: `Deal Close Target: ${deal.name}`,
+                description: `Customer: ${deal.customer} | Value: ${Number(deal.value)}`,
+                startDate: deal.closeDate,
+                dueDate: deal.closeDate,
+                category: "crm",
+            }).catch(() => { });
+        }
         return res.status(201).json({
             id: deal.id,
             name: deal.name,
@@ -472,7 +512,9 @@ exports.crmRouter.post("/deals", auth_1.requireAuth, tenant_context_middleware_1
 // PUT /api/crm/deals/:id - Update deal
 exports.crmRouter.put("/deals/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const body = req.body;
         const existing = await prisma_1.prisma.crmDeal.findFirst({
@@ -513,6 +555,20 @@ exports.crmRouter.put("/deals/:id", auth_1.requireAuth, tenant_context_middlewar
             where: { id },
             data: dataToUpdate,
         });
+        if (body.closeDate !== undefined) {
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                userId: req.user?.userId || req.user?.id || null,
+                sourceModule: "crm_deal",
+                sourceId: updated.id,
+                sourceUrl: "/deals",
+                title: `Deal Close Target: ${updated.name}`,
+                description: `Customer: ${updated.customer} | Stage: ${updated.stage}`,
+                startDate: updated.closeDate,
+                dueDate: updated.closeDate,
+                category: "crm",
+            }).catch(() => { });
+        }
         await audit_service_1.AuditService.logMutation({
             tenantId,
             actorId: req.user?.userId || req.user?.id,
@@ -540,7 +596,9 @@ exports.crmRouter.put("/deals/:id", auth_1.requireAuth, tenant_context_middlewar
 // PATCH /api/crm/deals/:id/stage - Update stage
 exports.crmRouter.patch("/deals/:id/stage", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const { stage } = req.body;
         if (!stage) {
@@ -580,6 +638,23 @@ exports.crmRouter.patch("/deals/:id/stage", auth_1.requireAuth, tenant_context_m
             stage: updated.stage,
             status: updated.status,
         });
+        if (updated.stage === "Won" && existing.stage !== "Won") {
+            const actorUid = String(req.user?.userId || req.user?.id || "");
+            if (actorUid) {
+                await ecosystem_dispatch_service_1.EcosystemDispatchService.dispatch({
+                    tenantId,
+                    userIds: [actorUid],
+                    eventKey: "crm.deal_won",
+                    title: `Deal Won: ${existing.name}`,
+                    message: `CRM Deal with ${existing.customer} closed Won (${Number(existing.value || 0)}).`,
+                    module: "CRM",
+                    actionUrl: "/deals",
+                    entityTitle: existing.name,
+                    emailTemplateId: "crm-deal-won",
+                    whatsappEventKey: "crm.deal_won",
+                }).catch(() => { });
+            }
+        }
         return res.json({ success: true, stage: updated.stage, status: updated.status });
     }
     catch (err) {
@@ -590,7 +665,9 @@ exports.crmRouter.patch("/deals/:id/stage", auth_1.requireAuth, tenant_context_m
 // DELETE /api/crm/deals/:id - Delete deal
 exports.crmRouter.delete("/deals/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const existing = await prisma_1.prisma.crmDeal.findFirst({
             where: { id, tenantId },
@@ -624,7 +701,9 @@ exports.crmRouter.delete("/deals/:id", auth_1.requireAuth, tenant_context_middle
 // GET /api/crm/proposals or /api/crm/quotations - List proposals / quotations
 exports.crmRouter.get(["/proposals", "/quotations"], auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const pagination = (0, pagination_1.parsePaginationParams)(req, "createdAt", 20);
         const [total, proposals] = await Promise.all([
             prisma_1.prisma.crmProposal.count({ where: { tenantId } }),
@@ -664,7 +743,9 @@ exports.crmRouter.get(["/proposals", "/quotations"], auth_1.requireAuth, tenant_
 // POST /api/crm/proposals or /api/crm/quotations - Create proposal / quotation
 exports.crmRouter.post(["/proposals", "/quotations"], auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const body = req.body;
         const count = await prisma_1.prisma.crmProposal.count({ where: { tenantId } });
         const proposalNo = `PROP-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
@@ -716,7 +797,9 @@ exports.crmRouter.post(["/proposals", "/quotations"], auth_1.requireAuth, tenant
 // PATCH /api/crm/proposals/:id or /api/crm/quotations/:id - Update proposal status and fields
 exports.crmRouter.patch(["/proposals/:id", "/quotations/:id"], auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const body = req.body;
         const existing = await prisma_1.prisma.crmProposal.findFirst({
@@ -773,7 +856,9 @@ exports.crmRouter.patch(["/proposals/:id", "/quotations/:id"], auth_1.requireAut
 // POST /api/crm/proposals/:id/convert or /api/crm/quotations/:id/convert - One-click convert proposal to formal Sale Invoice
 exports.crmRouter.post(["/proposals/:id/convert", "/quotations/:id/convert"], auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const proposal = await prisma_1.prisma.crmProposal.findFirst({
             where: { id, tenantId },
@@ -810,6 +895,18 @@ exports.crmRouter.post(["/proposals/:id/convert", "/quotations/:id/convert"], au
             });
             return sale;
         });
+        await (0, ledger_posting_service_1.autoPostSaleToLedger)({
+            tenantId,
+            saleId: result.id,
+            invoiceNo: result.invoiceNo,
+            total: Number(result.total || 0),
+            subtotal: Number(result.subtotal || 0),
+            totalTax: Number(result.totalTax || 0),
+            paymentMode: "Credit",
+            isPaid: false,
+        }).catch((glErr) => {
+            console.warn(`[crm:proposal:convert] Auto-post to GL deferred for sale ${result.id}:`, glErr?.message);
+        });
         (0, socket_1.broadcastToTenant)(tenantId, "proposal:converted", {
             proposalId: proposal.id,
             invoiceNo: result.invoiceNo,
@@ -830,7 +927,9 @@ exports.crmRouter.post(["/proposals/:id/convert", "/quotations/:id/convert"], au
 // POST /api/crm/proposals/:id/convert-to-project - Convert Proposal into active Project with tasks
 exports.crmRouter.post("/proposals/:id/convert-to-project", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const proposal = await prisma_1.prisma.crmProposal.findFirst({
             where: { id, tenantId },
@@ -899,10 +998,81 @@ exports.crmRouter.post("/proposals/:id/convert-to-project", auth_1.requireAuth, 
         return res.status(500).json({ error: err.message || "Failed to convert proposal to project" });
     }
 });
+// POST /api/crm/deals/:id/convert-to-project - Hand off CRM Deal into an active Project Workspace project
+exports.crmRouter.post("/deals/:id/convert-to-project", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { id } = req.params;
+        const deal = await prisma_1.prisma.crmDeal.findFirst({
+            where: { id, tenantId },
+        });
+        if (!deal) {
+            return res.status(404).json({ error: "CRM Deal not found." });
+        }
+        const project = await prisma_1.prisma.$transaction(async (tx) => {
+            const createdProject = await tx.project.create({
+                data: {
+                    tenantId,
+                    name: String(req.body?.projectName || deal.name || "CRM Deal Delivery").trim(),
+                    clientName: deal.customer || null,
+                    description: `Delivery project handed off from CRM Deal (${deal.stage})`,
+                    status: "active",
+                    priority: "high",
+                    budget: Number(deal.value || 0),
+                    startDate: new Date(),
+                },
+            });
+            await tx.projectTask.create({
+                data: {
+                    tenantId,
+                    projectId: createdProject.id,
+                    title: `Onboarding & Kickoff: ${deal.name}`,
+                    description: `Initial kickoff milestone generated from CRM Deal ID ${deal.id}.`,
+                    status: "todo",
+                    priority: "high",
+                },
+            });
+            if (deal.stage !== "Won") {
+                await tx.crmDeal.update({
+                    where: { id: deal.id },
+                    data: { stage: "Won", status: "Won" },
+                });
+            }
+            return createdProject;
+        });
+        await outbox_service_1.OutboxService.createOutboxEvent({
+            tenantId,
+            eventType: "crm.deal.converted_to_project",
+            entityType: "CrmDeal",
+            entityId: deal.id,
+            actorId: req.user?.userId || req.user?.id,
+            payload: { dealId: deal.id, projectId: project.id, projectName: project.name },
+        }).catch(() => { });
+        (0, socket_1.broadcastToTenant)(tenantId, "deal:converted_to_project", {
+            dealId: deal.id,
+            projectId: project.id,
+            projectName: project.name,
+        });
+        return res.status(201).json({
+            success: true,
+            message: `Deal "${deal.name}" converted to Project: ${project.name}`,
+            projectId: project.id,
+            project,
+        });
+    }
+    catch (err) {
+        console.error("CRM Deal Convert to Project error:", err);
+        return res.status(500).json({ error: err.message || "Failed to convert CRM deal to project." });
+    }
+});
 // DELETE /api/crm/proposals/:id or /api/crm/quotations/:id - Delete proposal
 exports.crmRouter.delete(["/proposals/:id", "/quotations/:id"], auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         await prisma_1.prisma.crmProposal.deleteMany({
             where: { id, tenantId },
@@ -1025,7 +1195,9 @@ exports.crmRouter.post(["/proposals/public/:id/respond", "/quotations/public/:id
 // GET /api/crm/contacts - List contacts for tenant
 exports.crmRouter.get("/contacts", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const statusParam = typeof req.query.status === "string" ? req.query.status : undefined;
         const sortParam = req.query.sort === "asc" ? "asc" : "desc";
         const searchParam = typeof req.query.search === "string" ? req.query.search.trim() : undefined;
@@ -1076,7 +1248,9 @@ exports.crmRouter.get("/contacts", auth_1.requireAuth, tenant_context_middleware
 // GET /api/crm/contacts/:id - Get single contact
 exports.crmRouter.get("/contacts/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const c = await prisma_1.prisma.crmContact.findFirst({
             where: { id, tenantId },
@@ -1112,7 +1286,9 @@ exports.crmRouter.get("/contacts/:id", auth_1.requireAuth, tenant_context_middle
 // POST /api/crm/contacts - Create contact
 exports.crmRouter.post("/contacts", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const body = req.body;
         if (!body.name || !body.name.trim()) {
             return res.status(400).json({ error: "Contact name is required." });
@@ -1173,7 +1349,9 @@ exports.crmRouter.post("/contacts", auth_1.requireAuth, tenant_context_middlewar
 // PUT /api/crm/contacts/:id - Update contact
 exports.crmRouter.put("/contacts/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const body = req.body;
         const existing = await prisma_1.prisma.crmContact.findFirst({
@@ -1252,7 +1430,9 @@ exports.crmRouter.put("/contacts/:id", auth_1.requireAuth, tenant_context_middle
 // DELETE /api/crm/contacts/:id - Delete contact
 exports.crmRouter.delete("/contacts/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const existing = await prisma_1.prisma.crmContact.findFirst({
             where: { id, tenantId },
@@ -1286,7 +1466,9 @@ exports.crmRouter.delete("/contacts/:id", auth_1.requireAuth, tenant_context_mid
 // GET /api/crm/companies - List companies for tenant
 exports.crmRouter.get("/companies", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const searchParam = req.query.search?.trim() || "";
         const where = { tenantId };
         if (searchParam) {
@@ -1323,7 +1505,9 @@ exports.crmRouter.get("/companies", auth_1.requireAuth, tenant_context_middlewar
 // GET /api/crm/companies/:id - Get single company
 exports.crmRouter.get("/companies/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const c = await prisma_1.prisma.crmCompany.findFirst({
             where: { id, tenantId },
@@ -1353,7 +1537,9 @@ exports.crmRouter.get("/companies/:id", auth_1.requireAuth, tenant_context_middl
 // POST /api/crm/companies - Create company
 exports.crmRouter.post("/companies", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const body = req.body;
         if (!body.name || !body.name.trim()) {
             return res.status(400).json({ error: "Company name is required." });
@@ -1403,7 +1589,9 @@ exports.crmRouter.post("/companies", auth_1.requireAuth, tenant_context_middlewa
 // PUT /api/crm/companies/:id - Update company
 exports.crmRouter.put("/companies/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const body = req.body;
         const existing = await prisma_1.prisma.crmCompany.findFirst({ where: { id, tenantId } });
@@ -1461,7 +1649,9 @@ exports.crmRouter.put("/companies/:id", auth_1.requireAuth, tenant_context_middl
 // DELETE /api/crm/companies/:id - Delete company
 exports.crmRouter.delete("/companies/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const existing = await prisma_1.prisma.crmCompany.findFirst({ where: { id, tenantId } });
         if (!existing) {
@@ -1491,7 +1681,9 @@ exports.crmRouter.delete("/companies/:id", auth_1.requireAuth, tenant_context_mi
 // GET /api/crm/calls - List external CRM call history records (strictly isolated from private internal employee WebRTC calls)
 exports.crmRouter.get("/calls", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { search, callType, sort = "desc" } = req.query;
         const where = {
             tenantId,
@@ -1527,7 +1719,9 @@ exports.crmRouter.get("/calls", auth_1.requireAuth, tenant_context_middleware_1.
 // POST /api/crm/calls - Log an external CRM phone call
 exports.crmRouter.post("/calls", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { callerName, callerEmail, callerPhone, callerAvatarUrl, callType = "outgoing", durationSeconds = 0, notes, } = req.body;
         if (!callerName || !callerPhone) {
             return res.status(400).json({ error: "Caller name and phone number are required." });
@@ -1560,7 +1754,9 @@ exports.crmRouter.post("/calls", auth_1.requireAuth, tenant_context_middleware_1
 // DELETE /api/crm/calls/:id - Soft-hide or delete ONLY external CRM call logs (never internal chat/WebRTC call history)
 exports.crmRouter.delete("/calls/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const isAdminOrHr = req.user?.roles?.some((r) => ["super_admin", "tenant_admin", "hr_admin", "manager"].includes(r));
         if (!isAdminOrHr) {
             return res.status(403).json({ error: "Only managers or administrators can delete CRM call logs." });
@@ -1595,7 +1791,9 @@ exports.crmRouter.delete("/calls/:id", auth_1.requireAuth, tenant_context_middle
 // POST /api/crm/calls/bulk-delete - Soft-hide external CRM call logs only
 exports.crmRouter.post("/calls/bulk-delete", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const isAdminOrHr = req.user?.roles?.some((r) => ["super_admin", "tenant_admin", "hr_admin", "manager"].includes(r));
         if (!isAdminOrHr) {
             return res.status(403).json({ error: "Only managers or administrators can delete CRM call logs." });
@@ -1663,7 +1861,9 @@ async function getTenantPipelines(tenantId) {
 // GET /api/crm/pipelines
 exports.crmRouter.get("/pipelines", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const pipelines = await getTenantPipelines(tenantId);
         const deals = await prisma_1.prisma.crmDeal.findMany({
             where: { tenantId },
@@ -1688,7 +1888,9 @@ exports.crmRouter.get("/pipelines", auth_1.requireAuth, tenant_context_middlewar
 // POST /api/crm/pipelines
 exports.crmRouter.post("/pipelines", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { name, source, stages, status } = req.body;
         if (!name || !name.trim()) {
             return res.status(400).json({ error: "Pipeline name is required." });
@@ -1725,7 +1927,9 @@ exports.crmRouter.post("/pipelines", auth_1.requireAuth, tenant_context_middlewa
 // PUT /api/crm/pipelines/:id
 exports.crmRouter.put("/pipelines/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const { name, source, stages, status } = req.body;
         const current = await getTenantPipelines(tenantId);
@@ -1765,7 +1969,9 @@ exports.crmRouter.put("/pipelines/:id", auth_1.requireAuth, tenant_context_middl
 // DELETE /api/crm/pipelines/:id
 exports.crmRouter.delete("/pipelines/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const current = await getTenantPipelines(tenantId);
         const updated = current.filter((p) => p.id !== id);

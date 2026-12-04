@@ -4,6 +4,7 @@ exports.redactSensitive = redactSensitive;
 exports.writeSuperAuditLog = writeSuperAuditLog;
 exports.superAuditMiddleware = superAuditMiddleware;
 exports.isTenantAdminRole = isTenantAdminRole;
+exports.isWorkspaceAdminUser = isWorkspaceAdminUser;
 exports.requireTenantAdmin = requireTenantAdmin;
 exports.isSuperAdminUser = isSuperAdminUser;
 const prisma_1 = require("../prisma");
@@ -143,6 +144,30 @@ const TENANT_ADMIN_ROLE_KEYS = new Set([
 ]);
 function isTenantAdminRole(roles) {
     return (roles || []).some((r) => TENANT_ADMIN_ROLE_KEYS.has(String(r).toLowerCase().replace(/[-_\s]/g, "")));
+}
+/** Strict Workspace / Tenant Administrator roles (excludes HR Manager / HR Admin / Manager / Employee). */
+const STRICT_WORKSPACE_ADMIN_ROLE_KEYS = new Set([
+    "superadmin",
+    "tenantadmin",
+    "workspaceadmin",
+    "organizationadmin",
+    "companyadmin",
+    "admin",
+    "owner",
+    "administrator",
+]);
+function isWorkspaceAdminUser(req) {
+    const user = req.user;
+    if (!user)
+        return false;
+    const candidates = [...(user.roles || [])];
+    const singleRole = String(user.role || "").trim();
+    if (singleRole)
+        candidates.push(singleRole);
+    const wsRole = String(user.workspaceRole || "").trim();
+    if (wsRole)
+        candidates.push(wsRole);
+    return candidates.some((r) => STRICT_WORKSPACE_ADMIN_ROLE_KEYS.has(String(r).toLowerCase().replace(/[-_\s]/g, "")));
 }
 function requireTenantAdmin(req, res, next) {
     if (!req.user)

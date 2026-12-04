@@ -5,11 +5,12 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
 const pagination_1 = require("../lib/pagination");
 exports.customersRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context on all customer endpoints
-exports.customersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.customersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("crm"));
 /**
  * GET /api/customers
  * List customers with AR metrics (Stocky Rule 0: Universal Query Contract)

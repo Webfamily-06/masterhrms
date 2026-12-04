@@ -25,7 +25,7 @@ exports.invoicesRouter.use((req, res, next) => {
         return (0, tenant_context_middleware_1.resolveTenantContext)(req, res, (err) => {
             if (err)
                 return next(err);
-            return (0, entitlements_1.requireEntitlement)("product_finance")(req, res, next);
+            return (0, entitlements_1.requireCoreModule)("finance")(req, res, next);
         });
     });
 });

@@ -5,6 +5,7 @@ const prisma_1 = require("../../prisma");
 const quota_service_1 = require("./quota.service");
 const outbox_service_1 = require("../outbox.service");
 const socket_1 = require("../../socket");
+const r2_tenant_storage_service_1 = require("../storage/r2-tenant-storage.service");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 class StorageAdminService {
     /**
@@ -150,6 +151,13 @@ class StorageAdminService {
         });
         const quotaMap = new Map();
         quotaOverrides.forEach((q) => quotaMap.set(q.tenantId, q.quotaBytes));
+        // Fetch dedicated Cloudflare R2 assignments for each organization
+        const r2Assignments = await Promise.all(tenants.map((t) => r2_tenant_storage_service_1.R2TenantStorageService.getTenantR2Assignment(t.id).catch(() => null)));
+        const r2Map = new Map();
+        r2Assignments.forEach((a) => {
+            if (a)
+                r2Map.set(a.tenantId, a);
+        });
         // Calculate aggregated platform totals
         let totalSubscribedStorageBytes = BigInt(0);
         let totalConsumedStorageBytes = BigInt(0);
@@ -212,6 +220,7 @@ class StorageAdminService {
             const quotaNum = Number(quotaBytes);
             const percentUsed = quotaNum > 0 ? Math.min(100, parseFloat(((usedNum / quotaNum) * 100).toFixed(1))) : 0;
             const thresholdState = this.getThresholdLevel(percentUsed);
+            const r2 = r2Map.get(t.id);
             return {
                 id: t.id,
                 name: t.name,
@@ -231,6 +240,12 @@ class StorageAdminService {
                 percentUsed,
                 thresholdState,
                 fileCount,
+                r2BucketName: r2?.bucketName || null,
+                r2IsolationMode: r2?.isolationMode || "dedicated_bucket",
+                r2Location: r2?.location || "APAC",
+                r2Status: r2?.provisionStatus || "assigned_pending_credentials",
+                r2BucketS3Url: r2?.bucketS3Url || null,
+                r2KeyPrefix: r2?.keyPrefix || "",
                 createdAt: t.createdAt,
             };
         });
@@ -478,6 +493,7 @@ class StorageAdminService {
                 fileCount: teamFiles.length,
             };
         }));
+        const r2Storage = await r2_tenant_storage_service_1.R2TenantStorageService.getTenantR2Assignment(tenantId).catch(() => null);
         return {
             tenantId: tenant.id,
             tenant: {
@@ -487,6 +503,7 @@ class StorageAdminService {
                 planName: tenant.subscription?.plan?.name || "Starter",
                 status: tenant.subscription?.status || "Active",
             },
+            r2Storage,
             quota: {
                 quotaBytes: quotaNum,
                 formattedQuota: this.formatBytes(quotaBytes),

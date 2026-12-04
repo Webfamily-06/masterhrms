@@ -4,9 +4,31 @@ exports.helpdeskRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const entitlements_1 = require("../middleware/entitlements");
+const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
+const tenant_1 = require("../lib/tenant");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
+const socket_1 = require("../socket");
+const ecosystem_dispatch_service_1 = require("../services/ecosystem/ecosystem-dispatch.service");
+const calendar_sync_service_1 = require("../services/ecosystem/calendar-sync.service");
 exports.helpdeskRouter = (0, express_1.Router)();
+exports.helpdeskRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("support"));
+const HELPDESK_ADMIN_PERMS = ["hrm.helpdesk", "helpdesk.manage", "support.manage"];
+function isHelpdeskAdmin(req) {
+    return (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, HELPDESK_ADMIN_PERMS);
+}
+async function resolveHelpdeskEmployeeId(tenantId, req) {
+    const userId = req.user?.userId || req.user?.id;
+    if (!userId)
+        return null;
+    const emp = await prisma_1.prisma.employee.findFirst({
+        where: { tenantId, userId },
+        select: { id: true },
+    });
+    return emp?.id || null;
+}
 // Standard default internal tickets for a new organization
 const DEFAULT_INTERNAL_TICKETS = [
     {
@@ -40,13 +62,17 @@ exports.helpdeskRouter.get("/tickets", auth_1.requireAuth, async (req, res) => {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(400).json({ error: "Tenant context is required." });
-        // Find any employee for seeding if empty
-        const firstEmp = await prisma_1.prisma.employee.findFirst({ where: { tenantId } });
-        if (firstEmp) {
-            // seed disabled
-        }
         const { category, priority, status, employeeId, search } = req.query;
         const where = { tenantId };
+        if (!isHelpdeskAdmin(req)) {
+            const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+            if (!callerEmpId)
+                return res.json([]);
+            where.employeeId = callerEmpId;
+        }
+        else if (employeeId && employeeId !== "all") {
+            where.employeeId = String(employeeId);
+        }
         if (category && category !== "all") {
             where.category = String(category);
         }
@@ -55,9 +81,6 @@ exports.helpdeskRouter.get("/tickets", auth_1.requireAuth, async (req, res) => {
         }
         if (status && status !== "all") {
             where.status = String(status);
-        }
-        if (employeeId && employeeId !== "all") {
-            where.employeeId = String(employeeId);
         }
         if (search) {
             where.OR = [
@@ -94,8 +117,18 @@ exports.helpdeskRouter.post("/tickets", auth_1.requireAuth, async (req, res) => 
         if (!tenantId)
             return res.status(400).json({ error: "Tenant context is required." });
         const { employeeId, subject, category, priority, description, assignedAgent } = req.body;
-        if (!employeeId || !subject || !description) {
+        const isAdmin = isHelpdeskAdmin(req);
+        const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+        const targetEmployeeId = isAdmin ? String(employeeId || callerEmpId || "") : callerEmpId;
+        if (!targetEmployeeId || !subject || !description) {
             return res.status(400).json({ error: "Employee, subject, and description are required." });
+        }
+        const empExists = await prisma_1.prisma.employee.findFirst({
+            where: { id: targetEmployeeId, tenantId },
+            select: { id: true },
+        });
+        if (!empExists) {
+            return res.status(404).json({ error: "Employee not found in this workspace." });
         }
         const slaMap = {
             urgent: 4,
@@ -114,11 +147,11 @@ exports.helpdeskRouter.post("/tickets", auth_1.requireAuth, async (req, res) => 
             "HR Policies": "People Operations (HR)",
             "Workplace & Facilities": "Admin & Facilities Team",
         };
-        const agent = assignedAgent || defaultAgentMap[category] || "Helpdesk Support Agent";
+        const agent = (isAdmin ? assignedAgent : undefined) || defaultAgentMap[category] || "Helpdesk Support Agent";
         const ticket = await prisma_1.prisma.helpdeskTicket.create({
             data: {
                 tenantId,
-                employeeId,
+                employeeId: targetEmployeeId,
                 ticketCode,
                 subject,
                 category: category || "IT & Hardware",
@@ -166,6 +199,21 @@ exports.helpdeskRouter.post("/tickets", auth_1.requireAuth, async (req, res) => 
             actorId: req.user?.userId || req.user?.id,
             payload: { ticketCode, subject: ticket.subject, priority: ticket.priority },
         }).catch(() => { });
+        // Sync Helpdesk SLA target to Calendar Spine (fail-safe)
+        const slaDue = new Date(Date.now() + slaHours * 60 * 60 * 1000);
+        await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+            tenantId,
+            userId: req.user?.userId || req.user?.id,
+            sourceModule: "helpdesk_ticket",
+            sourceId: ticket.id,
+            sourceUrl: "/helpdesk",
+            title: `[SLA ${ticketCode}] ${ticket.subject}`,
+            description: `Priority: ${pri.toUpperCase()} | Assigned: ${agent}`,
+            dueDate: slaDue,
+            allDay: false,
+            category: "helpdesk",
+            participantUserIds: ticket.employee?.userId ? [ticket.employee.userId] : [],
+        }).catch(() => { });
         return res.status(201).json(refreshed);
     }
     catch (err) {
@@ -177,6 +225,8 @@ exports.helpdeskRouter.get("/tickets/:id", auth_1.requireAuth, async (req, res) 
     try {
         const { id } = req.params;
         const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context is required." });
         const ticket = await prisma_1.prisma.helpdeskTicket.findUnique({
             where: { id },
             include: {
@@ -184,8 +234,14 @@ exports.helpdeskRouter.get("/tickets/:id", auth_1.requireAuth, async (req, res) 
                 comments: { orderBy: { createdAt: "asc" } },
             },
         });
-        if (!ticket || (tenantId && ticket.tenantId !== tenantId)) {
+        if (!ticket || ticket.tenantId !== tenantId) {
             return res.status(404).json({ error: "Ticket not found." });
+        }
+        if (!isHelpdeskAdmin(req)) {
+            const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+            if (!callerEmpId || ticket.employeeId !== callerEmpId) {
+                return res.status(403).json({ error: "Forbidden: You can only view your own tickets." });
+            }
         }
         return res.json(ticket);
     }
@@ -198,10 +254,19 @@ exports.helpdeskRouter.put("/tickets/:id", auth_1.requireAuth, async (req, res) 
     try {
         const { id } = req.params;
         const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context is required." });
         const { subject, category, priority, description, assignedAgent } = req.body;
         const existing = await prisma_1.prisma.helpdeskTicket.findUnique({ where: { id } });
-        if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+        if (!existing || existing.tenantId !== tenantId) {
             return res.status(404).json({ error: "Ticket not found." });
+        }
+        const isAdmin = isHelpdeskAdmin(req);
+        if (!isAdmin) {
+            const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+            if (!callerEmpId || existing.employeeId !== callerEmpId) {
+                return res.status(403).json({ error: "Forbidden: You can only edit your own tickets." });
+            }
         }
         const updated = await prisma_1.prisma.helpdeskTicket.update({
             where: { id },
@@ -210,7 +275,7 @@ exports.helpdeskRouter.put("/tickets/:id", auth_1.requireAuth, async (req, res) 
                 ...(category && { category }),
                 ...(priority && { priority }),
                 ...(description && { description }),
-                ...(assignedAgent && { assignedAgent }),
+                ...(isAdmin && assignedAgent && { assignedAgent }),
             },
             include: {
                 employee: { include: { department: true } },
@@ -245,22 +310,35 @@ exports.helpdeskRouter.put("/tickets/:id", auth_1.requireAuth, async (req, res) 
 exports.helpdeskRouter.post("/tickets/:id/comments", auth_1.requireAuth, async (req, res) => {
     try {
         const { id } = req.params;
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context is required." });
         const { message, isStaff } = req.body;
         const authorName = req.user?.email || "Support Agent";
         if (!message || !message.trim()) {
             return res.status(400).json({ error: "Message text is required." });
+        }
+        const ticket = await prisma_1.prisma.helpdeskTicket.findUnique({ where: { id } });
+        if (!ticket || ticket.tenantId !== tenantId) {
+            return res.status(404).json({ error: "Ticket not found." });
+        }
+        const isAdmin = isHelpdeskAdmin(req);
+        if (!isAdmin) {
+            const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+            if (!callerEmpId || ticket.employeeId !== callerEmpId) {
+                return res.status(403).json({ error: "Forbidden: You can only comment on your own tickets." });
+            }
         }
         const comment = await prisma_1.prisma.helpdeskComment.create({
             data: {
                 ticketId: id,
                 authorName,
                 message,
-                isStaff: Boolean(isStaff),
+                isStaff: isAdmin ? Boolean(isStaff) : false,
             },
         });
         // Auto-update ticket status to in_progress if still open
-        const ticket = await prisma_1.prisma.helpdeskTicket.findUnique({ where: { id } });
-        if (ticket && ticket.status === "open") {
+        if (isAdmin && ticket.status === "open") {
             await prisma_1.prisma.helpdeskTicket.update({
                 where: { id },
                 data: { status: "in_progress" },
@@ -272,9 +350,12 @@ exports.helpdeskRouter.post("/tickets/:id/comments", auth_1.requireAuth, async (
         return res.status(500).json({ error: err.message || "Failed to add comment." });
     }
 });
-// PUT /api/helpdesk/tickets/:id/status (Update ticket status & resolution)
+// PUT /api/helpdesk/tickets/:id/status (Update ticket status & resolution — HR/Support Admin only)
 exports.helpdeskRouter.put("/tickets/:id/status", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!isHelpdeskAdmin(req)) {
+            return res.status(403).json({ error: "Forbidden: HR or Helpdesk Admin privileges required to update ticket status." });
+        }
         const { id } = req.params;
         const { status, assignedAgent, resolutionNotes } = req.body;
         const tenantId = req.user?.tenantId;
@@ -325,6 +406,33 @@ exports.helpdeskRouter.put("/tickets/:id/status", auth_1.requireAuth, async (req
             actorId: req.user?.userId || req.user?.id,
             payload: { ticketCode: updated.ticketCode, status: updated.status },
         }).catch(() => { });
+        if (isResolved) {
+            await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+                tenantId: existing.tenantId,
+                sourceModule: "helpdesk_ticket",
+                sourceId: id,
+            }).catch(() => { });
+        }
+        if (updated.employee?.userId) {
+            await ecosystem_dispatch_service_1.EcosystemDispatchService.dispatch({
+                tenantId: existing.tenantId,
+                userIds: [updated.employee.userId],
+                eventKey: "helpdesk.ticket_updated",
+                title: `Ticket ${updated.ticketCode}: ${updated.status}`,
+                message: `Your support ticket "${updated.subject}" was updated to ${updated.status}.`,
+                module: "helpdesk",
+                actionUrl: "/helpdesk",
+                priority: "normal",
+                actorName: req.user?.email || "Support Agent",
+                entityTitle: `${updated.ticketCode} - ${updated.subject}`,
+                whatsappVariables: {
+                    ticketCode: updated.ticketCode,
+                    status: updated.status,
+                    subject: updated.subject,
+                },
+                metadata: { ticketId: id, ticketCode: updated.ticketCode, status: updated.status },
+            }).catch(() => { });
+        }
         return res.json({
             success: true,
             message: `Ticket status updated to ${status}!`,
@@ -338,6 +446,9 @@ exports.helpdeskRouter.put("/tickets/:id/status", auth_1.requireAuth, async (req
 // DELETE /api/helpdesk/tickets/:id
 exports.helpdeskRouter.delete("/tickets/:id", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!isHelpdeskAdmin(req)) {
+            return res.status(403).json({ error: "Forbidden: HR or Helpdesk Admin privileges required to delete tickets." });
+        }
         const { id } = req.params;
         const tenantId = req.user?.tenantId;
         const existing = await prisma_1.prisma.helpdeskTicket.findUnique({ where: { id } });
@@ -375,7 +486,15 @@ exports.helpdeskRouter.get("/summary/stats", auth_1.requireAuth, async (req, res
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(400).json({ error: "Tenant context is required." });
-        const allTickets = await prisma_1.prisma.helpdeskTicket.findMany({ where: { tenantId } });
+        const statsWhere = { tenantId };
+        if (!isHelpdeskAdmin(req)) {
+            const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+            if (!callerEmpId) {
+                return res.json({ totalTickets: 0, openCount: 0, inProgressCount: 0, resolvedCount: 0, slaCompliance: 100 });
+            }
+            statsWhere.employeeId = callerEmpId;
+        }
+        const allTickets = await prisma_1.prisma.helpdeskTicket.findMany({ where: statsWhere });
         const totalTickets = allTickets.length;
         const openCount = allTickets.filter((t) => t.status === "open").length;
         const inProgressCount = allTickets.filter((t) => t.status === "in_progress").length;
@@ -391,5 +510,92 @@ exports.helpdeskRouter.get("/summary/stats", auth_1.requireAuth, async (req, res
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to generate helpdesk stats." });
+    }
+});
+// POST /api/helpdesk/tickets/:id/escalate-to-project - Escalate Helpdesk Ticket into a Project Task
+exports.helpdeskRouter.post("/tickets/:id/escalate-to-project", auth_1.requireAuth, async (req, res) => {
+    try {
+        if (!isHelpdeskAdmin(req)) {
+            return res.status(403).json({ error: "Forbidden: HR or Helpdesk Admin privileges required to escalate tickets." });
+        }
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { id } = req.params;
+        const requestedProjectId = req.body?.projectId ? String(req.body.projectId).trim() : null;
+        const ticket = await prisma_1.prisma.helpdeskTicket.findFirst({
+            where: { id, tenantId },
+        });
+        if (!ticket) {
+            return res.status(404).json({ error: "Helpdesk ticket not found." });
+        }
+        const result = await prisma_1.prisma.$transaction(async (tx) => {
+            let targetProject = requestedProjectId
+                ? await tx.project.findFirst({ where: { id: requestedProjectId, tenantId } })
+                : await tx.project.findFirst({ where: { tenantId, name: "Support Escalations" } });
+            if (!targetProject) {
+                targetProject = await tx.project.create({
+                    data: {
+                        tenantId,
+                        name: "Support Escalations",
+                        description: "Cross-module engineering escalations originating from Support & Helpdesk.",
+                        status: "active",
+                        priority: "high",
+                        startDate: new Date(),
+                    },
+                });
+            }
+            const task = await tx.projectTask.create({
+                data: {
+                    tenantId,
+                    projectId: targetProject.id,
+                    title: `[Ticket ${ticket.ticketCode}] ${ticket.subject}`,
+                    description: `${ticket.description || ""}\n\nEscalated from Helpdesk Ticket ${ticket.ticketCode} (${ticket.category}).`.trim(),
+                    status: "todo",
+                    priority: ticket.priority || "medium",
+                },
+            });
+            const updatedTicket = ticket.status === "open"
+                ? await tx.helpdeskTicket.update({
+                    where: { id: ticket.id },
+                    data: { status: "in_progress" },
+                })
+                : ticket;
+            return { project: targetProject, task, ticket: updatedTicket };
+        });
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || req.user?.id,
+            actorEmail: req.user?.email,
+            action: "helpdesk.ticket.escalated_to_project",
+            entityType: "HelpdeskTicket",
+            entityId: ticket.id,
+            newState: { projectId: result.project.id, taskId: result.task.id, status: result.ticket.status },
+        }).catch(() => { });
+        await outbox_service_1.OutboxService.createOutboxEvent({
+            tenantId,
+            eventType: "helpdesk.ticket.escalated",
+            entityType: "helpdesk_ticket",
+            entityId: ticket.id,
+            actorId: req.user?.userId || req.user?.id,
+            payload: { ticketCode: ticket.ticketCode, projectId: result.project.id, taskId: result.task.id },
+        }).catch(() => { });
+        (0, socket_1.broadcastToTenant)(tenantId, "helpdesk:ticket:escalated", {
+            ticketId: ticket.id,
+            ticketCode: ticket.ticketCode,
+            projectId: result.project.id,
+            taskId: result.task.id,
+        });
+        return res.status(201).json({
+            success: true,
+            message: `Ticket ${ticket.ticketCode} escalated to Project "${result.project.name}".`,
+            projectId: result.project.id,
+            taskId: result.task.id,
+            task: result.task,
+            ticket: result.ticket,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to escalate helpdesk ticket." });
     }
 });

@@ -222,10 +222,20 @@ exports.hrPerformanceRouter.get("/goals", auth_1.requireAuth, async (req, res) =
         const { cycleId, employeeId, goalTypeId, status } = req.query;
         const db = (0, tenant_context_1.getTenantDb)();
         const where = { tenantId };
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"])) {
+            const callerEmp = await db.employee.findFirst({
+                where: { tenantId, userId: req.user?.userId },
+                select: { id: true },
+            });
+            if (!callerEmp)
+                return res.json([]);
+            where.ownerId = callerEmp.id;
+        }
+        else if (employeeId && employeeId !== "all") {
+            where.ownerId = String(employeeId);
+        }
         if (cycleId && cycleId !== "all")
             where.cycleId = String(cycleId);
-        if (employeeId && employeeId !== "all")
-            where.ownerId = String(employeeId);
         if (goalTypeId && goalTypeId !== "all")
             where.goalTypeId = String(goalTypeId);
         const goals = await db.okrObjective.findMany({
@@ -979,11 +989,22 @@ exports.hrPerformanceRouter.get("/reviews", auth_1.requireAuth, async (req, res)
         const tenantId = req.user?.tenantId;
         const { cycleId, employeeId, status, dateFrom, dateTo } = req.query;
         const db = (0, tenant_context_1.getTenantDb)();
+        const isAdmin = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"]);
         const where = { cycle: { tenantId } };
+        if (!isAdmin) {
+            const callerEmp = await db.employee.findFirst({
+                where: { tenantId, userId: req.user?.userId },
+                select: { id: true },
+            });
+            if (!callerEmp)
+                return res.json([]);
+            where.employeeId = callerEmp.id;
+        }
+        else if (employeeId && employeeId !== "all") {
+            where.employeeId = String(employeeId);
+        }
         if (cycleId && cycleId !== "all")
             where.cycleId = String(cycleId);
-        if (employeeId && employeeId !== "all")
-            where.employeeId = String(employeeId);
         const reviews = await db.okrReview.findMany({
             where,
             include: {
@@ -1013,7 +1034,14 @@ exports.hrPerformanceRouter.get("/reviews", auth_1.requireAuth, async (req, res)
             },
             orderBy: [{ reviewDate: "desc" }, { createdAt: "desc" }],
         });
-        let formatted = reviews.map(formatReviewRecord);
+        let formatted = reviews.map((rev) => {
+            const base = formatReviewRecord(rev);
+            const rawStatus = String(rev.status || "").toLowerCase();
+            if (!isAdmin && base.status !== "completed" && !["approved", "acknowledged"].includes(rawStatus)) {
+                return { ...base, rating: null, ratingScore: null, feedbackText: null, comments: null };
+            }
+            return base;
+        });
         if (status && status !== "all") {
             const target = normalizeReviewStatus(String(status));
             formatted = formatted.filter((r) => r.status === target);

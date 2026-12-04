@@ -114,7 +114,7 @@ class SettingsService {
         const cacheKey = getCacheKey(scope, normScopeId, key);
         const cached = cacheStore.get(cacheKey);
         const now = Date.now();
-        if (cached && (now - cached.updatedAt < exports.CACHE_TTL_MS) && !options.decryptSecrets) {
+        if (cached && (now - cached.updatedAt < exports.CACHE_TTL_MS) && !options.decryptSecrets && !options.noFallback) {
             return cached.value;
         }
         try {
@@ -147,8 +147,8 @@ class SettingsService {
                         finalVal = { isSecret: true, set: true };
                     }
                 }
-                // Only cache masked or non-secret values in memory
-                if (!options.decryptSecrets) {
+                // Only cache masked or non-secret values in memory (and never pollute cache on strict noFallback reads)
+                if (!options.decryptSecrets && !options.noFallback) {
                     cacheStore.set(cacheKey, {
                         value: finalVal,
                         version: row.version,
@@ -157,8 +157,8 @@ class SettingsService {
                 }
                 return finalVal;
             }
-            // Fallback: If scope is TENANT or USER, fallback to PLATFORM
-            if (scope !== "PLATFORM") {
+            // Fallback: If scope is TENANT or USER, fallback to PLATFORM (unless strict noFallback is requested)
+            if (scope !== "PLATFORM" && !options.noFallback) {
                 const platformScopeId = normalizeScopeId("PLATFORM", null);
                 const platformRow = await prisma.setting.findFirst({
                     where: {
@@ -193,7 +193,7 @@ class SettingsService {
                     return finalVal;
                 }
             }
-            if (!options.decryptSecrets) {
+            if (!options.decryptSecrets && !options.noFallback) {
                 cacheStore.set(cacheKey, {
                     value: defaultValue,
                     version: 1,
@@ -247,8 +247,8 @@ class SettingsService {
             overrides[def.key] = false;
         }
         const normScopeId = normalizeScopeId(scope, scopeId);
-        // 2. If scope is TENANT, first overlay PLATFORM settings as base fallback
-        if (scope === "TENANT") {
+        // 2. If scope is TENANT, first overlay PLATFORM settings as base fallback (unless strict noFallback is requested)
+        if (scope === "TENANT" && !options.noFallback) {
             const platformScopeId = normalizeScopeId("PLATFORM", null);
             const platformRows = await prisma.setting.findMany({
                 where: {
@@ -424,6 +424,74 @@ class SettingsService {
                 mediaUrls: platformMediaUrls,
             },
         };
+    }
+    /**
+     * Fetch multiple setting groups in a single batched DB query (masked secrets).
+     * Eliminates parallel N-request connection pool spikes in Super Admin Integrations Studio.
+     */
+    static async getGroupsBatch(scope, scopeId, groups) {
+        const uniqueGroups = Array.from(new Set(groups.map((g) => String(g || "").trim().toLowerCase()).filter(Boolean))).slice(0, 20);
+        const result = {};
+        if (uniqueGroups.length === 0)
+            return result;
+        const normScopeId = normalizeScopeId(scope, scopeId);
+        // 1. Seed registry defaults for each requested group
+        for (const group of uniqueGroups) {
+            const defs = (0, settings_registry_1.getGroupDefinitions)(group);
+            const values = {};
+            for (const def of defs) {
+                values[def.key] = def.default;
+            }
+            result[group] = { values, version: 1 };
+        }
+        // 2. For TENANT scope, load PLATFORM fallbacks in one single query
+        if (scope === "TENANT") {
+            const platformScopeId = normalizeScopeId("PLATFORM", null);
+            const platformRows = await prisma.setting.findMany({
+                where: {
+                    scope: "PLATFORM",
+                    OR: [{ scopeId: platformScopeId }, { scopeId: null }, { scopeId: "global" }],
+                    group: { in: uniqueGroups },
+                },
+                include: { secret: true },
+            });
+            for (const pRow of platformRows) {
+                const bucket = result[pRow.group];
+                if (!bucket)
+                    continue;
+                bucket.version = Math.max(bucket.version, pRow.version);
+                if (pRow.isSecret) {
+                    bucket.values[pRow.key] = { isSecret: true, set: !!pRow.secret };
+                }
+                else if (pRow.valueJson !== null && pRow.valueJson !== undefined) {
+                    bucket.values[pRow.key] = pRow.valueJson;
+                }
+            }
+        }
+        // 3. Load all requested groups for target scope in ONE single query
+        const rows = await prisma.setting.findMany({
+            where: {
+                scope,
+                ...(scope === "PLATFORM"
+                    ? { OR: [{ scopeId: normScopeId }, { scopeId: null }, { scopeId: "global" }] }
+                    : { scopeId: normScopeId }),
+                group: { in: uniqueGroups },
+            },
+            include: { secret: true },
+        });
+        for (const row of rows) {
+            const bucket = result[row.group];
+            if (!bucket)
+                continue;
+            bucket.version = Math.max(bucket.version, row.version);
+            if (row.isSecret) {
+                bucket.values[row.key] = { isSecret: true, set: !!row.secret };
+            }
+            else if (row.valueJson !== null && row.valueJson !== undefined) {
+                bucket.values[row.key] = row.valueJson;
+            }
+        }
+        return result;
     }
     /**
      * Save a group of settings atomically with validation, secret encryption,

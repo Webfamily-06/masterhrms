@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
@@ -684,9 +717,17 @@ async function sendSubscriptionLifecycleEmail(options) {
     catch (err) {
         console.warn(`[email.ts] CMS template lookup error: ${err.message}`);
     }
-    // 2. Fallback to predefined template
+    // 2. Fallback to predefined template (Universal Super Admin registry -> legacy LIFECYCLE_EMAIL_TEMPLATES -> caller fallback)
     if (!subject || !htmlBody) {
-        const fallback = exports.LIFECYCLE_EMAIL_TEMPLATES[templateId] || templateFallback;
+        let universalMatch;
+        try {
+            const { UNIVERSAL_SUPER_ADMIN_TEMPLATES } = await Promise.resolve().then(() => __importStar(require("./email-design-system/super-templates")));
+            universalMatch = UNIVERSAL_SUPER_ADMIN_TEMPLATES.find((t) => t.id === templateId);
+        }
+        catch { }
+        const fallback = universalMatch
+            ? { subject: universalMatch.subject, htmlBody: universalMatch.html_body }
+            : exports.LIFECYCLE_EMAIL_TEMPLATES[templateId] || templateFallback;
         if (fallback) {
             subject = fallback.subject;
             htmlBody = fallback.htmlBody;
@@ -714,6 +755,9 @@ async function sendSubscriptionLifecycleEmail(options) {
                 subject: renderedSubject,
                 text: plainText,
                 html: renderedHtml,
+                ...(options.attachments && options.attachments.length > 0
+                    ? { attachments: options.attachments }
+                    : {}),
                 headers: {
                     "X-Priority": "1",
                     "X-MSMail-Priority": "High",
@@ -1599,22 +1643,68 @@ async function sendEmailVerificationEmail(options) {
  * Send Welcome Email after successful tenant provisioning and trial activation
  */
 async function sendWelcomeEmail(options) {
-    const { toEmail, userName, companyName, workspaceUrl, loginUrl, trialDays = 14, tenantId, scope = "PLATFORM" } = options;
+    const { toEmail, userName, companyName, workspaceUrl, loginUrl, loginEmail = options.toEmail, username = options.toEmail, password, planName = "Standard Plan", trialDays = 14, tenantId, scope = "PLATFORM", } = options;
     const config = await getDynamicEmailConfig({ scope, tenantId });
-    const html = (0, branded_email_templates_1.renderWelcomeTemplate)({
-        userName,
-        companyName,
-        workspaceUrl,
-        loginUrl,
-        trialDays,
-        options: {
-            appName: config.appName,
-            logoUrl: config.logoUrl,
-            supportEmail: config.smtpFromEmail,
-        },
-    });
-    const subject = `Welcome to MasterHRMS — ${companyName} Workspace Ready!`;
-    const text = `Hello ${userName},\n\nWelcome to MasterHRMS! Your workspace for ${companyName} is ready.\n\nAccess your workspace: ${workspaceUrl || loginUrl}\n\nYour 14-day free trial is active with full access to all features.\n\nBest regards,\nMasterHRMS Team`;
+    const resolvedLoginUrl = loginUrl || `${workspaceUrl.replace(/\/+$/, "")}/auth`;
+    const effectivePassword = password || "(Set during workspace activation)";
+    // Prefer customized "et-1" Welcome Email template from CMS when available
+    let subject = `Welcome to MasterHRMS — ${companyName} Account Access & Login Credentials`;
+    let html = "";
+    try {
+        const page = await prisma_1.prisma.cmsPage.findFirst({ where: { slug: "system-email-templates" } });
+        if (page?.content) {
+            const c = typeof page.content === "string" ? JSON.parse(page.content) : page.content;
+            const found = Array.isArray(c.templates) ? c.templates.find((t) => t.id === "et-1") : null;
+            if (found?.html_body && String(found.html_body).includes("{{login_email}}")) {
+                const vars = {
+                    company_name: companyName,
+                    admin_name: userName,
+                    user_name: userName,
+                    plan_name: planName,
+                    login_url: resolvedLoginUrl,
+                    workspace_url: workspaceUrl || resolvedLoginUrl,
+                    login_email: loginEmail,
+                    username,
+                    email: loginEmail,
+                    password: effectivePassword,
+                    support_email: config.smtpFromEmail || `support@${(0, workspace_host_1.getBaseDomain)()}`,
+                    app_name: config.appName || "MasterHRMS",
+                    tenant_logo_url: config.logoUrl || "",
+                    platform_logo_url: config.logoUrl || "",
+                };
+                subject = substituteTemplateVariables(found.subject || subject, vars);
+                html = substituteTemplateVariables(found.html_body, vars);
+            }
+        }
+    }
+    catch {
+        // Fall back to canonical renderer below
+    }
+    if (!html) {
+        html = (0, branded_email_templates_1.renderWelcomeTemplate)({
+            userName,
+            companyName,
+            workspaceUrl,
+            loginUrl: resolvedLoginUrl,
+            trialDays,
+            options: {
+                appName: config.appName,
+                logoUrl: config.logoUrl,
+                supportEmail: config.smtpFromEmail,
+            },
+        });
+        const credsBlock = `<div style="margin:20px 0;padding:16px 20px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1;font-family:-apple-system,Segoe UI,Roboto,sans-serif;">
+      <p style="margin:0 0 10px 0;font-size:13px;font-weight:700;color:#0f172a;">Account Access &amp; Login Credentials</p>
+      <table width="100%" style="font-size:13px;color:#334155;">
+        <tr><td style="padding:4px 0;font-weight:600;width:160px;">Login URL:</td><td><a href="${resolvedLoginUrl}" style="color:#0d6efd;">${resolvedLoginUrl}</a></td></tr>
+        <tr><td style="padding:4px 0;font-weight:600;">Username / Email ID:</td><td><strong>${loginEmail}</strong></td></tr>
+        <tr><td style="padding:4px 0;font-weight:600;">Password:</td><td><code style="background:#e2e8f0;padding:2px 6px;border-radius:4px;font-weight:700;">${effectivePassword}</code></td></tr>
+        <tr><td style="padding:4px 0;font-weight:600;">Assigned Plan:</td><td>${planName}</td></tr>
+      </table>
+    </div>`;
+        html = html.includes("</body>") ? html.replace("</body>", `${credsBlock}</body>`) : `${html}${credsBlock}`;
+    }
+    const text = `Hello ${userName},\n\nWelcome to MasterHRMS! Your workspace for ${companyName} (${planName}) is ready.\n\nAccount Access Credentials:\n- Login URL: ${resolvedLoginUrl}\n- Username / Email ID: ${loginEmail}\n- Password: ${effectivePassword}\n\nPlease change your password after your first sign-in.\n\nBest regards,\nMasterHRMS Team`;
     // Enqueue durably
     await email_outbox_service_1.EmailOutboxService.queueEmail({
         tenantId,

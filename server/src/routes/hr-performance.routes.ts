@@ -1114,7 +1114,8 @@ hrPerformanceRouter.get("/reviews", requireAuth, async (req: AuthRequest, res: R
 
     let formatted = reviews.map((rev: any) => {
       const base = formatReviewRecord(rev);
-      if (!isAdmin && base.status !== "approved" && base.status !== "acknowledged") {
+      const rawStatus = String(rev.status || "").toLowerCase();
+      if (!isAdmin && base.status !== "completed" && !["approved", "acknowledged"].includes(rawStatus)) {
         return { ...base, rating: null, ratingScore: null, feedbackText: null, comments: null };
       }
       return base;

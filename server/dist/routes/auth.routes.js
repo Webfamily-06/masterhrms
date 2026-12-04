@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
@@ -8,6 +41,8 @@ exports.resolveEffectiveUserRoles = resolveEffectiveUserRoles;
 const email_1 = require("../lib/email");
 const otp_1 = require("../lib/otp");
 const erp_modules_1 = require("../lib/erp-modules");
+const core_modules_1 = require("../lib/core-modules");
+const core_modules_service_1 = require("../services/core-modules.service");
 const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
 const fs_1 = __importDefault(require("fs"));
@@ -24,7 +59,10 @@ const security_hardening_middleware_1 = require("../middleware/security-hardenin
 const login_history_service_1 = require("../services/login-history.service");
 const tenant_ip_restriction_service_1 = require("../services/tenant-ip-restriction.service");
 const device_session_service_1 = require("../services/device-session.service");
+const r2_tenant_storage_service_1 = require("../services/storage/r2-tenant-storage.service");
 const tenant_provisioning_1 = require("../lib/tenant-provisioning");
+const hrm_permissions_catalog_1 = require("../lib/hrm-permissions-catalog");
+const tenant_lifecycle_sync_service_1 = require("../services/tenant-lifecycle-sync.service");
 const workspace_host_1 = require("../lib/workspace-host");
 const auth_1 = require("../middleware/auth");
 const chat_routes_1 = require("./chat.routes");
@@ -38,11 +76,17 @@ exports.authRouter = (0, express_1.Router)();
 // SEC-005: Re-export cryptographically secure backup code generator (uses crypto.randomInt)
 exports.generateBackupCodes = two_factor_service_1.generateRandomBackupCodes;
 async function resolveEffectiveUserRoles(user, tenantId) {
-    const baseRoles = (user.roles || []).map((r) => String(r.role || r));
+    const effectiveTenantId = tenantId || user.profile?.tenantId || null;
+    const baseRoles = (user.roles || [])
+        .filter((r) => !r?.tenantId || r?.role === "super_admin" || !effectiveTenantId || r.tenantId === effectiveTenantId)
+        .map((r) => String(r.role || r));
     if (baseRoles.includes("super_admin"))
         return baseRoles;
     let isWorkspaceAdmin = false;
-    const effectiveTenantId = tenantId || user.profile?.tenantId;
+    let isHrManager = false;
+    let isPayrollRole = false;
+    let isRecruiterRole = false;
+    let isManagerRole = false;
     if (effectiveTenantId) {
         const assignment = await prisma.userRoleAssignment.findUnique({
             where: {
@@ -51,15 +95,40 @@ async function resolveEffectiveUserRoles(user, tenantId) {
                     tenantId: effectiveTenantId,
                 },
             },
-            include: { role: true },
+            include: {
+                role: {
+                    include: {
+                        permissions: {
+                            include: { permission: { select: { code: true } } },
+                        },
+                    },
+                },
+            },
         });
-        const roleName = assignment?.role?.name?.toLowerCase();
-        if (roleName === "workspace admin" || roleName === "tenant admin" || roleName === "admin") {
-            isWorkspaceAdmin = true;
+        if (assignment?.role && assignment.role.isActive !== false) {
+            const roleName = String(assignment.role.name || "").toLowerCase().trim();
+            const permCodes = (assignment.role.permissions || []).map((rp) => String(rp?.permission?.code || ""));
+            if (["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner"].includes(roleName)) {
+                isWorkspaceAdmin = true;
+            }
+            else if (["hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops", "hr"].includes(roleName) ||
+                permCodes.includes("hrm.employees.create") ||
+                permCodes.includes("hrm.leave.approve")) {
+                isHrManager = true;
+            }
+            else if (["payroll manager", "payroll admin", "payroll officer", "finance & payroll", "finance payroll"].includes(roleName)) {
+                isPayrollRole = true;
+            }
+            else if (["recruiter", "talent acquisition", "recruitment manager"].includes(roleName)) {
+                isRecruiterRole = true;
+            }
+            else if (["manager", "team lead", "department head", "department manager"].includes(roleName)) {
+                isManagerRole = true;
+            }
         }
     }
     if (isWorkspaceAdmin || baseRoles.includes("tenant_admin") || baseRoles.includes("workspace_admin")) {
-        const effective = baseRoles.filter((r) => r !== "hr_admin");
+        const effective = baseRoles.filter((r) => r !== "hr_admin" && r !== "employee");
         if (!effective.includes("tenant_admin"))
             effective.push("tenant_admin");
         if (!effective.includes("admin"))
@@ -68,7 +137,33 @@ async function resolveEffectiveUserRoles(user, tenantId) {
             effective.push("workspace_admin");
         return effective;
     }
-    return baseRoles;
+    if (isHrManager || baseRoles.includes("hr_admin") || baseRoles.includes("hr_manager") || baseRoles.includes("hr")) {
+        const effective = baseRoles.filter((r) => r !== "employee");
+        if (!effective.includes("hr_manager"))
+            effective.push("hr_manager");
+        if (!effective.includes("hr_admin"))
+            effective.push("hr_admin");
+        return effective;
+    }
+    if (isPayrollRole) {
+        const effective = baseRoles.filter((r) => r !== "employee");
+        if (!effective.includes("payroll_manager"))
+            effective.push("payroll_manager");
+        return effective;
+    }
+    if (isRecruiterRole) {
+        const effective = baseRoles.filter((r) => r !== "employee");
+        if (!effective.includes("recruiter"))
+            effective.push("recruiter");
+        return effective;
+    }
+    if (isManagerRole) {
+        const effective = [...baseRoles];
+        if (!effective.includes("manager"))
+            effective.push("manager");
+        return effective;
+    }
+    return baseRoles.length > 0 ? baseRoles : ["employee"];
 }
 const registerSchema = zod_1.z.object({
     email: zod_1.z.string().email("Please enter a valid work email address"),
@@ -1911,6 +2006,7 @@ exports.authRouter.get("/me", auth_1.requireAuth, async (req, res) => {
         let workspaceRole = null;
         let permissions = [];
         let enabledModules = [];
+        let coreModules = [];
         let activeAddons = [];
         let allowedDashboards = [];
         const isSuper = roles.includes("super_admin") && !isImpersonating;
@@ -1933,23 +2029,30 @@ exports.authRouter.get("/me", auth_1.requireAuth, async (req, res) => {
                 isActive: true,
                 isSystem: true,
             };
-            allowedDashboards = erp_modules_1.ERP_MODULES.map((m) => m.key);
-            enabledModules = erp_modules_1.ERP_MODULES.map((m) => m.key);
+            allowedDashboards = erp_modules_1.ERP_MODULES.filter((m) => m.key !== "analytics").map((m) => m.key);
+            allowedDashboards.push("analytics");
+            enabledModules = Array.from(new Set([...erp_modules_1.ERP_MODULES.map((m) => m.key), ...core_modules_1.CORE_MODULES.map((m) => m.key)]));
+            const gSettings = await (0, core_modules_service_1.getGlobalCoreModuleSettings)();
+            coreModules = core_modules_1.CORE_MODULES.map((m) => ({
+                ...m,
+                globallyAvailable: gSettings[m.key]?.globallyAvailable ?? true,
+                defaultMode: gSettings[m.key]?.defaultMode ?? m.defaultMode,
+                superAdminOverride: "inherit",
+                entitled: true,
+                isEnabled: true,
+                effectiveEnabled: true,
+                source: "super_admin",
+                canToggle: true,
+                canPurchase: false,
+                monthlyPrice: gSettings[m.key]?.monthlyPrice ?? m.defaultMonthlyPrice,
+                annualPrice: gSettings[m.key]?.annualPrice ?? m.defaultAnnualPrice,
+                currency: gSettings[m.key]?.currency ?? "INR",
+            }));
             activeAddons = ["*"];
         }
         else if (tenantId) {
-            const [tenantMods, sub, tenantAddons, initialAssignment] = await Promise.all([
-                db.tenantModule.findMany({
-                    where: { tenantId },
-                }),
-                db.tenantSubscription.findFirst({
-                    where: {
-                        tenantId,
-                        status: { in: ["active", "trialing", "trial"] },
-                    },
-                    orderBy: { createdAt: "desc" },
-                    include: { plan: true },
-                }),
+            const [resolvedCoreMods, tenantAddons, initialAssignment] = await Promise.all([
+                (0, core_modules_service_1.resolveTenantCoreModules)(tenantId),
                 db.tenantAddon.findMany({
                     where: {
                         tenantId,
@@ -1974,61 +2077,20 @@ exports.authRouter.get("/me", auth_1.requireAuth, async (req, res) => {
                     },
                 }),
             ]);
-            const disabledKeySet = new Set(tenantMods.filter((m) => !m.isEnabled).map((m) => m.moduleKey));
-            const explicitlyEnabledSet = new Set(tenantMods.filter((m) => m.isEnabled).map((m) => m.moduleKey));
-            const isSubActive = Boolean(sub && (!sub.expiresAt || new Date(sub.expiresAt) > new Date()));
-            const isSovereignOrGrowth = isSubActive && Boolean(sub?.plan && (sub.plan.id === "sovereign" ||
-                sub.plan.id === "growth" ||
-                (sub.plan.name || "").toLowerCase().includes("sovereign") ||
-                (sub.plan.name || "").toLowerCase().includes("growth enterprise")));
-            const planFeatures = (isSubActive && sub?.plan && Array.isArray(sub.plan.features))
-                ? sub.plan.features.map((f) => String(f).toLowerCase())
-                : [];
-            const includedAddonIds = (isSubActive && sub?.plan && Array.isArray(sub.plan.includedAddonIds))
-                ? sub.plan.includedAddonIds.map((a) => String(a).toLowerCase())
-                : [];
+            coreModules = resolvedCoreMods;
             const activeAddonSlugs = new Set(tenantAddons
                 .filter((a) => !a.trialEndsAt || new Date(a.trialEndsAt) > new Date())
                 .map((a) => a.addonSlug.toLowerCase()));
-            const isPlanEntitled = (modKey) => {
-                if (isSovereignOrGrowth)
-                    return true;
-                if (activeAddonSlugs.has(modKey) || activeAddonSlugs.has(`product_${modKey}`))
-                    return true;
-                if (includedAddonIds.includes(modKey) || includedAddonIds.includes(`product_${modKey}`))
-                    return true;
-                if (modKey === "pos")
-                    return planFeatures.some((f) => f.includes("pos"));
-                if (modKey === "inventory")
-                    return planFeatures.some((f) => f.includes("inventory") || f.includes("pos"));
-                if (modKey === "crm")
-                    return planFeatures.some((f) => f.includes("crm"));
-                if (modKey === "finance")
-                    return planFeatures.some((f) => f.includes("financial") || f.includes("ledger") || f.includes("accounting") || f.includes("finance"));
-                if (modKey === "procurement")
-                    return planFeatures.some((f) => f.includes("procurement") || f.includes("purchase") || f.includes("inventory") || f.includes("pos"));
-                if (modKey === "project")
-                    return planFeatures.some((f) => f.includes("project"));
-                if (modKey === "support")
-                    return planFeatures.some((f) => f.includes("support"));
-                if (modKey === "analytics")
-                    return planFeatures.some((f) => f.includes("analytics") || f.includes("bi") || f.includes("report"));
-                return false;
-            };
-            const CORE_PLATFORM_MODULES = new Set(["hrm", "project", "support", "analytics"]);
-            enabledModules = erp_modules_1.ERP_MODULES.filter((m) => {
-                if (disabledKeySet.has(m.key) || disabledKeySet.has(`product_${m.key}`))
-                    return false;
-                if (explicitlyEnabledSet.has(m.key) || explicitlyEnabledSet.has(`product_${m.key}`))
-                    return true;
-                if (isPlanEntitled(m.key))
-                    return true;
-                if (CORE_PLATFORM_MODULES.has(m.key))
-                    return true;
-                return false;
-            }).map((m) => m.key);
-            // Include active tenant add-on slugs in enabledModules
+            enabledModules = (0, core_modules_service_1.expandEnabledModuleKeys)(coreModules);
+            // Include active tenant add-on slugs in enabledModules when their parent Core Module is enabled
+            const { getAddonParentCoreModule } = await Promise.resolve().then(() => __importStar(require("../lib/core-modules")));
+            const activeCoreKeySet = new Set(coreModules.filter((m) => m.effectiveEnabled).map((m) => m.key));
             for (const addonSlug of activeAddonSlugs) {
+                if ((0, core_modules_1.resolveCoreModuleKey)(addonSlug))
+                    continue;
+                const parentCore = getAddonParentCoreModule(addonSlug);
+                if (parentCore && !activeCoreKeySet.has(parentCore))
+                    continue;
                 if (!enabledModules.includes(addonSlug)) {
                     enabledModules.push(addonSlug);
                 }
@@ -2151,6 +2213,7 @@ exports.authRouter.get("/me", auth_1.requireAuth, async (req, res) => {
             workspaceRole,
             permissions,
             enabledModules,
+            coreModules,
             activeAddons,
             allowedDashboards,
             twoFactorEnabled: user.twoFactorEnabled,
@@ -2202,6 +2265,7 @@ exports.authRouter.post("/claim-super-admin", auth_1.requireAuth, auth_1.require
 exports.authRouter.post("/bootstrap-tenant", auth_1.requireAuth, async (req, res) => {
     try {
         const { name, slug } = zod_1.z.object({ name: zod_1.z.string().trim().min(1).max(255), slug: zod_1.z.string().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) }).parse(req.body);
+        await (0, hrm_permissions_catalog_1.ensureHrmPermissionsSeeded)();
         const tenant = await prisma.$transaction(async (tx) => {
             await tx.$queryRaw `SELECT id FROM users WHERE id = ${req.user.userId} FOR UPDATE`;
             const profile = await tx.profile.findUnique({ where: { userId: req.user.userId } });
@@ -2217,45 +2281,38 @@ exports.authRouter.post("/bootstrap-tenant", auth_1.requireAuth, async (req, res
             const role = await tx.workspaceRole.create({
                 data: { tenantId: created.id, name: "Workspace Admin", description: "Full access to workspace", isSystem: true, isActive: true },
             });
-            const allPermissions = await tx.permission.findMany({ select: { id: true, code: true } });
-            if (allPermissions.length > 0) {
-                await tx.rolePermission.createMany({
-                    data: allPermissions.map((p) => ({ roleId: role.id, permissionId: p.id })),
-                    skipDuplicates: true,
-                });
-            }
-            const hrRole = await tx.workspaceRole.create({
+            await tx.workspaceRole.create({
                 data: { tenantId: created.id, name: "HR Manager", description: "Manages employees, attendance, leave and payroll", isSystem: true, isActive: true },
             });
-            const hrPerms = allPermissions.filter((p) => p.code.startsWith("hrm.") || p.code.startsWith("analytics.") || p.code.startsWith("assets.") || p.code.startsWith("documents."));
-            if (hrPerms.length > 0) {
-                await tx.rolePermission.createMany({
-                    data: hrPerms.map((p) => ({ roleId: hrRole.id, permissionId: p.id })),
-                    skipDuplicates: true,
-                });
-            }
             await tx.workspaceRole.create({
                 data: { tenantId: created.id, name: "Employee", description: "Standard employee self-service access", isSystem: true, isActive: true },
             });
             await tx.userRoleAssignment.create({ data: { tenantId: created.id, userId: req.user.userId, roleId: role.id } });
-            const defaultPlan = await tx.subscriptionPlan.findFirst({
-                where: { status: "active" },
-                orderBy: [{ isTrial: "desc" }, { priceMonthly: "asc" }],
-            });
+            const { plan: defaultPlan } = await (0, tenant_lifecycle_sync_service_1.resolveDefaultSignupPlan)(tx);
             if (defaultPlan) {
                 const trialDays = defaultPlan.trialDays || 14;
                 await tx.tenantSubscription.create({
                     data: {
                         tenantId: created.id,
                         planId: defaultPlan.id,
-                        status: "trial",
+                        status: "trialing",
                         billingCycle: "monthly",
+                        maxEmployees: defaultPlan.maxEmployees ?? 25,
+                        maxUsers: defaultPlan.maxUsers ?? 5,
+                        storageLimitGb: defaultPlan.storageLimitGb ?? 10,
                         expiresAt: new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000),
                     },
                 });
             }
+            await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(created.id, {
+                planId: defaultPlan?.id || null,
+                tx,
+                syncRoles: true,
+            });
             return created;
         });
+        // Auto-assign dedicated Cloudflare R2 bucket for newly bootstrapped organization
+        const r2Storage = await r2_tenant_storage_service_1.R2TenantStorageService.autoProvisionOnTenantCreate(tenant.id, req.user.userId);
         const token = (0, jwt_1.generateToken)({
             userId: req.user.userId,
             email: req.user.email,
@@ -2263,7 +2320,7 @@ exports.authRouter.post("/bootstrap-tenant", auth_1.requireAuth, async (req, res
             roles: ["hr_admin"],
             sessionId: req.user?.sessionId,
         });
-        return res.json({ success: true, tenant, token });
+        return res.json({ success: true, tenant, r2Storage, token });
     }
     catch (err) {
         return res.status(err instanceof zod_1.z.ZodError ? 400 : err.status || (err.code === "P2002" ? 409 : 500)).json({ error: err.message || "Internal server error" });
@@ -2598,127 +2655,252 @@ exports.authRouter.get("/oauth/config", async (req, res) => {
         return res.status(err instanceof zod_1.z.ZodError ? 400 : err.status || (err.code === "P2002" ? 409 : 500)).json({ error: err.message || "Failed to fetch OAuth config" });
     }
 });
-// GET /api/auth/oauth/:provider (Initiates OAuth redirect to provider)
+// ─────────────────────────────────────────────
+// OAuth Account Linking & Direct Sign-In Helpers
+// ─────────────────────────────────────────────
+const OAUTH_PROVIDER_LABELS = {
+    google: "Google",
+    facebook: "Facebook",
+    linkedin: "LinkedIn",
+    apple: "Apple",
+    github: "GitHub",
+    microsoft: "Microsoft",
+    slack: "Slack",
+};
+function formatOAuthProviderLabel(provider) {
+    const key = String(provider || "").toLowerCase();
+    return OAUTH_PROVIDER_LABELS[key] || key.toUpperCase();
+}
+function decodeOidcIdTokenPayload(idToken) {
+    if (!idToken || typeof idToken !== "string")
+        return null;
+    try {
+        const parts = idToken.split(".");
+        if (parts.length < 2)
+            return null;
+        const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+        const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+        const json = Buffer.from(padded, "base64").toString("utf8");
+        return JSON.parse(json);
+    }
+    catch {
+        return null;
+    }
+}
+function buildQueryRedirectUrl(baseUrl, params) {
+    try {
+        const url = new URL(baseUrl);
+        for (const [key, val] of Object.entries(params)) {
+            if (val !== undefined && val !== "") {
+                url.searchParams.set(key, val);
+            }
+        }
+        return url.toString();
+    }
+    catch {
+        const qs = new URLSearchParams();
+        for (const [key, val] of Object.entries(params)) {
+            if (val !== undefined && val !== "") {
+                qs.set(key, val);
+            }
+        }
+        const sep = baseUrl.includes("?") ? "&" : "?";
+        return qs.toString() ? `${baseUrl}${sep}${qs.toString()}` : baseUrl;
+    }
+}
+function extractRequestOrigin(req) {
+    const headerOrigin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    if (headerOrigin)
+        return headerOrigin;
+    const referer = typeof req.headers.referer === "string" ? req.headers.referer.trim() : "";
+    if (referer) {
+        try {
+            return new URL(referer).origin;
+        }
+        catch { }
+    }
+    return "";
+}
+// GET /api/auth/oauth/linked (Authenticated user's linked social accounts + platform provider status)
+exports.authRouter.get("/oauth/linked", auth_1.requireAuth, async (req, res) => {
+    try {
+        const userId = req.user?.userId;
+        if (!userId)
+            return res.status(401).json({ error: "Authentication required" });
+        const [linkedAccounts, publicConfig] = await Promise.all([
+            prisma.userOAuthAccount.findMany({
+                where: { userId },
+                orderBy: { linkedAt: "asc" },
+                select: {
+                    id: true,
+                    provider: true,
+                    providerAccountId: true,
+                    providerEmail: true,
+                    providerName: true,
+                    providerAvatarUrl: true,
+                    linkedAt: true,
+                    lastLoginAt: true,
+                },
+            }),
+            oauth_factory_1.OAuthFactory.getPublicConfig(req),
+        ]);
+        return res.json({
+            linkedAccounts,
+            providers: {
+                google: publicConfig.providers.google,
+                facebook: publicConfig.providers.facebook,
+                linkedin: publicConfig.providers.linkedin,
+                apple: publicConfig.providers.apple,
+            },
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to load linked accounts" });
+    }
+});
+// POST /api/auth/oauth/link/:provider/start (Returns OAuth authorize URL with signed stateless link state)
+exports.authRouter.post("/oauth/link/:provider/start", auth_1.requireAuth, async (req, res) => {
+    try {
+        const userId = req.user?.userId;
+        if (!userId)
+            return res.status(401).json({ error: "Authentication required" });
+        const provider = String(req.params.provider || "").toLowerCase();
+        if (!oauth_factory_1.LINKABLE_OAUTH_PROVIDERS.includes(provider)) {
+            return res.status(400).json({
+                error: `Unsupported account link provider '${provider}'. Supported providers: Google, Facebook, LinkedIn, Apple.`,
+            });
+        }
+        const config = await getPlatformOAuthConfig(req);
+        const providerCfg = await oauth_factory_1.OAuthFactory.getProviderConfig(provider, req);
+        const label = formatOAuthProviderLabel(provider);
+        if (!providerCfg.clientId) {
+            return res.status(400).json({
+                error: `${label} OAuth is not configured yet in Super Admin Settings.`,
+                code: "OAUTH_PROVIDER_NOT_CONFIGURED",
+            });
+        }
+        if (!providerCfg.enabled) {
+            return res.status(400).json({
+                error: `${label} OAuth sign-in is currently disabled in Super Admin Settings.`,
+                code: "OAUTH_PROVIDER_DISABLED",
+            });
+        }
+        const returnPath = oauth_factory_1.OAuthFactory.sanitizeReturnPath(req.body?.returnPath, "/profile");
+        const rawOrigin = req.body?.returnOrigin || extractRequestOrigin(req);
+        const returnOrigin = oauth_factory_1.OAuthFactory.sanitizeReturnOrigin(rawOrigin, config.frontendBaseUrl);
+        const state = oauth_factory_1.OAuthFactory.createSignedState({
+            mode: "link",
+            provider,
+            userId,
+            returnOrigin,
+            returnPath,
+        });
+        const authUrl = await oauth_factory_1.OAuthFactory.generateAuthUrl(provider, state, req);
+        return res.json({
+            authUrl,
+            provider,
+            returnPath,
+        });
+    }
+    catch (err) {
+        return res.status(err?.status || 400).json({
+            error: err?.message || "Failed to initiate account linking",
+        });
+    }
+});
+// DELETE /api/auth/oauth/linked/:provider (Unlink a connected social account from current user)
+exports.authRouter.delete("/oauth/linked/:provider", auth_1.requireAuth, async (req, res) => {
+    try {
+        const userId = req.user?.userId;
+        if (!userId)
+            return res.status(401).json({ error: "Authentication required" });
+        const provider = String(req.params.provider || "").toLowerCase();
+        if (!OAUTH_PROVIDER_LABELS[provider]) {
+            return res.status(400).json({ error: `Unsupported OAuth provider '${provider}'.` });
+        }
+        const deleted = await prisma.userOAuthAccount.deleteMany({
+            where: { userId, provider },
+        });
+        return res.json({
+            success: true,
+            provider,
+            removed: deleted.count > 0,
+            message: `${formatOAuthProviderLabel(provider)} account unlinked successfully.`,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to unlink account" });
+    }
+});
+// GET /api/auth/oauth/:provider (Initiates OAuth direct sign-in redirect to provider)
 exports.authRouter.get("/oauth/:provider", async (req, res) => {
-    const { provider } = req.params;
+    const provider = String(req.params.provider || "").toLowerCase();
     const config = await getPlatformOAuthConfig(req);
-    const state = oauth_factory_1.OAuthFactory.generateState(provider);
-    let authUrl = "";
-    if (provider === "google") {
-        if (!config.google.clientId) {
-            return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent("Google OAuth is not configured yet in Super Admin Settings.")}`);
-        }
-        const params = new URLSearchParams({
-            client_id: config.google.clientId,
-            redirect_uri: config.google.callbackUrl,
-            response_type: "code",
-            scope: config.google.scope,
-            access_type: "offline",
-            prompt: "select_account",
-            state,
-        });
-        authUrl = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
-    }
-    else if (provider === "github") {
-        if (!config.github.clientId) {
-            return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent("GitHub OAuth Client ID is not configured yet in Super Admin Settings.")}`);
-        }
-        const params = new URLSearchParams({
-            client_id: config.github.clientId,
-            redirect_uri: config.github.callbackUrl,
-            scope: config.github.scope,
-            state,
-        });
-        authUrl = `https://github.com/login/oauth/authorize?${params.toString()}`;
-    }
-    else if (provider === "microsoft") {
-        if (!config.microsoft.clientId) {
-            return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent("Microsoft OAuth Client ID is not configured yet in Super Admin Settings.")}`);
-        }
-        const params = new URLSearchParams({
-            client_id: config.microsoft.clientId,
-            response_type: "code",
-            redirect_uri: config.microsoft.callbackUrl,
-            response_mode: "query",
-            scope: config.microsoft.scope,
-            state,
-        });
-        authUrl = `https://login.microsoftonline.com/${config.microsoft.tenantId || "common"}/oauth2/v2.0/authorize?${params.toString()}`;
-    }
-    else if (provider === "apple") {
-        if (!config.apple.clientId) {
-            return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent("Apple Services ID is not configured yet in Super Admin Settings.")}`);
-        }
-        const params = new URLSearchParams({
-            client_id: config.apple.clientId,
-            redirect_uri: config.apple.callbackUrl,
-            response_type: "code",
-            response_mode: "form_post",
-            scope: "name email",
-            state,
-        });
-        authUrl = `https://appleid.apple.com/auth/authorize?${params.toString()}`;
-    }
-    else if (provider === "linkedin") {
-        if (!config.linkedin.clientId) {
-            return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent("LinkedIn Client ID is not configured yet in Super Admin Settings.")}`);
-        }
-        const params = new URLSearchParams({
-            response_type: "code",
-            client_id: config.linkedin.clientId,
-            redirect_uri: config.linkedin.callbackUrl,
-            scope: config.linkedin.scope,
-            state,
-        });
-        authUrl = `https://www.linkedin.com/oauth/v2/authorization?${params.toString()}`;
-    }
-    else if (provider === "facebook") {
-        if (!config.facebook.appId) {
-            return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent("Facebook App ID is not configured yet in Super Admin Settings.")}`);
-        }
-        const params = new URLSearchParams({
-            client_id: config.facebook.appId,
-            redirect_uri: config.facebook.callbackUrl,
-            scope: config.facebook.scope,
-            state,
-        });
-        authUrl = `https://www.facebook.com/v19.0/dialog/oauth?${params.toString()}`;
-    }
-    else if (provider === "slack") {
-        if (!config.slack.clientId) {
-            return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent("Slack Client ID is not configured yet in Super Admin Settings.")}`);
-        }
-        const params = new URLSearchParams({
-            client_id: config.slack.clientId,
-            redirect_uri: config.slack.callbackUrl,
-            response_type: "code",
-            scope: config.slack.scope,
-            state,
-        });
-        authUrl = `https://slack.com/openid/connect/authorize?${params.toString()}`;
-    }
-    else {
+    const rawOrigin = req.query?.returnOrigin || extractRequestOrigin(req);
+    const returnOrigin = oauth_factory_1.OAuthFactory.sanitizeReturnOrigin(rawOrigin, config.frontendBaseUrl);
+    const safeRedirect = typeof req.query?.redirect === "string" && req.query.redirect.trim()
+        ? oauth_factory_1.OAuthFactory.sanitizeReturnPath(req.query.redirect, "")
+        : "";
+    const state = oauth_factory_1.OAuthFactory.createSignedState({
+        mode: "login",
+        provider,
+        returnOrigin,
+        redirect: safeRedirect || undefined,
+    });
+    if (!OAUTH_PROVIDER_LABELS[provider]) {
         return res.status(400).json({ error: "Unsupported OAuth provider" });
     }
-    return res.redirect(authUrl);
+    try {
+        const providerCfg = await oauth_factory_1.OAuthFactory.getProviderConfig(provider, req);
+        if (!providerCfg.clientId) {
+            return res.redirect(buildQueryRedirectUrl(`${returnOrigin}/auth`, {
+                error: `${formatOAuthProviderLabel(provider)} OAuth is not configured yet in Super Admin Settings.`,
+            }));
+        }
+        const authUrl = await oauth_factory_1.OAuthFactory.generateAuthUrl(provider, state, req);
+        return res.redirect(authUrl);
+    }
+    catch (err) {
+        return res.redirect(buildQueryRedirectUrl(`${returnOrigin}/auth`, {
+            error: err?.message || `Failed to start ${formatOAuthProviderLabel(provider)} sign-in.`,
+        }));
+    }
 });
-// GET & POST /api/auth/oauth/:provider/callback (Exchange code, fetch profile, upsert user & issue JWT)
+// GET & POST /api/auth/oauth/:provider/callback (Handles both Account Linking & Direct Sign-In)
 async function handleOAuthCallback(req, res) {
-    const { provider } = req.params;
-    const config = await getPlatformOAuthConfig();
+    const provider = String(req.params.provider || "").toLowerCase();
+    const providerLabel = formatOAuthProviderLabel(provider);
+    const config = await getPlatformOAuthConfig(req);
     const code = req.query?.code || req.body?.code;
-    const error = req.query?.error_description || req.query?.error;
+    const error = req.query?.error_description ||
+        req.query?.error ||
+        req.body?.error_description ||
+        req.body?.error;
+    const state = req.query?.state || req.body?.state;
+    const signedState = oauth_factory_1.OAuthFactory.verifySignedState(state, provider);
+    const isLinkMode = signedState?.mode === "link";
+    const targetOrigin = oauth_factory_1.OAuthFactory.sanitizeReturnOrigin(signedState?.returnOrigin, config.frontendBaseUrl);
+    const linkReturnUrl = `${targetOrigin}${oauth_factory_1.OAuthFactory.sanitizeReturnPath(signedState?.returnPath, "/profile")}`;
+    const redirectFailure = (message) => {
+        if (isLinkMode) {
+            return res.redirect(buildQueryRedirectUrl(linkReturnUrl, { oauth_link_error: message }));
+        }
+        return res.redirect(buildQueryRedirectUrl(`${targetOrigin}/auth`, { error: message }));
+    };
     if (error) {
-        return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent(`${provider.toUpperCase()} Login cancelled or failed: ${error}`)}`);
+        return redirectFailure(`${providerLabel} authorization cancelled or failed: ${error}`);
     }
     if (!code) {
-        return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent(`Missing authorization code from ${provider}`)}`);
+        return redirectFailure(`Missing authorization code from ${providerLabel}.`);
     }
-    const state = req.query?.state || req.body?.state;
-    if (state && !oauth_factory_1.OAuthFactory.validateState(state, provider)) {
-        console.warn(`[OAuth] State validation / CSRF check warning for ${provider}: ${state}`);
+    if (state && !signedState && !oauth_factory_1.OAuthFactory.validateState(state, provider)) {
+        return redirectFailure("Your sign-in or linking session expired. Please try again.");
+    }
+    if (isLinkMode && !signedState?.userId) {
+        return redirectFailure("Invalid or expired account link session. Please try linking again.");
     }
     try {
+        let providerAccountId = "";
         let email = "";
         let fullName = "";
         let avatarUrl = "";
@@ -2739,13 +2921,15 @@ async function handleOAuthCallback(req, res) {
             if (!tokenData.access_token) {
                 throw new Error(tokenData.error_description || "Failed to exchange Google authorization token");
             }
+            const idClaims = decodeOidcIdTokenPayload(tokenData.id_token);
             // 2. Fetch user profile
             const userRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
                 headers: { Authorization: `Bearer ${tokenData.access_token}` },
             });
             const userData = await userRes.json();
-            email = userData.email;
-            fullName = userData.name || userData.given_name || email.split("@")[0];
+            providerAccountId = String(userData.id || idClaims?.sub || "").trim();
+            email = String(userData.email || idClaims?.email || "").trim().toLowerCase();
+            fullName = userData.name || userData.given_name || (email ? email.split("@")[0] : "Google User");
             avatarUrl = userData.picture || "";
         }
         else if (provider === "linkedin") {
@@ -2770,29 +2954,80 @@ async function handleOAuthCallback(req, res) {
                 headers: { Authorization: `Bearer ${tokenData.access_token}` },
             });
             const userData = await userRes.json();
-            email = userData.email;
-            fullName = userData.name || `${userData.given_name || ""} ${userData.family_name || ""}`.trim() || email.split("@")[0];
+            const idClaims = decodeOidcIdTokenPayload(tokenData.id_token);
+            providerAccountId = String(userData.sub || userData.id || idClaims?.sub || "").trim();
+            email = String(userData.email || idClaims?.email || "").trim().toLowerCase();
+            fullName =
+                userData.name ||
+                    `${userData.given_name || ""} ${userData.family_name || ""}`.trim() ||
+                    (email ? email.split("@")[0] : "LinkedIn User");
             avatarUrl = userData.picture || "";
         }
         else if (provider === "facebook") {
             // 1. Exchange code for Facebook token
-            const tokenUrl = `https://graph.facebook.com/v19.0/oauth/access_token?client_id=${config.facebook.appId}&client_secret=${config.facebook.appSecret}&redirect_uri=${encodeURIComponent(config.facebook.callbackUrl)}&code=${code}`;
+            const tokenUrl = `https://graph.facebook.com/v19.0/oauth/access_token?client_id=${encodeURIComponent(config.facebook.appId || config.facebook.clientId)}&client_secret=${encodeURIComponent(config.facebook.appSecret || config.facebook.clientSecret)}&redirect_uri=${encodeURIComponent(config.facebook.callbackUrl)}&code=${encodeURIComponent(code)}`;
             const tokenRes = await fetch(tokenUrl);
             const tokenData = await tokenRes.json();
             if (!tokenData.access_token) {
                 throw new Error(tokenData.error?.message || "Failed to exchange Facebook authorization token");
             }
             // 2. Fetch user info
-            const userRes = await fetch(`https://graph.facebook.com/me?fields=id,name,email,picture.type(large)&access_token=${tokenData.access_token}`);
+            const userRes = await fetch(`https://graph.facebook.com/me?fields=id,name,email,picture.type(large)&access_token=${encodeURIComponent(tokenData.access_token)}`);
             const userData = await userRes.json();
-            email = userData.email || `${userData.id}@facebook.user`;
-            fullName = userData.name || email.split("@")[0];
+            providerAccountId = String(userData.id || "").trim();
+            email = String(userData.email || (providerAccountId ? `${providerAccountId}@facebook.user` : ""))
+                .trim()
+                .toLowerCase();
+            fullName = userData.name || (email ? email.split("@")[0] : "Facebook User");
             avatarUrl = userData.picture?.data?.url || "";
         }
         else if (provider === "apple") {
-            // Apple handles email on first authorization
-            email = req.body?.user ? JSON.parse(req.body.user).email : `apple_${Date.now()}@privaterelay.appleid.com`;
-            fullName = "Apple User";
+            // Parse first-auth user metadata if Apple included it in form_post body
+            let parsedAppleUser = null;
+            if (req.body?.user) {
+                try {
+                    parsedAppleUser = typeof req.body.user === "string" ? JSON.parse(req.body.user) : req.body.user;
+                }
+                catch { }
+            }
+            // Exchange code for Apple id_token when Apple signing credentials are configured
+            let appleIdToken = typeof req.body?.id_token === "string" ? req.body.id_token : undefined;
+            if (!appleIdToken && config.apple.clientId && config.apple.teamId && config.apple.keyId && config.apple.privateKey) {
+                const appleClientSecret = oauth_factory_1.OAuthFactory.generateAppleClientSecret(config.apple);
+                if (appleClientSecret) {
+                    const tokenRes = await fetch("https://appleid.apple.com/auth/token", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                        body: new URLSearchParams({
+                            client_id: config.apple.clientId,
+                            client_secret: appleClientSecret,
+                            code,
+                            grant_type: "authorization_code",
+                            redirect_uri: config.apple.callbackUrl,
+                        }),
+                    });
+                    const tokenData = await tokenRes.json();
+                    if (tokenData.id_token) {
+                        appleIdToken = tokenData.id_token;
+                    }
+                    else if (tokenData.error) {
+                        throw new Error(tokenData.error_description || `Apple token exchange failed: ${tokenData.error}`);
+                    }
+                }
+            }
+            const appleClaims = decodeOidcIdTokenPayload(appleIdToken);
+            providerAccountId = String(appleClaims?.sub || "").trim();
+            email = String(appleClaims?.email ||
+                parsedAppleUser?.email ||
+                (providerAccountId ? `${providerAccountId}@privaterelay.appleid.com` : ""))
+                .trim()
+                .toLowerCase();
+            const first = parsedAppleUser?.name?.firstName || "";
+            const last = parsedAppleUser?.name?.lastName || "";
+            fullName = `${first} ${last}`.trim() || (email ? email.split("@")[0] : "Apple User");
+            if (!providerAccountId && !email) {
+                throw new Error("Could not verify Apple identity. Please ensure Apple Team ID, Key ID, and Private Key are configured in Super Admin Settings.");
+            }
         }
         else if (provider === "github") {
             // 1. Exchange code for GitHub token
@@ -2821,8 +3056,9 @@ async function handleOAuthCallback(req, res) {
                 },
             });
             const userData = await userRes.json();
-            email = userData.email;
-            fullName = userData.name || userData.login || email?.split("@")[0] || "GitHub User";
+            providerAccountId = String(userData.id || "").trim();
+            email = String(userData.email || "").trim().toLowerCase();
+            fullName = userData.name || userData.login || (email ? email.split("@")[0] : "GitHub User");
             avatarUrl = userData.avatar_url || "";
             if (!email) {
                 const emailRes = await fetch("https://api.github.com/user/emails", {
@@ -2835,7 +3071,7 @@ async function handleOAuthCallback(req, res) {
                 if (Array.isArray(emails)) {
                     const primary = emails.find((e) => e.primary && e.verified) || emails[0];
                     if (primary?.email)
-                        email = primary.email;
+                        email = String(primary.email).trim().toLowerCase();
                 }
             }
         }
@@ -2862,8 +3098,12 @@ async function handleOAuthCallback(req, res) {
                 headers: { Authorization: `Bearer ${tokenData.access_token}` },
             });
             const userData = await userRes.json();
-            email = userData.mail || userData.userPrincipalName;
-            fullName = userData.displayName || `${userData.givenName || ""} ${userData.surname || ""}`.trim() || email?.split("@")[0] || "Microsoft User";
+            providerAccountId = String(userData.id || "").trim();
+            email = String(userData.mail || userData.userPrincipalName || "").trim().toLowerCase();
+            fullName =
+                userData.displayName ||
+                    `${userData.givenName || ""} ${userData.surname || ""}`.trim() ||
+                    (email ? email.split("@")[0] : "Microsoft User");
         }
         else if (provider === "slack") {
             // 1. Exchange code for Slack OpenID Connect token
@@ -2890,22 +3130,161 @@ async function handleOAuthCallback(req, res) {
             if (!userData.ok && !userData.email) {
                 throw new Error(userData.error || "Failed to retrieve Slack user profile");
             }
-            email = userData.email;
-            fullName = userData.name || email.split("@")[0] || "Slack User";
+            providerAccountId = String(userData.sub || userData["https://slack.com/user_id"] || "").trim();
+            email = String(userData.email || "").trim().toLowerCase();
+            fullName = userData.name || (email ? email.split("@")[0] : "Slack User");
             avatarUrl = userData.picture || "";
         }
-        if (!email) {
-            throw new Error(`Could not retrieve verified email address from ${provider}`);
+        else {
+            throw new Error(`Unsupported OAuth provider: ${provider}`);
         }
-        // 3. Find or Create User in MySQL database
-        let user = await prisma.user.findUnique({
-            where: { email },
-            include: {
-                profile: { include: { tenant: true } },
-                roles: true,
-            },
-        });
+        const effectiveAccountId = providerAccountId || email;
+        // ─────────────────────────────────────────────────────────────────────────
+        // BRANCH A: ACCOUNT LINKING FLOW (User initiated link from Profile page)
+        // ─────────────────────────────────────────────────────────────────────────
+        if (isLinkMode && signedState?.userId) {
+            const linkUserId = signedState.userId;
+            if (!effectiveAccountId) {
+                return redirectFailure(`Could not retrieve unique account identifier from ${providerLabel}.`);
+            }
+            const targetUser = await prisma.user.findUnique({
+                where: { id: linkUserId },
+                select: { id: true, email: true },
+            });
+            if (!targetUser) {
+                return redirectFailure("Your MasterHRMS user account could not be found.");
+            }
+            // Prevent hijacking: reject if this social account is already linked to a different user
+            const existingBinding = await prisma.userOAuthAccount.findUnique({
+                where: {
+                    provider_providerAccountId: {
+                        provider,
+                        providerAccountId: effectiveAccountId,
+                    },
+                },
+            });
+            if (existingBinding && existingBinding.userId !== linkUserId) {
+                return redirectFailure(`This ${providerLabel} account is already linked to another MasterHRMS account. Unlink it there first or select another account.`);
+            }
+            await prisma.userOAuthAccount.upsert({
+                where: {
+                    userId_provider: {
+                        userId: linkUserId,
+                        provider,
+                    },
+                },
+                create: {
+                    userId: linkUserId,
+                    provider,
+                    providerAccountId: effectiveAccountId,
+                    providerEmail: email || null,
+                    providerName: fullName || null,
+                    providerAvatarUrl: avatarUrl || null,
+                    linkedAt: new Date(),
+                },
+                update: {
+                    providerAccountId: effectiveAccountId,
+                    providerEmail: email || null,
+                    providerName: fullName || null,
+                    providerAvatarUrl: avatarUrl || null,
+                    linkedAt: new Date(),
+                },
+            });
+            return res.redirect(buildQueryRedirectUrl(linkReturnUrl, {
+                oauth_linked: provider,
+            }));
+        }
+        // ─────────────────────────────────────────────────────────────────────────
+        // BRANCH B: DIRECT SIGN-IN FLOW (Resolves Linked Account FIRST, then Email)
+        // ─────────────────────────────────────────────────────────────────────────
+        if (!effectiveAccountId && !email) {
+            throw new Error(`Could not retrieve verified account details from ${providerLabel}`);
+        }
+        const userInclude = {
+            profile: { include: { tenant: true } },
+            roles: true,
+            workspaceRoleAssignments: true,
+            employees: { select: { id: true, tenantId: true, status: true } },
+        };
+        let user = null;
+        let matchedLinkedAccountId = null;
+        // Priority 1: Direct lookup via linked UserOAuthAccount (works even when social email != HRMS work email!)
+        if (effectiveAccountId) {
+            const linked = await prisma.userOAuthAccount.findUnique({
+                where: {
+                    provider_providerAccountId: {
+                        provider,
+                        providerAccountId: effectiveAccountId,
+                    },
+                },
+                include: {
+                    user: { include: userInclude },
+                },
+            });
+            if (linked?.user) {
+                user = linked.user;
+                matchedLinkedAccountId = linked.id;
+            }
+        }
+        // Priority 2: Case-insensitive email lookup for existing MasterHRMS account
+        if (!user && email) {
+            user = await prisma.user.findFirst({
+                where: { email: { equals: email, mode: "insensitive" } },
+                include: userInclude,
+            });
+            // Auto-link this social identity if user matched by email and provider isn't bound elsewhere
+            if (user && effectiveAccountId) {
+                try {
+                    const [existingForProvider, existingForUser] = await Promise.all([
+                        prisma.userOAuthAccount.findUnique({
+                            where: {
+                                provider_providerAccountId: { provider, providerAccountId: effectiveAccountId },
+                            },
+                        }),
+                        prisma.userOAuthAccount.findUnique({
+                            where: {
+                                userId_provider: { userId: user.id, provider },
+                            },
+                        }),
+                    ]);
+                    if (!existingForProvider && !existingForUser) {
+                        const createdLink = await prisma.userOAuthAccount.create({
+                            data: {
+                                userId: user.id,
+                                provider,
+                                providerAccountId: effectiveAccountId,
+                                providerEmail: email || null,
+                                providerName: fullName || null,
+                                providerAvatarUrl: avatarUrl || null,
+                                linkedAt: new Date(),
+                                lastLoginAt: new Date(),
+                            },
+                        });
+                        matchedLinkedAccountId = createdLink.id;
+                    }
+                }
+                catch (linkErr) {
+                    console.warn(`[OAuth] Auto-link skipped for ${provider}:`, linkErr?.message);
+                }
+            }
+        }
+        // Check host context of targetOrigin for multi-tenant / Super Admin portal safety
+        let originHostContext = null;
+        try {
+            originHostContext = (0, workspace_host_1.resolveHostContext)(new URL(targetOrigin).host);
+        }
+        catch { }
+        // Priority 3: Create new user account ONLY when not on a tenant-locked or super-admin-locked portal
         if (!user) {
+            if (originHostContext?.type === "super") {
+                return redirectFailure(`No Super Administrator account is linked to this ${providerLabel} account. Sign in with your password and link ${providerLabel} from your Profile page first.`);
+            }
+            if (originHostContext?.type === "tenant" || originHostContext?.type === "custom_domain") {
+                return redirectFailure(`No workspace account is linked to this ${providerLabel} account. Please sign in with your work email first and link ${providerLabel} from your Profile page.`);
+            }
+            if (!email) {
+                throw new Error(`Could not retrieve verified email address from ${providerLabel}`);
+            }
             const randomPassword = await bcryptjs_1.default.hash(crypto_1.default.randomUUID(), 10);
             user = await prisma.user.create({
                 data: {
@@ -2919,27 +3298,82 @@ async function handleOAuthCallback(req, res) {
                             avatarUrl: avatarUrl || null,
                         },
                     },
+                    ...(effectiveAccountId
+                        ? {
+                            oauthAccounts: {
+                                create: {
+                                    provider,
+                                    providerAccountId: effectiveAccountId,
+                                    providerEmail: email || null,
+                                    providerName: fullName || null,
+                                    providerAvatarUrl: avatarUrl || null,
+                                    linkedAt: new Date(),
+                                    lastLoginAt: new Date(),
+                                },
+                            },
+                        }
+                        : {}),
                 },
-                include: {
-                    profile: { include: { tenant: true } },
-                    roles: true,
-                },
+                include: userInclude,
             });
         }
         if (!user) {
             throw new Error("Failed to create or retrieve user account.");
         }
-        const roles = user.roles ? user.roles.map((r) => r.role) : ["employee"];
+        // Enforce Super Admin / Tenant host isolation for linked logins
+        const isSuperUser = (user.roles || []).some((r) => r.role === "super_admin");
+        if (originHostContext?.type === "super" && !isSuperUser) {
+            return redirectFailure("Access denied. Only Super Administrators can sign in through this portal.");
+        }
+        if (originHostContext?.type === "tenant") {
+            const hostTenant = await prisma.tenant.findUnique({
+                where: { slug: originHostContext.slug.toLowerCase() },
+                select: { id: true, slug: true },
+            });
+            if (hostTenant && !isSuperUser) {
+                const userTenantId = user.profile?.tenantId ||
+                    user.roles?.find((r) => r.tenantId === hostTenant.id)?.tenantId ||
+                    user.workspaceRoleAssignments?.find((a) => a.tenantId === hostTenant.id)?.tenantId;
+                if (userTenantId !== hostTenant.id) {
+                    return redirectFailure("This linked account does not belong to this workspace.");
+                }
+            }
+        }
+        // Block terminated employees
+        const userTenantId = user.profile?.tenantId || null;
+        if (userTenantId && !isSuperUser) {
+            const matchingEmployee = user.employees?.find((e) => e.tenantId === userTenantId);
+            if (matchingEmployee && matchingEmployee.status === "terminated") {
+                return redirectFailure("Your employment has been terminated. Login access is disabled.");
+            }
+        }
+        // Update lastLoginAt & fresh metadata on the matched UserOAuthAccount record
+        if (matchedLinkedAccountId) {
+            prisma.userOAuthAccount
+                .update({
+                where: { id: matchedLinkedAccountId },
+                data: {
+                    lastLoginAt: new Date(),
+                    ...(email ? { providerEmail: email } : {}),
+                    ...(fullName ? { providerName: fullName } : {}),
+                    ...(avatarUrl ? { providerAvatarUrl: avatarUrl } : {}),
+                },
+            })
+                .catch(() => { });
+        }
+        const effectiveRoles = await resolveEffectiveUserRoles(user, userTenantId);
+        const roles = effectiveRoles.length > 0 ? effectiveRoles : ["employee"];
         let sessionResult = null;
         try {
             const rawIp = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "127.0.0.1";
             const clientIp = rawIp.split(",")[0].trim().replace(/^::ffff:/, "");
             sessionResult = await (0, device_session_service_1.createDeviceSession)({
                 userId: user.id,
-                tenantId: user.profile?.tenantId || null,
+                tenantId: userTenantId,
                 ipAddress: clientIp,
                 userAgent: req.headers["user-agent"],
             });
+            (0, login_history_service_1.recordLoginHistory)(req, user.id).catch(() => { });
         }
         catch (err) {
             console.warn("[OAuth] Device session create failure:", err?.message);
@@ -2947,15 +3381,21 @@ async function handleOAuthCallback(req, res) {
         const token = (0, jwt_1.generateToken)({
             userId: user.id,
             email: user.email,
-            tenantId: user.profile?.tenantId || null,
-            roles: roles.length > 0 ? roles : ["employee"],
+            tenantId: userTenantId,
+            roles,
             sessionId: sessionResult?.sessionId,
         });
-        return res.redirect(`${config.frontendBaseUrl}/auth?token=${token}&provider=${provider}`);
+        const tenantSlug = !isSuperUser ? user.profile?.tenant?.slug || undefined : undefined;
+        return res.redirect(buildQueryRedirectUrl(`${targetOrigin}/auth`, {
+            token,
+            provider,
+            tenantSlug,
+            redirect: signedState?.redirect,
+        }));
     }
     catch (err) {
         console.error(`OAuth Callback Error (${provider}):`, err);
-        return res.redirect(`${config.frontendBaseUrl}/auth?error=${encodeURIComponent(err.message || `OAuth authentication failed with ${provider}`)}`);
+        return redirectFailure(err?.message || `OAuth authentication failed with ${providerLabel}`);
     }
 }
 exports.authRouter.get("/oauth/:provider/callback", handleOAuthCallback);

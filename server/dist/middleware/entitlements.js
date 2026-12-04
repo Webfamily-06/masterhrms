@@ -2,8 +2,11 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.requireAddon = exports.requireProduct = void 0;
 exports.checkTenantEntitlement = checkTenantEntitlement;
+exports.requireCoreModule = requireCoreModule;
 exports.requireEntitlement = requireEntitlement;
 const prisma_1 = require("../prisma");
+const core_modules_1 = require("../lib/core-modules");
+const core_modules_service_1 = require("../services/core-modules.service");
 const PRODUCT_KEYS = new Set([
     "product_crm", "crm",
     "product_pos", "pos",
@@ -78,7 +81,83 @@ async function checkTenantEntitlement(tenantId, key, isSuperAdmin = false) {
         };
     }
     const db = prisma_1.rawPrisma || prisma_1.prisma;
-    // 2. Check explicitly provisioned TenantModule
+    // 2. Canonical Core Module Resolution (HRMS, CRM, Projects, E-Commerce & POS, Finance, Support)
+    const coreKey = (0, core_modules_1.resolveCoreModuleKey)(key);
+    if (coreKey) {
+        try {
+            const resolved = await (0, core_modules_service_1.resolveTenantCoreModules)(tenantId);
+            const match = resolved.find((m) => m.key === coreKey);
+            if (match) {
+                if (!match.globallyAvailable || match.superAdminOverride === "force_disabled") {
+                    return {
+                        entitled: false,
+                        type: "product",
+                        key,
+                        source: "module",
+                        status: "disabled",
+                        reason: `${match.name} is disabled by Platform Administrator`,
+                    };
+                }
+                if (match.effectiveEnabled) {
+                    return {
+                        entitled: true,
+                        type: "product",
+                        key,
+                        source: match.source === "plan"
+                            ? "plan"
+                            : match.source === "default"
+                                ? "core_platform"
+                                : "module",
+                        status: "active",
+                    };
+                }
+                if (match.entitled && !match.isEnabled) {
+                    return {
+                        entitled: false,
+                        type: "product",
+                        key,
+                        source: "module",
+                        status: "disabled",
+                        reason: `${match.name} is currently disabled for this workspace`,
+                    };
+                }
+                return {
+                    entitled: false,
+                    type: "product",
+                    key,
+                    status: "inactive",
+                    reason: `${match.name} requires purchase or plan inclusion`,
+                };
+            }
+        }
+        catch {
+            // Fallback to legacy resolution below if needed
+        }
+    }
+    else {
+        // Layer-2 Add-on check: verify parent Core Module (if any) is active
+        const parentCore = (0, core_modules_1.getAddonParentCoreModule)(normalized);
+        if (parentCore) {
+            try {
+                const resolved = await (0, core_modules_service_1.resolveTenantCoreModules)(tenantId);
+                const parentState = resolved.find((m) => m.key === parentCore);
+                if (parentState && !parentState.effectiveEnabled) {
+                    return {
+                        entitled: false,
+                        type: "addon",
+                        key,
+                        source: "module",
+                        status: "disabled",
+                        reason: `Requires Core Module '${parentState.name}' to be enabled first`,
+                    };
+                }
+            }
+            catch {
+                // Non-fatal
+            }
+        }
+    }
+    // 2b. Check explicitly provisioned legacy TenantModule rows
     try {
         const candidateKeys = getCandidateModuleKeys(normalized, key);
         const tenantMod = await db.tenantModule.findFirst({
@@ -131,7 +210,7 @@ async function checkTenantEntitlement(tenantId, key, isSuperAdmin = false) {
         candidateAddonSlugs.add("razorpay");
         candidateAddonSlugs.add("razorpay-gateway");
     }
-    if (normalized.includes("whatsapp")) {
+    if (normalized === "whatsapp" || normalized === "whatsapp-alerts") {
         candidateAddonSlugs.add("whatsapp");
         candidateAddonSlugs.add("whatsapp-alerts");
     }
@@ -347,6 +426,12 @@ async function checkTenantEntitlement(tenantId, key, isSuperAdmin = false) {
             ? `Product '${key}' is not included in workspace subscription`
             : `Add-on '${key}' is not active on this workspace`,
     };
+}
+/**
+ * Route-level enforcement middleware for any of the 6 Core Application Modules.
+ */
+function requireCoreModule(moduleKey) {
+    return requireEntitlement(moduleKey);
 }
 /**
  * Express middleware to enforce unified product and add-on entitlements.

@@ -168,11 +168,11 @@ export async function saveGlobalCoreModuleSettings(
       title: "Platform Core Modules Configuration",
       published: false,
       updatedBy: actorUserId,
-      content: { modules: next, updatedAt: new Date().toISOString() },
+      content: { modules: next, updatedAt: new Date().toISOString() } as any,
     },
     update: {
       updatedBy: actorUserId,
-      content: { modules: next, updatedAt: new Date().toISOString() },
+      content: { modules: next, updatedAt: new Date().toISOString() } as any,
     },
   });
 

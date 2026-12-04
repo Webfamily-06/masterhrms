@@ -107,6 +107,12 @@ exports.platformSupportRouter.post("/tickets", auth_1.requireAuth, async (req, r
                 return res.status(404).json({ error: "Target tenant workspace not found." });
         }
         else {
+            if (!(0, super_audit_1.isWorkspaceAdminUser)(req)) {
+                return res.status(403).json({
+                    error: "Only Workspace Admins can submit support tickets to Platform Super Admin.",
+                    code: "WORKSPACE_ADMIN_REQUIRED",
+                });
+            }
             // Non-super users can ONLY raise tickets for their own workspace (body.tenantId ignored)
             targetTenantId = req.user?.tenantId || null;
             if (!targetTenantId) {

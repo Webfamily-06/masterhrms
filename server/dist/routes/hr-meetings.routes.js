@@ -8,6 +8,7 @@ const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
 const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_middleware_js_1 = require("../middleware/tenant-context.middleware.js");
+const hr_rbac_middleware_js_1 = require("../middleware/hr-rbac.middleware.js");
 const meeting_service_js_1 = require("../services/meeting.service.js");
 const audit_service_js_1 = require("../services/audit.service.js");
 const notification_service_js_1 = require("../services/notification.service.js");
@@ -437,9 +438,20 @@ function formatActionItem(a) {
 exports.hrMeetingsRouter.get("/action-items", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        let scopedAssigneeId;
+        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage"])) {
+            const callerEmp = await prisma_js_1.prisma.employee.findFirst({
+                where: { tenantId, userId: req.user?.userId },
+                select: { id: true },
+            });
+            if (!callerEmp)
+                return res.json([]);
+            scopedAssigneeId = callerEmp.id;
+        }
         const items = await prisma_js_1.prisma.meetingActionItem.findMany({
             where: {
                 tenantId,
+                ...(scopedAssigneeId ? { assigneeId: scopedAssigneeId } : {}),
                 ...(req.query.meetingId && req.query.meetingId !== "all"
                     ? { meetingId: String(req.query.meetingId) }
                     : {}),
@@ -695,9 +707,27 @@ function formatMeetingRecord(m) {
 exports.hrMeetingsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        let callerEmpId;
+        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage"])) {
+            const callerEmp = await prisma_js_1.prisma.employee.findFirst({
+                where: { tenantId, userId: req.user?.userId },
+                select: { id: true },
+            });
+            if (!callerEmp)
+                return res.json([]);
+            callerEmpId = callerEmp.id;
+        }
         const meetings = await prisma_js_1.prisma.meeting.findMany({
             where: {
                 tenantId,
+                ...(callerEmpId
+                    ? {
+                        OR: [
+                            { organizerId: callerEmpId },
+                            { attendees: { some: { employeeId: callerEmpId } } },
+                        ],
+                    }
+                    : {}),
                 ...(req.query.roomId && req.query.roomId !== "all"
                     ? { roomId: String(req.query.roomId) }
                     : {}),

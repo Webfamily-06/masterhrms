@@ -1354,10 +1354,20 @@ exports.hrTrainingRouter.get("/employee-trainings", auth_js_1.requireAuth, async
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_js_1.getTenantDb)();
         const { employeeId, courseId, status, dateFrom, dateTo } = req.query;
+        let scopedEmployeeId = employeeId && employeeId !== "all" ? String(employeeId) : undefined;
+        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.training", "training.manage"])) {
+            const callerEmp = await db.employee.findFirst({
+                where: { tenantId, userId: req.user?.userId },
+                select: { id: true },
+            });
+            if (!callerEmp)
+                return res.json([]);
+            scopedEmployeeId = callerEmp.id;
+        }
         const enrollments = await db.courseEnrollment.findMany({
             where: {
                 tenantId,
-                ...(employeeId && employeeId !== "all" ? { employeeId: String(employeeId) } : {}),
+                ...(scopedEmployeeId ? { employeeId: scopedEmployeeId } : {}),
                 ...(courseId && courseId !== "all" ? { courseId: String(courseId) } : {}),
             },
             include: ENROLLMENT_INCLUDE,

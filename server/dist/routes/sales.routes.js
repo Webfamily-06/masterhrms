@@ -35,7 +35,7 @@ class OfflineSaleReplayError extends Error {
 }
 exports.OfflineSaleReplayError = OfflineSaleReplayError;
 // Enforce Request-Scoped Tenant Context & Product POS Entitlement on all sales & POS endpoints
-exports.salesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("product_pos"));
+exports.salesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
 // GET /api/sales - List sales & POS receipts (Stocky Rule 0: Universal Query Contract)
 exports.salesRouter.get("/", auth_1.requireAuth, async (req, res) => {
     try {

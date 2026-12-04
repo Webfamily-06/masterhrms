@@ -18,6 +18,7 @@ exports.SubscriptionScheduleService = exports.SubscriptionScheduleError = void 0
 exports.getPlanSeatCapacity = getPlanSeatCapacity;
 const prisma_1 = require("../prisma");
 const commerce_fulfillment_service_1 = require("./commerce-fulfillment.service");
+const tenant_lifecycle_sync_service_1 = require("./tenant-lifecycle-sync.service");
 class SubscriptionScheduleError extends Error {
     code;
     statusCode;
@@ -181,6 +182,12 @@ class SubscriptionScheduleService {
                 },
             });
         });
+        await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(tenantId, {
+            planId: targetPlan,
+            syncRoles: true,
+            replacePlanModuleStates: true,
+        });
+        await (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(tenantId);
         return {
             applied: true,
             previousPlan: sub.planId,
@@ -264,6 +271,12 @@ class SubscriptionScheduleService {
             });
             return { updatedSub, auditRecord };
         });
+        await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(targetTenantId, {
+            planId: targetSlug,
+            syncRoles: true,
+            replacePlanModuleStates: true,
+        });
+        await (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(targetTenantId);
         return {
             success: true,
             message: `Subscription successfully updated to '${targetSlug}' via Super Admin override.`,

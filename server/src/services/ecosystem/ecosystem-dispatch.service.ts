@@ -104,7 +104,7 @@ export class EcosystemDispatchService {
         const toEmail = emailByUser.get(userId);
         if (!toEmail) continue;
         await sendTodoNotificationEmail({
-          templateId: params.emailTemplateId || "todo-task-created",
+          templateId: (params.emailTemplateId || "todo-task-created") as any,
           toEmail,
           assigneeName: nameByUser.get(userId) || toEmail.split("@")[0],
           taskTitle: params.entityTitle || params.title,

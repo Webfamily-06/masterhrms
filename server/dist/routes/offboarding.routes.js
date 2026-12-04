@@ -4,9 +4,16 @@ exports.offboardingRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const pagination_1 = require("../lib/pagination");
 const relieving_letter_service_1 = require("../services/relieving-letter.service");
 exports.offboardingRouter = (0, express_1.Router)();
+// Enforce Auth, Tenant Context, and HR/Manager/Admin RBAC on all Offboarding routes
+exports.offboardingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
+    allowedPermissions: ["hrm.lifecycle", "hrm.offboarding", "offboarding.manage"],
+    deniedMessage: "Access denied: HR Administrator or Manager privileges are required for offboarding management.",
+}));
 const DEFAULT_CHECKLIST_TEMPLATE = [
     { department: "IT", title: "Recover company laptop, monitors, and security keys" },
     { department: "IT", title: "Revoke Google Workspace, GitHub, VPN, and SSO credentials" },
@@ -244,9 +251,17 @@ exports.offboardingRouter.put("/exits/:id/clearance", auth_1.requireAuth, async 
 // PUT /api/offboarding/exits/:id/checklist/:itemId (Toggle Checklist Item)
 exports.offboardingRouter.put("/exits/:id/checklist/:itemId", auth_1.requireAuth, async (req, res) => {
     try {
-        const { itemId } = req.params;
+        const { id, itemId } = req.params;
         const { isCompleted } = req.body;
+        const tenantId = req.user?.tenantId;
         const userName = req.user?.email || "Manager";
+        const existingItem = await prisma_1.prisma.exitChecklistItem.findUnique({
+            where: { id: itemId },
+            include: { exit: { select: { id: true, tenantId: true } } },
+        });
+        if (!existingItem || existingItem.exitId !== id || (tenantId && existingItem.exit?.tenantId !== tenantId)) {
+            return res.status(404).json({ error: "Checklist item not found." });
+        }
         const updated = await prisma_1.prisma.exitChecklistItem.update({
             where: { id: itemId },
             data: {

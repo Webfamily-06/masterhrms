@@ -155,7 +155,7 @@ exports.platformFoundationRouter.get("/shared/events", auth_1.requireAuth, async
 // =========================================================================
 // 2. NOTIFICATIONS (GET & POST /api/v1/shared/notifications)
 // =========================================================================
-exports.platformFoundationRouter.get("/shared/notifications", auth_1.requireAuth, async (req, res) => {
+exports.platformFoundationRouter.get(["/shared/notifications", "/notifications"], auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const userId = req.user?.userId;
@@ -178,7 +178,18 @@ exports.platformFoundationRouter.get("/shared/notifications", auth_1.requireAuth
         return res.status(500).json({ error: err.message });
     }
 });
-exports.platformFoundationRouter.post("/shared/notifications/:id/read", auth_1.requireAuth, async (req, res) => {
+exports.platformFoundationRouter.post(["/shared/notifications/read-all", "/notifications/read-all"], auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const userId = req.user?.userId;
+        await notification_service_1.NotificationService.markAllAsRead(tenantId, userId);
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+exports.platformFoundationRouter.post(["/shared/notifications/:id/read", "/notifications/:id/read"], auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const userId = req.user?.userId;
@@ -189,11 +200,11 @@ exports.platformFoundationRouter.post("/shared/notifications/:id/read", auth_1.r
         return res.status(500).json({ error: err.message });
     }
 });
-exports.platformFoundationRouter.post("/shared/notifications/read-all", auth_1.requireAuth, async (req, res) => {
+exports.platformFoundationRouter.delete(["/shared/notifications/clear-all", "/notifications/clear-all"], auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const userId = req.user?.userId;
-        await notification_service_1.NotificationService.markAllAsRead(tenantId, userId);
+        await notification_service_1.NotificationService.clearAll(tenantId, userId);
         return res.json({ success: true });
     }
     catch (err) {

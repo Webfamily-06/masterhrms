@@ -628,6 +628,56 @@ exports.todosRouter.get("/", async (req, res) => {
         if (starred === "true") {
             formatted = formatted.filter((t) => t.starred);
         }
+        // Optional Ecosystem Bridge: surface open ProjectTask assignments inside unified To-Do inbox
+        if (req.query.includeAssigned === "true") {
+            const userEmail = String(req.user?.email || "").trim().toLowerCase();
+            const assignedProjectTasks = await prisma_1.prisma.projectTask
+                .findMany({
+                where: { tenantId, status: { not: "done" } },
+                include: { project: { select: { id: true, name: true, isDeleted: true, isArchived: true } } },
+                orderBy: { dueDate: "asc" },
+                take: 100,
+            })
+                .catch(() => []);
+            for (const pt of assignedProjectTasks) {
+                if (pt.project?.isDeleted || pt.project?.isArchived)
+                    continue;
+                const list = Array.isArray(pt.assignees) ? pt.assignees : [];
+                const matched = list.some((a) => (a?.userId && String(a.userId) === userId) ||
+                    (userEmail && a?.email && String(a.email).toLowerCase() === userEmail));
+                if (!matched)
+                    continue;
+                formatted.push({
+                    id: `proj-task-${pt.id}`,
+                    tenantId: pt.tenantId,
+                    userId,
+                    title: `[${pt.project?.name || "Project"}] ${pt.title}`,
+                    description: pt.description || "",
+                    completed: pt.status === "done",
+                    priority: pt.priority || "medium",
+                    tag: "project",
+                    dueDate: pt.dueDate || null,
+                    createdAt: pt.createdAt,
+                    updatedAt: pt.updatedAt,
+                    assignedTo: userId,
+                    assigneeId: userId,
+                    assignee: null,
+                    assignees: list,
+                    progress: pt.progress || 0,
+                    startDate: (pt.scheduledStart || pt.createdAt).toISOString(),
+                    starred: pt.isFavorite,
+                    checklist: Array.isArray(pt.subtasks) ? pt.subtasks : [],
+                    comments: Array.isArray(pt.comments) ? pt.comments : [],
+                    attachments: [],
+                    activity: Array.isArray(pt.activities) ? pt.activities : [],
+                    isCreator: false,
+                    isAssignee: true,
+                    sourceModule: "project_task",
+                    sourceId: pt.id,
+                    sourceUrl: `/projects?project=${pt.projectId}&tab=tasks`,
+                });
+            }
+        }
         res.json({ success: true, data: formatted });
     }
     catch (error) {

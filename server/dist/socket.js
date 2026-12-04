@@ -2413,30 +2413,44 @@ async function getOnlineUsersForTenantAsync(tenantId) {
     if (cached && cached.expiresAt > Date.now()) {
         for (const uid of cached.userIds)
             onlineSet.add(uid);
-        return Array.from(onlineSet);
     }
-    try {
-        const db = prisma_1.rawPrisma || prisma_1.prisma;
-        if (db.chatUserPresence?.findMany) {
-            const freshCutoff = new Date(Date.now() - 60 * 1000);
-            const rows = await db.chatUserPresence.findMany({
-                where: {
-                    tenantId,
-                    status: "online",
-                    lastSeenAt: { gte: freshCutoff },
-                },
-                select: { userId: true },
-            });
-            const dbIds = rows.map((r) => String(r.userId));
-            distributedPresenceCache.set(tenantId, { userIds: dbIds, expiresAt: Date.now() + 3000 });
-            for (const uid of dbIds)
-                onlineSet.add(uid);
+    else {
+        try {
+            const db = prisma_1.rawPrisma || prisma_1.prisma;
+            if (db.chatUserPresence?.findMany) {
+                const freshCutoff = new Date(Date.now() - 60 * 1000);
+                const rows = await db.chatUserPresence.findMany({
+                    where: {
+                        tenantId,
+                        status: "online",
+                        lastSeenAt: { gte: freshCutoff },
+                    },
+                    select: { userId: true },
+                });
+                const dbIds = rows.map((r) => String(r.userId));
+                distributedPresenceCache.set(tenantId, { userIds: dbIds, expiresAt: Date.now() + 3000 });
+                for (const uid of dbIds)
+                    onlineSet.add(uid);
+            }
+        }
+        catch {
+            // Fallback to local map
         }
     }
-    catch {
-        // Fallback to local map
+    const candidateIds = Array.from(onlineSet);
+    if (candidateIds.length > 0) {
+        try {
+            const { ChatPreferencesService } = await Promise.resolve().then(() => __importStar(require("./services/chat-preferences.service.js"))).catch(() => Promise.resolve().then(() => __importStar(require("./services/chat-preferences.service"))));
+            const hidden = await ChatPreferencesService.getHiddenActiveStatusUsers(tenantId, candidateIds);
+            if (hidden.size > 0) {
+                return candidateIds.filter((uid) => !hidden.has(uid));
+            }
+        }
+        catch {
+            // Ignore preference filter error
+        }
     }
-    return Array.from(onlineSet);
+    return candidateIds;
 }
 function broadcastToTenant(tenantId, event, payload) {
     if (!ioInstance)

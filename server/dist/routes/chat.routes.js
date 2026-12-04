@@ -19,6 +19,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const socket_1 = require("../socket");
 const pusher_service_1 = require("../services/pusher.service");
 const url_preview_service_1 = require("../services/url-preview.service");
+const chat_preferences_service_1 = require("../services/chat-preferences.service");
 const media_service_1 = require("../services/media/media.service");
 const chat_system_events_service_1 = require("../services/chat-system-events.service");
 const chat_folder_service_1 = require("../services/files/chat-folder.service");
@@ -100,7 +101,7 @@ async function fetchThreadSummariesBatch(tenantId, currentUserId, threadIds) {
     if (typeof db.$queryRawUnsafe === "function") {
         const [latestRows, unreadRows] = await Promise.all([
             db.$queryRawUnsafe(`SELECT DISTINCT ON (thread_id)
-           thread_id, sender_id, sender_name, content, attachments, voice_note, poll, is_deleted_for_everyone, created_at
+           thread_id, sender_id, sender_name, content, attachments, voice_note, poll, is_deleted_for_everyone, event_type, event_metadata, created_at
          FROM chat_messages
          WHERE tenant_id = $1
            AND thread_id = ANY($2::text[])
@@ -125,6 +126,8 @@ async function fetchThreadSummariesBatch(tenantId, currentUserId, threadIds) {
                 senderName: row.sender_name || "",
                 senderId: row.sender_id || "",
                 createdAt: new Date(row.created_at),
+                eventType: row.event_type || null,
+                eventMetadata: row.event_metadata || null,
             });
         }
         for (const row of Array.isArray(unreadRows) ? unreadRows : []) {
@@ -144,6 +147,8 @@ async function fetchThreadSummariesBatch(tenantId, currentUserId, threadIds) {
                 senderName: lastMsg.senderName,
                 senderId: lastMsg.senderId,
                 createdAt: lastMsg.createdAt,
+                eventType: lastMsg.eventType || null,
+                eventMetadata: lastMsg.eventMetadata || null,
             });
         }
         const receipt = await prisma_1.prisma.chatReadReceipt.findUnique({
@@ -382,10 +387,51 @@ exports.chatRouter.get("/presence", async (req, res) => {
     const currentUserId = req.user?.userId || "";
     const passive = req.query.passive === "1" || req.query.passive === "true";
     if (currentUserId && !passive) {
-        await (0, socket_1.recordRestUserPresence)(tenantId, currentUserId, "online");
+        const prefs = await chat_preferences_service_1.ChatPreferencesService.getUserPreferences(tenantId, currentUserId).catch(() => null);
+        if (!prefs || prefs.activeStatus !== false) {
+            await (0, socket_1.recordRestUserPresence)(tenantId, currentUserId, "online");
+        }
     }
     const onlineUserIds = await (0, socket_1.getOnlineUsersForTenantAsync)(tenantId);
     return res.json({ onlineUserIds });
+});
+// GET /api/chat/user-preferences - Global Chat Preferences (Active Status, Sound, Do Not Disturb)
+exports.chatRouter.get("/user-preferences", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId || "default";
+        const currentUserId = req.user?.userId || "";
+        const preferences = await chat_preferences_service_1.ChatPreferencesService.getUserPreferences(tenantId, currentUserId);
+        return res.json({ preferences });
+    }
+    catch (err) {
+        return handleChatError(res, err);
+    }
+});
+// PATCH /api/chat/user-preferences - Update Active Status, Notification Sound, Do Not Disturb
+exports.chatRouter.patch("/user-preferences", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId || "default";
+        const currentUserId = req.user?.userId || "";
+        const { activeStatus, notificationSound, doNotDisturb } = req.body || {};
+        const preferences = await chat_preferences_service_1.ChatPreferencesService.updateUserPreferences(tenantId, currentUserId, {
+            ...(typeof activeStatus === "boolean" ? { activeStatus } : {}),
+            ...(typeof notificationSound === "boolean" ? { notificationSound } : {}),
+            ...(typeof doNotDisturb === "boolean" ? { doNotDisturb } : {}),
+        });
+        if (typeof activeStatus === "boolean" && currentUserId) {
+            const presenceState = activeStatus ? "online" : "offline";
+            await (0, socket_1.recordRestUserPresence)(tenantId, currentUserId, presenceState).catch(() => { });
+            void pusher_service_1.PusherService.triggerTenantEvent(tenantId, "presence:update", {
+                userId: currentUserId,
+                status: presenceState,
+                timestamp: new Date().toISOString(),
+            }).catch(() => { });
+        }
+        return res.json({ success: true, preferences });
+    }
+    catch (err) {
+        return handleChatError(res, err);
+    }
 });
 // POST /api/chat/presence - Explicit online/offline heartbeat (page visibility / unload safe)
 exports.chatRouter.post("/presence", async (req, res) => {
@@ -726,7 +772,7 @@ exports.chatRouter.get("/conversations", async (req, res) => {
             ? Math.min(500, Math.max(1, parseInt(String(req.query.limit || "100"), 10) || 100))
             : 500;
         const db = prisma_1.rawPrisma || prisma_1.prisma;
-        const [onlineList, userPins, userPrefs, groupMemberships, callerEmp] = await Promise.all([
+        const [onlineList, userPins, userPrefs, groupMemberships, callerEmp, restrictedThreadsMap, blockedUsersMap] = await Promise.all([
             (0, socket_1.getOnlineUsersForTenantAsync)(tenantId),
             prisma_1.prisma.chatConversationPin.findMany({
                 where: { tenantId, userId: currentUserId },
@@ -748,6 +794,8 @@ exports.chatRouter.get("/conversations", async (req, res) => {
                 where: { tenantId, userId: currentUserId },
                 select: { id: true },
             }),
+            chat_preferences_service_1.ChatPreferencesService.getRestrictedThreadsMap(tenantId, currentUserId),
+            chat_preferences_service_1.ChatPreferencesService.getBlockedUsersMap(tenantId, currentUserId),
         ]);
         const onlineSet = new Set(onlineList);
         const pinnedSet = new Set(userPins.map((p) => p.threadId));
@@ -806,10 +854,17 @@ exports.chatRouter.get("/conversations", async (req, res) => {
             validDirectEntries.push({ threadId: tid, otherToken });
         }
         const groupThreadIds = groupMemberships.map((m) => `group_${m.group.id}`);
+        const groupPreviewMemberIds = Array.from(new Set(groupMemberships.flatMap((m) => (m.group?.members || [])
+            .map((mem) => mem.userId)
+            .filter(Boolean)
+            .slice(0, 3))));
         const allThreadIds = [...groupThreadIds, ...validDirectEntries.map((d) => d.threadId)];
         const [{ lastMessageMap, unreadCountMap }, { empByKey, profByUserId }] = await Promise.all([
             fetchThreadSummariesBatch(tenantId, currentUserId, allThreadIds),
-            resolveParticipantsBatch(tenantId, validDirectEntries.map((d) => d.otherToken)),
+            resolveParticipantsBatch(tenantId, [
+                ...validDirectEntries.map((d) => d.otherToken),
+                ...groupPreviewMemberIds,
+            ]),
         ]);
         const nowMs = Date.now();
         const groupConversations = groupMemberships.map((m) => {
@@ -823,6 +878,18 @@ exports.chatRouter.get("/conversations", async (req, res) => {
             const isMuted = Boolean(m.isMuted && (!m.mutedUntil || new Date(m.mutedUntil).getTime() > nowMs)) ||
                 Boolean(pref?.isMuted && (!pref?.mutedUntil || new Date(pref.mutedUntil).getTime() > nowMs));
             const isArchived = Boolean(pref?.isArchived || g.isArchived);
+            const memberPreviews = (g.members || []).slice(0, 3).map((mem) => {
+                const memEmp = empByKey.get(mem.userId);
+                const memProf = profByUserId.get(mem.userId);
+                const fullName = memEmp
+                    ? `${memEmp.firstName || ""} ${memEmp.lastName || ""}`.trim() || memProf?.fullName || "Member"
+                    : memProf?.fullName || "Member";
+                return {
+                    userId: mem.userId,
+                    fullName,
+                    avatarUrl: memProf?.avatarUrl || null,
+                };
+            });
             return {
                 id: g.id,
                 groupId: g.id,
@@ -831,6 +898,7 @@ exports.chatRouter.get("/conversations", async (req, res) => {
                 name: g.name,
                 description: g.description,
                 avatarUrl: g.avatarUrl || null,
+                memberPreviews,
                 category: g.category || "custom",
                 sourceEntityId: g.sourceEntityId || null,
                 isAnnouncementOnly: Boolean(g.isAnnouncementOnly),
@@ -844,12 +912,16 @@ exports.chatRouter.get("/conversations", async (req, res) => {
                 lastMessage: lastMsg?.content || "",
                 lastMessageSender: lastMsg?.senderName || "",
                 lastMessageTime: lastMsg?.createdAt || g.createdAt,
+                lastEventType: lastMsg?.eventType || null,
+                lastEventMetadata: lastMsg?.eventMetadata || null,
                 unreadCount,
                 markedUnread,
                 isPinned: pinnedSet.has(threadId),
                 isMuted,
+                isRestricted: Boolean(restrictedThreadsMap[threadId]),
                 mutedUntil: pref?.mutedUntil || m.mutedUntil || null,
                 isArchived,
+                disappearingTtlSeconds: Number(pref?.disappearingTtlSeconds || 0),
                 notificationLevel: pref?.notificationLevel || "all",
             };
         });
@@ -899,12 +971,17 @@ exports.chatRouter.get("/conversations", async (req, res) => {
                 statusText: isOnline ? "Online" : "Offline",
                 lastMessage: lastMsg?.content || "",
                 lastMessageTime: lastMsg?.createdAt || pref?.updatedAt || new Date(0),
+                lastEventType: lastMsg?.eventType || null,
+                lastEventMetadata: lastMsg?.eventMetadata || null,
                 unreadCount,
                 markedUnread,
                 isPinned: pinnedSet.has(threadId),
                 isMuted,
+                isRestricted: Boolean(restrictedThreadsMap[threadId]),
+                isBlocked: Boolean(blockedUsersMap[canonicalOtherUserId]),
                 mutedUntil: pref?.mutedUntil || null,
                 isArchived,
+                disappearingTtlSeconds: Number(pref?.disappearingTtlSeconds || 0),
                 notificationLevel: pref?.notificationLevel || "all",
             });
         }
@@ -1060,7 +1137,7 @@ const handleUpdateConversationPreferences = async (req, res) => {
                 code: authCheck.code || "CHAT_UNAUTHORIZED",
             });
         }
-        const { isMuted, durationHours, mutedUntil, isArchived, markedUnread, notificationLevel } = req.body || {};
+        const { isMuted, durationHours, mutedUntil, isArchived, markedUnread, notificationLevel, isRestricted } = req.body || {};
         const db = prisma_1.rawPrisma || prisma_1.prisma;
         const existing = await db.chatConversationPreference.findUnique({
             where: {
@@ -1137,9 +1214,13 @@ const handleUpdateConversationPreferences = async (req, res) => {
                 threadId,
             }).catch(() => { });
         }
+        if (typeof isRestricted === "boolean") {
+            await chat_preferences_service_1.ChatPreferencesService.setThreadRestricted(tenantId, currentUserId, threadId, isRestricted);
+        }
         (0, socket_1.broadcastToUser)(currentUserId, "chat:preference_updated", {
             threadId,
             preference: saved,
+            ...(typeof isRestricted === "boolean" ? { isRestricted } : {}),
         });
         return res.json({
             success: true,
@@ -1148,6 +1229,9 @@ const handleUpdateConversationPreferences = async (req, res) => {
             isMuted: saved.isMuted,
             mutedUntil: saved.mutedUntil,
             isArchived: saved.isArchived,
+            isRestricted: typeof isRestricted === "boolean"
+                ? isRestricted
+                : Boolean((await chat_preferences_service_1.ChatPreferencesService.getRestrictedThreadsMap(tenantId, currentUserId))[threadId]),
             markedUnread: Boolean(saved.markedUnreadAt),
             notificationLevel: saved.notificationLevel,
         });
@@ -1158,6 +1242,77 @@ const handleUpdateConversationPreferences = async (req, res) => {
 };
 exports.chatRouter.patch("/conversations/:threadId/preferences", handleUpdateConversationPreferences);
 exports.chatRouter.post("/conversations/:threadId/preferences", handleUpdateConversationPreferences);
+// GET /api/chat/blocks - List user IDs blocked by caller
+exports.chatRouter.get("/blocks", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId || "default";
+        const currentUserId = req.user?.userId || "";
+        const map = await chat_preferences_service_1.ChatPreferencesService.getBlockedUsersMap(tenantId, currentUserId);
+        return res.json({ blockedUserIds: Object.keys(map), blocks: Object.values(map) });
+    }
+    catch (err) {
+        return handleChatError(res, err);
+    }
+});
+// POST /api/chat/users/:targetUserId/block - Block (or set blocked status for) a colleague
+exports.chatRouter.post("/users/:targetUserId/block", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId || "default";
+        const currentUserId = req.user?.userId || "";
+        const resolved = await chat_service_1.ChatService.resolveParticipantUserInTenant(tenantId, req.params.targetUserId);
+        const targetUserId = resolved?.userId || req.params.targetUserId;
+        if (!targetUserId || targetUserId === currentUserId) {
+            return res.status(400).json({ error: "Invalid target user." });
+        }
+        const blocked = typeof req.body?.blocked === "boolean" ? req.body.blocked : true;
+        const result = await chat_preferences_service_1.ChatPreferencesService.setUserBlocked(tenantId, currentUserId, targetUserId, blocked);
+        (0, socket_1.broadcastToUser)(currentUserId, "chat:block_updated", { targetUserId, isBlocked: result.isBlocked });
+        return res.json({ success: true, targetUserId, ...result });
+    }
+    catch (err) {
+        return handleChatError(res, err);
+    }
+});
+// DELETE /api/chat/users/:targetUserId/block - Unblock a colleague
+exports.chatRouter.delete("/users/:targetUserId/block", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId || "default";
+        const currentUserId = req.user?.userId || "";
+        const resolved = await chat_service_1.ChatService.resolveParticipantUserInTenant(tenantId, req.params.targetUserId);
+        const targetUserId = resolved?.userId || req.params.targetUserId;
+        const result = await chat_preferences_service_1.ChatPreferencesService.setUserBlocked(tenantId, currentUserId, targetUserId, false);
+        (0, socket_1.broadcastToUser)(currentUserId, "chat:block_updated", { targetUserId, isBlocked: false });
+        return res.json({ success: true, targetUserId, ...result });
+    }
+    catch (err) {
+        return handleChatError(res, err);
+    }
+});
+// POST /api/chat/users/:targetUserId/report - Report user / message behavior for moderation
+exports.chatRouter.post("/users/:targetUserId/report", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId || "default";
+        const currentUserId = req.user?.userId || "";
+        const resolved = await chat_service_1.ChatService.resolveParticipantUserInTenant(tenantId, req.params.targetUserId);
+        const targetUserId = resolved?.userId || req.params.targetUserId;
+        const { threadId, reason, details } = req.body || {};
+        if (!targetUserId || !reason) {
+            return res.status(400).json({ error: "Target user and reason are required." });
+        }
+        const report = await chat_preferences_service_1.ChatPreferencesService.createUserReport({
+            tenantId,
+            reporterId: currentUserId,
+            targetUserId,
+            threadId: threadId || null,
+            reason: String(reason),
+            details: details ? String(details) : null,
+        });
+        return res.status(201).json({ success: true, report });
+    }
+    catch (err) {
+        return handleChatError(res, err);
+    }
+});
 // POST /api/chat/conversations/:threadId/pin - Toggle pin for current user (with strict thread authorization)
 exports.chatRouter.post("/conversations/:threadId/pin", async (req, res) => {
     try {
@@ -3435,6 +3590,7 @@ exports.chatRouter.post("/messages", async (req, res) => {
             replyTo: req.body?.replyTo,
             voiceNote: req.body?.voiceNote,
             poll: req.body?.poll,
+            location: req.body?.location,
             urlPreviews: req.body?.urlPreviews,
             clientTempId: req.body?.clientTempId,
             mentions: req.body?.mentions,
@@ -3444,6 +3600,94 @@ exports.chatRouter.post("/messages", async (req, res) => {
     }
     catch (err) {
         return handleChatError(res, err);
+    }
+});
+// GET /api/chat/location/search?q=... - Search places for interactive location picker (Nominatim proxy)
+exports.chatRouter.get("/location/search", async (req, res) => {
+    try {
+        const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+        if (!q || q.length < 2) {
+            return res.json({ results: [] });
+        }
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        try {
+            const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(q)}`;
+            const resp = await fetch(url, {
+                headers: {
+                    "User-Agent": "MasterHRMS-Chat-LocationPicker/1.0",
+                    Accept: "application/json",
+                },
+                signal: controller.signal,
+            });
+            if (!resp.ok) {
+                return res.json({ results: [] });
+            }
+            const data = await resp.json();
+            const results = Array.isArray(data)
+                ? data
+                    .map((item) => ({
+                    latitude: Number(item.lat),
+                    longitude: Number(item.lon),
+                    placeName: item.name ||
+                        (typeof item.display_name === "string" ? item.display_name.split(",")[0]?.trim() : "") ||
+                        "Selected Location",
+                    address: item.display_name || "",
+                }))
+                    .filter((r) => Number.isFinite(r.latitude) && Number.isFinite(r.longitude))
+                : [];
+            return res.json({ results });
+        }
+        finally {
+            clearTimeout(timeoutId);
+        }
+    }
+    catch {
+        return res.json({ results: [] });
+    }
+});
+// GET /api/chat/location/reverse?lat=...&lng=... - Reverse geocode coordinates to readable address
+exports.chatRouter.get("/location/reverse", async (req, res) => {
+    try {
+        const lat = Number(req.query.lat);
+        const lng = Number(req.query.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+            return res.status(400).json({ error: "lat and lng are required" });
+        }
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        try {
+            const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=16`;
+            const resp = await fetch(url, {
+                headers: {
+                    "User-Agent": "MasterHRMS-Chat-LocationPicker/1.0",
+                    Accept: "application/json",
+                },
+                signal: controller.signal,
+            });
+            if (!resp.ok) {
+                return res.json({ placeName: "Current Location", address: `${lat.toFixed(5)}, ${lng.toFixed(5)}` });
+            }
+            const data = await resp.json();
+            const addr = data?.address || {};
+            const shortPlace = data?.name ||
+                addr.neighbourhood ||
+                addr.suburb ||
+                addr.city ||
+                addr.town ||
+                addr.village ||
+                "Pinned Location";
+            return res.json({
+                placeName: shortPlace,
+                address: data?.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+            });
+        }
+        finally {
+            clearTimeout(timeoutId);
+        }
+    }
+    catch {
+        return res.json({ placeName: "Pinned Location", address: "" });
     }
 });
 // PATCH /api/chat/messages/:id - Authoritative Edit with Edit History Audit Trail (Section 2.6 & 6)
@@ -4204,6 +4448,18 @@ exports.chatRouter.post("/calls", async (req, res) => {
                         .updateMany({ where: { callId: { in: ids }, leftAt: null }, data: { state: "LEFT", leftAt: new Date() } })
                         .catch(() => { });
                 }
+                void chat_preferences_service_1.ChatPreferencesService.recordCallTimelineEvent({
+                    tenantId,
+                    callSessionId,
+                    threadId: existing.threadId || threadId || null,
+                    callerId: existing.callerId || callerId || currentUserId,
+                    callerName: existing.callerName || callerName || null,
+                    receiverId: existing.receiverId || receiverId || null,
+                    targetName: existing.receiverName || receiverName || null,
+                    callType: existing.callType || callType || "audio",
+                    status: finalStatus,
+                    durationSeconds: Math.max(existing.durationSeconds, Number(durationSeconds) || 0),
+                });
             }
             return res.status(200).json(updated || existing);
         }
@@ -4255,6 +4511,18 @@ exports.chatRouter.post("/calls", async (req, res) => {
                 await db.call.update({ where: { id: dbCall.id }, data: { status: "ENDED", endedAt: new Date() } }).catch(() => { });
                 await db.callParticipant.updateMany({ where: { callId: dbCall.id, leftAt: null }, data: { state: "LEFT", leftAt: new Date() } }).catch(() => { });
             }
+            void chat_preferences_service_1.ChatPreferencesService.recordCallTimelineEvent({
+                tenantId,
+                callSessionId,
+                threadId: record.threadId || null,
+                callerId: record.callerId || resolvedCallerId,
+                callerName: record.callerName || null,
+                receiverId: record.receiverId || null,
+                targetName: record.receiverName || null,
+                callType: record.callType || "audio",
+                status: status || "completed",
+                durationSeconds: Number(durationSeconds) || 0,
+            });
         }
         return res.status(201).json(record);
     }

@@ -27,11 +27,15 @@ async function workspaceHostMiddleware(req, res, next) {
             // CRITICAL SUPER ADMIN ROUTE ISOLATION:
             // A tenant host + /Super must NEVER open Super Admin, expose super admin routes, or redirect.
             // Must immediately return HTTP 404 Not Found.
+            // Exception: POST /api/super/leave-impersonation requires a signed impersonation JWT verified
+            // against Postgres super_admin role so an impersonating Super Admin can safely exit from any host.
             const rawPath = (req.originalUrl || req.path || req.url || "").split("?")[0].toLowerCase();
-            if (rawPath === "/super" ||
-                rawPath.startsWith("/super/") ||
-                rawPath === "/api/super" ||
-                rawPath.startsWith("/api/super/")) {
+            const isLeaveImpersonationCall = req.method === "POST" && rawPath === "/api/super/leave-impersonation";
+            if (!isLeaveImpersonationCall &&
+                (rawPath === "/super" ||
+                    rawPath.startsWith("/super/") ||
+                    rawPath === "/api/super" ||
+                    rawPath.startsWith("/api/super/"))) {
                 return res.status(404).json({
                     error: "Not Found",
                     code: "NOT_FOUND",
@@ -155,10 +159,12 @@ async function workspaceHostMiddleware(req, res, next) {
         // Check if hostContext was already resolved to custom_domain from memory cache
         if (hostContext.type === "custom_domain") {
             const rawPath = (req.originalUrl || req.path || req.url || "").split("?")[0].toLowerCase();
-            if (rawPath === "/super" ||
-                rawPath.startsWith("/super/") ||
-                rawPath === "/api/super" ||
-                rawPath.startsWith("/api/super/")) {
+            const isLeaveImpersonationCall = req.method === "POST" && rawPath === "/api/super/leave-impersonation";
+            if (!isLeaveImpersonationCall &&
+                (rawPath === "/super" ||
+                    rawPath.startsWith("/super/") ||
+                    rawPath === "/api/super" ||
+                    rawPath.startsWith("/api/super/"))) {
                 return res.status(404).json({
                     error: "Not Found",
                     code: "NOT_FOUND",
@@ -200,10 +206,12 @@ async function workspaceHostMiddleware(req, res, next) {
             if (cached) {
                 if (cached.status === "approved" && cached.dnsStatus === "verified") {
                     const rawPath = (req.originalUrl || req.path || req.url || "").split("?")[0].toLowerCase();
-                    if (rawPath === "/super" ||
-                        rawPath.startsWith("/super/") ||
-                        rawPath === "/api/super" ||
-                        rawPath.startsWith("/api/super/")) {
+                    const isLeaveImpersonationCall = req.method === "POST" && rawPath === "/api/super/leave-impersonation";
+                    if (!isLeaveImpersonationCall &&
+                        (rawPath === "/super" ||
+                            rawPath.startsWith("/super/") ||
+                            rawPath === "/api/super" ||
+                            rawPath.startsWith("/api/super/"))) {
                         return res.status(404).json({
                             error: "Not Found",
                             code: "NOT_FOUND",
@@ -273,10 +281,12 @@ async function workspaceHostMiddleware(req, res, next) {
                     // CRITICAL SUPER ADMIN ROUTE ISOLATION (Universal Rule 5):
                     // Custom domain + /Super must NEVER open Super Admin, return 404
                     const rawPath = (req.originalUrl || req.path || req.url || "").split("?")[0].toLowerCase();
-                    if (rawPath === "/super" ||
-                        rawPath.startsWith("/super/") ||
-                        rawPath === "/api/super" ||
-                        rawPath.startsWith("/api/super/")) {
+                    const isLeaveImpersonationCall = req.method === "POST" && rawPath === "/api/super/leave-impersonation";
+                    if (!isLeaveImpersonationCall &&
+                        (rawPath === "/super" ||
+                            rawPath.startsWith("/super/") ||
+                            rawPath === "/api/super" ||
+                            rawPath.startsWith("/api/super/"))) {
                         return res.status(404).json({
                             error: "Not Found",
                             code: "NOT_FOUND",

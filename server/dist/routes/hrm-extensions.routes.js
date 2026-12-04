@@ -286,10 +286,26 @@ exports.wfhRouter.get("/", async (req, res) => {
         const pagination = (0, pagination_1.parsePaginationParams)(req, "fromDate", 50);
         const { status, employeeId } = req.query;
         const where = { tenantId };
+        const scope = await resolveOvertimeCallerScope(req, tenantId);
+        if (!scope.isHrAdmin) {
+            if (!scope.allowedEmployeeIds || scope.allowedEmployeeIds.length === 0) {
+                return res.json((0, pagination_1.formatPaginatedResponse)([], 0, pagination));
+            }
+            if (employeeId && employeeId !== "all") {
+                if (!scope.allowedEmployeeIds.includes(String(employeeId))) {
+                    return res.status(403).json({ error: "Forbidden: Employee outside your organizational scope." });
+                }
+                where.employeeId = String(employeeId);
+            }
+            else {
+                where.employeeId = { in: scope.allowedEmployeeIds };
+            }
+        }
+        else if (employeeId && employeeId !== "all") {
+            where.employeeId = String(employeeId);
+        }
         if (status && status !== "all")
             where.status = String(status);
-        if (employeeId && employeeId !== "all")
-            where.employeeId = String(employeeId);
         if (pagination.search) {
             where.OR = [
                 { employee: { firstName: { contains: pagination.search } } },
@@ -327,13 +343,36 @@ exports.wfhRouter.post("/", async (req, res) => {
         if (!tenantId)
             return;
         const { employeeId, fromDate, toDate, reason } = req.body;
-        if (!employeeId || !fromDate || !toDate) {
+        if (!fromDate || !toDate) {
+            return res.status(400).json({ error: "fromDate and toDate are required" });
+        }
+        const scope = await resolveOvertimeCallerScope(req, tenantId);
+        const callerUserId = req.user?.userId || req.user?.id;
+        let targetEmployeeId = employeeId ? String(employeeId) : scope.selfEmpId;
+        if (!scope.isHrAdmin && targetEmployeeId === callerUserId && scope.selfEmpId) {
+            targetEmployeeId = scope.selfEmpId;
+        }
+        if (!targetEmployeeId) {
             return res.status(400).json({ error: "employeeId, fromDate, toDate are required" });
+        }
+        if (!scope.isHrAdmin) {
+            if (!scope.allowedEmployeeIds || !scope.allowedEmployeeIds.includes(targetEmployeeId)) {
+                return res.status(403).json({ error: "Forbidden: You cannot submit WFH requests for another employee." });
+            }
+        }
+        else {
+            const targetEmp = await prisma_1.prisma.employee.findFirst({
+                where: { id: targetEmployeeId, tenantId },
+                select: { id: true },
+            });
+            if (!targetEmp) {
+                return res.status(404).json({ error: "Employee not found in this workspace." });
+            }
         }
         const record = await prisma_1.prisma.wfhRequest.create({
             data: {
                 tenantId,
-                employeeId,
+                employeeId: targetEmployeeId,
                 fromDate: new Date(fromDate),
                 toDate: new Date(toDate),
                 reason: reason || null,
@@ -359,14 +398,33 @@ exports.wfhRouter.put("/:id/review", async (req, res) => {
         if (!["approved", "rejected", "completed"].includes(status)) {
             return res.status(400).json({ error: "Invalid status" });
         }
-        const existing = await prisma_1.prisma.wfhRequest.findFirst({ where: { id: req.params.id, tenantId } });
+        const existing = await prisma_1.prisma.wfhRequest.findFirst({
+            where: { id: req.params.id, tenantId },
+            include: { employee: { select: { id: true, userId: true, managerId: true } } },
+        });
         if (!existing)
             return res.status(404).json({ error: "WFH request not found" });
+        const scope = await resolveOvertimeCallerScope(req, tenantId);
+        const callerUserId = req.user?.userId || req.user?.id;
+        if ((scope.selfEmpId && existing.employeeId === scope.selfEmpId) ||
+            (existing.employee?.userId && existing.employee.userId === callerUserId)) {
+            return res.status(403).json({
+                error: "Forbidden: Self-approval of WFH requests is not permitted.",
+                code: "SELF_APPROVAL_FORBIDDEN",
+            });
+        }
+        const isDirectManager = Boolean(scope.selfEmpId && existing.employee?.managerId === scope.selfEmpId);
+        if (!scope.isHrAdmin && !isDirectManager) {
+            return res.status(403).json({
+                error: "Forbidden: Only HR Administrators or the employee's reporting manager can review WFH requests.",
+                code: "FORBIDDEN",
+            });
+        }
         const updated = await prisma_1.prisma.wfhRequest.update({
             where: { id: req.params.id },
             data: {
                 status,
-                reviewedBy: req.user?.id || req.user?.userId || null,
+                reviewedBy: callerUserId || null,
                 reviewedAt: new Date(),
                 reviewRemarks: reviewRemarks || null,
             },
@@ -386,6 +444,13 @@ exports.wfhRouter.delete("/:id", async (req, res) => {
         const existing = await prisma_1.prisma.wfhRequest.findFirst({ where: { id: req.params.id, tenantId } });
         if (!existing)
             return res.status(404).json({ error: "Not found" });
+        const scope = await resolveOvertimeCallerScope(req, tenantId);
+        const isOwnPending = scope.selfEmpId === existing.employeeId && existing.status === "pending";
+        if (!scope.isHrAdmin && !isOwnPending) {
+            return res.status(403).json({
+                error: "Forbidden: Only HR Administrators or the requester (while pending) can delete a WFH request.",
+            });
+        }
         await prisma_1.prisma.wfhRequest.delete({ where: { id: req.params.id } });
         res.json({ success: true });
     }

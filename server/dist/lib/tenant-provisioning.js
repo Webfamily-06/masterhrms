@@ -7,6 +7,9 @@ exports.provisionTenantWithTrial = provisionTenantWithTrial;
 const prisma_1 = require("../prisma");
 const crypto_1 = __importDefault(require("crypto"));
 const outbox_service_1 = require("../services/outbox.service");
+const r2_tenant_storage_service_1 = require("../services/storage/r2-tenant-storage.service");
+const hrm_permissions_catalog_1 = require("./hrm-permissions-catalog");
+const tenant_lifecycle_sync_service_1 = require("../services/tenant-lifecycle-sync.service");
 // 17 Standard Core Accounts for initial chart of accounts setup
 const STANDARD_ACCOUNTS = [
     { code: "1010", name: "Cash on Hand", type: "asset", category: "current_asset" },
@@ -52,7 +55,8 @@ async function provisionTenantWithTrial(input) {
     while (await db.tenant.findUnique({ where: { slug } })) {
         slug = `${baseSlug}-${counter++}`;
     }
-    // 1. Create Tenant Organization
+    await (0, hrm_permissions_catalog_1.ensureHrmPermissionsSeeded)();
+    // 1. Create Tenant Organization & Resolve Default Signup Plan
     const tenant = await db.tenant.create({
         data: {
             name: input.name,
@@ -62,18 +66,20 @@ async function provisionTenantWithTrial(input) {
             isOnboarded: false,
         },
     });
+    const { plan: defaultPlan } = await (0, tenant_lifecycle_sync_service_1.resolveDefaultSignupPlan)(db);
     const now = new Date();
-    const trialDays = 14;
-    const trialEndsAt = new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000); // 14 Days Free Trial
-    // 2. Create TenantSubscription with trialing status
+    const trialDays = defaultPlan?.trialDays && Number(defaultPlan.trialDays) > 0 ? Number(defaultPlan.trialDays) : 14;
+    const trialEndsAt = new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000);
+    // 2. Create TenantSubscription linked to Default Signup Plan
     const subscription = await db.tenantSubscription.create({
         data: {
             tenantId: tenant.id,
+            planId: defaultPlan?.id || null,
             status: "trialing",
             billingCycle: "monthly",
-            maxEmployees: 25,
-            maxUsers: 5,
-            storageLimitGb: 10,
+            maxEmployees: defaultPlan?.maxEmployees ?? 25,
+            maxUsers: defaultPlan?.maxUsers ?? 5,
+            storageLimitGb: defaultPlan?.storageLimitGb ?? 10,
             trialStartedAt: now,
             trialEndsAt,
             expiresAt: trialEndsAt,
@@ -190,6 +196,16 @@ async function provisionTenantWithTrial(input) {
     catch (roleErr) {
         console.warn("[provisionTenantWithTrial] WorkspaceRole assignment warning:", roleErr.message);
     }
+    // 7b. Provision TenantModule, plan-included TenantAddon, and default RolePermissions
+    try {
+        await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(tenant.id, {
+            planId: defaultPlan?.id || null,
+            syncRoles: true,
+        });
+    }
+    catch (syncErr) {
+        console.warn("[provisionTenantWithTrial] Entitlement sync warning:", syncErr.message);
+    }
     // 8. Publish domain outbox events
     try {
         await outbox_service_1.OutboxService.createOutboxEvent({
@@ -210,6 +226,8 @@ async function provisionTenantWithTrial(input) {
     catch (evtErr) {
         console.warn("[provisionTenantWithTrial] Outbox event create warning:", evtErr.message);
     }
+    // 8b. Automatically assign & provision dedicated Cloudflare R2 bucket for this organization
+    await r2_tenant_storage_service_1.R2TenantStorageService.autoProvisionOnTenantCreate(tenant.id, input.userId);
     return {
         tenant,
         subscription,

@@ -287,7 +287,7 @@ meLifecycleRouter.get("/exit", requireAuth, async (req: AuthRequest, res: Respon
       },
       clearanceTasks,
       isCleared,
-      exitInterviewScheduled: Boolean(exit.exitInterviewDone),
+      exitInterviewScheduled: Boolean((exit as any).exitInterviewDone || exit.exitInterviewDate),
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to load exit details." });

@@ -5,15 +5,19 @@ const express_1 = require("express");
 const financial_goal_service_1 = require("../services/financial-goal.service");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const entitlements_1 = require("../middleware/entitlements");
+const tenant_1 = require("../lib/tenant");
 exports.financialGoalsRouter = (0, express_1.Router)();
-exports.financialGoalsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.financialGoalsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("finance"));
 /**
  * GET /api/financial-goals
  * List all financial goals
  */
 exports.financialGoalsRouter.get("/", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { status, goalType, search } = req.query;
         const goals = await financial_goal_service_1.FinancialGoalService.list(tenantId, {
             status: status ? String(status) : undefined,
@@ -33,7 +37,9 @@ exports.financialGoalsRouter.get("/", async (req, res) => {
  */
 exports.financialGoalsRouter.get("/:id", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const goal = await financial_goal_service_1.FinancialGoalService.getById(tenantId, req.params.id);
         if (!goal) {
             return res.status(404).json({ error: "Financial goal not found." });
@@ -51,7 +57,9 @@ exports.financialGoalsRouter.get("/:id", async (req, res) => {
  */
 exports.financialGoalsRouter.post("/", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { name, goalType, targetAmount, currentAmount, startDate, targetDate, description } = req.body;
         if (!name || !targetAmount || !startDate || !targetDate) {
             return res.status(400).json({ error: "Missing required fields: name, targetAmount, startDate, targetDate" });
@@ -78,7 +86,9 @@ exports.financialGoalsRouter.post("/", async (req, res) => {
  */
 exports.financialGoalsRouter.put("/:id", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const goal = await financial_goal_service_1.FinancialGoalService.update(tenantId, req.params.id, req.body);
         return res.json({ goal });
     }
@@ -94,7 +104,9 @@ exports.financialGoalsRouter.put("/:id", async (req, res) => {
  */
 exports.financialGoalsRouter.post("/:id/progress", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { amount } = req.body;
         if (amount === undefined || isNaN(Number(amount))) {
             return res.status(400).json({ error: "Valid progress amount is required." });
@@ -114,7 +126,9 @@ exports.financialGoalsRouter.post("/:id/progress", async (req, res) => {
  */
 exports.financialGoalsRouter.delete("/:id", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         await financial_goal_service_1.FinancialGoalService.delete(tenantId, req.params.id);
         return res.json({ success: true, message: "Financial goal deleted." });
     }

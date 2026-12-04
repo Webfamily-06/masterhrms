@@ -8,6 +8,8 @@ const express_1 = require("express");
 const multer_1 = __importDefault(require("multer"));
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const entitlements_1 = require("../middleware/entitlements");
 const ledger_posting_service_1 = require("../services/ledger-posting.service");
 const storage_factory_1 = require("../services/factories/storage.factory");
 const file_validator_1 = require("../services/storage/file-validator");
@@ -16,6 +18,7 @@ const reimbursement_approval_service_1 = require("../services/reimbursement-appr
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
 exports.expensesRouter = (0, express_1.Router)();
+exports.expensesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("finance"));
 const approvalService = new reimbursement_approval_service_1.ReimbursementApprovalService(prisma_1.prisma);
 // Configure disk-backed streaming memory buffer with strict 10MB early rejection
 const upload = (0, multer_1.default)({

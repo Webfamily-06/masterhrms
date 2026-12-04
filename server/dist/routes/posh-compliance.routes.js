@@ -1,0 +1,314 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.mePoshRouter = exports.hrPoshComplianceRouter = void 0;
+const express_1 = require("express");
+const crypto_1 = __importDefault(require("crypto"));
+const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const entitlements_1 = require("../middleware/entitlements");
+const tenant_context_1 = require("../context/tenant-context");
+const wave2_enterprise_engine_service_1 = require("../services/wave2-enterprise-engine.service");
+const HR_POSH_ROLES = [
+    "super_admin",
+    "tenant_admin",
+    "workspace_admin",
+    "admin",
+    "company_admin",
+    "hr_admin",
+    "hr_manager",
+    "hr",
+];
+const VALID_ICC_ROLES = ["presiding_officer", "internal_member", "external_ngo_member"];
+const VALID_POSH_CASE_STATUSES = ["received", "reported", "conciliation", "inquiry_in_progress", "action_taken", "closed"];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function requirePoshAdmin(req, res, next) {
+    const roles = req.user?.roles || [];
+    if (roles.some((r) => HR_POSH_ROLES.includes(r)))
+        return next();
+    return res.status(403).json({ error: "Forbidden: HR or ICC Admin role required." });
+}
+async function resolveCurrentEmployee(db, tenantId, req) {
+    const userId = req.user?.userId || req.user?.id;
+    const email = req.user?.email;
+    return db.employee.findFirst({
+        where: { tenantId, OR: [...(userId ? [{ userId }] : []), ...(email ? [{ email }] : [])] },
+        select: { id: true, employeeCode: true, firstName: true, lastName: true },
+    });
+}
+// =========================================================================
+// HR POSH / ICC & STATUTORY COMPLIANCE CALENDAR (/api/hr/posh-compliance)
+// =========================================================================
+exports.hrPoshComplianceRouter = (0, express_1.Router)();
+exports.hrPoshComplianceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireAddon)("posh-compliance"), requirePoshAdmin);
+exports.hrPoshComplianceRouter.get("/overview", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const [iccMembers, cases, calendarTasks, establishments, employees] = await Promise.all([
+            db.poshIccMember.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } }),
+            db.poshComplaintCase.findMany({
+                where: { tenantId },
+                include: { complainant: { select: { id: true, firstName: true, lastName: true, employeeCode: true } } },
+                orderBy: { reportedAt: "desc" },
+            }),
+            db.statutoryCalendarTask.findMany({
+                where: { tenantId },
+                include: { establishment: { select: { id: true, name: true, stateCode: true } } },
+                orderBy: { dueDate: "asc" },
+            }),
+            db.establishment.findMany({
+                where: { tenantId },
+                select: { id: true, name: true, stateCode: true },
+                orderBy: { name: "asc" },
+            }),
+            db.employee.findMany({
+                where: { tenantId, status: { not: "terminated" } },
+                select: { id: true, employeeCode: true, firstName: true, lastName: true, email: true },
+                orderBy: { firstName: "asc" },
+                take: 200,
+            }),
+        ]);
+        const quorum = (0, wave2_enterprise_engine_service_1.validateIccCommitteeQuorum)(iccMembers);
+        const enrichedCases = cases.map((c) => ({
+            ...c,
+            complainant: c.isAnonymous ? null : c.complainant,
+            sla: (0, wave2_enterprise_engine_service_1.computePoshInquiryDeadline)(c.reportedAt),
+        }));
+        const currentYear = new Date().getFullYear();
+        const yearCases = enrichedCases.filter((c) => new Date(c.reportedAt).getFullYear() === currentYear);
+        const section21Report = {
+            calendarYear: currentYear,
+            complaintsReceived: yearCases.length,
+            complaintsDisposed: yearCases.filter((c) => ["action_taken", "closed"].includes(c.status)).length,
+            pendingBeyond90Days: yearCases.filter((c) => !["action_taken", "closed"].includes(c.status) && c.sla.isOverdue).length,
+            iccQuorumCompliant: quorum.isCompliant,
+        };
+        return res.json({
+            quorum,
+            section21Report,
+            iccMembers,
+            cases: enrichedCases,
+            calendarTasks,
+            establishments,
+            employees,
+            stats: {
+                activeIccMembers: iccMembers.filter((m) => m.isActive).length,
+                openPoshCases: enrichedCases.filter((c) => !["closed"].includes(c.status)).length,
+                upcomingFilings: calendarTasks.filter((t) => t.status !== "filed").length,
+                filedTasks: calendarTasks.filter((t) => t.status === "filed").length,
+            },
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load POSH & Statutory Calendar overview." });
+    }
+});
+exports.hrPoshComplianceRouter.post("/icc-members", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const { employeeId, fullName, email, phone, iccRole = "internal_member", organizationName, termEndsAt } = req.body;
+        const cleanName = String(fullName || "").trim();
+        const cleanEmail = String(email || "").trim().toLowerCase();
+        if (!cleanName || !cleanEmail) {
+            return res.status(400).json({ error: "Member full name and email are required." });
+        }
+        if (!EMAIL_RE.test(cleanEmail)) {
+            return res.status(400).json({ error: "Please provide a valid email address." });
+        }
+        if (!VALID_ICC_ROLES.includes(String(iccRole))) {
+            return res.status(400).json({ error: "Invalid ICC role selected." });
+        }
+        if (iccRole === "external_ngo_member" && !String(organizationName || "").trim()) {
+            return res.status(400).json({ error: "External NGO / legal organization name is required for external members." });
+        }
+        let parsedTermEnd = new Date(Date.now() + 3 * 365 * 86400000);
+        if (termEndsAt) {
+            parsedTermEnd = new Date(termEndsAt);
+            if (Number.isNaN(parsedTermEnd.getTime())) {
+                return res.status(400).json({ error: "Invalid term end date." });
+            }
+        }
+        if (employeeId) {
+            const empExists = await db.employee.findFirst({ where: { id: String(employeeId), tenantId }, select: { id: true } });
+            if (!empExists)
+                return res.status(404).json({ error: "Selected employee not found in this workspace." });
+        }
+        const created = await db.poshIccMember.create({
+            data: {
+                tenantId,
+                employeeId: employeeId || null,
+                fullName: cleanName,
+                email: cleanEmail,
+                phone: phone ? String(phone).trim() : null,
+                iccRole,
+                organizationName: organizationName ? String(organizationName).trim() : null,
+                termEndsAt: parsedTermEnd,
+            },
+        });
+        return res.status(201).json(created);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to add ICC committee member." });
+    }
+});
+exports.hrPoshComplianceRouter.patch("/cases/:id", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const { status, findingsSummary, actionRecommended } = req.body;
+        if (status && !VALID_POSH_CASE_STATUSES.includes(String(status))) {
+            return res.status(400).json({ error: "Invalid POSH case status." });
+        }
+        const updated = await db.poshComplaintCase.updateMany({
+            where: { id: req.params.id, tenantId },
+            data: {
+                ...(status ? { status } : {}),
+                ...(findingsSummary !== undefined ? { findingsSummary: String(findingsSummary || "").trim() || null } : {}),
+                ...(actionRecommended !== undefined ? { actionRecommended: String(actionRecommended || "").trim() || null } : {}),
+                ...(status === "closed" ? { closedAt: new Date() } : {}),
+            },
+        });
+        if (updated.count === 0) {
+            return res.status(404).json({ error: "POSH case not found." });
+        }
+        return res.json({ updatedCount: updated.count });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to update POSH case." });
+    }
+});
+exports.hrPoshComplianceRouter.post("/calendar/generate-month", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const now = new Date();
+        const year = req.body.year != null ? Number(req.body.year) : now.getFullYear();
+        const month = req.body.month != null ? Number(req.body.month) : now.getMonth() + 1;
+        if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
+            return res.status(400).json({ error: "Valid calendar year (2000-2100) and month (1-12) are required." });
+        }
+        const establishmentId = req.body.establishmentId || null;
+        const generated = (0, wave2_enterprise_engine_service_1.generateIndiaStatutoryCalendarForMonth)(year, month);
+        const created = [];
+        for (const item of generated) {
+            const exists = await db.statutoryCalendarTask.findFirst({
+                where: {
+                    tenantId,
+                    complianceType: item.complianceType,
+                    periodLabel: item.periodLabel,
+                    establishmentId: establishmentId || null,
+                },
+            });
+            if (!exists) {
+                const row = await db.statutoryCalendarTask.create({
+                    data: {
+                        tenantId,
+                        establishmentId,
+                        complianceType: item.complianceType,
+                        title: item.title,
+                        periodLabel: item.periodLabel,
+                        dueDate: item.dueDate,
+                        status: "upcoming",
+                    },
+                });
+                created.push(row);
+            }
+        }
+        return res.status(201).json({ createdCount: created.length, tasks: created });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to generate statutory calendar tasks." });
+    }
+});
+exports.hrPoshComplianceRouter.post("/calendar/:id/mark-filed", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const actor = req.user?.email || req.user?.userId || "Compliance Admin";
+        const db = (0, tenant_context_1.getTenantDb)();
+        const { challanRef, notes } = req.body;
+        const cleanRef = String(challanRef || "").trim();
+        const updated = await db.statutoryCalendarTask.updateMany({
+            where: { id: req.params.id, tenantId },
+            data: {
+                status: "filed",
+                challanRef: cleanRef || `TRRN-${Date.now().toString().slice(-8)}`,
+                filedBy: actor,
+                filedAt: new Date(),
+                notes: notes ? String(notes).trim() : undefined,
+            },
+        });
+        if (updated.count === 0) {
+            return res.status(404).json({ error: "Statutory calendar task not found." });
+        }
+        return res.json({ updatedCount: updated.count });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to mark filing completed." });
+    }
+});
+// =========================================================================
+// EMPLOYEE CONFIDENTIAL POSH REPORTING PORTAL (/api/me/posh)
+// =========================================================================
+exports.mePoshRouter = (0, express_1.Router)();
+exports.mePoshRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireAddon)("posh-compliance"));
+exports.mePoshRouter.get("/my-cases", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const emp = await resolveCurrentEmployee(db, tenantId, req);
+        const iccMembers = await db.poshIccMember.findMany({
+            where: { tenantId, isActive: true },
+            select: { id: true, fullName: true, email: true, iccRole: true, organizationName: true },
+        });
+        const myCases = emp
+            ? await db.poshComplaintCase.findMany({
+                where: { tenantId, complainantEmployeeId: emp.id },
+                orderBy: { reportedAt: "desc" },
+            })
+            : [];
+        return res.json({
+            iccMembers,
+            myCases: myCases.map((c) => ({ ...c, sla: (0, wave2_enterprise_engine_service_1.computePoshInquiryDeadline)(c.reportedAt) })),
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load POSH portal." });
+    }
+});
+exports.mePoshRouter.post("/cases", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const emp = await resolveCurrentEmployee(db, tenantId, req);
+        const { respondentName, incidentDate, summary, isAnonymous = false, conciliationRequested = false } = req.body;
+        if (!respondentName?.trim() || !summary?.trim()) {
+            return res.status(400).json({ error: "Respondent name and incident summary are required." });
+        }
+        const reportedAt = new Date();
+        const sla = (0, wave2_enterprise_engine_service_1.computePoshInquiryDeadline)(reportedAt);
+        const caseCode = `POSH-${reportedAt.getFullYear()}-${crypto_1.default.randomBytes(2).toString("hex").toUpperCase()}`;
+        const created = await db.poshComplaintCase.create({
+            data: {
+                tenantId,
+                caseCode,
+                complainantEmployeeId: emp?.id || null,
+                isAnonymous: Boolean(isAnonymous),
+                respondentName: String(respondentName).trim(),
+                incidentDate: incidentDate ? new Date(incidentDate) : reportedAt,
+                reportedAt,
+                inquiryDeadlineAt: sla.inquiryDeadlineAt,
+                summary: String(summary).trim(),
+                conciliationRequested: Boolean(conciliationRequested),
+                status: "received",
+            },
+        });
+        return res.status(201).json({ caseRecord: created, sla });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to lodge confidential POSH complaint." });
+    }
+});

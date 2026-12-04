@@ -10,6 +10,7 @@ const lifecycle_service_1 = require("../services/lifecycle.service");
 const probation_service_js_1 = require("../services/probation.service.js");
 const audit_service_1 = require("../services/audit.service");
 const complaint_followup_reminder_cron_1 = require("../cron/complaint-followup-reminder.cron");
+const payroll_engine_service_1 = require("../services/payroll-engine.service");
 exports.hrLifecycleRouter = (0, express_1.Router)();
 exports.hrLifecycleRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // Authorized HR Administration Roles
@@ -1631,6 +1632,78 @@ exports.hrLifecycleRouter.put("/exits/:id/checklist/:itemId", requireHrAdmin, as
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to update checklist item." });
+    }
+});
+exports.hrLifecycleRouter.get("/exits/:id/fnf-preview", requireHrAdmin, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const exit = await db.employeeExit.findFirst({
+            where: { id: req.params.id, tenantId },
+            include: {
+                employee: {
+                    include: {
+                        salaryAssignments: {
+                            where: { isCurrent: true },
+                            include: { items: { include: { component: true } } },
+                            take: 1,
+                        },
+                    },
+                },
+            },
+        });
+        if (!exit || !exit.employee) {
+            return res.status(404).json({ error: "Exit case not found." });
+        }
+        const emp = exit.employee;
+        const currentAssign = emp.salaryAssignments?.[0];
+        let basicMonthly = 0;
+        let daMonthly = 0;
+        let excludedMonthly = 0;
+        if (currentAssign?.items?.length) {
+            for (const item of currentAssign.items) {
+                if (String(item.component?.type || "").toLowerCase() === "deduction")
+                    continue;
+                const code = String(item.component?.code || "").toUpperCase();
+                const amt = Number(item.monthlyAmount || 0);
+                if (code === "BASIC" || code === "BASIC_SALARY")
+                    basicMonthly += amt;
+                else if (code === "DA" || code === "DEARNESS_ALLOWANCE")
+                    daMonthly += amt;
+                else
+                    excludedMonthly += amt;
+            }
+        }
+        else {
+            const monthlyCtc = Number(currentAssign?.ctcMonthly || emp.salary || 0);
+            basicMonthly = Math.round(monthlyCtc * 0.5 * 100) / 100;
+            excludedMonthly = Math.max(0, Math.round((monthlyCtc - basicMonthly) * 100) / 100);
+        }
+        const wageCompliance = (0, payroll_engine_service_1.calculateCodeOnWagesBase)({
+            basicSalary: basicMonthly,
+            dearnessAllowance: daMonthly,
+            excludedAllowances: excludedMonthly,
+            employmentType: emp.employmentType,
+        });
+        const gratuity = (0, payroll_engine_service_1.calculateStatutoryGratuity)({
+            lastDrawnStatutoryWages: wageCompliance.computedStatutoryWages,
+            joinedAt: emp.joinedAt,
+            exitDate: exit.lastWorkingDay,
+            employmentType: emp.employmentType,
+        });
+        return res.json({
+            exitId: exit.id,
+            employeeId: emp.id,
+            employeeName: `${emp.firstName} ${emp.lastName}`.trim(),
+            employmentType: emp.employmentType,
+            joinedAt: emp.joinedAt,
+            lastWorkingDay: exit.lastWorkingDay,
+            wageCompliance,
+            gratuity,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to calculate statutory F&F preview." });
     }
 });
 exports.hrLifecycleRouter.put("/exits/:id/finalize", requireHrAdmin, async (req, res) => {

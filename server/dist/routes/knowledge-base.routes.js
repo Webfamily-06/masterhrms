@@ -4,10 +4,11 @@ exports.knowledgeBaseRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
 const knowledge_base_service_1 = require("../services/knowledge-base.service");
 exports.knowledgeBaseRouter = (0, express_1.Router)();
-exports.knowledgeBaseRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.knowledgeBaseRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("support"));
 // GET /api/knowledge-base/categories
 exports.knowledgeBaseRouter.get("/categories", async (req, res) => {
     try {

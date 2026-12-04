@@ -5,6 +5,7 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
 const ledger_posting_service_1 = require("../services/ledger-posting.service");
 const inventory_movement_service_1 = require("../services/inventory-movement.service");
@@ -14,7 +15,11 @@ exports.returnsRouter = (0, express_1.Router)();
 // Enforce auth + tenant on all routes
 exports.returnsRouter.use((req, res, next) => {
     return (0, auth_1.requireAuth)(req, res, () => {
-        return (0, tenant_context_middleware_1.resolveTenantContext)(req, res, next);
+        return (0, tenant_context_middleware_1.resolveTenantContext)(req, res, (err) => {
+            if (err)
+                return next(err);
+            return (0, entitlements_1.requireCoreModule)("commerce")(req, res, next);
+        });
     });
 });
 // ==========================================

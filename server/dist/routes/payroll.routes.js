@@ -7,6 +7,7 @@ const contract_billing_service_1 = require("../services/contract-billing.service
 const contract_invoice_service_1 = require("../services/contract-invoice.service");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const socket_1 = require("../socket");
 const ledger_posting_service_1 = require("../services/ledger-posting.service");
@@ -314,7 +315,7 @@ async function ensureSeedSalaryComponents(tenantId) {
 // 1. SALARY COMPONENTS ENDPOINTS
 // ==========================================
 // GET /api/payroll/salary-components
-exports.payrollRouter.get("/salary-components", auth_1.requireAuth, async (req, res) => {
+exports.payrollRouter.get("/salary-components", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -331,7 +332,7 @@ exports.payrollRouter.get("/salary-components", auth_1.requireAuth, async (req, 
     }
 });
 // POST /api/payroll/salary-components
-exports.payrollRouter.post("/salary-components", auth_1.requireAuth, async (req, res) => {
+exports.payrollRouter.post("/salary-components", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -365,7 +366,7 @@ exports.payrollRouter.post("/salary-components", auth_1.requireAuth, async (req,
     }
 });
 // PUT /api/payroll/salary-components/:id
-exports.payrollRouter.put("/salary-components/:id", auth_1.requireAuth, async (req, res) => {
+exports.payrollRouter.put("/salary-components/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -397,7 +398,7 @@ exports.payrollRouter.put("/salary-components/:id", auth_1.requireAuth, async (r
     }
 });
 // DELETE /api/payroll/salary-components/:id
-exports.payrollRouter.delete("/salary-components/:id", auth_1.requireAuth, async (req, res) => {
+exports.payrollRouter.delete("/salary-components/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -417,7 +418,7 @@ exports.payrollRouter.delete("/salary-components/:id", auth_1.requireAuth, async
 // 2. SALARY STRUCTURES ENDPOINTS
 // ==========================================
 // GET /api/payroll/salary-structures
-exports.payrollRouter.get("/salary-structures", auth_1.requireAuth, async (req, res) => {
+exports.payrollRouter.get("/salary-structures", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -440,7 +441,7 @@ exports.payrollRouter.get("/salary-structures", auth_1.requireAuth, async (req, 
     }
 });
 // POST /api/payroll/salary-structures
-exports.payrollRouter.post("/salary-structures", auth_1.requireAuth, async (req, res) => {
+exports.payrollRouter.post("/salary-structures", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -484,7 +485,7 @@ exports.payrollRouter.post("/salary-structures", auth_1.requireAuth, async (req,
     }
 });
 // PUT /api/payroll/salary-structures/:id
-exports.payrollRouter.put("/salary-structures/:id", auth_1.requireAuth, async (req, res) => {
+exports.payrollRouter.put("/salary-structures/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -531,7 +532,7 @@ exports.payrollRouter.put("/salary-structures/:id", auth_1.requireAuth, async (r
     }
 });
 // DELETE /api/payroll/salary-structures/:id
-exports.payrollRouter.delete("/salary-structures/:id", auth_1.requireAuth, async (req, res) => {
+exports.payrollRouter.delete("/salary-structures/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -718,22 +719,41 @@ exports.payrollRouter.post("/salary-assignments", auth_1.requireAuth, async (req
                 remarks: remarks ? String(remarks).trim() : null,
             },
         });
-        // Calculate itemized salary items
+        // Calculate itemized salary items (resolve BASIC first so % of Basic components calculate accurately)
         if (structure && structure.items.length > 0) {
-            for (const item of structure.items) {
+            const activeItems = structure.items.filter((it) => it.component?.isActive !== false);
+            const basicItem = activeItems.find((it) => {
+                const code = String(it.component?.code || "").toUpperCase();
+                const name = String(it.component?.name || "").trim().toLowerCase();
+                return code === "BASIC" || code === "BASIC_SALARY" || name === "basic" || name === "basic salary";
+            });
+            let resolvedBasic = monthly * 0.5;
+            if (basicItem) {
+                const bCalc = String(basicItem.calculationType || basicItem.component?.calculationType || "fixed").toLowerCase();
+                const bVal = Number(basicItem.value ?? basicItem.component?.defaultValue ?? 0);
+                if (bCalc === "percentage_of_ctc" || bCalc === "pct_ctc") {
+                    resolvedBasic = Math.round(((monthly * bVal) / 100) * 100) / 100;
+                }
+                else if (bCalc === "fixed" || bCalc === "fixed_amount") {
+                    resolvedBasic = Math.round(bVal * 100) / 100;
+                }
+            }
+            for (const item of activeItems) {
+                const calc = String(item.calculationType || item.component?.calculationType || "fixed").toLowerCase().trim();
+                const val = Number(item.value ?? item.component?.defaultValue ?? 0);
                 let itemMonthly = 0;
-                if (item.calculationType === "percentage_of_ctc") {
-                    itemMonthly = Math.round((monthly * Number(item.value)) / 100 * 100) / 100;
+                if (calc === "percentage_of_ctc" || calc === "pct_ctc") {
+                    itemMonthly = Math.round(((monthly * val) / 100) * 100) / 100;
                 }
-                else if (item.calculationType === "percentage_of_basic") {
-                    const basic = monthly * 0.50;
-                    itemMonthly = Math.round((basic * Number(item.value)) / 100 * 100) / 100;
+                else if (calc === "percentage_of_basic" || calc === "percentage" || calc === "pct") {
+                    itemMonthly = Math.round(((resolvedBasic * val) / 100) * 100) / 100;
                 }
-                else if (item.calculationType === "fixed_amount") {
-                    itemMonthly = Number(item.value);
+                else if (calc === "percentage_of_gross" || calc === "pct_gross") {
+                    itemMonthly = Math.round(((monthly * val) / 100) * 100) / 100;
                 }
                 else {
-                    itemMonthly = Math.round((monthly * 0.10) * 100) / 100;
+                    // fixed / fixed_amount
+                    itemMonthly = Math.round(val * 100) / 100;
                 }
                 await prisma_1.prisma.employeeSalaryItem.create({
                     data: {
@@ -1160,6 +1180,7 @@ exports.payrollRouter.post(["/generate", "/calculate"], auth_1.requireAuth, asyn
                 salaryAssignments: {
                     where: { isCurrent: true },
                     include: {
+                        items: { include: { component: true } },
                         structure: {
                             include: { items: { include: { component: true } } },
                         },
@@ -1384,7 +1405,59 @@ exports.payrollRouter.post(["/generate", "/calculate"], auth_1.requireAuth, asyn
                 lossOfPayDays,
                 prorationFactor,
             };
+            const rawAssignItems = Array.isArray(assignment?.items) ? assignment.items : [];
+            const rawStructItems = Array.isArray(assignment?.structure?.items)
+                ? assignment.structure.items
+                : [];
+            const structureComponents = rawAssignItems.length > 0
+                ? rawAssignItems
+                    .filter((it) => it.component?.isActive !== false)
+                    .map((it) => {
+                    const comp = it.component || {};
+                    const calcType = String(comp.calculationType || "fixed").toLowerCase();
+                    const isPct = calcType.includes("percent") || calcType === "pct";
+                    return {
+                        code: comp.code || "CUSTOM",
+                        name: comp.name || "Component",
+                        type: comp.type || "earning",
+                        calculationType: isPct ? calcType : "fixed",
+                        value: isPct
+                            ? Number(comp.defaultValue ?? it.monthlyAmount ?? 0)
+                            : Number(it.monthlyAmount ?? comp.defaultValue ?? 0),
+                        isTaxable: comp.isTaxable !== false,
+                        isStatutory: Boolean(comp.isStatutory),
+                        isActive: comp.isActive !== false,
+                    };
+                })
+                : rawStructItems
+                    .filter((si) => si.component?.isActive !== false)
+                    .map((si) => {
+                    const comp = si.component || {};
+                    return {
+                        code: comp.code || "CUSTOM",
+                        name: comp.name || "Component",
+                        type: comp.type || "earning",
+                        calculationType: si.calculationType || comp.calculationType || "fixed",
+                        value: Number(si.value ?? comp.defaultValue ?? 0),
+                        isTaxable: comp.isTaxable !== false,
+                        isStatutory: Boolean(comp.isStatutory),
+                        isActive: comp.isActive !== false,
+                    };
+                });
+            const activeDeclaration = emp.taxDeclarations?.[0];
             const breakdown = (0, payroll_engine_service_1.computeEmployeePayrollBreakdown)(empContext, attContext, {
+                structureComponents: structureComponents.length > 0 ? structureComponents : undefined,
+                declarations: activeDeclaration
+                    ? {
+                        taxRegime: activeDeclaration.taxRegime || emp.taxRegime || "new",
+                        houseRentPaid: Number(activeDeclaration.houseRentPaid || 0),
+                        section80C: Number(activeDeclaration.section80C || 0),
+                        section80D: Number(activeDeclaration.section80D || 0),
+                        section80G: Number(activeDeclaration.section80G || 0),
+                        homeLoanInterest: Number(activeDeclaration.homeLoanInterest || 0),
+                        otherIncome: Number(activeDeclaration.otherIncome || 0),
+                    }
+                    : undefined,
                 reimbursements: totalReimbursements,
                 statutoryRules: dbStatutoryRules,
                 periodMonth,

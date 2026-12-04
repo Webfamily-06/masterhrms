@@ -8,11 +8,15 @@ exports.calculateStatutoryEPF = calculateStatutoryEPF;
 exports.calculateStatutoryESI = calculateStatutoryESI;
 exports.calculateLabourWelfareFund = calculateLabourWelfareFund;
 exports.calculateGratuityAccrual = calculateGratuityAccrual;
+exports.calculateCodeOnWagesBase = calculateCodeOnWagesBase;
+exports.calculateStatutoryGratuity = calculateStatutoryGratuity;
 exports.calculateAnnualTDS = calculateAnnualTDS;
 exports.computeEmployeePayrollBreakdown = computeEmployeePayrollBreakdown;
 exports.resolveEffectiveSalaryAssignment = resolveEffectiveSalaryAssignment;
 exports.queryAndApplyLeaveEncashments = queryAndApplyLeaveEncashments;
 exports.markLeaveEncashmentsPaid = markLeaveEncashmentsPaid;
+exports.queryAndApplyPendingArrears = queryAndApplyPendingArrears;
+exports.markArrearsPaid = markArrearsPaid;
 const decimal_js_1 = __importDefault(require("decimal.js"));
 function calculateProfessionalTax(monthlyEarnedGross, state = "MH", periodMonth = 1, customRules) {
     const normState = (state || "MH").trim().toUpperCase();
@@ -118,15 +122,23 @@ function calculateProfessionalTax(monthlyEarnedGross, state = "MH", periodMonth 
 // -------------------------------------------------------------
 // 2. STATUTORY EPF, ESI, LWF & GRATUITY CALCULATIONS
 // -------------------------------------------------------------
+function normalizeStatutoryRate(raw, fallback, maxDecimal) {
+    if (raw === undefined || raw === null || raw === "")
+        return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0)
+        return fallback;
+    return n > maxDecimal ? n / 100 : n;
+}
 function calculateStatutoryEPF(basicSalary, capAtCeiling = true, ruleRecord, options) {
     const config = ruleRecord?.configJson || ruleRecord;
-    const statutoryCeiling = Number(config?.statutoryCeiling ?? 15000);
-    const employeeRate = Number(config?.employeeRate ?? 0.12);
-    const employerEpfRate = Number(config?.employerEpfRate ?? 0.0367);
-    const employerEpsRate = Number(config?.employerEpsRate ?? 0.0833333333);
-    const edliRate = Number(config?.edliRate ?? 0.005);
-    const pfAdminRate = Number(config?.pfAdminRate ?? 0.005);
-    const epsMaxMonthly = Number(config?.epsMaxMonthly ?? 1250);
+    const statutoryCeiling = Number(config?.statutoryCeiling ?? config?.wageCeiling ?? 15000);
+    const employeeRate = normalizeStatutoryRate(config?.employeeRate, 0.12, 0.5);
+    const employerEpfRate = normalizeStatutoryRate(config?.employerEpfRate, 0.0367, 0.5);
+    const employerEpsRate = normalizeStatutoryRate(config?.employerEpsRate ?? config?.epsRate, 0.0833333333, 0.5);
+    const edliRate = normalizeStatutoryRate(config?.edliRate, 0.005, 0.05);
+    const pfAdminRate = normalizeStatutoryRate(config?.pfAdminRate ?? config?.adminRate, 0.005, 0.05);
+    const epsMaxMonthly = Number(config?.epsMaxMonthly ?? config?.epsMaxAmount ?? 1250);
     // Contract Gross Mode requires explicit authorization & eligibility
     const isContractGross = options?.pfWageBasis === "CONTRACT_GROSS" && options?.allowContractGross === true;
     let pfWage;
@@ -171,10 +183,10 @@ function calculateStatutoryEPF(basicSalary, capAtCeiling = true, ruleRecord, opt
 function calculateStatutoryESI(monthlyEarnedGross, isPwd = false, ruleRecord) {
     const config = ruleRecord?.configJson || ruleRecord;
     const standardCeiling = Number(config?.wageCeiling ?? 21000);
-    const pwdCeiling = Number(config?.wageCeilingPwd ?? 25000);
+    const pwdCeiling = Number(config?.wageCeilingPwd ?? config?.disabilityWageCeiling ?? 25000);
     const wageCeiling = isPwd ? pwdCeiling : standardCeiling;
-    const employeeRate = Number(config?.employeeRate ?? 0.0075);
-    const employerRate = Number(config?.employerRate ?? 0.0325);
+    const employeeRate = normalizeStatutoryRate(config?.employeeRate, 0.0075, 0.1);
+    const employerRate = normalizeStatutoryRate(config?.employerRate, 0.0325, 0.2);
     if (monthlyEarnedGross > wageCeiling) {
         return {
             isEligible: false,
@@ -270,6 +282,169 @@ function calculateGratuityAccrual(basicSalary, ruleRecord) {
         daysFactor,
         ruleVersion: ruleRecord?.version || 1,
         ruleId: ruleRecord?.id,
+    };
+}
+function calculateCodeOnWagesBase(input) {
+    const minRatio = input.minWageRatio ?? 0.5;
+    const maxExclusionRatio = 1 - minRatio;
+    const coreWages = Math.max(0, Math.round(((input.basicSalary || 0) + (input.dearnessAllowance || 0) + (input.retainingAllowance || 0)) * 100) / 100);
+    const excludedAllowances = Math.max(0, Math.round((input.excludedAllowances || 0) * 100) / 100);
+    const totalRemuneration = Math.round((coreWages + excludedAllowances) * 100) / 100;
+    if (totalRemuneration <= 0) {
+        const empType = String(input.employmentType || "full_time").toLowerCase();
+        return {
+            isCompliant50PercentRule: true,
+            coreWages: 0,
+            excludedAllowances: 0,
+            totalRemuneration: 0,
+            coreWageRatioPct: 0,
+            exclusionRatioPct: 0,
+            statutoryWageAddBack: 0,
+            computedStatutoryWages: 0,
+            employmentType: empType,
+            gratuityEligibilityYears: empType === "fixed_term" ? 1 : 5,
+        };
+    }
+    const exclusionCap = Math.round(totalRemuneration * maxExclusionRatio * 100) / 100;
+    const statutoryWageAddBack = Math.max(0, Math.round((excludedAllowances - exclusionCap) * 100) / 100);
+    const computedStatutoryWages = Math.round((coreWages + statutoryWageAddBack) * 100) / 100;
+    const coreWageRatioPct = Math.round((coreWages / totalRemuneration) * 1000) / 10;
+    const exclusionRatioPct = Math.round((excludedAllowances / totalRemuneration) * 1000) / 10;
+    const isCompliant50PercentRule = statutoryWageAddBack <= 0.01;
+    const empType = String(input.employmentType || "full_time").toLowerCase();
+    return {
+        isCompliant50PercentRule,
+        coreWages,
+        excludedAllowances,
+        totalRemuneration,
+        coreWageRatioPct,
+        exclusionRatioPct,
+        statutoryWageAddBack,
+        computedStatutoryWages,
+        employmentType: empType,
+        gratuityEligibilityYears: empType === "fixed_term" ? 1 : 5,
+        warningMessage: isCompliant50PercentRule
+            ? undefined
+            : `Code on Wages s.2(y): Basic+DA is ${coreWageRatioPct}% (<50% of remuneration). ₹${statutoryWageAddBack.toLocaleString("en-IN")} added back to statutory wages for EPF & Gratuity.`,
+    };
+}
+function calculateStatutoryGratuity(input) {
+    const empType = String(input.employmentType || "full_time").toLowerCase();
+    const isFixedTerm = empType === "fixed_term";
+    const minRequiredYears = isFixedTerm ? 1 : 5;
+    const statutoryMaxCap = Number(input.statutoryMaxCap ?? 2000000);
+    const wageBase = Math.max(0, Number(input.lastDrawnStatutoryWages || 0));
+    if (!input.joinedAt || wageBase <= 0) {
+        return {
+            isEligible: false,
+            ruleApplied: "INELIGIBLE",
+            employmentType: empType,
+            serviceDays: 0,
+            completedYears: 0,
+            proRataYears: 0,
+            minRequiredYears,
+            statutoryWageBase: wageBase,
+            rawGratuityAmount: 0,
+            payableGratuityAmount: 0,
+            statutoryMaxCap,
+            reason: !input.joinedAt ? "Joining date is required to calculate statutory gratuity." : "Last-drawn statutory wages must be > 0.",
+        };
+    }
+    const start = new Date(input.joinedAt);
+    const end = input.exitDate ? new Date(input.exitDate) : new Date();
+    const serviceDays = Math.max(0, Math.floor((end.getTime() - start.getTime()) / 86400000));
+    const proRataYears = Math.round((serviceDays / 365) * 100) / 100;
+    const fullYears = Math.floor(serviceDays / 365);
+    const remainderDays = serviceDays - fullYears * 365;
+    // Standard Act rounding: > 6 months (183 days) rounds up for permanent staff
+    const completedYears = remainderDays > 183 ? fullYears + 1 : fullYears;
+    if (input.isDeathOrDisablement) {
+        const yearsFactor = Math.max(1, isFixedTerm ? proRataYears : completedYears);
+        const raw = Math.round(((15 * wageBase) / 26) * yearsFactor * 100) / 100;
+        const payable = Math.min(statutoryMaxCap, raw);
+        return {
+            isEligible: true,
+            ruleApplied: "DEATH_OR_DISABLEMENT_EXEMPT",
+            employmentType: empType,
+            serviceDays,
+            completedYears,
+            proRataYears,
+            minRequiredYears: 0,
+            statutoryWageBase: wageBase,
+            rawGratuityAmount: raw,
+            payableGratuityAmount: payable,
+            statutoryMaxCap,
+            reason: "Minimum service period waived due to death or disablement under Code on Social Security, 2020.",
+        };
+    }
+    if (isFixedTerm) {
+        // Code on Social Security, 2020 s.53: Fixed-Term Employees eligible for pro-rata gratuity after 1 year (365 days)
+        if (serviceDays >= 365) {
+            const raw = Math.round(((15 * wageBase) / 26) * proRataYears * 100) / 100;
+            const payable = Math.min(statutoryMaxCap, raw);
+            return {
+                isEligible: true,
+                ruleApplied: "FIXED_TERM_1_YEAR_PRO_RATA",
+                employmentType: empType,
+                serviceDays,
+                completedYears,
+                proRataYears,
+                minRequiredYears: 1,
+                statutoryWageBase: wageBase,
+                rawGratuityAmount: raw,
+                payableGratuityAmount: payable,
+                statutoryMaxCap,
+                reason: `Fixed-Term Employee eligible for pro-rata gratuity after ${proRataYears} year(s) of service (Code on Social Security, 2020).`,
+            };
+        }
+        return {
+            isEligible: false,
+            ruleApplied: "INELIGIBLE",
+            employmentType: empType,
+            serviceDays,
+            completedYears,
+            proRataYears,
+            minRequiredYears: 1,
+            statutoryWageBase: wageBase,
+            rawGratuityAmount: 0,
+            payableGratuityAmount: 0,
+            statutoryMaxCap,
+            reason: `Fixed-Term Employee requires at least 1 year (365 days) continuous service (current: ${serviceDays} days).`,
+        };
+    }
+    // Permanent employee: 5 years continuous service (or 4 years + 240 days = 1700 days statutory rule)
+    if (serviceDays >= 4 * 365 + 240) {
+        const calcYears = Math.max(5, completedYears);
+        const raw = Math.round(((15 * wageBase) / 26) * calcYears * 100) / 100;
+        const payable = Math.min(statutoryMaxCap, raw);
+        return {
+            isEligible: true,
+            ruleApplied: "PERMANENT_5_YEAR",
+            employmentType: empType,
+            serviceDays,
+            completedYears: calcYears,
+            proRataYears,
+            minRequiredYears: 5,
+            statutoryWageBase: wageBase,
+            rawGratuityAmount: raw,
+            payableGratuityAmount: payable,
+            statutoryMaxCap,
+            reason: `Permanent employee eligible after ${calcYears} completed year(s) of continuous service.`,
+        };
+    }
+    return {
+        isEligible: false,
+        ruleApplied: "INELIGIBLE",
+        employmentType: empType,
+        serviceDays,
+        completedYears,
+        proRataYears,
+        minRequiredYears: 5,
+        statutoryWageBase: wageBase,
+        rawGratuityAmount: 0,
+        payableGratuityAmount: 0,
+        statutoryMaxCap,
+        reason: `Permanent employee requires 5 continuous years (or 4 yrs 240 days) of service (current: ${proRataYears} yrs).`,
     };
 }
 // -------------------------------------------------------------
@@ -416,7 +591,7 @@ function calculateAnnualTDS(projectedAnnualGross, regime = "new", declarations, 
             rebateDec = new decimal_js_1.default(0);
             taxAfterRebateDec = rawTaxDec;
         }
-        const cessRateDec = new decimal_js_1.default(tdsRule?.configJson?.cessRate || 0.04);
+        const cessRateDec = new decimal_js_1.default(normalizeStatutoryRate(tdsRule?.configJson?.cessRate, 0.04, 0.25));
         const cessDec = taxAfterRebateDec.times(cessRateDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
         const totalAnnualTdsDec = taxAfterRebateDec.plus(cessDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
         const totalAnnualTds = totalAnnualTdsDec.toNumber();
@@ -535,7 +710,7 @@ function calculateAnnualTDS(projectedAnnualGross, regime = "new", declarations, 
                 taxAfterRebateDec = decimal_js_1.default.max(0, rawTaxDec.minus(rebateDec));
             }
         }
-        const cessRateDec = new decimal_js_1.default(tdsRule?.configJson?.cessRate ?? 0.04);
+        const cessRateDec = new decimal_js_1.default(normalizeStatutoryRate(tdsRule?.configJson?.cessRate, 0.04, 0.25));
         const cessDec = taxAfterRebateDec.times(cessRateDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
         const totalAnnualTdsDec = taxAfterRebateDec.plus(cessDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
         const totalAnnualTds = totalAnnualTdsDec.toNumber();
@@ -618,63 +793,119 @@ function computeEmployeePayrollBreakdown(employee, attendance, options) {
     let medical = 0;
     let otherAllowance = 0;
     const earningsItemized = [];
-    if (options?.structureComponents && options.structureComponents.length > 0) {
-        // 1. Dynamic structure components evaluation
-        const earningComponents = options.structureComponents.filter((c) => !c.type || c.type.toLowerCase() === "earning");
+    const activeStructureComponents = Array.isArray(options?.structureComponents)
+        ? options.structureComponents.filter((c) => c.isActive !== false)
+        : [];
+    if (activeStructureComponents.length > 0) {
+        // 1. Dynamic structure components evaluation (supports fixed, fixed_amount, percentage_of_ctc, percentage_of_basic/percentage, percentage_of_gross)
+        const earningComponents = activeStructureComponents.filter((c) => !c.type || c.type.toLowerCase() === "earning");
+        const normalizeEngineCalc = (raw) => {
+            const v = String(raw || "fixed").toLowerCase().trim();
+            if (v === "fixed_amount" || v === "fixed" || v === "flat")
+                return "fixed";
+            if (v === "percentage_of_ctc" || v === "pct_ctc")
+                return "percentage_of_ctc";
+            if (v === "percentage_of_gross" || v === "pct_gross")
+                return "percentage_of_gross";
+            if (v === "percentage_of_basic" || v === "percentage" || v === "pct")
+                return "percentage_of_basic";
+            return "fixed";
+        };
+        const isBasicComp = (c) => {
+            const code = String(c.code || "").toUpperCase();
+            const name = String(c.name || "").trim().toLowerCase();
+            return code === "BASIC" || code === "BASIC_SALARY" || name === "basic" || name === "basic salary";
+        };
+        const hasExplicitBasic = earningComponents.some(isBasicComp);
+        if (!hasExplicitBasic && baseMonthlyCtc > 0) {
+            basicSalary = Math.round(baseMonthlyCtc * proration * 100) / 100;
+            earningsItemized.push({
+                code: "BASIC",
+                name: "Basic Salary",
+                amount: basicSalary,
+                isTaxable: true,
+            });
+        }
         // Pass 1: fixed amounts and percentage_of_ctc
         for (const comp of earningComponents) {
-            const code = (comp.code || "").toUpperCase();
-            const val = Number(comp.value || 0);
+            const calcType = normalizeEngineCalc(comp.calculationType);
+            if (calcType === "percentage_of_basic" || calcType === "percentage_of_gross")
+                continue;
+            const code = (comp.code || "EARNING").toUpperCase();
+            const val = Number(comp.value ?? comp.monthlyAmount ?? 0);
             let nominal = 0;
-            if (comp.calculationType === "percentage_of_ctc") {
+            if (calcType === "percentage_of_ctc") {
                 nominal = Math.round(baseMonthlyCtc * (val / 100) * 100) / 100;
             }
-            else if (comp.calculationType === "fixed" || !comp.calculationType) {
+            else {
                 nominal = val;
             }
-            if (comp.calculationType !== "percentage_of_basic") {
-                const earned = Math.round(nominal * proration * 100) / 100;
-                if (code === "BASIC")
-                    basicSalary = earned;
-                else if (code === "HRA")
-                    hra = earned;
-                else if (code === "SPECIAL" || code === "SPECIAL_ALLOWANCE")
-                    specialAllowance = earned;
-                else if (code === "BONUS" || code === "STATUTORY_BONUS")
-                    statutoryBonus = earned;
-                else if (code === "CONVEYANCE")
-                    conveyance = earned;
-                else if (code === "MEDICAL")
-                    medical = earned;
-                else
-                    otherAllowance += earned;
-                earningsItemized.push({
-                    code,
-                    name: comp.name || code,
-                    amount: earned,
-                    isTaxable: comp.isTaxable !== false,
-                });
-            }
+            const earned = Math.round(nominal * proration * 100) / 100;
+            if (isBasicComp(comp))
+                basicSalary = earned;
+            else if (code === "HRA")
+                hra = earned;
+            else if (code === "SPECIAL" || code === "SPECIAL_ALLOWANCE")
+                specialAllowance = earned;
+            else if (code === "BONUS" || code === "STATUTORY_BONUS")
+                statutoryBonus = earned;
+            else if (code === "CONVEYANCE" || code === "CONV")
+                conveyance = earned;
+            else if (code === "MEDICAL" || code === "MED")
+                medical = earned;
+            else
+                otherAllowance = Math.round((otherAllowance + earned) * 100) / 100;
+            earningsItemized.push({
+                code,
+                name: comp.name || code,
+                amount: earned,
+                isTaxable: comp.isTaxable !== false,
+            });
         }
-        // Pass 2: percentage_of_basic
+        // Pass 2: percentage_of_basic (and legacy "percentage")
         for (const comp of earningComponents) {
-            if (comp.calculationType === "percentage_of_basic") {
-                const code = (comp.code || "").toUpperCase();
-                const val = Number(comp.value || 0);
-                const earned = Math.round(basicSalary * (val / 100) * 100) / 100;
-                if (code === "HRA")
-                    hra = earned;
-                else if (code === "BONUS" || code === "STATUTORY_BONUS")
-                    statutoryBonus = earned;
-                else
-                    otherAllowance += earned;
-                earningsItemized.push({
-                    code,
-                    name: comp.name || code,
-                    amount: earned,
-                    isTaxable: comp.isTaxable !== false,
-                });
-            }
+            if (normalizeEngineCalc(comp.calculationType) !== "percentage_of_basic")
+                continue;
+            const code = (comp.code || "EARNING").toUpperCase();
+            const val = Number(comp.value ?? comp.monthlyAmount ?? 0);
+            const earned = Math.round(basicSalary * (val / 100) * 100) / 100;
+            if (code === "HRA")
+                hra = earned;
+            else if (code === "SPECIAL" || code === "SPECIAL_ALLOWANCE")
+                specialAllowance = earned;
+            else if (code === "BONUS" || code === "STATUTORY_BONUS")
+                statutoryBonus = earned;
+            else if (code === "CONVEYANCE" || code === "CONV")
+                conveyance = earned;
+            else if (code === "MEDICAL" || code === "MED")
+                medical = earned;
+            else
+                otherAllowance = Math.round((otherAllowance + earned) * 100) / 100;
+            earningsItemized.push({
+                code,
+                name: comp.name || code,
+                amount: earned,
+                isTaxable: comp.isTaxable !== false,
+            });
+        }
+        // Pass 3: percentage_of_gross
+        const preGrossBase = basicSalary + hra + specialAllowance + statutoryBonus + conveyance + medical + otherAllowance;
+        for (const comp of earningComponents) {
+            if (normalizeEngineCalc(comp.calculationType) !== "percentage_of_gross")
+                continue;
+            const code = (comp.code || "EARNING").toUpperCase();
+            const val = Number(comp.value ?? comp.monthlyAmount ?? 0);
+            const earned = Math.round(preGrossBase * (val / 100) * 100) / 100;
+            if (code === "BONUS" || code === "STATUTORY_BONUS")
+                statutoryBonus = earned;
+            else
+                otherAllowance = Math.round((otherAllowance + earned) * 100) / 100;
+            earningsItemized.push({
+                code,
+                name: comp.name || code,
+                amount: earned,
+                isTaxable: comp.isTaxable !== false,
+            });
         }
     }
     else if (options?.customAllowances) {
@@ -724,12 +955,22 @@ function computeEmployeePayrollBreakdown(employee, attendance, options) {
     const totalEarnedGross = Math.round((basicSalary + hra + specialAllowance + statutoryBonus + conveyance + medical + otherAllowance + overtime + arrears + reimbursements + leaveEncashment) * 100) / 100;
     // Non-taxable expense reimbursements are not wages under EPF/ESIC/PT/LWF/TDS
     const statutoryWages = Math.round((totalEarnedGross - reimbursements) * 100) / 100;
+    // Code on Wages, 2019 s.2(y): 50% Wage Definition Rule (in force 21 Nov 2025)
+    const excludedAllowancesForWageRule = Math.max(0, Math.round((hra + specialAllowance + statutoryBonus + conveyance + medical + otherAllowance + overtime) * 100) / 100);
+    const labourCodeCompliance = calculateCodeOnWagesBase({
+        basicSalary,
+        excludedAllowances: excludedAllowancesForWageRule,
+        employmentType: employee.employmentType,
+    });
+    const epfAndGratuityWageBase = labourCodeCompliance.computedStatutoryWages > 0
+        ? labourCodeCompliance.computedStatutoryWages
+        : basicSalary;
     // Statutory Calculations with dynamic rule resolution with dynamic rule resolution
     const epfRule = options?.statutoryRules?.find((r) => r.ruleType === "EPF" && (r.isActive !== false));
     const esiRule = options?.statutoryRules?.find((r) => r.ruleType === "ESI" && (r.isActive !== false));
     const gratuityRule = options?.statutoryRules?.find((r) => r.ruleType === "GRATUITY" && (r.isActive !== false));
     const pfCalc = employee.pfEligible !== false
-        ? calculateStatutoryEPF(basicSalary, true, epfRule, {
+        ? calculateStatutoryEPF(epfAndGratuityWageBase, true, epfRule, {
             pfWageBasis: options?.pfWageBasis ?? employee.pfWageBasis,
             grossWages: statutoryWages,
             allowContractGross: options?.allowContractGrossPf ?? employee.allowContractGrossPf,
@@ -744,7 +985,7 @@ function computeEmployeePayrollBreakdown(employee, attendance, options) {
     const lwfCalc = employee.lwfEligible !== false && attendance.payableDays > 0
         ? calculateLabourWelfareFund(statutoryWages, employee.state || "MH", periodMonth, options?.statutoryRules)
         : { isApplicable: false, employeeLwf: 0, employerLwf: 0, totalLwf: 0, ruleVersion: 1, isDeductionMonth: false };
-    const gratuityCalc = calculateGratuityAccrual(basicSalary, gratuityRule);
+    const gratuityCalc = calculateGratuityAccrual(epfAndGratuityWageBase, gratuityRule);
     // Tax Withholding (TDS) Calculation
     // Annualization logic:
     // 1. If priorGrossEarned is provided (authoritative YTD gross from prior completed payslips):
@@ -791,7 +1032,45 @@ function computeEmployeePayrollBreakdown(employee, attendance, options) {
         })
         : calculateAnnualTDS(annualProjectedGross, "new", undefined, { isResident: true });
     const monthlyTds = employee.tdsEligible !== false ? taxResult.monthlyTdsDeduction : 0;
-    const totalDeductions = Math.round((pfCalc.employeePf + esiCalc.employeeEsi + ptAmount + lwfCalc.employeeLwf + monthlyTds) * 100) / 100;
+    // Evaluate custom non-statutory deduction components from salary structure / employee assignment
+    const STATUTORY_DED_CODES = new Set(["PF", "EPF", "PF_EE", "ESI", "ESIC", "ESI_EE", "PT", "PROF_TAX", "TDS", "LWF"]);
+    let otherDeductions = 0;
+    const customDeductionItems = [];
+    for (const comp of activeStructureComponents) {
+        if (String(comp.type || "").toLowerCase() !== "deduction")
+            continue;
+        const code = String(comp.code || "CUSTOM_DED").toUpperCase();
+        // Avoid double-deducting core statutory items already computed above
+        if (comp.isStatutory && STATUTORY_DED_CODES.has(code))
+            continue;
+        if (STATUTORY_DED_CODES.has(code))
+            continue;
+        const rawCalc = String(comp.calculationType || "fixed").toLowerCase().trim();
+        const val = Number(comp.value ?? comp.monthlyAmount ?? 0);
+        let dedAmt = 0;
+        if (rawCalc === "percentage_of_ctc" || rawCalc === "pct_ctc") {
+            dedAmt = Math.round(baseMonthlyCtc * (val / 100) * 100) / 100;
+        }
+        else if (rawCalc === "percentage_of_gross" || rawCalc === "pct_gross") {
+            dedAmt = Math.round(totalEarnedGross * (val / 100) * 100) / 100;
+        }
+        else if (rawCalc === "percentage_of_basic" || rawCalc === "percentage" || rawCalc === "pct") {
+            dedAmt = Math.round(basicSalary * (val / 100) * 100) / 100;
+        }
+        else {
+            dedAmt = Math.round(val * 100) / 100;
+        }
+        if (dedAmt > 0) {
+            otherDeductions = Math.round((otherDeductions + dedAmt) * 100) / 100;
+            customDeductionItems.push({
+                code,
+                name: comp.name || code,
+                amount: dedAmt,
+                isStatutory: Boolean(comp.isStatutory),
+            });
+        }
+    }
+    const totalDeductions = Math.round((pfCalc.employeePf + esiCalc.employeeEsi + ptAmount + lwfCalc.employeeLwf + monthlyTds + otherDeductions) * 100) / 100;
     const netPay = Math.max(0, Math.round((totalEarnedGross - totalDeductions) * 100) / 100);
     const deductionsItemized = [
         { code: "PF", name: `Provident Fund (Employee ${Math.round((pfCalc.employeeRate ?? 0.12) * 100)}%)`, amount: pfCalc.employeePf, isStatutory: true },
@@ -799,7 +1078,44 @@ function computeEmployeePayrollBreakdown(employee, attendance, options) {
         { code: "PT", name: "Professional Tax", amount: ptAmount, isStatutory: true },
         ...(lwfCalc.employeeLwf > 0 ? [{ code: "LWF", name: "Labour Welfare Fund (Employee)", amount: lwfCalc.employeeLwf, isStatutory: true }] : []),
         { code: "TDS", name: "Income Tax (Section 392 TDS)", amount: monthlyTds, isStatutory: true },
+        ...customDeductionItems,
     ];
+    const calculatedValues = {
+        BASIC_EARNED: basicSalary,
+        HRA_EARNED: hra,
+        SPECIAL_EARNED: specialAllowance,
+        BONUS_EARNED: statutoryBonus,
+        CONVEYANCE_EARNED: conveyance,
+        MEDICAL_EARNED: medical,
+        OTHER_EARNED: otherAllowance,
+        OVERTIME_EARNED: overtime,
+        ARREARS_EARNED: arrears,
+        GROSS_EARNED: totalEarnedGross,
+        EPF_EE: pfCalc.employeePf,
+        ESIC_EE: esiCalc.employeeEsi,
+        PT: ptAmount,
+        LWF_EE: lwfCalc.employeeLwf,
+        TDS: monthlyTds,
+        OTHER_DEDUCTIONS: otherDeductions,
+        TOTAL_DEDUCTIONS: totalDeductions,
+        NET_PAY: netPay,
+        EPF_ER: pfCalc.epfEmployer,
+        EPS_ER: pfCalc.eps,
+        EDLI: pfCalc.edli,
+        PF_ADMIN: pfCalc.adminCharges,
+        ESIC_ER: esiCalc.employerEsi,
+        LWF_ER: lwfCalc.employerLwf,
+    };
+    for (const item of earningsItemized) {
+        if (item.code && calculatedValues[item.code] === undefined) {
+            calculatedValues[item.code] = item.amount;
+        }
+    }
+    for (const item of customDeductionItems) {
+        if (item.code && calculatedValues[item.code] === undefined) {
+            calculatedValues[item.code] = item.amount;
+        }
+    }
     return {
         baseMonthlyCtc,
         prorationFactor: Math.round(proration * 100) / 100,
@@ -829,7 +1145,7 @@ function computeEmployeePayrollBreakdown(employee, attendance, options) {
             professionalTax: ptAmount,
             lwf: lwfCalc.employeeLwf,
             tds: monthlyTds,
-            otherDeductions: 0,
+            otherDeductions,
             totalDeductions,
             itemized: deductionsItemized,
         },
@@ -846,37 +1162,15 @@ function computeEmployeePayrollBreakdown(employee, attendance, options) {
         taxation: taxResult,
         statutoryManifest: {
             epf: { ruleId: pfCalc.ruleId, version: pfCalc.ruleVersion, ruleType: "EPF", statutoryCeiling: pfCalc.statutoryCeiling, employeeRate: pfCalc.employeeRate },
-            calculatedValues: {
-                BASIC_EARNED: basicSalary,
-                HRA_EARNED: hra,
-                SPECIAL_EARNED: specialAllowance,
-                BONUS_EARNED: statutoryBonus,
-                CONVEYANCE_EARNED: conveyance,
-                MEDICAL_EARNED: medical,
-                OTHER_EARNED: otherAllowance,
-                OVERTIME_EARNED: overtime,
-                ARREARS_EARNED: arrears,
-                GROSS_EARNED: totalEarnedGross,
-                EPF_EE: pfCalc.employeePf,
-                ESIC_EE: esiCalc.employeeEsi,
-                PT: ptAmount,
-                LWF_EE: lwfCalc.employeeLwf,
-                TDS: monthlyTds,
-                TOTAL_DEDUCTIONS: totalDeductions,
-                NET_PAY: netPay,
-                EPF_ER: pfCalc.epfEmployer,
-                EPS_ER: pfCalc.eps,
-                EDLI: pfCalc.edli,
-                PF_ADMIN: pfCalc.adminCharges,
-                ESIC_ER: esiCalc.employerEsi,
-                LWF_ER: lwfCalc.employerLwf,
-            },
             esi: { ruleId: esiCalc.ruleId, version: esiCalc.ruleVersion, ruleType: "ESI", wageCeiling: esiCalc.wageCeiling, employeeRate: esiCalc.employeeRate, isEligible: esiCalc.isEligible },
             pt: { stateCode: employee.state || "MH", amount: ptAmount },
             lwf: { ruleId: lwfCalc.ruleId, version: lwfCalc.ruleVersion, ruleType: "LWF", stateCode: employee.state || "MH", employeeContribution: lwfCalc.employeeLwf, employerContribution: lwfCalc.employerLwf, isDeductionMonth: Boolean(lwfCalc.isDeductionMonth) },
             gratuity: { ruleId: gratuityCalc.ruleId, version: gratuityCalc.ruleVersion, ruleType: "GRATUITY", monthlyAccrual: gratuityCalc.monthlyAccrual, statutoryMaxCap: gratuityCalc.statutoryMaxCap },
+            labourCodes: labourCodeCompliance,
             tds: { ruleId: taxResult?.ruleId, version: taxResult.ruleVersion || 1, ruleType: taxResult?.statutoryAct || "TDS_ITA2025", taxYear: taxResult.taxYear, standardDeduction: taxResult.standardDeduction, regime: taxResult.taxRegime },
         },
+        calculatedValues,
+        labourCodeCompliance,
         netPay,
         currency,
         currencySymbol,
@@ -973,6 +1267,49 @@ async function markLeaveEncashmentsPaid(encashmentIds, payrollRef) {
     }
     catch (err) {
         console.warn("[PayrollEngine] markLeaveEncashmentsPaid non-fatal:", err?.message);
+        return 0;
+    }
+}
+/**
+ * Wave 1 A2 Auto-Arrears Hook: Queries pending PayrollArrearEntry records for an employee
+ * so Payroll Runs automatically include retroactive salary-revision arrears in monthly gross.
+ */
+async function queryAndApplyPendingArrears(tenantId, employeeId) {
+    try {
+        const entries = await prisma_1.rawPrisma.payrollArrearEntry.findMany({
+            where: {
+                tenantId,
+                employeeId,
+                status: "pending",
+            },
+            select: { id: true, totalArrearAmount: true },
+        });
+        if (!entries || entries.length === 0) {
+            return { totalArrearAmount: 0, arrearIds: [] };
+        }
+        const totalArrearAmount = Math.round(entries.reduce((s, e) => s + Number(e.totalArrearAmount || 0), 0) * 100) / 100;
+        return {
+            totalArrearAmount,
+            arrearIds: entries.map((e) => e.id),
+        };
+    }
+    catch (err) {
+        console.warn("[PayrollEngine] queryAndApplyPendingArrears non-fatal:", err?.message);
+        return { totalArrearAmount: 0, arrearIds: [] };
+    }
+}
+async function markArrearsPaid(arrearIds, payrollRunId) {
+    if (!arrearIds || arrearIds.length === 0)
+        return 0;
+    try {
+        const res = await prisma_1.rawPrisma.payrollArrearEntry.updateMany({
+            where: { id: { in: arrearIds } },
+            data: { status: "paid", payrollRunId, paidAt: new Date() },
+        });
+        return res.count;
+    }
+    catch (err) {
+        console.warn("[PayrollEngine] markArrearsPaid non-fatal:", err?.message);
         return 0;
     }
 }

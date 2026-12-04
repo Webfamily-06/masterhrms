@@ -47,6 +47,32 @@ const workspace_policy_service_1 = require("../services/workspace-policy.service
 const settings_service_1 = require("../services/settings/settings.service");
 const legal_docs_service_1 = require("../services/legal-docs.service");
 const email_templates_registry_1 = require("../lib/email-templates-registry");
+const whatsapp_embedded_signup_service_1 = require("../services/whatsapp-embedded-signup.service");
+const PLATFORM_URL_KEYS = [
+    "oauthBaseUrl",
+    "frontendBaseUrl",
+    "googleCallbackUrl",
+    "appleCallbackUrl",
+    "facebookCallbackUrl",
+    "linkedinCallbackUrl",
+    "githubCallbackUrl",
+    "microsoftCallbackUrl",
+    "slackCallbackUrl",
+];
+function sanitizeProductionLoopbackUrls(content) {
+    if (process.env.NODE_ENV !== "production" || !content || typeof content !== "object") {
+        return content;
+    }
+    const canonicalOrigin = (0, whatsapp_embedded_signup_service_1.getCanonicalPublicOrigin)();
+    const next = { ...content };
+    for (const key of PLATFORM_URL_KEYS) {
+        const val = next[key];
+        if (typeof val === "string" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(val.trim())) {
+            next[key] = val.trim().replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, canonicalOrigin);
+        }
+    }
+    return next;
+}
 exports.cmsRouter = (0, express_1.Router)();
 // Configuration pages share storage with public CMS content. Authorize them before
 // any legacy relational bridge or generic page mutation can execute.
@@ -124,9 +150,17 @@ exports.cmsRouter.use(async (req, res, next) => {
 exports.cmsRouter.get("/pages", async (req, res) => {
     try {
         const pages = await prisma_1.prisma.cmsPage.findMany({
-            where: req.user?.roles.includes("super_admin") ? {} : {
-                published: true, NOT: [{ slug: { startsWith: "system-" } }, { slug: { startsWith: "tenant-" } }, { slug: { startsWith: "catalog-" } }],
-            },
+            where: req.user?.roles.includes("super_admin")
+                ? { NOT: [{ slug: { startsWith: "enquiry-" } }] }
+                : {
+                    published: true,
+                    NOT: [
+                        { slug: { startsWith: "system-" } },
+                        { slug: { startsWith: "tenant-" } },
+                        { slug: { startsWith: "catalog-" } },
+                        { slug: { startsWith: "enquiry-" } },
+                    ],
+                },
             orderBy: { updatedAt: "desc" },
             select: {
                 id: true,
@@ -831,7 +865,7 @@ exports.cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
                 catch (emailErr) {
                     console.error("Failed to overlay email onto system-platform-settings:", emailErr);
                 }
-                page.content = content;
+                page.content = sanitizeProductionLoopbackUrls(content);
             }
             catch (brandingErr) {
                 console.error("Failed to overlay authoritative branding onto system-platform-settings:", brandingErr);
@@ -1007,7 +1041,7 @@ exports.cmsRouter.put(["/pages/:slug", "/page/:slug"], auth_1.requireAuth, async
                     }
                 }
             }
-            content = mergedContent;
+            content = sanitizeProductionLoopbackUrls(mergedContent);
         }
         const page = await prisma_1.prisma.cmsPage.upsert({
             where: { slug },
@@ -2116,5 +2150,174 @@ exports.cmsRouter.patch("/guides/reorder", auth_1.requireAuth, async (req, res) 
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to reorder resource guides" });
+    }
+});
+// ============================================================================
+// PUBLIC CONTACT & DEMO ENQUIRIES CRUD (/api/cms/enquiries)
+// ============================================================================
+const enquiryCreateSchema = zod_1.z.object({
+    refId: zod_1.z.string().max(64).optional(),
+    mode: zod_1.z.enum(["contact", "demo"]).default("contact"),
+    name: zod_1.z.string().trim().min(1, "Name is required").max(160),
+    email: zod_1.z.string().trim().email("Valid email is required").max(180),
+    company: zod_1.z.string().trim().max(180).optional().default(""),
+    phone: zod_1.z.string().trim().max(48).optional().default(""),
+    headcount: zod_1.z.string().trim().max(64).optional().default("51-250"),
+    interest: zod_1.z.string().trim().max(180).optional().default("Full HRMS & India Payroll"),
+    message: zod_1.z.string().trim().max(4000).optional().default(""),
+    sourceUrl: zod_1.z.string().trim().max(255).optional().default("/contact"),
+});
+const enquiryUpdateSchema = zod_1.z.object({
+    status: zod_1.z.enum(["NEW", "CONTACTED", "DEMO_SCHEDULED", "QUALIFIED", "CLOSED"]).optional(),
+    adminNotes: zod_1.z.string().max(4000).optional(),
+    assignedTo: zod_1.z.string().max(160).optional(),
+});
+// POST /api/cms/enquiries - Public submission from /contact & /book-demo
+exports.cmsRouter.post("/enquiries", async (req, res) => {
+    try {
+        const parsed = enquiryCreateSchema.safeParse(req.body);
+        if (!parsed.success) {
+            return res.status(400).json({
+                error: parsed.error.issues[0]?.message || "Invalid enquiry payload.",
+            });
+        }
+        const d = parsed.data;
+        const refId = (d.refId && /^[A-Z0-9-]+$/i.test(d.refId) ? d.refId : `MHRMS-${Date.now().toString(36).toUpperCase()}`);
+        const slug = `enquiry-${refId.toLowerCase()}-${crypto_1.default.randomBytes(3).toString("hex")}`;
+        const record = await prisma_1.prisma.cmsPage.create({
+            data: {
+                slug,
+                title: `${d.mode === "demo" ? "Demo Request" : "Contact Enquiry"} — ${d.company || d.name}`,
+                metaDescription: d.email,
+                published: false,
+                content: {
+                    refId,
+                    mode: d.mode,
+                    name: d.name,
+                    email: d.email,
+                    company: d.company,
+                    phone: d.phone,
+                    headcount: d.headcount,
+                    interest: d.interest,
+                    message: d.message,
+                    sourceUrl: d.sourceUrl,
+                    status: "NEW",
+                    adminNotes: "",
+                    assignedTo: "",
+                    submittedAt: new Date().toISOString(),
+                },
+            },
+        });
+        return res.status(201).json({
+            success: true,
+            id: record.id,
+            refId,
+            message: "Enquiry received successfully.",
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to save enquiry" });
+    }
+});
+// GET /api/cms/enquiries - Super Admin enquiry inbox
+exports.cmsRouter.get("/enquiries", auth_1.requireAuth, async (req, res) => {
+    try {
+        const isSuper = req.user?.roles.includes("super_admin");
+        if (!isSuper) {
+            return res.status(403).json({ error: "Super Admin access required." });
+        }
+        const rows = await prisma_1.prisma.cmsPage.findMany({
+            where: { slug: { startsWith: "enquiry-" } },
+            orderBy: { createdAt: "desc" },
+        });
+        const enquiries = rows.map((row) => {
+            const c = row.content || {};
+            return {
+                id: row.id,
+                slug: row.slug,
+                refId: c.refId || row.slug.toUpperCase(),
+                mode: c.mode === "demo" ? "demo" : "contact",
+                name: c.name || row.title,
+                email: c.email || row.metaDescription || "",
+                company: c.company || "",
+                phone: c.phone || "",
+                headcount: c.headcount || "",
+                interest: c.interest || "",
+                message: c.message || "",
+                sourceUrl: c.sourceUrl || "/contact",
+                status: c.status || "NEW",
+                adminNotes: c.adminNotes || "",
+                assignedTo: c.assignedTo || "",
+                submittedAt: c.submittedAt || row.createdAt.toISOString(),
+                updatedAt: row.updatedAt.toISOString(),
+            };
+        });
+        return res.json({
+            enquiries,
+            stats: {
+                total: enquiries.length,
+                newCount: enquiries.filter((e) => e.status === "NEW").length,
+                demoCount: enquiries.filter((e) => e.mode === "demo").length,
+                closedCount: enquiries.filter((e) => e.status === "CLOSED" || e.status === "CONTACTED" || e.status === "QUALIFIED").length,
+            },
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to fetch enquiries" });
+    }
+});
+// PATCH /api/cms/enquiries/:id - Update status / internal admin notes
+exports.cmsRouter.patch("/enquiries/:id", auth_1.requireAuth, async (req, res) => {
+    try {
+        const isSuper = req.user?.roles.includes("super_admin");
+        if (!isSuper) {
+            return res.status(403).json({ error: "Super Admin access required." });
+        }
+        const parsed = enquiryUpdateSchema.safeParse(req.body);
+        if (!parsed.success) {
+            return res.status(400).json({ error: "Invalid update payload." });
+        }
+        const existing = await prisma_1.prisma.cmsPage.findUnique({ where: { id: req.params.id } });
+        if (!existing || !existing.slug.startsWith("enquiry-")) {
+            return res.status(404).json({ error: "Enquiry not found." });
+        }
+        const prevContent = existing.content || {};
+        const nextContent = {
+            ...prevContent,
+            ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
+            ...(parsed.data.adminNotes !== undefined ? { adminNotes: parsed.data.adminNotes } : {}),
+            ...(parsed.data.assignedTo !== undefined ? { assignedTo: parsed.data.assignedTo } : {}),
+            lastReviewedBy: req.user?.email || req.user?.userId || "super_admin",
+            lastReviewedAt: new Date().toISOString(),
+        };
+        const updated = await prisma_1.prisma.cmsPage.update({
+            where: { id: existing.id },
+            data: {
+                content: nextContent,
+                updatedBy: req.user?.userId || existing.updatedBy,
+            },
+        });
+        return res.json({ success: true, id: updated.id, content: nextContent });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to update enquiry" });
+    }
+});
+// DELETE /api/cms/enquiries/:id - Delete enquiry
+exports.cmsRouter.delete("/enquiries/:id", auth_1.requireAuth, async (req, res) => {
+    try {
+        const isSuper = req.user?.roles.includes("super_admin");
+        if (!isSuper) {
+            return res.status(403).json({ error: "Super Admin access required." });
+        }
+        const existing = await prisma_1.prisma.cmsPage.findUnique({ where: { id: req.params.id } });
+        if (!existing || !existing.slug.startsWith("enquiry-")) {
+            return res.status(404).json({ error: "Enquiry not found." });
+        }
+        await prisma_1.prisma.cmsPage.delete({ where: { id: existing.id } });
+        return res.json({ success: true, message: "Enquiry deleted successfully." });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete enquiry" });
     }
 });

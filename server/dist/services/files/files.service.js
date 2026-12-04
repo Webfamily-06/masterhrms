@@ -1011,7 +1011,7 @@ class FilesService {
                 }
             }
         }
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        const storageProvider = await storage_provider_factory_1.StorageProviderFactory.getProviderForTenant(file.tenantId || null);
         const isFromTrash = file.status === "TRASHED" || !!file.deletedAt;
         await prisma.$transaction(async (tx) => {
             // If folder has descendants, purge children bottom-up (depth descending)
@@ -1333,6 +1333,7 @@ class FilesService {
             formattedSize: isFolder ? `${item._count.children} items` : FilesService.formatBytes(item.fileSize),
             url: item.url,
             filePath: item.filePath,
+            storageDisk: item.storageDisk,
             folder: item.folder,
             isFolder,
             parentId: item.parentId,
@@ -1369,7 +1370,10 @@ class FilesService {
         }
         const latestVersion = item.versions?.[0];
         const storageKey = latestVersion?.storageKey || item.filePath;
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        const isLegacyLocal = String(item.storageDisk || "").toUpperCase() === "LOCAL";
+        const storageProvider = isLegacyLocal
+            ? storage_provider_factory_1.StorageProviderFactory.getLocalProvider()
+            : await storage_provider_factory_1.StorageProviderFactory.getProviderForTenant(item.tenantId || null);
         const expiresIn = options.expiresInSeconds || 300;
         const signedUrl = await storageProvider.getSignedDownloadUrl(storageKey, item.fileName, expiresIn);
         if (options.tenantId) {
@@ -1397,7 +1401,10 @@ class FilesService {
         }
         const latestVersion = item.versions?.[0];
         const storageKey = latestVersion?.storageKey || item.filePath;
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        const isLegacyLocal = String(item.storageDisk || "").toUpperCase() === "LOCAL";
+        const storageProvider = isLegacyLocal
+            ? storage_provider_factory_1.StorageProviderFactory.getLocalProvider()
+            : await storage_provider_factory_1.StorageProviderFactory.getProviderForTenant(item.tenantId || null);
         const expiresIn = options.expiresInSeconds || 300;
         const signedUrl = await storageProvider.getSignedPreviewUrl(storageKey, item.mimeType, expiresIn);
         if (options.tenantId) {

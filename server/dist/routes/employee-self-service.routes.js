@@ -21,10 +21,43 @@ const employee_change_request_service_1 = require("../services/employee-change-r
 const reporting_manager_change_service_1 = require("../services/reporting-manager-change.service");
 const leave_service_1 = require("../services/leave.service");
 exports.employeeSelfServiceRouter = (0, express_1.Router)();
-// Apply auth, workspace tenant context, and employee resolution to all /api/v1/me/* endpoints
+// Apply auth and workspace tenant context to all /api/v1/me/* endpoints,
+// and run requireEmployee ONLY on paths handled directly by employeeSelfServiceRouter
+// so delegated routers (platformFoundationRouter, meAssetsRouter, meDocumentsRouter, etc.) are never blocked.
 exports.employeeSelfServiceRouter.use(auth_1.requireAuth);
 exports.employeeSelfServiceRouter.use(tenant_context_middleware_1.resolveTenantContext);
-exports.employeeSelfServiceRouter.use(employee_context_middleware_1.requireEmployee);
+const ESS_DIRECT_PREFIXES = [
+    "/profile",
+    "/dashboard",
+    "/attendance/check-in",
+    "/attendance/check-out",
+    "/regularizations",
+    "/leaves",
+    "/leave-balance",
+    "/payslips",
+    "/tax-declaration",
+    "/okrs",
+    "/awards",
+    "/trainings",
+    "/documents/request",
+    "/document-requests",
+    "/assets/request",
+    "/assets-overview",
+    "/resignation",
+    "/tickets",
+    "/team",
+    "/organization",
+    "/employees",
+    "/finance-widgets",
+    "/widgets",
+    "/live-activities",
+];
+exports.employeeSelfServiceRouter.use((req, res, next) => {
+    const handlesPath = ESS_DIRECT_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`));
+    if (!handlesPath)
+        return next();
+    return employee_context_middleware_1.requireEmployee(req, res, next);
+});
 /**
  * GET /api/v1/me/profile
  * Returns the caller's full personal and employment profile with sensitive fields masked.
@@ -1490,10 +1523,10 @@ exports.employeeSelfServiceRouter.get("/trainings", async (req, res) => {
     }
 });
 /**
- * GET /api/v1/me/documents
- * Returns employee document requests and letters
+ * GET /api/v1/me/document-requests
+ * Legacy document request list (kept distinct from /me/documents which serves CompanyDocument[]).
  */
-exports.employeeSelfServiceRouter.get("/documents", async (req, res) => {
+exports.employeeSelfServiceRouter.get("/document-requests", async (req, res) => {
     const db = prisma_1.rawPrisma || prisma_1.prisma;
     const employeeId = req.employee.id;
     try {
@@ -1545,10 +1578,10 @@ exports.employeeSelfServiceRouter.post("/documents/request", async (req, res) =>
 // PHASE E5: ASSETS, RESIGNATION & HELPDESK
 // ==========================================
 /**
- * GET /api/v1/me/assets
- * Lists assigned physical assets and pending equipment requests
+ * GET /api/v1/me/assets-overview
+ * Legacy summary of assigned physical assets and pending equipment requests (distinct from GET /me/assets flat assignments)
  */
-exports.employeeSelfServiceRouter.get("/assets", async (req, res) => {
+exports.employeeSelfServiceRouter.get("/assets-overview", async (req, res) => {
     const db = prisma_1.rawPrisma || prisma_1.prisma;
     const employeeId = req.employee.id;
     try {
@@ -2307,13 +2340,17 @@ exports.employeeSelfServiceRouter.get("/organization/announcements", async (req,
     const { tab = "all", category, search } = req.query;
     try {
         const now = new Date();
+        const andFilters = [
+            {
+                OR: [
+                    { targetType: "all_company" },
+                    ...(departmentId ? [{ targetType: "department", targetDepartmentId: departmentId }] : []),
+                    ...(branchId ? [{ targetType: "branch", targetBranchId: branchId }] : []),
+                ],
+            },
+        ];
         const where = {
             tenantId,
-            OR: [
-                { targetType: "all_company" },
-                ...(departmentId ? [{ targetType: "department", targetDepartmentId: departmentId }] : []),
-                ...(branchId ? [{ targetType: "branch", targetBranchId: branchId }] : []),
-            ],
         };
         if (tab === "high_priority") {
             where.status = "published";
@@ -2326,10 +2363,12 @@ exports.employeeSelfServiceRouter.get("/organization/announcements", async (req,
             where.isPinned = true;
         }
         else if (tab === "upcoming") {
-            where.OR = [
-                { status: "scheduled" },
-                { publishDate: { gt: now } },
-            ];
+            andFilters.push({
+                OR: [
+                    { status: "scheduled" },
+                    { publishDate: { gt: now } },
+                ],
+            });
         }
         else {
             // "all" - standard active published feed
@@ -2337,23 +2376,24 @@ exports.employeeSelfServiceRouter.get("/organization/announcements", async (req,
             where.publishDate = { lte: now };
         }
         if (category && category !== "all") {
-            where.OR = [
-                { category: String(category) },
-                { categoryId: String(category) },
-            ];
+            andFilters.push({
+                OR: [
+                    { category: String(category) },
+                    { categoryId: String(category) },
+                ],
+            });
         }
         if (search) {
             const q = String(search);
-            where.AND = [
-                {
-                    OR: [
-                        { title: { contains: q, mode: "insensitive" } },
-                        { summary: { contains: q, mode: "insensitive" } },
-                        { content: { contains: q, mode: "insensitive" } },
-                    ],
-                },
-            ];
+            andFilters.push({
+                OR: [
+                    { title: { contains: q, mode: "insensitive" } },
+                    { summary: { contains: q, mode: "insensitive" } },
+                    { content: { contains: q, mode: "insensitive" } },
+                ],
+            });
         }
+        where.AND = andFilters;
         const announcements = await db.announcement.findMany({
             where,
             include: {
@@ -2399,6 +2439,13 @@ exports.employeeSelfServiceRouter.post("/organization/announcements/:id/view", a
     const employeeId = req.employee.id;
     const announcementId = req.params.id;
     try {
+        const owned = await db.announcement.findFirst({
+            where: { id: announcementId, tenantId },
+            select: { id: true },
+        });
+        if (!owned) {
+            return res.status(404).json({ error: "Announcement not found in your organization." });
+        }
         await db.announcementView.upsert({
             where: {
                 announcementId_employeeId: {
@@ -2417,8 +2464,8 @@ exports.employeeSelfServiceRouter.post("/organization/announcements/:id/view", a
                 lastViewedAt: new Date(),
             },
         });
-        await db.announcement.update({
-            where: { id: announcementId },
+        await db.announcement.updateMany({
+            where: { id: announcementId, tenantId },
             data: { viewCount: { increment: 1 } },
         });
         return res.json({ success: true, message: "Announcement view recorded" });
@@ -2437,6 +2484,13 @@ exports.employeeSelfServiceRouter.post("/organization/announcements/:id/acknowle
     const employeeId = req.employee.id;
     const announcementId = req.params.id;
     try {
+        const owned = await db.announcement.findFirst({
+            where: { id: announcementId, tenantId },
+            select: { id: true },
+        });
+        if (!owned) {
+            return res.status(404).json({ error: "Announcement not found in your organization." });
+        }
         const existing = await db.announcementAcknowledgement.findUnique({
             where: {
                 announcementId_employeeId: {

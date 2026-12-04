@@ -843,7 +843,7 @@ class StorageRetentionService {
                 },
             });
         (0, socket_1.broadcastToTenant)(tenantId, "retention:job:started", { jobId: job.id });
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        const storageProvider = await storage_provider_factory_1.StorageProviderFactory.getProviderForTenant(tenantId);
         let deletedCount = 0;
         let deletedBytes = BigInt(0);
         let skippedCount = 0;

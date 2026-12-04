@@ -17,6 +17,9 @@ const auth_helpers_1 = require("../lib/auth-helpers");
 const limits_1 = require("../middleware/limits");
 const audit_service_1 = require("../services/audit.service");
 const reporting_hierarchy_validator_1 = require("../lib/reporting-hierarchy-validator");
+const email_1 = require("../lib/email");
+const whatsapp_template_service_1 = require("../services/whatsapp-template.service");
+const workspace_host_1 = require("../lib/workspace-host");
 exports.employeesRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context on all employee endpoints
 exports.employeesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -138,6 +141,8 @@ function parseEmploymentType(type) {
         return "contract";
     if (t === "intern" || t === "internship")
         return "intern";
+    if (t === "fixed_term" || t === "fixedterm" || t === "fixed-term" || t === "fte")
+        return "fixed_term";
     return "full_time";
 }
 /**
@@ -257,7 +262,7 @@ exports.employeesRouter.get("/", auth_1.requireAuth, async (req, res) => {
 exports.employeesRouter.post("/", auth_1.requireAuth, (0, auth_1.requirePermission)("hrm.employees.create"), (0, limits_1.requireWithinLimit)("seats"), async (req, res) => {
     try {
         const tenantId = await getTenantId(req);
-        const { firstName, lastName, email, phone, position, employeeCode, branchId, departmentId, designationId, managerId, employmentType, salary, joinedAt, avatarUrl, password, createLoginAccount, userRole, workspaceRole, roleId, pan, aadhaar, uan, esiNumber, bankName, bankAccount, bankIfsc, bankBranch, dateOfBirth, gender, taxRegime, state, pfEligible, esiEligible, ptEligible, tdsEligible, } = req.body;
+        const { firstName, lastName, email, phone, position, employeeCode, branchId, departmentId, designationId, managerId, employmentType, contractEndDate, appointmentLetterIssuedAt, appointmentLetterNumber, salary, joinedAt, avatarUrl, password, createLoginAccount, userRole, workspaceRole, roleId, pan, aadhaar, uan, esiNumber, bankName, bankAccount, bankIfsc, bankBranch, dateOfBirth, gender, taxRegime, state, pfEligible, esiEligible, ptEligible, tdsEligible, } = req.body;
         const shouldCreateLogin = createLoginAccount !== false;
         if (shouldCreateLogin && (!password || String(password).trim().length < 6)) {
             return res.status(400).json({
@@ -313,6 +318,9 @@ exports.employeesRouter.post("/", auth_1.requireAuth, (0, auth_1.requirePermissi
                     designationId: designationId || null,
                     managerId: managerId || null,
                     employmentType: parseEmploymentType(employmentType),
+                    contractEndDate: contractEndDate && !isNaN(Date.parse(contractEndDate)) ? new Date(contractEndDate) : null,
+                    appointmentLetterIssuedAt: appointmentLetterIssuedAt && !isNaN(Date.parse(appointmentLetterIssuedAt)) ? new Date(appointmentLetterIssuedAt) : null,
+                    appointmentLetterNumber: appointmentLetterNumber ? String(appointmentLetterNumber).trim() : null,
                     status: parseEmployeeStatus(req.body.status),
                     salary: salary ? Number(salary) : null,
                     joinedAt: joinedAt ? new Date(joinedAt) : new Date(),
@@ -348,6 +356,56 @@ exports.employeesRouter.post("/", auth_1.requireAuth, (0, auth_1.requirePermissi
             });
             return created;
         }, { timeout: 30000, maxWait: 10000 });
+        // Non-blocking New Employee Created Email + WhatsApp onboarding dispatch
+        void (async () => {
+            try {
+                const tenantRecord = await prisma_1.prisma.tenant.findUnique({
+                    where: { id: tenantId },
+                    select: { name: true, slug: true },
+                });
+                const companyName = tenantRecord?.name || "Organization Workspace";
+                const loginUrl = `${(tenantRecord?.slug ? (0, workspace_host_1.getWorkspaceUrl)(tenantRecord.slug) : "https://www.masterhrms.com").replace(/\/+$/, "")}/auth`;
+                const fullNameStr = `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || employee.email;
+                const roleLabel = employee.designation?.name || employee.position || "Employee";
+                const deptLabel = employee.department?.name || "General Operations";
+                const empCode = employee.employeeCode || "Assigned";
+                if (employee.email && employee.email.includes("@")) {
+                    await (0, email_1.sendSubscriptionLifecycleEmail)({
+                        toEmail: employee.email,
+                        templateId: "org-user-created",
+                        tenantId,
+                        scope: "TENANT",
+                        variables: {
+                            company_name: companyName,
+                            user_name: fullNameStr,
+                            user_role: roleLabel,
+                            department_name: deptLabel,
+                            employee_code: empCode,
+                            login_url: loginUrl,
+                            login_email: employee.email,
+                            password: "Use your workspace invite or Forgot Password to set your password",
+                        },
+                    }).catch(() => { });
+                }
+                const rawPhone = String(employee.phone || "").replace(/[^\d]/g, "");
+                if (rawPhone.length >= 10) {
+                    const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+                    await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                        eventKey: "org.user_created",
+                        toPhone: waPhone,
+                        variables: {
+                            user_name: fullNameStr,
+                            company_name: companyName,
+                            user_role: roleLabel,
+                            department_name: deptLabel,
+                            login_url: loginUrl,
+                            login_email: employee.email,
+                        },
+                    }).catch(() => { });
+                }
+            }
+            catch { }
+        })();
         return res.status(201).json(employee);
     }
     catch (err) {
@@ -367,7 +425,7 @@ exports.employeesRouter.post("/", auth_1.requireAuth, (0, auth_1.requirePermissi
 exports.employeesRouter.put("/:id", auth_1.requireAuth, (0, auth_1.requirePermission)("hrm.employees.edit"), (0, validate_middleware_1.validateBody)(employee_schema_1.updateEmployeeSchema), async (req, res) => {
     try {
         const { id } = req.params;
-        const { firstName, lastName, email, phone, position, employeeCode, branchId, departmentId, designationId, managerId, employmentType, status, salary, joinedAt, avatarUrl, pan, aadhaar, uan, esiNumber, bankName, bankAccount, bankIfsc, bankBranch, dateOfBirth, gender, taxRegime, state, pfEligible, esiEligible, ptEligible, tdsEligible, } = req.body;
+        const { firstName, lastName, email, phone, position, employeeCode, branchId, departmentId, designationId, managerId, employmentType, contractEndDate, appointmentLetterIssuedAt, appointmentLetterNumber, status, salary, joinedAt, avatarUrl, pan, aadhaar, uan, esiNumber, bankName, bankAccount, bankIfsc, bankBranch, dateOfBirth, gender, taxRegime, state, pfEligible, esiEligible, ptEligible, tdsEligible, } = req.body;
         const tenantId = req.user?.tenantId;
         const isSuperAdmin = req.user?.roles?.includes("super_admin");
         const existingEmp = await prisma_1.prisma.employee.findUnique({
@@ -445,6 +503,9 @@ exports.employeesRouter.put("/:id", auth_1.requireAuth, (0, auth_1.requirePermis
                         ...(designationId !== undefined && { designationId: designationId || null }),
                         managerId: managerId || null,
                         employmentType: employmentType ? parseEmploymentType(employmentType) : undefined,
+                        ...(contractEndDate !== undefined && { contractEndDate: contractEndDate && !isNaN(Date.parse(contractEndDate)) ? new Date(contractEndDate) : null }),
+                        ...(appointmentLetterIssuedAt !== undefined && { appointmentLetterIssuedAt: appointmentLetterIssuedAt && !isNaN(Date.parse(appointmentLetterIssuedAt)) ? new Date(appointmentLetterIssuedAt) : null }),
+                        ...(appointmentLetterNumber !== undefined && { appointmentLetterNumber: appointmentLetterNumber ? String(appointmentLetterNumber).trim() : null }),
                         status: newStatus,
                         salary: salary !== undefined && salary !== "" && !isNaN(Number(salary)) ? Number(salary) : undefined,
                         joinedAt: joinedAt && !isNaN(Date.parse(joinedAt)) ? new Date(joinedAt) : undefined,
@@ -521,6 +582,9 @@ exports.employeesRouter.put("/:id", auth_1.requireAuth, (0, auth_1.requirePermis
                 ...(designationId !== undefined && { designationId: designationId || null }),
                 managerId: managerId || null,
                 employmentType: employmentType ? parseEmploymentType(employmentType) : undefined,
+                ...(contractEndDate !== undefined && { contractEndDate: contractEndDate && !isNaN(Date.parse(contractEndDate)) ? new Date(contractEndDate) : null }),
+                ...(appointmentLetterIssuedAt !== undefined && { appointmentLetterIssuedAt: appointmentLetterIssuedAt && !isNaN(Date.parse(appointmentLetterIssuedAt)) ? new Date(appointmentLetterIssuedAt) : null }),
+                ...(appointmentLetterNumber !== undefined && { appointmentLetterNumber: appointmentLetterNumber ? String(appointmentLetterNumber).trim() : null }),
                 status: newStatus,
                 salary: salary !== undefined && salary !== "" && !isNaN(Number(salary)) ? Number(salary) : undefined,
                 joinedAt: joinedAt && !isNaN(Date.parse(joinedAt)) ? new Date(joinedAt) : undefined,

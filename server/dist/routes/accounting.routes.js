@@ -12,7 +12,7 @@ const entitlements_1 = require("../middleware/entitlements");
 const bank_reconciliation_service_1 = require("../services/bank-reconciliation.service");
 exports.accountingRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context and Product Finance Entitlement on all accounting endpoints
-exports.accountingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("product_finance"));
+exports.accountingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("finance"));
 // Standard 17 Seed Accounts
 const DEFAULT_ACCOUNTS = [
     { code: "1010", name: "Petty Cash Fund", type: "asset", category: "current_asset" },

@@ -243,7 +243,7 @@ export class EntityChatBridgeService {
     tenantId: string;
     category: EntityChatCategory;
     sourceEntityId: string;
-    senderUserId: string;
+    senderUserId?: string | null;
     senderName: string;
     senderAvatar?: string | null;
     content: string;
@@ -251,13 +251,14 @@ export class EntityChatBridgeService {
     isSystemEvent?: boolean;
     eventType?: string | null;
   }) {
+    const cleanSenderId = params.senderUserId ? String(params.senderUserId).trim() : "";
     const ens = await this.ensureEntityChatGroup({
       tenantId: params.tenantId,
       category: params.category,
       sourceEntityId: params.sourceEntityId,
       name: `${params.category} Discussion`,
-      ownerUserId: params.senderUserId,
-      memberUserIds: [params.senderUserId],
+      ownerUserId: cleanSenderId || undefined,
+      memberUserIds: cleanSenderId ? [cleanSenderId] : [],
     });
     if (!ens) {
       throw new Error("Could not resolve linked ChatGroup.");
@@ -282,7 +283,7 @@ export class EntityChatBridgeService {
       data: {
         tenantId: params.tenantId,
         threadId,
-        senderId: params.senderUserId,
+        senderId: cleanSenderId || String(group.ownerId || "system"),
         senderName: params.senderName,
         senderAvatar: params.senderAvatar || null,
         content: params.content,

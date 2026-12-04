@@ -8,6 +8,7 @@ const notification_service_1 = require("./notification.service");
 const attendance_service_1 = require("./attendance.service");
 const socket_1 = require("../socket");
 const sandwich_leave_service_1 = require("./sandwich-leave.service");
+const calendar_sync_service_1 = require("./ecosystem/calendar-sync.service");
 class LeaveHttpError extends Error {
     status;
     code;
@@ -1855,6 +1856,24 @@ class LeaveService {
             entityId: requestId,
             metadata: { comments, employeeId: request.employeeId, days: Number(request.days), isCompOff },
         }).catch(() => { });
+        if (!options?.tx) {
+            const empName = [request.employee?.firstName, request.employee?.lastName].filter(Boolean).join(" ") || "Employee";
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                userId: request.employee?.userId ||
+                    (reviewerId === "SYSTEM_POLICY_AUTO_APPROVAL" ? undefined : reviewerId),
+                sourceModule: "hrms_leave",
+                sourceId: requestId,
+                sourceUrl: "/me/leave/applications",
+                title: `Leave: ${empName} (${request.leaveType?.name || "Leave"})`,
+                description: `${request.days} day(s)${request.reason ? ` - ${request.reason}` : ""}`,
+                startDate: request.startDate,
+                endDate: request.endDate,
+                allDay: true,
+                category: "leave",
+                participantUserIds: request.employee?.userId ? [request.employee.userId] : [],
+            }).catch(() => { });
+        }
         return approved;
     }
     /**
@@ -2144,6 +2163,11 @@ class LeaveService {
             metadata: { reason, employeeId: request.employeeId, days: Number(request.days), isCompOff },
         }).catch(() => { });
         (0, socket_1.broadcastToTenant)(tenantId, "leave.cancelled", { id: requestId, employeeId: request.employeeId });
+        await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+            tenantId,
+            sourceModule: "hrms_leave",
+            sourceId: requestId,
+        }).catch(() => { });
         return cancelled;
     }
     /**

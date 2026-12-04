@@ -123,7 +123,8 @@ export class CommerceFulfillmentService {
     const db = rawPrisma || prisma;
     const { orderId, tenantId, actorId } = params;
 
-    return await db.$transaction(async (tx: any) => {
+    return await (async () => {
+      const result = await db.$transaction(async (tx: any) => {
       // 1. Acquire row lock on CommerceOrder to serialize concurrent fulfillment workers
       const orderRows: any[] = await tx.$queryRawUnsafe(
         `SELECT * FROM commerce_orders WHERE id = $1 FOR UPDATE;`,
@@ -481,8 +482,10 @@ export class CommerceFulfillmentService {
         alreadyFulfilled: false,
         provisioned,
       };
-    });
-    invalidateTenantCaches(orderTenantId);
+      });
+      if (result?.tenantId) invalidateTenantCaches(result.tenantId);
+      return result;
+    })();
   }
 
   /**

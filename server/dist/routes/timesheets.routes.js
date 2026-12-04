@@ -5,6 +5,7 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const tenant_1 = require("../lib/tenant");
 const pagination_1 = require("../lib/pagination");
 const socket_1 = require("../socket");
 exports.timesheetsRouter = (0, express_1.Router)();
@@ -16,9 +17,11 @@ exports.timesheetsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.res
  */
 exports.timesheetsRouter.get("/", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const isEmployee = req.user?.roles?.includes("employee") || req.user?.workspaceRole === "employee";
-        const { status, employeeId, projectId } = req.query;
+        const { status, employeeId, projectId, taskId } = req.query;
         const pagination = (0, pagination_1.parsePagination)(req.query, ["createdAt", "date", "hours", "status"]);
         const where = { tenantId };
         if (isEmployee) {
@@ -38,6 +41,8 @@ exports.timesheetsRouter.get("/", async (req, res) => {
             where.status = String(status);
         if (projectId && projectId !== "all")
             where.projectId = String(projectId);
+        if (taskId)
+            where.taskId = String(taskId);
         const [total, timesheets] = await Promise.all([
             prisma_1.prisma.timesheet.count({ where }),
             prisma_1.prisma.timesheet.findMany({
@@ -91,7 +96,9 @@ exports.timesheetsRouter.get("/", async (req, res) => {
  */
 exports.timesheetsRouter.post("/", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { date, hours, projectId, taskId, description } = req.body;
         if (!date || hours === undefined) {
             return res.status(400).json({ error: "Date and hours are required." });
@@ -157,7 +164,9 @@ exports.timesheetsRouter.post("/", async (req, res) => {
  */
 exports.timesheetsRouter.put("/:id/approve", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const timesheet = await prisma_1.prisma.timesheet.findFirst({
             where: { id, tenantId },
@@ -188,7 +197,9 @@ exports.timesheetsRouter.put("/:id/approve", async (req, res) => {
  */
 exports.timesheetsRouter.put("/:id/reject", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const { reason } = req.body;
         const timesheet = await prisma_1.prisma.timesheet.findFirst({
@@ -220,7 +231,9 @@ exports.timesheetsRouter.put("/:id/reject", async (req, res) => {
  */
 exports.timesheetsRouter.delete("/:id", async (req, res) => {
     try {
-        const tenantId = req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const { id } = req.params;
         const timesheet = await prisma_1.prisma.timesheet.findFirst({
             where: { id, tenantId },

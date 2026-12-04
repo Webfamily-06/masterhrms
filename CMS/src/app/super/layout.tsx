@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { SuperShell } from '@/src/components/layout/SuperShell';
 import { Metadata } from 'next';
 
@@ -24,7 +25,9 @@ export default function SuperLayout({ children }: { children: React.ReactNode })
           __html: `(() => { try { const d = document.documentElement; d.classList.add('sidebar-no-transition'); const b = document.body; if (b) { const fv = localStorage.getItem('master_super_full_view') === 'true'; const c = localStorage.getItem('master_super_sidebar_collapsed') === 'true'; if (fv) { b.classList.add('full-view', 'full-width'); b.classList.remove('mini-sidebar', 'expand-menu'); } else if (c) { b.classList.add('mini-sidebar'); b.classList.remove('full-view', 'full-width'); } } requestAnimationFrame(() => { requestAnimationFrame(() => { d.classList.remove('sidebar-no-transition'); }); }); } catch {} })();`,
         }}
       />
-      <SuperShell>{children}</SuperShell>
+      <Suspense fallback={<div className="min-h-screen bg-background" />}>
+        <SuperShell>{children}</SuperShell>
+      </Suspense>
     </>
   );
 }

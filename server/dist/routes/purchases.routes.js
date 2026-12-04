@@ -27,7 +27,7 @@ class PurchaseStatusRaceError extends Error {
     }
 }
 // Enforce Request-Scoped Tenant Context and Product POS Entitlement on all purchase endpoints
-exports.purchasesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("product_pos"));
+exports.purchasesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
 /**
  * GET /api/purchases
  * List all purchase orders & goods receipt notes (Stocky Rule 0: Universal Query Contract)

@@ -53,6 +53,118 @@ function getTenant(req, res) {
     }
     return tenantId;
 }
+const RECRUITMENT_DASHBOARD_ROLES = [
+    "superadmin",
+    "admin",
+    "tenantadmin",
+    "workspaceadmin",
+    "organizationadmin",
+    "owner",
+    "hradmin",
+    "hr",
+    "hrmanager",
+    "manager",
+    "recruiter",
+    "talentacquisition",
+    "recruitmentmanager",
+];
+const PAYROLL_DASHBOARD_ROLES = [
+    "superadmin",
+    "admin",
+    "tenantadmin",
+    "workspaceadmin",
+    "organizationadmin",
+    "owner",
+    "hradmin",
+    "hr",
+    "hrmanager",
+    "payroll",
+    "payrolladmin",
+    "payrollmanager",
+    "finance",
+    "financepayroll",
+    "accountant",
+];
+function hasAuthorizedRole(req, allowedNormalized) {
+    const rawRoles = [
+        ...(Array.isArray(req.user?.roles) ? req.user.roles : []),
+        ...(req.user?.role ? [req.user.role] : []),
+    ];
+    if (rawRoles.length === 0)
+        return false;
+    const normalized = rawRoles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+    return normalized.some((r) => allowedNormalized.includes(r));
+}
+function toNum(v) {
+    if (v === null || v === undefined || v === "")
+        return 0;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+}
+function pctDelta(curr, prev) {
+    if (prev === null || prev <= 0)
+        return null;
+    return Math.round(((curr - prev) / prev) * 1000) / 10;
+}
+function extractBreakdownSum(breakdown, keywords, targetType) {
+    if (!breakdown)
+        return 0;
+    let total = 0;
+    if (Array.isArray(breakdown)) {
+        for (const item of breakdown) {
+            if (!item || typeof item !== "object")
+                continue;
+            const itemType = String(item.type || "").toLowerCase();
+            if (targetType && itemType && itemType !== targetType)
+                continue;
+            const label = `${item.code || ""} ${item.name || ""} ${item.label || ""}`.toLowerCase();
+            if (keywords.length === 0 || keywords.some((k) => label.includes(k))) {
+                total += Math.abs(toNum(item.amount ?? item.value ?? item.monthlyAmount));
+            }
+        }
+        return total;
+    }
+    if (typeof breakdown === "object") {
+        const nestedLists = [
+            { key: "earnings", type: "earning" },
+            { key: "allowances", type: "earning" },
+            { key: "deductions", type: "deduction" },
+            { key: "components", type: undefined },
+            { key: "items", type: undefined },
+        ];
+        let handledNested = false;
+        for (const { key, type } of nestedLists) {
+            if (Array.isArray(breakdown[key])) {
+                handledNested = true;
+                if (!targetType || !type || targetType === type) {
+                    total += extractBreakdownSum(breakdown[key], keywords, targetType);
+                }
+            }
+            else if (breakdown[key] && typeof breakdown[key] === "object") {
+                handledNested = true;
+                if (!targetType || !type || targetType === type) {
+                    for (const [k, val] of Object.entries(breakdown[key])) {
+                        const lk = k.toLowerCase();
+                        if (keywords.length === 0 || keywords.some((kw) => lk.includes(kw))) {
+                            total += Math.abs(toNum(val));
+                        }
+                    }
+                }
+            }
+        }
+        if (!handledNested) {
+            for (const [k, val] of Object.entries(breakdown)) {
+                if (typeof val === "number" || typeof val === "string") {
+                    const lk = k.toLowerCase();
+                    if (keywords.length === 0 || keywords.some((kw) => lk.includes(kw))) {
+                        total += Math.abs(toNum(val));
+                    }
+                }
+            }
+        }
+    }
+    return total;
+}
 /**
  * Helper to retry transient database pool connection drops (e.g. Supabase PgBouncer P1001)
  */
@@ -1178,23 +1290,329 @@ exports.dashboardRouter.get("/recruitment", async (req, res) => {
     const tenantId = getTenant(req, res);
     if (!tenantId)
         return;
+    if (!hasAuthorizedRole(req, RECRUITMENT_DASHBOARD_ROLES)) {
+        return res.status(403).json({ error: "Forbidden: Insufficient role permissions for this dashboard." });
+    }
     try {
-        const [openJobsCount, totalCandidatesCount, hiredCount, recentCandidates,] = await Promise.all([
-            prisma_1.prisma.jobPosting.count({ where: { tenantId, status: "published" } }),
-            prisma_1.prisma.jobCandidate.count({ where: { tenantId } }),
-            prisma_1.prisma.jobCandidate.count({ where: { tenantId, stage: "hired" } }),
-            prisma_1.prisma.jobCandidate.findMany({
+        const period = String(req.query.period || "all").toLowerCase();
+        const now = new Date();
+        let sinceDate = null;
+        if (period === "30d") {
+            sinceDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+        }
+        else if (period === "90d") {
+            sinceDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
+        }
+        else if (period === "12m") {
+            sinceDate = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+        }
+        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+        const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+        const candidateDateFilter = sinceDate ? { createdAt: { gte: sinceDate } } : {};
+        const [tenant, jobPostings, candidates, upcomingInterviews, offers, departments,] = await Promise.all([
+            withRetry(() => prisma_1.rawPrisma.tenant.findUnique({
+                where: { id: tenantId },
+                select: { id: true, name: true, slug: true, currency: true, timezone: true },
+            })).catch(() => null),
+            withRetry(() => prisma_1.prisma.jobPosting.findMany({
                 where: { tenantId },
+                orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
+                include: {
+                    department: { select: { id: true, name: true } },
+                    jobLocation: { select: { name: true } },
+                    type: { select: { name: true } },
+                    _count: { select: { candidates: true } },
+                },
+            })),
+            withRetry(() => prisma_1.prisma.jobCandidate.findMany({
+                where: { tenantId, ...candidateDateFilter },
                 orderBy: { createdAt: "desc" },
-                take: 5,
-                include: { jobPosting: { select: { title: true } } },
-            }),
+                include: {
+                    jobPosting: {
+                        select: {
+                            id: true,
+                            title: true,
+                            status: true,
+                            departmentId: true,
+                            department: { select: { id: true, name: true } },
+                        },
+                    },
+                    source: { select: { name: true } },
+                    interviews: {
+                        select: { scheduledAt: true, status: true },
+                        orderBy: { scheduledAt: "asc" },
+                        take: 1,
+                    },
+                    offers: {
+                        select: { sentAt: true, respondedAt: true, status: true, createdAt: true },
+                        orderBy: { createdAt: "desc" },
+                        take: 1,
+                    },
+                },
+            })),
+            withRetry(() => prisma_1.prisma.jobCandidateInterview.findMany({
+                where: {
+                    candidate: { tenantId },
+                    scheduledAt: { gte: startOfToday },
+                    status: { notIn: ["cancelled", "completed"] },
+                },
+                orderBy: { scheduledAt: "asc" },
+                take: 10,
+                include: {
+                    candidate: {
+                        select: {
+                            id: true,
+                            fullName: true,
+                            jobPosting: { select: { title: true } },
+                        },
+                    },
+                    interviewer: { select: { firstName: true, lastName: true } },
+                },
+            })),
+            withRetry(() => prisma_1.prisma.candidateOffer.findMany({
+                where: { tenantId, ...candidateDateFilter },
+                select: { id: true, status: true, sentAt: true, respondedAt: true, createdAt: true },
+            })),
+            withRetry(() => prisma_1.prisma.department.findMany({
+                where: { tenantId },
+                select: { id: true, name: true },
+                orderBy: { name: "asc" },
+            })),
         ]);
+        const publishedJobs = jobPostings.filter((j) => String(j.status).toLowerCase() === "published");
+        const publishedJobIds = new Set(publishedJobs.map((j) => j.id));
+        const classifyStage = (c) => {
+            const s = String(c.stage || "applied").toLowerCase().trim();
+            const hired = ["hired", "joined", "onboarded"].includes(s);
+            const offered = hired || ["offer", "offered"].includes(s) || (c.offers && c.offers.length > 0);
+            const interviewed = offered ||
+                ["interview", "interviewing", "interviewed"].includes(s) ||
+                (c.interviews && c.interviews.length > 0);
+            const shortlisted = interviewed || ["shortlisted", "screening", "assessment", "technical"].includes(s);
+            return { applied: true, shortlisted, interviewed, offered, hired };
+        };
+        const totalCandidates = candidates.length;
+        let shortlistedTotal = 0;
+        let interviewedTotal = 0;
+        let offeredCandidatesTotal = 0;
+        let hiredTotal = 0;
+        let careerApplicantsCount = 0;
+        const deptMap = new Map();
+        for (const job of publishedJobs) {
+            const deptId = job.department?.id || "general";
+            const deptName = job.department?.name || "General";
+            const existing = deptMap.get(deptId) || {
+                departmentId: deptId,
+                departmentName: deptName,
+                openJobs: 0,
+                applicants: 0,
+                shortlisted: 0,
+                interviewed: 0,
+                offered: 0,
+                hired: 0,
+            };
+            existing.openJobs += 1;
+            deptMap.set(deptId, existing);
+        }
+        const hireDurations = [];
+        const applyToInterviewDurations = [];
+        const interviewToOfferDurations = [];
+        const offerToHireDurations = [];
+        for (const c of candidates) {
+            const flags = classifyStage(c);
+            if (flags.shortlisted)
+                shortlistedTotal += 1;
+            if (flags.interviewed)
+                interviewedTotal += 1;
+            if (flags.offered)
+                offeredCandidatesTotal += 1;
+            if (flags.hired)
+                hiredTotal += 1;
+            const sourceLower = String(c.source?.name || "").toLowerCase();
+            if (publishedJobIds.has(c.jobPostingId) || sourceLower.includes("career") || sourceLower.includes("portal")) {
+                careerApplicantsCount += 1;
+            }
+            const deptId = c.jobPosting?.department?.id || "general";
+            const deptName = c.jobPosting?.department?.name || "General";
+            const bucket = deptMap.get(deptId) || {
+                departmentId: deptId,
+                departmentName: deptName,
+                openJobs: 0,
+                applicants: 0,
+                shortlisted: 0,
+                interviewed: 0,
+                offered: 0,
+                hired: 0,
+            };
+            bucket.applicants += 1;
+            if (flags.shortlisted)
+                bucket.shortlisted += 1;
+            if (flags.interviewed)
+                bucket.interviewed += 1;
+            if (flags.offered)
+                bucket.offered += 1;
+            if (flags.hired)
+                bucket.hired += 1;
+            deptMap.set(deptId, bucket);
+            const firstInterview = c.interviews?.[0];
+            const latestOffer = c.offers?.[0];
+            if (firstInterview?.scheduledAt) {
+                const diffDays = (new Date(firstInterview.scheduledAt).getTime() - new Date(c.createdAt).getTime()) / 86400000;
+                if (diffDays >= 0)
+                    applyToInterviewDurations.push(diffDays);
+            }
+            if (firstInterview?.scheduledAt && latestOffer) {
+                const offerRef = latestOffer.sentAt || latestOffer.createdAt;
+                const diffDays = (new Date(offerRef).getTime() - new Date(firstInterview.scheduledAt).getTime()) / 86400000;
+                if (diffDays >= 0)
+                    interviewToOfferDurations.push(diffDays);
+            }
+            if (flags.hired) {
+                const endTs = latestOffer?.respondedAt ? new Date(latestOffer.respondedAt).getTime() : new Date(c.updatedAt).getTime();
+                const totalDiff = (endTs - new Date(c.createdAt).getTime()) / 86400000;
+                if (totalDiff >= 0)
+                    hireDurations.push(totalDiff);
+                if (latestOffer) {
+                    const offerStart = new Date(latestOffer.sentAt || latestOffer.createdAt).getTime();
+                    const offerDiff = (endTs - offerStart) / 86400000;
+                    if (offerDiff >= 0)
+                        offerToHireDurations.push(offerDiff);
+                }
+            }
+        }
+        const avgOf = (arr) => arr.length > 0 ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : 0;
+        const avgTimeToHireDays = avgOf(hireDurations);
+        const interviewsToday = upcomingInterviews.filter((iv) => {
+            const t = new Date(iv.scheduledAt).getTime();
+            return t >= startOfToday.getTime() && t <= endOfToday.getTime();
+        }).length;
+        const releasedOffersList = offers.filter((o) => String(o.status).toLowerCase() !== "draft");
+        const offersReleased = releasedOffersList.length > 0 ? releasedOffersList.length : offeredCandidatesTotal;
+        const offersAccepted = releasedOffersList.filter((o) => ["accepted", "signed", "hired"].includes(String(o.status).toLowerCase())).length || (releasedOffersList.length === 0 ? hiredTotal : 0);
+        const offerAcceptanceRate = offersReleased > 0 ? Math.min(100, Math.round((offersAccepted / offersReleased) * 100)) : 0;
+        const overallHireRate = totalCandidates > 0 ? Math.min(100, Math.round((hiredTotal / totalCandidates) * 1000) / 10) : 0;
+        // Monthly series for last 3 calendar months
+        const monthlyHireSeries = [];
+        for (let offset = 2; offset >= 0; offset--) {
+            const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+            const monthLabel = d.toLocaleDateString("en-US", { month: "short" });
+            const mStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+            const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
+            const monthHired = candidates.filter((c) => {
+                if (!classifyStage(c).hired)
+                    return false;
+                const t = new Date(c.updatedAt).getTime();
+                return t >= mStart && t <= mEnd;
+            });
+            const monthDurations = monthHired
+                .map((c) => (new Date(c.updatedAt).getTime() - new Date(c.createdAt).getTime()) / 86400000)
+                .filter((v) => v >= 0);
+            monthlyHireSeries.push({
+                label: monthLabel,
+                avgDays: avgOf(monthDurations),
+                hiredCount: monthHired.length,
+            });
+        }
+        const totalOpenings = publishedJobs.reduce((acc, j) => acc + Math.max(1, Number(j.openingsCount || 1)), 0);
+        const hiringDepartmentsCount = new Set(publishedJobs.map((j) => j.department?.id).filter(Boolean)).size;
+        const slug = tenant?.slug || "";
+        const careersUrl = slug ? `/careers?tenant=${encodeURIComponent(slug)}` : "/careers";
+        const stagePct = (count) => totalCandidates > 0 ? Math.round((count / totalCandidates) * 1000) / 10 : 0;
         return res.json({
-            openJobs: openJobsCount,
-            totalCandidates: totalCandidatesCount,
-            hiredCandidates: hiredCount,
-            recentCandidates: recentCandidates.map((c) => ({
+            tenant: tenant || { id: tenantId, name: "Organization", slug: "", currency: "INR", timezone: "Asia/Kolkata" },
+            careersUrl,
+            careerPortal: {
+                publishedJobsCount: publishedJobs.length,
+                totalOpenings,
+                careerApplicantsCount,
+                hiringDepartmentsCount,
+            },
+            kpis: {
+                openPositions: publishedJobs.length,
+                totalOpenings,
+                totalCandidates,
+                interviewsToday,
+                interviewsUpcoming: upcomingInterviews.length,
+                offersReleased,
+                offersAccepted,
+                hiredCount: hiredTotal,
+                offerAcceptanceRate,
+                overallHireRate,
+                avgTimeToHireDays,
+            },
+            hiringAnalysisByDept: Array.from(deptMap.values()).sort((a, b) => b.applicants - a.applicants || b.openJobs - a.openJobs),
+            stagePerformance: [
+                { key: "applied", label: "Applied", count: totalCandidates, percentage: stagePct(totalCandidates) },
+                { key: "shortlisted", label: "Shortlisted", count: shortlistedTotal, percentage: stagePct(shortlistedTotal) },
+                { key: "interviewed", label: "Interviewed", count: interviewedTotal, percentage: stagePct(interviewedTotal) },
+                { key: "offered", label: "Offered", count: offeredCandidatesTotal, percentage: stagePct(offeredCandidatesTotal) },
+                { key: "hired", label: "Hired", count: hiredTotal, percentage: stagePct(hiredTotal) },
+            ],
+            avgHireTime: {
+                avgDays: avgTimeToHireDays,
+                monthlySeries: monthlyHireSeries,
+                stageAverages: {
+                    applyToInterviewDays: avgOf(applyToInterviewDurations),
+                    interviewToOfferDays: avgOf(interviewToOfferDurations),
+                    offerToHireDays: avgOf(offerToHireDurations),
+                },
+            },
+            upcomingInterviews: upcomingInterviews.map((iv) => ({
+                id: iv.id,
+                candidateId: iv.candidateId,
+                candidateName: iv.candidate?.fullName || "Candidate",
+                jobTitle: iv.candidate?.jobPosting?.title || "General Opening",
+                roundName: iv.roundName || iv.interviewType || "Interview",
+                scheduledAt: iv.scheduledAt,
+                durationMinutes: iv.durationMinutes || 45,
+                mode: iv.mode || "virtual",
+                meetingLink: iv.meetingLink || null,
+                status: iv.status,
+                interviewerName: iv.interviewer
+                    ? `${iv.interviewer.firstName || ""} ${iv.interviewer.lastName || ""}`.trim()
+                    : null,
+            })),
+            recentApplications: candidates.slice(0, 8).map((c) => ({
+                id: c.id,
+                fullName: c.fullName,
+                email: c.email,
+                phone: c.phone || null,
+                jobPostingId: c.jobPostingId,
+                jobTitle: c.jobPosting?.title || "General Application",
+                departmentName: c.jobPosting?.department?.name || "General",
+                yearsOfExperience: Number(c.yearsOfExperience || 0),
+                stage: c.stage || "applied",
+                rating: Number(c.rating || 0),
+                sourceName: c.source?.name || (publishedJobIds.has(c.jobPostingId) ? "Careers Portal" : "Direct"),
+                createdAt: c.createdAt,
+            })),
+            activeJobOpenings: publishedJobs.map((j) => ({
+                id: j.id,
+                jobCode: j.jobCode || j.id.slice(0, 8).toUpperCase(),
+                title: j.title,
+                slug: j.slug,
+                departmentId: j.departmentId,
+                departmentName: j.department?.name || "General",
+                location: j.jobLocation?.name || j.location || "Remote",
+                employmentType: j.type?.name || j.employmentType || "full_time",
+                experienceLevel: j.experienceLevel || "Mid-Level",
+                openingsCount: j.openingsCount || 1,
+                applicantsCount: j._count?.candidates || 0,
+                salaryMin: j.salaryMin !== null ? Number(j.salaryMin) : null,
+                salaryMax: j.salaryMax !== null ? Number(j.salaryMax) : null,
+                publishedAt: j.publishedAt || j.createdAt,
+                closingDate: j.closingDate,
+                createdAt: j.createdAt,
+                careerDetailUrl: slug
+                    ? `/careers/${j.id}?tenant=${encodeURIComponent(slug)}`
+                    : `/careers/${j.id}`,
+            })),
+            departments,
+            // Backward-compatible keys
+            openJobs: publishedJobs.length,
+            totalCandidates,
+            hiredCandidates: hiredTotal,
+            recentCandidates: candidates.slice(0, 5).map((c) => ({
                 id: c.id,
                 name: c.fullName,
                 email: c.email,
@@ -1207,6 +1625,495 @@ exports.dashboardRouter.get("/recruitment", async (req, res) => {
     catch (err) {
         console.error("[/dashboard/recruitment] error:", err);
         return res.status(500).json({ error: "Failed to load recruitment dashboard metrics." });
+    }
+});
+// -----------------------------------------------------------------------------
+// PAYROLL DASHBOARD METRICS (/api/dashboard/payroll)
+// -----------------------------------------------------------------------------
+exports.dashboardRouter.get("/payroll", async (req, res) => {
+    const tenantId = getTenant(req, res);
+    if (!tenantId)
+        return;
+    if (!hasAuthorizedRole(req, PAYROLL_DASHBOARD_ROLES)) {
+        return res.status(403).json({ error: "Forbidden: Insufficient role permissions for this dashboard." });
+    }
+    try {
+        const period = String(req.query.period || "6m").toLowerCase();
+        const monthsCount = period === "12m" ? 12 : 6;
+        const now = new Date();
+        const [tenant, payrollRuns, activeEmployees, payslips, loans, taxDeclarations,] = await Promise.all([
+            withRetry(() => prisma_1.rawPrisma.tenant.findUnique({
+                where: { id: tenantId },
+                select: { id: true, name: true, slug: true, currency: true, timezone: true },
+            })).catch(() => null),
+            withRetry(() => prisma_1.prisma.payrollRun.findMany({
+                where: { tenantId },
+                orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
+                take: 12,
+                include: {
+                    _count: { select: { payslips: true, bankDisbursementBatches: true } },
+                    bankDisbursementBatches: {
+                        select: { id: true, status: true, totalDisbursementAmount: true, totalBeneficiaries: true },
+                    },
+                },
+            })),
+            withRetry(() => prisma_1.prisma.employee.findMany({
+                where: { tenantId, status: { not: "terminated" } },
+                select: {
+                    id: true,
+                    firstName: true,
+                    lastName: true,
+                    position: true,
+                    employmentType: true,
+                    salary: true,
+                    bankAccount: true,
+                    bankIfsc: true,
+                    pfEligible: true,
+                    esiEligible: true,
+                    tdsEligible: true,
+                    department: { select: { name: true } },
+                },
+            })),
+            withRetry(() => prisma_1.prisma.payslip.findMany({
+                where: { tenantId },
+                orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
+                take: 500,
+                select: {
+                    id: true,
+                    payrollRunId: true,
+                    employeeId: true,
+                    periodMonth: true,
+                    periodYear: true,
+                    grossSalary: true,
+                    deductions: true,
+                    netSalary: true,
+                    breakdown: true,
+                    status: true,
+                    isPublished: true,
+                },
+            })),
+            withRetry(() => prisma_1.prisma.employeeLoan.findMany({
+                where: { tenantId },
+                select: {
+                    id: true,
+                    employeeId: true,
+                    principal: true,
+                    monthlyEmi: true,
+                    outstandingBalance: true,
+                    status: true,
+                    createdAt: true,
+                },
+            })),
+            withRetry(() => prisma_1.prisma.employeeTaxDeclaration.findMany({
+                where: { tenantId },
+                select: {
+                    id: true,
+                    employeeId: true,
+                    status: true,
+                    section80C: true,
+                    section80D: true,
+                    totalDeductionClaimed: true,
+                    totalDeductionApproved: true,
+                    createdAt: true,
+                },
+            })),
+        ]);
+        const latestRun = payrollRuns[0] || null;
+        const priorRun = payrollRuns[1] || null;
+        const executionTraceCount = latestRun
+            ? await withRetry(() => prisma_1.prisma.payrollExecutionTrace.count({
+                where: { tenantId, payrollRunId: latestRun.id },
+            })).catch(() => 0)
+            : 0;
+        const latestRunPayslips = latestRun
+            ? payslips.filter((p) => p.payrollRunId
+                ? p.payrollRunId === latestRun.id
+                : p.periodYear === latestRun.periodYear && p.periodMonth === latestRun.periodMonth)
+            : [];
+        const empById = new Map(activeEmployees.map((e) => [e.id, e]));
+        const activeEmployeeBaseline = activeEmployees.reduce((sum, e) => sum + toNum(e.salary), 0);
+        const isEstimateFromSalaries = !latestRun;
+        const sumSlips = (slips) => ({
+            gross: slips.reduce((s, p) => s + toNum(p.grossSalary), 0),
+            net: slips.reduce((s, p) => s + toNum(p.netSalary), 0),
+            deductions: slips.reduce((s, p) => s + toNum(p.deductions), 0),
+        });
+        const latestSlipTotals = sumSlips(latestRunPayslips);
+        const totalGrossPayroll = latestRun
+            ? toNum(latestRun.totalAmount) || latestSlipTotals.gross
+            : activeEmployeeBaseline;
+        const totalNetPayable = latestRun
+            ? toNum(latestRun.totalNet) || latestSlipTotals.net
+            : activeEmployeeBaseline;
+        const totalDeductions = latestRun
+            ? toNum(latestRun.totalDeductions) || latestSlipTotals.deductions
+            : 0;
+        const priorRunPayslips = priorRun
+            ? payslips.filter((p) => p.payrollRunId
+                ? p.payrollRunId === priorRun.id
+                : p.periodYear === priorRun.periodYear && p.periodMonth === priorRun.periodMonth)
+            : [];
+        const priorSlipTotals = sumSlips(priorRunPayslips);
+        const priorGross = priorRun ? toNum(priorRun.totalAmount) || priorSlipTotals.gross : null;
+        const priorNet = priorRun ? toNum(priorRun.totalNet) || priorSlipTotals.net : null;
+        const priorDeductions = priorRun ? toNum(priorRun.totalDeductions) || priorSlipTotals.deductions : null;
+        const missingSalaryCount = activeEmployees.filter((e) => toNum(e.salary) <= 0).length;
+        const missingBankDetailsCount = activeEmployees.filter((e) => !e.bankAccount || !e.bankIfsc).length;
+        const employeesWithIssuesSet = new Set(activeEmployees
+            .filter((e) => toNum(e.salary) <= 0 || !e.bankAccount || !e.bankIfsc)
+            .map((e) => e.id));
+        const payrollIssues = employeesWithIssuesSet.size;
+        const pendingPayrollRuns = payrollRuns.filter((r) => ["draft", "pending", "pending_approval"].includes(String(r.approvalStatus).toLowerCase()) ||
+            String(r.status).toLowerCase() === "draft").length;
+        const pendingTaxDeclarations = taxDeclarations.filter((t) => ["submitted", "pending"].includes(String(t.status).toLowerCase())).length;
+        const pendingLoans = loans.filter((l) => String(l.status).toLowerCase() === "pending").length;
+        const pendingApprovals = pendingPayrollRuns + pendingTaxDeclarations + pendingLoans;
+        // Salary sample (latest run payslips when available, otherwise active employee salaries)
+        const salarySamples = latestRunPayslips.length > 0
+            ? latestRunPayslips
+                .map((p) => {
+                const emp = empById.get(p.employeeId);
+                return {
+                    amount: toNum(p.grossSalary),
+                    net: toNum(p.netSalary),
+                    name: emp ? `${emp.firstName} ${emp.lastName}`.trim() : "Employee",
+                    role: emp?.position || emp?.department?.name || "Staff",
+                };
+            })
+                .filter((s) => s.amount > 0)
+            : activeEmployees
+                .map((e) => ({
+                amount: toNum(e.salary),
+                net: toNum(e.salary),
+                name: `${e.firstName} ${e.lastName}`.trim(),
+                role: e.position || e.department?.name || "Staff",
+            }))
+                .filter((s) => s.amount > 0);
+        const sortedSamples = [...salarySamples].sort((a, b) => b.amount - a.amount);
+        const topSample = sortedSamples[0] || null;
+        const highestSalary = topSample ? topSample.amount : 0;
+        const highestSalaryLabel = topSample ? `${topSample.name} • ${topSample.role}` : "No salaries configured";
+        const averageSalary = sortedSamples.length > 0
+            ? Math.round(sortedSamples.reduce((s, x) => s + x.amount, 0) / sortedSamples.length)
+            : 0;
+        const medianSalary = sortedSamples.length > 0
+            ? sortedSamples.length % 2 === 1
+                ? Math.round(sortedSamples[Math.floor(sortedSamples.length / 2)].amount)
+                : Math.round((sortedSamples[sortedSamples.length / 2 - 1].amount +
+                    sortedSamples[sortedSamples.length / 2].amount) /
+                    2)
+            : 0;
+        const headcountForAvg = latestRunPayslips.length || sortedSamples.length;
+        const afterDeductionAvg = headcountForAvg > 0 ? Math.round(totalNetPayable / headcountForAvg) : 0;
+        const variablePay = latestRunPayslips.reduce((sum, p) => sum + extractBreakdownSum(p.breakdown, ["allowance", "bonus", "hra", "variable", "incentive", "overtime"], "earning"), 0);
+        const priorHeadcount = priorRunPayslips.length || (priorRun ? priorRun.employeeCount : 0);
+        const priorAvgSalary = priorGross && priorHeadcount > 0 ? priorGross / priorHeadcount : null;
+        const priorAfterDedAvg = priorNet !== null && priorHeadcount > 0 ? priorNet / priorHeadcount : null;
+        // Monthly series (for Salary Range Distribution stacked bar & 6m deduction trend)
+        const monthBuckets = [];
+        for (let offset = monthsCount - 1; offset >= 0; offset--) {
+            const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+            const y = d.getFullYear();
+            const m = d.getMonth() + 1;
+            const label = d.toLocaleDateString("en-US", { month: "short" });
+            const run = payrollRuns.find((r) => r.periodYear === y && r.periodMonth === m);
+            const monthSlips = payslips.filter((p) => p.periodYear === y && p.periodMonth === m);
+            const slipTotals = sumSlips(monthSlips);
+            const gross = run ? toNum(run.totalAmount) || slipTotals.gross : slipTotals.gross;
+            const deductions = run ? toNum(run.totalDeductions) || slipTotals.deductions : slipTotals.deductions;
+            const allowancesFromSlips = monthSlips.reduce((s, p) => s + extractBreakdownSum(p.breakdown, ["allowance", "bonus", "hra", "variable", "incentive"], "earning"), 0);
+            const allowances = allowancesFromSlips > 0 ? allowancesFromSlips : 0;
+            const baseSalary = Math.max(0, gross - allowances);
+            const taxTotal = monthSlips.reduce((s, p) => s + extractBreakdownSum(p.breakdown, ["tds", "tax", "pt", "professional"], "deduction"), 0);
+            monthBuckets.push({
+                year: y,
+                month: m,
+                label,
+                baseSalary: Math.round(baseSalary),
+                allowances: Math.round(allowances),
+                totalDeductions: Math.round(deductions),
+                taxTotal: Math.round(taxTotal),
+            });
+        }
+        // Dynamic salary brackets computed from actual tenant salary range
+        const brackets = [];
+        if (sortedSamples.length > 0) {
+            const minSal = sortedSamples[sortedSamples.length - 1].amount;
+            const maxSal = sortedSamples[0].amount;
+            const currencyCode = tenant?.currency || "INR";
+            const fmtCompact = (val) => {
+                if (val >= 100000)
+                    return `${(val / 100000).toFixed(1).replace(/\.0$/, "")}L`;
+                if (val >= 1000)
+                    return `${Math.round(val / 1000)}k`;
+                return `${Math.round(val)}`;
+            };
+            const span = Math.max(1000, maxSal - minSal);
+            const rawStep = span / 5;
+            const step = rawStep >= 50000 ? Math.ceil(rawStep / 10000) * 10000 : rawStep >= 5000 ? Math.ceil(rawStep / 1000) * 1000 : Math.ceil(rawStep / 500) * 500;
+            const start = Math.max(0, Math.floor(minSal / step) * step);
+            for (let i = 0; i < 5; i++) {
+                const low = start + i * step;
+                const high = low + step;
+                const isLast = i === 4;
+                const count = sortedSamples.filter((s) => isLast ? s.amount >= low : s.amount >= low && s.amount < high).length;
+                const percentage = Math.round((count / sortedSamples.length) * 1000) / 10;
+                const prefix = currencyCode === "USD" ? "$" : currencyCode === "EUR" ? "€" : "";
+                brackets.push({
+                    label: isLast ? `${prefix}${fmtCompact(low)}+` : `${prefix}${fmtCompact(low)}–${prefix}${fmtCompact(high)}`,
+                    count,
+                    percentage,
+                });
+            }
+        }
+        // Employment type breakdown
+        const empBreakdown = {
+            fullTime: { count: 0, total: 0 },
+            partTime: { count: 0, total: 0 },
+            contractAndIntern: { count: 0, total: 0 },
+        };
+        const slipByEmp = new Map(latestRunPayslips.map((p) => [p.employeeId, toNum(p.grossSalary)]));
+        for (const emp of activeEmployees) {
+            const amt = slipByEmp.has(emp.id) ? slipByEmp.get(emp.id) : toNum(emp.salary);
+            if (emp.employmentType === "full_time") {
+                empBreakdown.fullTime.count += 1;
+                empBreakdown.fullTime.total += amt;
+            }
+            else if (emp.employmentType === "part_time") {
+                empBreakdown.partTime.count += 1;
+                empBreakdown.partTime.total += amt;
+            }
+            else {
+                empBreakdown.contractAndIntern.count += 1;
+                empBreakdown.contractAndIntern.total += amt;
+            }
+        }
+        const totalRunsCount = payrollRuns.length;
+        const completedRunsCount = payrollRuns.filter((r) => ["completed", "paid"].includes(String(r.status).toLowerCase())).length;
+        const processedPercent = latestRun
+            ? ["completed", "paid"].includes(String(latestRun.status).toLowerCase())
+                ? 100
+                : activeEmployees.length > 0
+                    ? Math.min(100, Math.round(((latestRun._count?.payslips || 0) / activeEmployees.length) * 100))
+                    : 0
+            : 0;
+        // 3 Real Statutory / Deduction Cards (replacing mock US benefits)
+        const pfEligibleCount = activeEmployees.filter((e) => e.pfEligible).length;
+        const totalPfCurrent = latestRunPayslips.reduce((s, p) => s + extractBreakdownSum(p.breakdown, ["pf", "epf", "provident", "esi", "statutory"], "deduction"), 0);
+        const pfMonthlySpark = monthBuckets.slice(-6).map((b) => {
+            const mSlips = payslips.filter((p) => p.periodYear === b.year && p.periodMonth === b.month);
+            return Math.round(mSlips.reduce((s, p) => s + extractBreakdownSum(p.breakdown, ["pf", "epf", "provident", "esi", "statutory"], "deduction"), 0));
+        });
+        const totalTaxDeclared = taxDeclarations.reduce((s, t) => s + (toNum(t.totalDeductionApproved) || toNum(t.totalDeductionClaimed)), 0);
+        const taxMonthlySpark = monthBuckets.slice(-6).map((b) => {
+            return taxDeclarations.filter((t) => {
+                const d = new Date(t.createdAt);
+                return d.getFullYear() === b.year && d.getMonth() + 1 === b.month;
+            }).length;
+        });
+        const activeLoans = loans.filter((l) => !["rejected", "cancelled", "closed"].includes(String(l.status).toLowerCase()));
+        const totalLoanEmi = activeLoans.reduce((s, l) => s + toNum(l.monthlyEmi), 0);
+        const totalLoanOutstanding = activeLoans.reduce((s, l) => s + toNum(l.outstandingBalance), 0);
+        const loanMonthlySpark = monthBuckets.slice(-6).map((b) => {
+            return activeLoans.filter((l) => {
+                const d = new Date(l.createdAt);
+                return d.getFullYear() === b.year && d.getMonth() + 1 === b.month;
+            }).length;
+        });
+        // 6-Step Real Pipeline derived from latestRun
+        const runStatus = latestRun ? String(latestRun.status).toLowerCase() : null;
+        const approvalStatus = latestRun ? String(latestRun.approvalStatus).toLowerCase() : null;
+        const batchCount = latestRun?._count?.bankDisbursementBatches || 0;
+        const payslipCount = latestRun?._count?.payslips || 0;
+        const hasPaidBatch = latestRun?.bankDisbursementBatches?.some((b) => ["paid", "reconciled", "processed"].includes(String(b.status).toLowerCase())) || false;
+        const pipeline = [
+            {
+                id: "data-validation",
+                title: "Data Validation & Readiness",
+                description: activeEmployees.length === 0
+                    ? "No active employees found"
+                    : payrollIssues === 0
+                        ? `All ${activeEmployees.length} employee profiles verified`
+                        : `${payrollIssues} employee record(s) missing salary or bank details`,
+                status: activeEmployees.length === 0 ? "pending" : payrollIssues === 0 ? "completed" : "in_progress",
+            },
+            {
+                id: "salary-computation",
+                title: "Salary & Statutory Calculation",
+                description: latestRun
+                    ? `${payslipCount} payslips computed (${executionTraceCount} trace logs)`
+                    : "No payroll run initialized yet",
+                status: latestRun && payslipCount > 0 ? "completed" : runStatus === "processing" ? "in_progress" : "pending",
+            },
+            {
+                id: "tax-compliance",
+                title: "Tax & Compliance Verification",
+                description: pendingTaxDeclarations > 0
+                    ? `${pendingTaxDeclarations} tax declaration(s) awaiting review`
+                    : `${taxDeclarations.length} declaration(s) verified`,
+                status: !latestRun
+                    ? "pending"
+                    : pendingTaxDeclarations === 0 && runStatus !== "draft"
+                        ? "completed"
+                        : "in_progress",
+            },
+            {
+                id: "hr-approval",
+                title: "Payroll Approval Gate",
+                description: approvalStatus === "approved" || runStatus === "completed" || runStatus === "paid"
+                    ? `Approved${latestRun?.approvedBy ? ` by ${latestRun.approvedBy}` : ""}`
+                    : latestRun
+                        ? "Awaiting HR / Finance sign-off"
+                        : "Waiting for payroll run",
+                status: approvalStatus === "approved" || runStatus === "completed" || runStatus === "paid"
+                    ? "completed"
+                    : latestRun
+                        ? "in_progress"
+                        : "pending",
+            },
+            {
+                id: "bank-disbursement",
+                title: "Bank Disbursement Batch",
+                description: batchCount > 0
+                    ? `${batchCount} bank batch(es) generated`
+                    : "No bank disbursement batch generated",
+                status: hasPaidBatch || runStatus === "paid"
+                    ? "completed"
+                    : batchCount > 0
+                        ? "in_progress"
+                        : "pending",
+            },
+            {
+                id: "payslip-publish",
+                title: "Payslip Publication",
+                description: latestRun?.isPublished
+                    ? `Published (${payslipCount} payslips visible to staff)`
+                    : payslipCount > 0
+                        ? `${payslipCount} payslips ready to publish`
+                        : "Payslips not generated",
+                status: latestRun?.isPublished ? "completed" : payslipCount > 0 ? "in_progress" : "pending",
+            },
+        ];
+        const completedSteps = pipeline.filter((s) => s.status === "completed").length;
+        const cycleLabel = latestRun
+            ? new Date(latestRun.periodYear, latestRun.periodMonth - 1, 1).toLocaleDateString("en-US", {
+                month: "long",
+                year: "numeric",
+            })
+            : now.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+        return res.json({
+            tenant: tenant || { id: tenantId, name: "Organization", slug: "", currency: "INR", timezone: "Asia/Kolkata" },
+            cycle: latestRun
+                ? {
+                    id: latestRun.id,
+                    periodLabel: cycleLabel,
+                    periodMonth: latestRun.periodMonth,
+                    periodYear: latestRun.periodYear,
+                    status: latestRun.status,
+                    approvalStatus: latestRun.approvalStatus,
+                    isPublished: latestRun.isPublished,
+                    employeeCount: latestRun.employeeCount || payslipCount,
+                    payslipCount,
+                    processedAt: latestRun.processedAt,
+                    publishedAt: latestRun.publishedAt,
+                    createdAt: latestRun.createdAt,
+                }
+                : null,
+            overview: {
+                totalGrossPayroll: Math.round(totalGrossPayroll),
+                totalNetPayable: Math.round(totalNetPayable),
+                totalDeductions: Math.round(totalDeductions),
+                grossDeltaPct: pctDelta(totalGrossPayroll, priorGross),
+                netDeltaPct: pctDelta(totalNetPayable, priorNet),
+                deductionsDeltaPct: pctDelta(totalDeductions, priorDeductions),
+                hasPriorRun: Boolean(priorRun),
+                isEstimateFromSalaries,
+                activeEmployeesCount: activeEmployees.length,
+                pendingApprovals,
+                pendingBreakdown: {
+                    payrollRuns: pendingPayrollRuns,
+                    taxDeclarations: pendingTaxDeclarations,
+                    loans: pendingLoans,
+                },
+                payrollIssues,
+                issueBreakdown: {
+                    missingSalaryCount,
+                    missingBankDetailsCount,
+                },
+            },
+            salaryMetrics: {
+                highestSalary: Math.round(highestSalary),
+                highestSalaryLabel,
+                variablePay: Math.round(variablePay),
+                afterDeduction: afterDeductionAvg,
+                afterDeductionDeltaPct: pctDelta(afterDeductionAvg, priorAfterDedAvg),
+                averageSalary,
+                averageSalaryDeltaPct: pctDelta(averageSalary, priorAvgSalary),
+                medianSalary,
+            },
+            salaryDistribution: {
+                labels: monthBuckets.map((b) => b.label),
+                baseSalarySeries: monthBuckets.map((b) => b.baseSalary),
+                allowancesSeries: monthBuckets.map((b) => b.allowances),
+                brackets,
+            },
+            batchProcessing: {
+                combinedTotal: Math.round(totalGrossPayroll),
+                totalRunsCount,
+                completedRunsCount,
+                processedPercent,
+                breakdown: empBreakdown,
+            },
+            deductionTrend: {
+                labels: monthBuckets.slice(-6).map((b) => b.label),
+                totalDeductionsSeries: monthBuckets.slice(-6).map((b) => b.totalDeductions),
+                taxSeries: monthBuckets.slice(-6).map((b) => b.taxTotal),
+                sixMonthTotalDeductions: monthBuckets.slice(-6).reduce((s, b) => s + b.totalDeductions, 0),
+                sixMonthTotalTax: monthBuckets.slice(-6).reduce((s, b) => s + b.taxTotal, 0),
+            },
+            statutoryCards: [
+                {
+                    key: "pf_statutory",
+                    title: "PF & Statutory Compliance",
+                    subtitle: `${pfEligibleCount} PF-eligible employee(s)`,
+                    perEmployeeAvg: pfEligibleCount > 0 ? Math.round(totalPfCurrent / pfEligibleCount) : 0,
+                    totalAmount: Math.round(totalPfCurrent),
+                    count: pfEligibleCount,
+                    sparkline: pfMonthlySpark,
+                    href: "/hr/payroll/statutory-registers",
+                },
+                {
+                    key: "tax_declarations",
+                    title: "Tax Declarations (TDS / 80C)",
+                    subtitle: `${pendingTaxDeclarations} pending review • ${taxDeclarations.length} total`,
+                    perEmployeeAvg: taxDeclarations.length > 0 ? Math.round(totalTaxDeclared / taxDeclarations.length) : 0,
+                    totalAmount: Math.round(totalTaxDeclared),
+                    count: taxDeclarations.length,
+                    sparkline: taxMonthlySpark,
+                    href: "/hr/payroll/tax",
+                },
+                {
+                    key: "loans_emi",
+                    title: "Employee Loans & EMIs",
+                    subtitle: `${activeLoans.length} active loan(s) • Outstanding ${Math.round(totalLoanOutstanding).toLocaleString()}`,
+                    perEmployeeAvg: activeLoans.length > 0 ? Math.round(totalLoanEmi / activeLoans.length) : 0,
+                    totalAmount: Math.round(totalLoanEmi),
+                    count: activeLoans.length,
+                    sparkline: loanMonthlySpark,
+                    href: "/hr/payroll/reimbursements-loans",
+                },
+            ],
+            pipeline: {
+                completedSteps,
+                totalSteps: pipeline.length,
+                progressPercent: Math.round((completedSteps / pipeline.length) * 100),
+                steps: pipeline,
+            },
+        });
+    }
+    catch (err) {
+        console.error("[/dashboard/payroll] error:", err);
+        return res.status(500).json({ error: "Failed to load payroll dashboard metrics." });
     }
 });
 // -----------------------------------------------------------------------------

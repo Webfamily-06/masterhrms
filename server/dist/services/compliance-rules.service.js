@@ -1,21 +1,66 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.STATUTORY_RULES_CONFIG = void 0;
+exports.resolveIncomeTaxActFramework = resolveIncomeTaxActFramework;
 exports.evaluateComplianceRules = evaluateComplianceRules;
 const prisma_1 = require("../prisma");
 // Configurable Statutory Constants (Versioned Rules Engine)
 exports.STATUTORY_RULES_CONFIG = {
-    VERSION: "2026-27-v1.4",
+    VERSION: "2026-27-v2.0",
     ESI_WAGE_CEILING_STANDARD: 21000,
     ESI_WAGE_CEILING_DISABILITY: 25000,
     SENIOR_CITIZEN_AGE_THRESHOLD: 60,
     SUPER_SENIOR_CITIZEN_AGE_THRESHOLD: 80,
     GRATUITY_MIN_SERVICE_YEARS: 5,
+    GRATUITY_MIN_SERVICE_YEARS_FIXED_TERM: 1,
+    CODE_ON_WAGES_MIN_CORE_RATIO: 0.5,
+    LABOUR_CODES_EFFECTIVE_DATE: "2025-11-21",
+    LABOUR_CODES_CENTRAL_RULES_DATE: "2026-05-08",
+    ITA_2025_EFFECTIVE_DATE: "2026-04-01",
     EPS_PENSION_MAX_WITHDRAWAL_YEARS: 10,
     STANDARD_DEDUCTION_NEW_REGIME: 75000,
     STANDARD_DEDUCTION_OLD_REGIME: 50000,
     INCOME_TAX_BASIC_EXEMPTION_THRESHOLD: 300000,
 };
+/**
+ * Resolves whether a given Financial/Tax Year falls under Income-tax Act, 2025
+ * (credits/payments on or after April 1, 2026 => TY 2026-27+: Form 130 & Form 138)
+ * or legacy Income-tax Act, 1961 (on or before March 31, 2026 => FY 2025-26 & prior: Form 16 & Form 24Q).
+ */
+function resolveIncomeTaxActFramework(financialYear) {
+    const parts = String(financialYear || "2026-27").split("-");
+    const startYear = Number(parts[0]) || 2026;
+    const endShort = String(startYear + 1).slice(-2);
+    const assessmentYear = `${startYear + 1}-${startYear + 2}`;
+    if (startYear >= 2026) {
+        return {
+            act: "ITA_2025",
+            actTitle: "Income-tax Act, 2025 (Income-tax Rules, 2026)",
+            taxYearLabel: `TY ${startYear}-${endShort}`,
+            assessmentYear,
+            salaryCertificateCode: "FORM_130",
+            salaryCertificateNumber: "FORM NO. 130",
+            quarterlyReturnCode: "FORM_138",
+            quarterlyReturnNumber: "FORM NO. 138",
+            withholdingSection: "Section 392",
+            certificateSection: "Section 395(4)(b)",
+            triggeringEventNote: "Applies to salary paid/credited on or after April 1, 2026 under Income-tax Act, 2025.",
+        };
+    }
+    return {
+        act: "ITA_1961",
+        actTitle: "Income-tax Act, 1961 (Legacy)",
+        taxYearLabel: `FY ${startYear}-${endShort}`,
+        assessmentYear,
+        salaryCertificateCode: "FORM_16",
+        salaryCertificateNumber: "FORM NO. 16",
+        quarterlyReturnCode: "FORM_24Q",
+        quarterlyReturnNumber: "FORM NO. 24Q",
+        withholdingSection: "Section 192",
+        certificateSection: "Section 203",
+        triggeringEventNote: "Applies to salary paid/credited on or before March 31, 2026 under legacy Income-tax Act, 1961.",
+    };
+}
 /**
  * Authoritative Backend Compliance & Statutory Rules Engine
  */
@@ -88,7 +133,8 @@ async function evaluateComplianceRules(params) {
     const evaluatedAt = new Date().toISOString();
     // Definition of Forms to Evaluate
     const FORMS_TO_EVALUATE = [
-        { code: "FORM_16_ITA2025", number: "FORM NO. 16", title: "Certificate under Section 392 for Tax Deducted at Source on Salary", act: "Income-tax Act, 2025" },
+        { code: "FORM_130_ITA2025", number: "FORM NO. 130", title: "Annual Salary TDS Certificate under Section 395(4)(b) & Section 392 (replaces Form 16 from TY 2026-27)", act: "Income-tax Act, 2025 (Rules, 2026)" },
+        { code: "FORM_16_ITA2025", number: "FORM NO. 16", title: "Legacy Salary TDS Certificate (final issuance for FY 2025-26; succeeded by Form No. 130)", act: "Income-tax Act, 1961 (Legacy)" },
         { code: "FORM_12BB_ITA2025", number: "FORM NO. 12BB", title: "Statement of Claims by Employee for Deduction of Tax", act: "Income-tax Rules (Rule 26C)" },
         { code: "FORM_138_ITA2025", number: "FORM NO. 138", title: "Quarterly Statement of TDS on Salary under Section 392", act: "Income-tax Act, 2025" },
         { code: "FORM_121_ITA2025", number: "FORM NO. 121", title: "Declaration for Non-Deduction of Tax under Section 398", act: "Income-tax Act, 2025" },
@@ -116,24 +162,38 @@ async function evaluateComplianceRules(params) {
         let dataSource = "Live Database";
         let successorNotice = undefined;
         switch (form.code) {
-            // 1. FORM 16 (Salary TDS Certificate)
+            // 1A. FORM 130 (Income-tax Act, 2025 — TY 2026-27+ Salary TDS Certificate)
+            case "FORM_130_ITA2025":
+            // 1B. FORM 16 (Legacy FY 2025-26 & prior)
             case "FORM_16_ITA2025": {
-                classification = "EMPLOYER_CERTIFICATE";
+                const fw = resolveIncomeTaxActFramework(financialYear);
+                const isForm130 = form.code === "FORM_130_ITA2025";
+                classification = isForm130 ? "EMPLOYER_CERTIFICATE" : fw.act === "ITA_2025" ? "LEGACY_SUPERSEDED" : "EMPLOYER_CERTIFICATE";
+                if (!isForm130 && fw.act === "ITA_2025") {
+                    successorNotice = "For Tax Year 2026-27 onwards (payments on/after 1 Apr 2026), Form 16 is replaced by Form No. 130 under Section 395(4)(b) of the Income-tax Act, 2025.";
+                }
                 const hasPayroll = payslips.length > 0 || annualGross > 0;
                 const hasTds = totalTdsPaidFY > 0;
                 criteria.push({ name: "Processed Payroll in FY", currentValue: payslips.length, requiredValue: "> 0 runs", satisfied: hasPayroll, sourceField: "payslips.length" }, { name: "Employee PAN on Record", currentValue: employee?.pan || "Missing", requiredValue: "Valid 10-digit PAN", satisfied: Boolean(employee?.pan), sourceField: "employees.pan" }, { name: "TDS Deducted in FY", currentValue: `INR ${totalTdsPaidFY}`, requiredValue: "Any or 0", satisfied: true, sourceField: "payslips.breakdown.tds" });
-                if (!hasPayroll) {
+                if (isForm130 && fw.act !== "ITA_2025") {
+                    status = "NOT_APPLICABLE";
+                    isEligible = false;
+                    reasonCode = "PRE_ITA2025_PERIOD";
+                    reason = `Form No. 130 applies from Tax Year 2026-27 onwards. Use legacy Form 16 for FY ${financialYear}.`;
+                    requiredAction = `Generate Form 16 for FY ${financialYear}.`;
+                }
+                else if (!hasPayroll) {
                     status = "NOT_APPLICABLE";
                     isEligible = false;
                     reasonCode = "NO_PAYROLL_IN_FY";
-                    reason = `No finalized payroll snapshots found for ${employee?.firstName || "employee"} in FY ${financialYear}.`;
-                    requiredAction = `Process and lock payroll for at least one month in FY ${financialYear} before generating Form 16.`;
+                    reason = `No finalized payroll snapshots found for ${employee?.firstName || "employee"} in ${financialYear}.`;
+                    requiredAction = `Process and lock payroll for at least one month in ${financialYear} before generating ${form.number}.`;
                 }
                 else if (!employee?.pan) {
                     status = "NOT_APPLICABLE";
                     isEligible = false;
                     reasonCode = "MISSING_PAN";
-                    reason = "Employee PAN is mandatory under Section 392 for Form 16 generation.";
+                    reason = `Employee PAN is mandatory under ${fw.withholdingSection} for ${form.number} generation.`;
                     requiredAction = "Update employee PAN in Employee Master profile.";
                 }
                 else {
@@ -141,11 +201,11 @@ async function evaluateComplianceRules(params) {
                     isEligible = true;
                     reasonCode = hasTds ? "TDS_CERTIFIED" : "SALARY_CERTIFICATE_ZERO_TDS";
                     reason = hasTds
-                        ? `Applicable: Certified annual salary TDS statement with tax withheld (FY ${financialYear}).`
-                        : `Applicable: Annual salary certificate issued with Nil TDS liability (FY ${financialYear}).`;
-                    requiredAction = "Generate and disburse Part A & Part B to employee.";
+                        ? `Applicable: Certified annual salary TDS statement (${form.number}) with tax withheld (${financialYear}).`
+                        : `Applicable: Annual salary certificate (${form.number}) issued with Nil TDS liability (${financialYear}).`;
+                    requiredAction = `Generate and disburse ${form.number} Part A & Part B to employee.`;
                 }
-                dataSource = "Payroll Snapshots → Section 392 Computation Engine";
+                dataSource = `Payroll Snapshots → ${fw.withholdingSection} Computation Engine`;
                 break;
             }
             // 2. FORM 12BB (Employee Tax Claims & Declarations)
@@ -373,33 +433,49 @@ async function evaluateComplianceRules(params) {
                 dataSource = "ESI Act 1948 → Wage Threshold & Registration Schedule";
                 break;
             }
-            // 12. GRATUITY FORM I (Gratuity Application after 5+ yrs)
+            // 12. GRATUITY FORM I (Code on Social Security 2020: 1 yr FTE / 5 yrs Permanent)
             case "GRATUITY_FORM_I": {
                 classification = "EMPLOYEE_EVENT";
-                const has5Years = tenureYears >= exports.STATUTORY_RULES_CONFIG.GRATUITY_MIN_SERVICE_YEARS;
-                criteria.push({ name: "Continuous Service >= 5 Years", currentValue: `${tenureYears} year(s)`, requiredValue: ">= 5 continuous years", satisfied: has5Years, sourceField: "employees.joinedAt" }, { name: "Separation Recorded", currentValue: employee?.status || "active", requiredValue: "Resigned / Superannuated / Deceased", satisfied: isSeparated, sourceField: "employees.status" });
-                if (!has5Years) {
+                const isFixedTerm = String(employee?.employmentType || "").toLowerCase() === "fixed_term";
+                const requiredYears = isFixedTerm
+                    ? exports.STATUTORY_RULES_CONFIG.GRATUITY_MIN_SERVICE_YEARS_FIXED_TERM
+                    : exports.STATUTORY_RULES_CONFIG.GRATUITY_MIN_SERVICE_YEARS;
+                const meetsTenure = tenureYears >= requiredYears;
+                criteria.push({
+                    name: isFixedTerm
+                        ? "Fixed-Term Continuous Service >= 1 Year (Code on Social Security, 2020)"
+                        : "Permanent Continuous Service >= 5 Years",
+                    currentValue: `${tenureYears} year(s) (${isFixedTerm ? "Fixed-Term" : "Permanent"})`,
+                    requiredValue: `>= ${requiredYears} continuous year(s)`,
+                    satisfied: meetsTenure,
+                    sourceField: "employees.joinedAt",
+                }, { name: "Separation / Contract Completion Recorded", currentValue: employee?.status || "active", requiredValue: "Resigned / Contract Ended / Superannuated", satisfied: isSeparated, sourceField: "employees.status" });
+                if (!meetsTenure) {
                     status = "NOT_APPLICABLE";
                     isEligible = false;
-                    reasonCode = "TENURE_BELOW_5_YEARS";
-                    reason = `Ineligible: Payment of Gratuity Act 1972 requires a minimum of 5 continuous years of service (Current tenure: ${tenureYears} year(s)).`;
-                    requiredAction = "Gratuity payable only upon completing 5 years of continuous service.";
+                    reasonCode = isFixedTerm ? "FTE_TENURE_BELOW_1_YEAR" : "TENURE_BELOW_5_YEARS";
+                    reason = isFixedTerm
+                        ? `Ineligible: Fixed-Term Employees require at least 1 continuous year of service under Code on Social Security, 2020 (Current tenure: ${tenureYears} year(s)).`
+                        : `Ineligible: Permanent employees require a minimum of 5 continuous years of service (Current tenure: ${tenureYears} year(s)).`;
+                    requiredAction = `Gratuity becomes payable upon completing ${requiredYears} continuous year(s) of service.`;
                 }
                 else if (!isSeparated) {
                     status = "NOT_APPLICABLE";
                     isEligible = false;
                     reasonCode = "EMPLOYEE_ACTIVE";
-                    reason = `Tenure requirement met (${tenureYears} yrs), but Form I application is filed upon separation/resignation (Current status: Active).`;
-                    requiredAction = "Submit Form I upon separation or superannuation.";
+                    reason = `Tenure requirement met (${tenureYears} yrs, ${isFixedTerm ? "Fixed-Term 1-Yr Rule" : "Permanent 5-Yr Rule"}), payable upon separation or contract expiration.`;
+                    requiredAction = "Submit Form I upon separation, contract completion, or superannuation.";
                 }
                 else {
                     status = "APPLICABLE";
                     isEligible = true;
-                    reasonCode = "GRATUITY_CLAIM_READY";
-                    reason = `Applicable: Eligible for statutory gratuity disbursal (${tenureYears} years continuous service).`;
+                    reasonCode = isFixedTerm ? "FTE_GRATUITY_PRO_RATA_READY" : "GRATUITY_CLAIM_READY";
+                    reason = isFixedTerm
+                        ? `Applicable: Fixed-Term Employee eligible for pro-rata gratuity (${tenureYears} yrs service under Code on Social Security, 2020).`
+                        : `Applicable: Eligible for statutory gratuity disbursal (${tenureYears} years continuous service).`;
                     requiredAction = "Employer must settle gratuity within 30 days of application.";
                 }
-                dataSource = "Payment of Gratuity Act 1972 → Rule 7 Computation Engine";
+                dataSource = "Code on Social Security 2020 / Payment of Gratuity → Rule 7 Computation Engine";
                 break;
             }
             // 13. WAGES REGISTER FORM A

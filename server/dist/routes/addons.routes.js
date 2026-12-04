@@ -17,9 +17,12 @@ const gateway_verification_service_1 = require("../services/gateway-verification
 const invoice_engine_service_1 = require("../services/invoice-engine.service");
 const invoice_pdf_service_1 = require("../services/invoice-pdf.service");
 const email_1 = require("../lib/email");
+const whatsapp_template_service_1 = require("../services/whatsapp-template.service");
 const socket_1 = require("../socket");
 const branding_resolver_service_1 = require("../services/branding/branding-resolver.service");
 const settings_service_1 = require("../services/settings/settings.service");
+const core_modules_1 = require("../lib/core-modules");
+const core_modules_service_1 = require("../services/core-modules.service");
 exports.addonsRouter = (0, express_1.Router)();
 async function resolveWorkspaceBillingContext(tenantId) {
     const scope = tenantId ? "TENANT" : "PLATFORM";
@@ -93,6 +96,12 @@ function getRelatedSlugs(cleanSlug) {
         set.add("addon_ai_business_advisor");
         set.add("module-ai-business-advisor");
     }
+    if (cleanSlug.includes("project")) {
+        set.add("projects");
+        set.add("project");
+        set.add("project-workspace");
+        set.add("project-management");
+    }
     return Array.from(set);
 }
 /**
@@ -135,7 +144,7 @@ exports.addonsRouter.get("/entitlements", async (req, res) => {
         const activeSub = await db.tenantSubscription.findFirst({
             where: {
                 tenantId,
-                status: { in: ["active", "trial"] },
+                status: { in: ["active", "trial", "trialing"] },
             },
             include: { plan: true },
         });
@@ -249,7 +258,30 @@ exports.addonsRouter.get("/entitlements", async (req, res) => {
                 };
             }
         }
-        return res.json({ entitlements: entitlementMap });
+        // 3. Evaluate parent Core Module dependencies so add-ons automatically suspend
+        //    when their parent Core Module is disabled by Super Admin or Tenant Admin
+        const coreModules = await (0, core_modules_service_1.resolveTenantCoreModules)(tenantId);
+        const activeCoreKeys = new Set(coreModules.filter((m) => m.effectiveEnabled).map((m) => m.key));
+        const coreModuleByKey = new Map(coreModules.map((m) => [m.key, m]));
+        for (const [slug, ent] of Object.entries(entitlementMap)) {
+            const parentCore = (0, core_modules_1.getAddonParentCoreModule)(slug);
+            if (parentCore && !activeCoreKeys.has(parentCore)) {
+                const parentName = coreModuleByKey.get(parentCore)?.name || parentCore;
+                entitlementMap[slug] = {
+                    ...ent,
+                    parentCoreModule: parentCore,
+                    parentCoreDisabled: true,
+                    isEnabled: false,
+                    isActive: false,
+                    status: "parent_core_disabled",
+                    reason: `Enable Core Module "${parentName}" to use this add-on.`,
+                };
+            }
+            else if (parentCore) {
+                ent.parentCoreModule = parentCore;
+            }
+        }
+        return res.json({ entitlements: entitlementMap, coreModules });
     }
     catch (err) {
         console.error("[addons/entitlements] error:", err);
@@ -349,6 +381,15 @@ exports.addonsRouter.post("/:addonSlug/install", super_audit_1.requireTenantAdmi
             return res.status(400).json({ error: "Tenant context required." });
         }
         const cleanSlug = addonSlug.trim().toLowerCase();
+        // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+        const parentCheck = await (0, core_modules_service_1.isAddonParentCoreModuleActive)(tenantId, cleanSlug);
+        if (!parentCheck.active) {
+            return res.status(403).json({
+                error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+                code: "PARENT_CORE_MODULE_DISABLED",
+                parentCoreModule: parentCheck.parentCoreModule,
+            });
+        }
         // 1. Resolve catalog record from DB
         const catalogItem = await db.addon.findUnique({
             where: { slug: cleanSlug },
@@ -360,7 +401,7 @@ exports.addonsRouter.post("/:addonSlug/install", super_audit_1.requireTenantAdmi
         const activeSub = await db.tenantSubscription.findFirst({
             where: {
                 tenantId,
-                status: { in: ["active", "trial"] },
+                status: { in: ["active", "trial", "trialing"] },
             },
             include: { plan: true },
         });
@@ -513,6 +554,15 @@ exports.addonsRouter.post("/:addonSlug/checkout", super_audit_1.requireTenantAdm
             return res.status(400).json({ error: "Tenant context required." });
         }
         const cleanSlug = addonSlug.trim().toLowerCase();
+        // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+        const parentCheck = await (0, core_modules_service_1.isAddonParentCoreModuleActive)(tenantId, cleanSlug);
+        if (!parentCheck.active) {
+            return res.status(403).json({
+                error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+                code: "PARENT_CORE_MODULE_DISABLED",
+                parentCoreModule: parentCheck.parentCoreModule,
+            });
+        }
         const catalogItem = await db.addon.findUnique({ where: { slug: cleanSlug } });
         if (!catalogItem) {
             return res.status(404).json({ error: `Add-on "${cleanSlug}" not found in catalog.` });
@@ -586,6 +636,15 @@ exports.addonsRouter.post("/:addonSlug/verify-payment", super_audit_1.requireTen
             return res.status(400).json({ error: "invoiceId is required." });
         }
         const cleanSlug = addonSlug.trim().toLowerCase();
+        // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+        const parentCheck = await (0, core_modules_service_1.isAddonParentCoreModuleActive)(tenantId, cleanSlug);
+        if (!parentCheck.active) {
+            return res.status(403).json({
+                error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+                code: "PARENT_CORE_MODULE_DISABLED",
+                parentCoreModule: parentCheck.parentCoreModule,
+            });
+        }
         const [invoice, catalogItem] = await Promise.all([
             db.billingInvoice.findFirst({
                 where: { id: invoiceId, tenantId },
@@ -748,22 +807,73 @@ exports.addonsRouter.post("/:addonSlug/verify-payment", super_audit_1.requireTen
                 const canonical = await (0, invoice_engine_service_1.getAuthoritativeCanonicalInvoice)(invoice.id);
                 if (canonical) {
                     const pdfBuffer = await (0, invoice_pdf_service_1.generateInvoicePdf)(canonical);
+                    const invNo = invoice.invoiceNo || invoice.id;
+                    const addonDisplayName = catalogItem?.name || cleanSlug;
+                    const paymentMethodLabel = providerKey === "paypal" ? "PayPal" : providerKey === "stripe" ? "Stripe" : "Razorpay";
+                    const totalDisplay = `${invoice.currency || "INR"} ${Number(invoice.amount).toLocaleString("en-IN")}`;
+                    const renewsAtDisplay = invoice.periodEnd
+                        ? new Date(invoice.periodEnd).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })
+                        : "Active";
                     const recipientEmail = req.user?.email || canonical.customer.email;
                     if (recipientEmail) {
-                        await (0, email_1.sendPaymentConfirmationEmail)({
+                        const addonEmailRes = await (0, email_1.sendSubscriptionLifecycleEmail)({
                             toEmail: recipientEmail,
-                            customerName: canonical.customer.name,
-                            tenantSlug: canonical.customer.slug || undefined,
+                            templateId: "addon-purchased-invoice",
                             tenantId,
-                            planName: `Add-on: ${catalogItem?.name || cleanSlug}`,
-                            amount: Number(invoice.amount),
-                            currency: invoice.currency || "INR",
-                            paymentMethod: providerKey === "paypal" ? "PayPal" : providerKey === "stripe" ? "Stripe" : "Razorpay",
-                            transactionRef: paymentId,
-                            invoiceNo: invoice.invoiceNo || invoice.id,
-                            paidAt: now,
-                            pdfBuffer,
-                        });
+                            scope: "PLATFORM",
+                            variables: {
+                                admin_name: canonical.customer.name || "Workspace Administrator",
+                                company_name: canonical.customer.name || "Company Workspace",
+                                addon_name: addonDisplayName,
+                                invoice_number: invNo,
+                                billing_cycle: "Monthly Add-on",
+                                total_amount: totalDisplay,
+                                payment_method: paymentMethodLabel,
+                                renews_at: renewsAtDisplay,
+                                billing_url: "https://www.masterhrms.com/tenant/addon",
+                            },
+                            attachments: [
+                                {
+                                    filename: `Invoice-${invNo}.pdf`,
+                                    content: pdfBuffer,
+                                    contentType: "application/pdf",
+                                },
+                            ],
+                        }).catch(() => ({ success: false }));
+                        if (!addonEmailRes?.success) {
+                            await (0, email_1.sendPaymentConfirmationEmail)({
+                                toEmail: recipientEmail,
+                                customerName: canonical.customer.name,
+                                tenantSlug: canonical.customer.slug || undefined,
+                                tenantId,
+                                planName: `Add-on: ${addonDisplayName}`,
+                                amount: Number(invoice.amount),
+                                currency: invoice.currency || "INR",
+                                paymentMethod: paymentMethodLabel,
+                                transactionRef: paymentId,
+                                invoiceNo: invNo,
+                                paidAt: now,
+                                pdfBuffer,
+                            });
+                        }
+                    }
+                    // Also send dedicated WhatsApp Add-on Purchased Tax Invoice PDF
+                    const waPhone = await whatsapp_template_service_1.WhatsAppTemplateService.resolveTenantWhatsAppPhone(tenantId);
+                    if (waPhone) {
+                        await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                            eventKey: "billing.addon_purchased",
+                            toPhone: waPhone,
+                            variables: {
+                                admin_name: canonical.customer.name || "Workspace Administrator",
+                                addon_name: addonDisplayName,
+                                company_name: canonical.customer.name || "Company Workspace",
+                                invoice_number: invNo,
+                                total_amount: totalDisplay,
+                                renews_at: renewsAtDisplay,
+                            },
+                            documentBuffer: pdfBuffer,
+                            documentFilename: `Invoice-${invNo}.pdf`,
+                        }).catch(() => { });
                     }
                 }
             }
@@ -814,6 +924,15 @@ exports.addonsRouter.post("/:addonSlug/submit-offline-payment", super_audit_1.re
             return res.status(400).json({ error: "Payment proof receipt screenshot is required." });
         }
         const cleanSlug = addonSlug.trim().toLowerCase();
+        // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+        const parentCheck = await (0, core_modules_service_1.isAddonParentCoreModuleActive)(tenantId, cleanSlug);
+        if (!parentCheck.active) {
+            return res.status(403).json({
+                error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+                code: "PARENT_CORE_MODULE_DISABLED",
+                parentCoreModule: parentCheck.parentCoreModule,
+            });
+        }
         const catalogItem = await db.addon.findUnique({ where: { slug: cleanSlug } });
         if (!catalogItem) {
             return res.status(404).json({ error: `Add-on "${cleanSlug}" not found in catalog.` });
@@ -1040,6 +1159,15 @@ exports.addonsRouter.post("/:addonSlug/enable", super_audit_1.requireTenantAdmin
             return res.status(400).json({ error: "Tenant context required." });
         }
         const cleanSlug = addonSlug.trim().toLowerCase();
+        // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+        const parentCheck = await (0, core_modules_service_1.isAddonParentCoreModuleActive)(tenantId, cleanSlug);
+        if (!parentCheck.active) {
+            return res.status(403).json({
+                error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+                code: "PARENT_CORE_MODULE_DISABLED",
+                parentCoreModule: parentCheck.parentCoreModule,
+            });
+        }
         const relatedSlugs = getRelatedSlugs(cleanSlug);
         // Payment-bypass protection: /enable only RE-ENABLES an entitlement that already exists and was
         // previously disabled by the workspace. New or cancelled/expired entitlements must go through
@@ -1164,6 +1292,15 @@ exports.addonsRouter.post("/:addonSlug/subscribe", super_audit_1.requireTenantAd
             return res.status(400).json({ error: "Tenant context required." });
         }
         const cleanSlug = addonSlug.trim().toLowerCase();
+        // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+        const parentCheck = await (0, core_modules_service_1.isAddonParentCoreModuleActive)(tenantId, cleanSlug);
+        if (!parentCheck.active) {
+            return res.status(403).json({
+                error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+                code: "PARENT_CORE_MODULE_DISABLED",
+                parentCoreModule: parentCheck.parentCoreModule,
+            });
+        }
         const catalogItem = await db.addon.findUnique({ where: { slug: cleanSlug } });
         const price = catalogItem?.priceMonthly != null ? Number(catalogItem.priceMonthly) : 0;
         // Server-side payment validation for paid add-ons
@@ -1308,6 +1445,15 @@ exports.addonsRouter.put("/:addonSlug/config", super_audit_1.requireTenantAdmin,
             return res.status(400).json({ error: "Tenant context required." });
         }
         const cleanSlug = addonSlug.trim().toLowerCase();
+        // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+        const parentCheck = await (0, core_modules_service_1.isAddonParentCoreModuleActive)(tenantId, cleanSlug);
+        if (!parentCheck.active) {
+            return res.status(403).json({
+                error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+                code: "PARENT_CORE_MODULE_DISABLED",
+                parentCoreModule: parentCheck.parentCoreModule,
+            });
+        }
         const safeConfig = typeof config === "object" && config !== null ? config : {};
         await db.$transaction(async (tx) => {
             await tx.setting.upsert({
@@ -1376,6 +1522,15 @@ exports.addonsRouter.post("/:addonSlug/test-connection", super_audit_1.requireTe
             return res.status(400).json({ error: "Tenant context required." });
         }
         const cleanSlug = addonSlug.trim().toLowerCase();
+        // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+        const parentCheck = await (0, core_modules_service_1.isAddonParentCoreModuleActive)(tenantId, cleanSlug);
+        if (!parentCheck.active) {
+            return res.status(403).json({
+                error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+                code: "PARENT_CORE_MODULE_DISABLED",
+                parentCoreModule: parentCheck.parentCoreModule,
+            });
+        }
         const startedAt = Date.now();
         const [entitlement, configRow] = await Promise.all([
             db.tenantAddon.findUnique({ where: { tenantId_addonSlug: { tenantId, addonSlug: cleanSlug } } }),

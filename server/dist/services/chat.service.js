@@ -13,6 +13,7 @@ const pusher_service_1 = require("./pusher.service");
 const background_tasks_1 = require("../lib/background-tasks");
 const notification_service_1 = require("./notification.service");
 const url_preview_service_1 = require("./url-preview.service");
+const chat_preferences_service_1 = require("./chat-preferences.service");
 exports.CHAT_RESTRICTED_EXTENSIONS = new Set([
     "exe", "bat", "cmd", "sh", "bin", "msi", "apk", "com", "vbs", "ps1", "scr", "pif", "app", "dmg", "pkg", "deb", "rpm",
     "env", "json", "js", "mjs", "cjs", "jsx", "ts", "tsx", "php", "py", "pyc", "rb", "go", "java", "class", "jar",
@@ -637,7 +638,14 @@ class ChatService {
             out.urlPreviews = null;
             out.reactions = null;
             out.editHistory = null;
+            out.eventMetadata = null;
             return out;
+        }
+        if (typeof out.eventMetadata === "string") {
+            try {
+                out.eventMetadata = JSON.parse(out.eventMetadata);
+            }
+            catch { }
         }
         if (typeof out.reactions === "string") {
             try {
@@ -808,14 +816,48 @@ class ChatService {
      * Shared by both REST `POST /api/chat/messages` and Socket.IO `chat:send`.
      */
     static async sendMessage(params) {
-        const { tenantId, userId, roles = [], permissions = [], workspaceRole, senderNameHint, senderAvatarHint, senderEmailHint, threadId, content, attachments, replyToId, replyTo, voiceNote, poll, urlPreviews, clientTempId, mentions, } = params;
+        const { tenantId, userId, roles = [], permissions = [], workspaceRole, senderNameHint, senderAvatarHint, senderEmailHint, threadId, content, attachments, replyToId, replyTo, voiceNote, poll, location, urlPreviews, clientTempId, mentions, } = params;
         if (!this.hasChatPermission({ roles, permissions, workspaceRole }, "chat.send")) {
             throw new ChatDomainError("You do not have permission to send chat messages.", 403, "CHAT_PERMISSION_DENIED");
         }
-        const trimmedContent = typeof content === "string" ? content : "";
+        let validatedLocation = null;
+        if (location && typeof location === "object") {
+            const lat = Number(location.latitude);
+            const lng = Number(location.longitude);
+            if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+                throw new ChatDomainError("Invalid location coordinates.", 400, "INVALID_LOCATION");
+            }
+            const cleanPlace = typeof location.placeName === "string" ? location.placeName.trim().slice(0, 160) : "";
+            const cleanAddress = typeof location.address === "string" ? location.address.trim().slice(0, 300) : "";
+            const accuracy = typeof location.accuracyMeters === "number" && Number.isFinite(location.accuracyMeters) && location.accuracyMeters >= 0
+                ? Math.round(location.accuracyMeters)
+                : undefined;
+            const isLive = Boolean(location.isLive);
+            const durationMinutes = isLive && typeof location.durationMinutes === "number" && Number.isFinite(location.durationMinutes)
+                ? Math.max(5, Math.min(480, Math.round(location.durationMinutes)))
+                : isLive
+                    ? 60
+                    : undefined;
+            validatedLocation = {
+                latitude: Number(lat.toFixed(6)),
+                longitude: Number(lng.toFixed(6)),
+                placeName: cleanPlace || undefined,
+                address: cleanAddress || undefined,
+                accuracyMeters: accuracy,
+                isLive,
+                durationMinutes,
+                mapsUrl: `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`,
+            };
+        }
+        const rawTrimmedContent = typeof content === "string" ? content : "";
+        const trimmedContent = rawTrimmedContent.trim().length > 0
+            ? rawTrimmedContent
+            : validatedLocation
+                ? `${validatedLocation.isLive ? "Live Location" : "Location"}: ${validatedLocation.placeName || validatedLocation.address || "Pinned Location"} [${validatedLocation.latitude}, ${validatedLocation.longitude}]`
+                : "";
         const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
-        if (!trimmedContent.trim() && !hasAttachments && !voiceNote && !poll) {
-            throw new ChatDomainError("Message content, attachment, voice note, or poll is required.", 400, "EMPTY_MESSAGE");
+        if (!trimmedContent.trim() && !hasAttachments && !voiceNote && !poll && !validatedLocation) {
+            throw new ChatDomainError("Message content, attachment, voice note, poll, or location is required.", 400, "EMPTY_MESSAGE");
         }
         if (trimmedContent.length > 20_000) {
             throw new ChatDomainError("Message content exceeds maximum length of 20,000 characters.", 400, "MESSAGE_TOO_LONG");
@@ -831,6 +873,17 @@ class ChatService {
         });
         if (!authCheck.authorized) {
             throw new ChatDomainError(authCheck.reason || "Access denied: You cannot send messages to this thread.", authCheck.status || 403, authCheck.code || "CHAT_UNAUTHORIZED");
+        }
+        if (authCheck.threadType === "direct" && authCheck.participantUserIds?.length) {
+            const peerId = authCheck.participantUserIds.find((id) => id && id !== userId);
+            if (peerId) {
+                const blockCheck = await chat_preferences_service_1.ChatPreferencesService.isBlockedBetween(tenantId, userId, peerId);
+                if (blockCheck.blocked) {
+                    throw new ChatDomainError(blockCheck.blockedByA
+                        ? "You have blocked this user. Unblock them to send messages."
+                        : "Messaging is disabled because this user is unavailable.", 403, "CHAT_USER_BLOCKED");
+                }
+            }
         }
         const db = prisma_1.rawPrisma || prisma_1.prisma;
         const cleanTempId = typeof clientTempId === "string" && clientTempId.trim().length > 0
@@ -994,6 +1047,8 @@ class ChatService {
                         voiceNote: voiceNote || null,
                         poll: validatedPoll,
                         urlPreviews: finalUrlPreviews,
+                        eventType: validatedLocation ? "location" : undefined,
+                        eventMetadata: validatedLocation ? validatedLocation : undefined,
                         deliveryStatus: "sent",
                         deliveredToUserIds: [],
                         clientTempId: cleanTempId,

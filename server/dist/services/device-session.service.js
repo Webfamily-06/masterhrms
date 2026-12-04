@@ -161,9 +161,23 @@ async function getActiveSessions(userId, tenantId) {
         },
     });
 }
+const TOUCH_THROTTLE_MS = 60_000;
+const lastTouchedMap = new Map();
 async function touchSession(sessionId) {
+    const now = Date.now();
+    const prev = lastTouchedMap.get(sessionId);
+    if (prev && now - prev < TOUCH_THROTTLE_MS) {
+        return;
+    }
+    if (lastTouchedMap.size > 2000) {
+        for (const [k, ts] of lastTouchedMap) {
+            if (now - ts >= TOUCH_THROTTLE_MS)
+                lastTouchedMap.delete(k);
+        }
+    }
+    lastTouchedMap.set(sessionId, now);
     await prisma_1.rawPrisma.deviceSession.updateMany({
         where: { id: sessionId, revoked: false },
-        data: { lastActiveAt: new Date() },
+        data: { lastActiveAt: new Date(now) },
     }).catch(() => { });
 }

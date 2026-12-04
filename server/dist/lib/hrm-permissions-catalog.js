@@ -4,6 +4,7 @@ exports.HR_DEFAULT_PERMISSION_CODES = exports.HRM_PERMISSION_SEEDS = exports.TEN
 exports.ensureHrmPermissionsSeeded = ensureHrmPermissionsSeeded;
 exports.syncHrRoleDefaultPermissions = syncHrRoleDefaultPermissions;
 const prisma_1 = require("../prisma");
+const erp_modules_1 = require("./erp-modules");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 /**
  * Authoritative HRM Permission Catalog matching the Tenant Manage Roles Matrix.
@@ -527,8 +528,9 @@ async function ensureHrmPermissionsSeeded() {
     if (seededOnce)
         return;
     try {
+        const erpPermissions = (0, erp_modules_1.getAllPermissionDefinitions)();
         await prisma.permission.createMany({
-            data: exports.HRM_PERMISSION_SEEDS,
+            data: [...exports.HRM_PERMISSION_SEEDS, ...erpPermissions],
             skipDuplicates: true,
         });
         seededOnce = true;

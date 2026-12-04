@@ -347,6 +347,18 @@ class PayrollOrchestratorService {
         let batchTotalGross = new decimal_js_1.default(0);
         let batchTotalNet = new decimal_js_1.default(0);
         let batchTotalDeductions = new decimal_js_1.default(0);
+        const activeStatutoryRules = await prisma_1.rawPrisma.statutoryRule
+            .findMany({
+            where: {
+                OR: [
+                    { tenantId, isActive: true },
+                    { isGlobal: true, isActive: true },
+                ],
+                publicationStatus: "published",
+            },
+            orderBy: [{ version: "desc" }, { effectiveFrom: "desc" }],
+        })
+            .catch(() => []);
         const calculatedEmployees = [];
         for (const emp of eligibleEmployees) {
             // Stage 4: LOP & Payable Days
@@ -366,13 +378,46 @@ class PayrollOrchestratorService {
             const baseMonthlyCtc = assignment?.ctcMonthly
                 ? Number(assignment.ctcMonthly)
                 : emp.salary || 23200;
-            // Extract custom structure components if available
-            const customComponents = assignment?.items?.map((item) => ({
-                code: item.component?.code || "BASIC",
-                name: item.component?.name || "Basic Salary",
-                type: item.component?.type || "earning",
-                monthlyAmount: Number(item.amount || 0),
-            }));
+            // Extract custom structure components accurately from employee assignment items or linked structure
+            const rawItems = Array.isArray(assignment?.items) ? assignment.items : [];
+            const rawStructureItems = Array.isArray(assignment?.structure?.items)
+                ? assignment.structure.items
+                : [];
+            const customComponents = rawItems.length > 0
+                ? rawItems
+                    .filter((item) => item.component?.isActive !== false)
+                    .map((item) => {
+                    const comp = item.component || {};
+                    const calcType = String(comp.calculationType || "fixed").toLowerCase();
+                    const isPct = calcType.includes("percent") || calcType === "pct";
+                    return {
+                        code: comp.code || "CUSTOM",
+                        name: comp.name || "Component",
+                        type: comp.type || "earning",
+                        calculationType: isPct ? calcType : "fixed",
+                        value: isPct
+                            ? Number(comp.defaultValue ?? item.monthlyAmount ?? 0)
+                            : Number(item.monthlyAmount ?? comp.defaultValue ?? 0),
+                        isTaxable: comp.isTaxable !== false,
+                        isStatutory: Boolean(comp.isStatutory),
+                        isActive: comp.isActive !== false,
+                    };
+                })
+                : rawStructureItems
+                    .filter((si) => si.component?.isActive !== false)
+                    .map((si) => {
+                    const comp = si.component || {};
+                    return {
+                        code: comp.code || "CUSTOM",
+                        name: comp.name || "Component",
+                        type: comp.type || "earning",
+                        calculationType: si.calculationType || comp.calculationType || "fixed",
+                        value: Number(si.value ?? comp.defaultValue ?? 0),
+                        isTaxable: comp.isTaxable !== false,
+                        isStatutory: Boolean(comp.isStatutory),
+                        isActive: comp.isActive !== false,
+                    };
+                });
             // Stage 5: Overtime Amount (Factories Act Rate: 2x hourly rate based on basic)
             const basicForOt = baseMonthlyCtc * 0.5;
             const hourlyRate = basicForOt / 26 / 8;
@@ -381,6 +426,8 @@ class PayrollOrchestratorService {
             // Stage 9: Reimbursements
             const empClaims = claimsByEmp.get(emp.id) || [];
             const reimbursementAmount = empClaims.reduce((sum, c) => sum + Number(c.amount || 0), 0);
+            // Wave 1 A2 Auto-Arrears: Pull pending retroactive salary revision arrears
+            const pendingArrears = await (0, payroll_engine_service_1.queryAndApplyPendingArrears)(tenantId, emp.id);
             const breakdown = (0, payroll_engine_service_1.computeEmployeePayrollBreakdown)({
                 id: emp.id,
                 employeeCode: emp.employeeCode,
@@ -388,9 +435,12 @@ class PayrollOrchestratorService {
                 lastName: emp.rawEmployee.lastName || "",
                 email: emp.rawEmployee.email || `${emp.employeeCode.toLowerCase()}@company.com`,
                 baseMonthlyCtc,
+                employmentType: emp.rawEmployee.employmentType || "full_time",
+                state: emp.rawEmployee.workStateCode || emp.rawEmployee.state || "MH",
                 pfEligible: emp.pfEligible,
                 esiEligible: emp.esiEligible,
                 ptEligible: emp.rawEmployee.ptEligible ?? true,
+                tdsEligible: emp.rawEmployee.tdsEligible ?? true,
                 taxRegime: emp.taxRegime || "new",
             }, {
                 totalWorkingDays: monthDays,
@@ -399,12 +449,14 @@ class PayrollOrchestratorService {
                 halfDays: 0,
                 approvedLeaveDays: 0,
                 lossOfPayDays: lopDays,
-                prorationFactor: emp.prorationFactor,
+                prorationFactor: monthDays > 0 ? payableDays / monthDays : emp.prorationFactor,
             }, {
                 periodMonth: run.periodMonth,
                 periodYear: run.periodYear,
+                statutoryRules: activeStatutoryRules,
                 structureComponents: customComponents && customComponents.length > 0 ? customComponents : undefined,
                 overtimeAmount,
+                arrears: pendingArrears.totalArrearAmount,
                 reimbursements: reimbursementAmount,
             });
             // Stage 10: Loan Deduction
@@ -441,6 +493,8 @@ class PayrollOrchestratorService {
                 approvedOtHours,
                 loanDeduction,
                 reimbursementAmount,
+                arrearAmount: pendingArrears.totalArrearAmount,
+                arrearIds: pendingArrears.arrearIds,
                 empClaims,
                 empEncashments,
                 leaveEncashmentAmount: leaveEncashmentAmount.toNumber(),
@@ -516,6 +570,12 @@ class PayrollOrchestratorService {
                         },
                     },
                 });
+                if (item.arrearIds && item.arrearIds.length > 0) {
+                    await tx.payrollArrearEntry.updateMany({
+                        where: { tenantId, id: { in: item.arrearIds }, status: "pending" },
+                        data: { status: "included_in_run", payrollRunId: runId },
+                    });
+                }
                 if (item.empEncashments.length > 0) {
                     await tx.leaveEncashmentRequest.updateMany({
                         where: {

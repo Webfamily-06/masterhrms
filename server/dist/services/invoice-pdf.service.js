@@ -7,6 +7,16 @@ exports.formatCurrencyWithIso = formatCurrencyWithIso;
 exports.generateInvoicePdf = generateInvoicePdf;
 const fs_1 = __importDefault(require("fs"));
 const pdfkit_1 = __importDefault(require("pdfkit"));
+// Ensure Vercel NFT file tracer bundles PDFKit's standard font metrics in serverless builds
+try {
+    require.resolve("pdfkit/js/standard-fonts/Helvetica.cjs");
+    require.resolve("pdfkit/js/standard-fonts/HelveticaBold.cjs");
+    require.resolve("pdfkit/js/standard-fonts/HelveticaOblique.cjs");
+    require.resolve("pdfkit/js/standard-fonts/HelveticaBoldOblique.cjs");
+}
+catch {
+    // Handled gracefully when running in bundled/standalone mode
+}
 /**
  * Format currency with authoritative ISO code and symbol
  */

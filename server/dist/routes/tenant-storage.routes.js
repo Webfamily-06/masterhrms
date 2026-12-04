@@ -9,6 +9,7 @@ const storage_usage_engine_1 = require("../services/files/storage-usage.engine")
 const quota_governance_service_1 = require("../services/files/quota-governance.service");
 const storage_forecast_service_1 = require("../services/files/storage-forecast.service");
 const storage_retention_service_1 = require("../services/files/storage-retention.service");
+const r2_tenant_storage_service_1 = require("../services/storage/r2-tenant-storage.service");
 const prisma_1 = require("../prisma");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 exports.tenantStorageRouter = (0, express_1.Router)();
@@ -614,5 +615,98 @@ exports.tenantStorageRouter.post("/retention/holds/:id/release", auth_1.requireA
         console.error("[Release Legal Hold Error]:", err);
         const status = err.status || 400;
         return res.status(status).json({ error: err.message || "Failed to release legal hold." });
+    }
+});
+// ============================================================================
+// DEDICATED ORGANIZATION CLOUDFLARE R2 BUCKET VIEW & EXPLORER
+// ============================================================================
+/**
+ * GET /api/v1/tenant/storage/r2
+ * Returns THIS organization's dedicated Cloudflare R2 bucket assignment (zero secret leakage).
+ */
+exports.tenantStorageRouter.get("/r2", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { tenantId, isAdmin } = getTenantContext(req);
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context is required." });
+        if (!isAdmin)
+            return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+        const assignment = await r2_tenant_storage_service_1.R2TenantStorageService.getTenantR2Assignment(tenantId);
+        return res.json({ success: true, r2: assignment });
+    }
+    catch (err) {
+        console.error("[Tenant Storage R2 Assignment Error]:", err);
+        return res.status(500).json({ error: err.message || "Failed to retrieve dedicated R2 bucket assignment." });
+    }
+});
+/**
+ * POST /api/v1/tenant/storage/r2/verify
+ * Verifies live connectivity to THIS organization's dedicated Cloudflare R2 bucket.
+ */
+exports.tenantStorageRouter.post("/r2/verify", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { tenantId, isAdmin } = getTenantContext(req);
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context is required." });
+        if (!isAdmin)
+            return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+        const result = await r2_tenant_storage_service_1.R2TenantStorageService.verifyTenantBucket(tenantId);
+        return res.json({ success: result.ok, ...result });
+    }
+    catch (err) {
+        console.error("[Tenant Storage R2 Verify Error]:", err);
+        return res.status(500).json({ error: err.message || "Failed to verify dedicated R2 bucket." });
+    }
+});
+/**
+ * GET /api/v1/tenant/storage/r2/objects
+ * Strictly tenant-isolated object explorer for THIS organization's dedicated Cloudflare R2 bucket.
+ */
+exports.tenantStorageRouter.get("/r2/objects", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { tenantId, isAdmin } = getTenantContext(req);
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context is required." });
+        if (!isAdmin)
+            return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+        const prefix = req.query.prefix ? String(req.query.prefix) : "";
+        const search = req.query.search ? String(req.query.search) : "";
+        const maxKeys = req.query.maxKeys ? Number(req.query.maxKeys) : 100;
+        const continuationToken = req.query.continuationToken ? String(req.query.continuationToken) : undefined;
+        const listing = await r2_tenant_storage_service_1.R2TenantStorageService.listObjectsForScope(tenantId, {
+            prefix,
+            search,
+            maxKeys,
+            continuationToken,
+        });
+        return res.json({ success: true, ...listing });
+    }
+    catch (err) {
+        console.error("[Tenant Storage R2 Objects Error]:", err);
+        return res.status(500).json({ error: err.message || "Failed to browse dedicated R2 bucket." });
+    }
+});
+/**
+ * GET /api/v1/tenant/storage/r2/objects/signed-url
+ * Generates a short-lived signed preview/download URL strictly for an object in THIS organization's dedicated R2 bucket.
+ */
+exports.tenantStorageRouter.get("/r2/objects/signed-url", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { tenantId, isAdmin } = getTenantContext(req);
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context is required." });
+        if (!isAdmin)
+            return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+        const key = req.query.key ? String(req.query.key) : "";
+        const mode = req.query.mode === "preview" ? "preview" : "download";
+        if (!key) {
+            return res.status(400).json({ error: "Object key is required." });
+        }
+        const signed = await r2_tenant_storage_service_1.R2TenantStorageService.getSignedObjectUrlForScope(tenantId, key, mode, 300);
+        return res.json({ success: true, ...signed });
+    }
+    catch (err) {
+        console.error("[Tenant Storage R2 Signed URL Error]:", err);
+        return res.status(400).json({ error: err.message || "Failed to generate signed R2 object URL." });
     }
 });

@@ -451,7 +451,7 @@ exports.filesRouter.put("/uploads/:id/binary", express_2.default.raw({ type: "*/
         if (keyFileId !== id) {
             return res.status(403).json({ error: "Storage key does not match upload file ID." });
         }
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getLocalProvider();
         if (storageProvider instanceof local_storage_provider_1.LocalStorageProvider) {
             // 3. Cryptographic HMAC token and expiry verification
             if (!token || !exp || !storageProvider.verifyUploadToken(key, exp, token)) {
@@ -894,7 +894,7 @@ exports.filesRouter.get("/stream", async (req, res) => {
         if (!key || !exp || !sig) {
             return res.status(401).json({ error: "Missing required signed URL parameters." });
         }
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getLocalProvider();
         if (storageProvider instanceof local_storage_provider_1.LocalStorageProvider) {
             const type = isInline ? "preview" : "download";
             const isValid = storageProvider.verifySignature(type, key, exp, sig);

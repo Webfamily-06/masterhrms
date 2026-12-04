@@ -96,7 +96,10 @@ exports.publicFilesRouter.post("/link/:token/download", async (req, res) => {
         }
         const latestVersion = file.versions?.[0];
         const storageKey = latestVersion?.storageKey || file.filePath;
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        const isLegacyLocal = String(file.storageDisk || "").toUpperCase() === "LOCAL";
+        const storageProvider = isLegacyLocal
+            ? storage_provider_factory_1.StorageProviderFactory.getLocalProvider()
+            : await storage_provider_factory_1.StorageProviderFactory.getProviderForTenant(file.tenantId || null);
         // Short-lived 60-second signed URL for public link download
         const signedUrl = await storageProvider.getSignedDownloadUrl(storageKey, file.fileName, 60);
         // Audit public link download
@@ -147,7 +150,10 @@ exports.publicFilesRouter.get("/assets/:id", async (req, res) => {
         }
         const latestVersion = file.versions?.[0];
         const storageKey = latestVersion?.storageKey || file.filePath;
-        const storageProvider = storage_provider_factory_1.StorageProviderFactory.getProvider();
+        const isLegacyLocal = String(file.storageDisk || "").toUpperCase() === "LOCAL";
+        const storageProvider = isLegacyLocal
+            ? storage_provider_factory_1.StorageProviderFactory.getLocalProvider()
+            : await storage_provider_factory_1.StorageProviderFactory.getProviderForTenant(file.tenantId || null);
         const signedUrl = await storageProvider.getSignedPreviewUrl(storageKey, file.mimeType, 3600);
         // Cache header for public CDN
         res.setHeader("Cache-Control", "public, max-age=3600, s-maxage=86400");
