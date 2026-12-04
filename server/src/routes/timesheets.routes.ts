@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { resolveTenantId } from "../lib/tenant";
 import { parsePagination } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
 
@@ -16,9 +17,10 @@ timesheetsRouter.use(requireAuth, resolveTenantContext as any);
  */
 timesheetsRouter.get("/", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const isEmployee = req.user?.roles?.includes("employee") || req.user?.workspaceRole === "employee";
-    const { status, employeeId, projectId } = req.query;
+    const { status, employeeId, projectId, taskId } = req.query;
 
     const pagination = parsePagination(req.query, ["createdAt", "date", "hours", "status"]);
 
@@ -38,6 +40,7 @@ timesheetsRouter.get("/", async (req: AuthRequest, res: Response) => {
 
     if (status && status !== "all") where.status = String(status);
     if (projectId && projectId !== "all") where.projectId = String(projectId);
+    if (taskId) where.taskId = String(taskId);
 
     const [total, timesheets] = await Promise.all([
       prisma.timesheet.count({ where }),
@@ -94,7 +97,8 @@ timesheetsRouter.get("/", async (req: AuthRequest, res: Response) => {
  */
 timesheetsRouter.post("/", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { date, hours, projectId, taskId, description } = req.body;
 
     if (!date || hours === undefined) {
@@ -166,7 +170,8 @@ timesheetsRouter.post("/", async (req: AuthRequest, res: Response) => {
  */
 timesheetsRouter.put("/:id/approve", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
 
     const timesheet = await prisma.timesheet.findFirst({
@@ -201,7 +206,8 @@ timesheetsRouter.put("/:id/approve", async (req: AuthRequest, res: Response) => 
  */
 timesheetsRouter.put("/:id/reject", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
     const { reason } = req.body;
 
@@ -237,7 +243,8 @@ timesheetsRouter.put("/:id/reject", async (req: AuthRequest, res: Response) => {
  */
 timesheetsRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
 
     const timesheet = await prisma.timesheet.findFirst({

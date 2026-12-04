@@ -35,22 +35,27 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { FileText } from 'lucide-react';
+import Link from 'next/link';
 
 export type Note = {
   id: string;
   title: string;
   content: string;
-  tag: 'general' | 'hr' | 'finance' | 'engineering' | 'meeting' | 'policy';
+  tag: 'general' | 'hr' | 'finance' | 'engineering' | 'meeting' | 'policy' | 'project';
   priority: 'high' | 'medium' | 'low';
   isPinned: boolean;
   isStarred: boolean;
   isTrash: boolean;
   updatedAt: string;
   color?: string;
+  sourceModule?: string | null;
+  sourceId?: string | null;
+  sourceTitle?: string | null;
 };
 
 const TAGS: Record<string, { label: string; color: string; bg: string }> = {
   general: { label: 'General', color: 'text-slate-700 dark:text-slate-300', bg: 'bg-slate-500/10 border-slate-500/20' },
+  project: { label: 'Project Notes', color: 'text-primary', bg: 'bg-primary/10 border-primary/20' },
   hr: { label: 'HR & Work', color: 'text-purple-700 dark:text-purple-300', bg: 'bg-purple-500/10 border-purple-500/20' },
   finance: { label: 'Expenses & Pay', color: 'text-emerald-700 dark:text-emerald-300', bg: 'bg-emerald-500/10 border-emerald-500/20' },
   engineering: { label: 'Tech & Notes', color: 'text-blue-700 dark:text-blue-300', bg: 'bg-blue-500/10 border-blue-500/20' },
@@ -90,6 +95,9 @@ export default function MyNotesPage() {
         ? format(new Date(n.updatedAt), 'yyyy-MM-dd HH:mm')
         : format(new Date(), 'yyyy-MM-dd HH:mm'),
       color: n.color || undefined,
+      sourceModule: n.sourceModule || null,
+      sourceId: n.sourceId || null,
+      sourceTitle: n.sourceTitle || null,
     }));
   }, [notesData]);
 
@@ -468,12 +476,21 @@ export default function MyNotesPage() {
               >
                 <div>
                   <div className="flex items-start justify-between gap-2 mb-2">
-                    <Badge
-                      variant="outline"
-                      className={cn('text-[10px] font-semibold border', tagInfo.bg, tagInfo.color)}
-                    >
-                      {tagInfo.label}
-                    </Badge>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Badge
+                        variant="outline"
+                        className={cn('text-[10px] font-semibold border', tagInfo.bg, tagInfo.color)}
+                      >
+                        {tagInfo.label}
+                      </Badge>
+                      {note.sourceModule === 'project' && note.sourceId && (
+                        <Link href={`/me/projects?project=${note.sourceId}`}>
+                          <Badge variant="soft" className="text-[10px] hover:underline cursor-pointer">
+                            {note.sourceTitle || 'Project'}
+                          </Badge>
+                        </Link>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1">
                       <button
                         onClick={() => togglePin(note.id)}

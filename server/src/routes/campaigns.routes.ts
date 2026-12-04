@@ -2,12 +2,13 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 
 export const campaignsRouter = Router();
 
-campaignsRouter.use(requireAuth, resolveTenantContext);
+campaignsRouter.use(requireAuth, resolveTenantContext, requireCoreModule("crm"));
 
 // GET /api/campaigns - List campaigns with tabs, filters, and stats
 campaignsRouter.get("/", async (req: AuthRequest, res: Response) => {

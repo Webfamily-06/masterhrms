@@ -6,6 +6,7 @@ import { IncomingCallPushService } from "../services/incoming-call-push.service"
 import { PusherService } from "../services/pusher.service";
 import { WebRtcIceService } from "../services/webrtc-ice.service";
 import { CallLifecycleService, CallError, CallForbiddenError, CallConflictError, CallNotFoundError } from "../services/call-lifecycle.service";
+import { ChatPreferencesService } from "../services/chat-preferences.service";
 
 export const callRouter = Router();
 
@@ -215,6 +216,17 @@ callRouter.post("/invite", requireAuth, async (req: AuthRequest, res: Response) 
       return res.status(400).json({ success: false, error: "Cannot call yourself." });
     }
 
+    const blockCheck = await ChatPreferencesService.isBlockedBetween(tenantId, callerId, resolvedTargetId);
+    if (blockCheck.blocked) {
+      return res.status(403).json({
+        success: false,
+        code: "CALL_USER_BLOCKED",
+        error: blockCheck.blockedByA
+          ? "You have blocked this user. Unblock them to place calls."
+          : "This colleague is unavailable for calls.",
+      });
+    }
+
     const db = rawPrisma || prisma;
 
     // Idempotency guard: if Socket.IO `call:invite` already registered this exact `callId`, do not create a duplicate DB session
@@ -228,16 +240,22 @@ callRouter.post("/invite", requireAuth, async (req: AuthRequest, res: Response) 
           status: existingActive.status,
         });
       }
-      const existingHistory = await db.callHistoryRecord.findFirst({
-        where: { tenantId, callSessionId: passedCallId },
-        select: { id: true, status: true },
-      });
-      if (existingHistory) {
+      const [existingHistory, existingLifecycleCall] = await Promise.all([
+        db.callHistoryRecord.findFirst({
+          where: { tenantId, callSessionId: passedCallId },
+          select: { id: true, status: true },
+        }),
+        db.call.findFirst({
+          where: { tenantId, OR: [{ id: passedCallId }, { roomKey: passedCallId }] },
+          select: { id: true, status: true },
+        }),
+      ]);
+      if (existingHistory || existingLifecycleCall) {
         return res.status(200).json({
           success: true,
           deduplicated: true,
           callId: passedCallId,
-          status: existingHistory.status,
+          status: existingHistory?.status || existingLifecycleCall?.status || "ringing",
         });
       }
     }
@@ -1006,6 +1024,17 @@ callRouter.post("/:callId/reject", requireAuth, async (req: AuthRequest, res: Re
       reason: "declined",
     }).catch(() => { });
 
+    void ChatPreferencesService.recordCallTimelineEvent({
+      tenantId,
+      callSessionId: callId,
+      threadId: rejectedCall.threadId || existingDbCall?.threadId || session?.threadId || null,
+      callerId: callerId || null,
+      receiverId: userId,
+      callType: rejectedCall.media || session?.callType || "audio",
+      status: "rejected",
+      durationSeconds: 0,
+    });
+
     return res.json({
       success: true,
       message: "Call rejected successfully",
@@ -1144,6 +1173,17 @@ callRouter.post("/:callId/cancel", requireAuth, async (req: AuthRequest, res: Re
 
     io?.to(`user:${userId}`).emit("call:cancelled", cancelPayload);
     io?.to(`user:${userId}`).emit("call.cancelled", cancelPayload);
+
+    void ChatPreferencesService.recordCallTimelineEvent({
+      tenantId,
+      callSessionId: callId,
+      threadId: cancelledCall?.threadId || dbCallBefore?.threadId || session?.threadId || null,
+      callerId: dbCallBefore?.startedBy || session?.callerId || userId,
+      receiverId: peerTargets[0] || session?.targetUserId || null,
+      callType: dbCallBefore?.media || session?.callType || "audio",
+      status: terminatedActiveCall ? "completed" : "cancelled",
+      durationSeconds: 0,
+    });
 
     return res.json({
       success: true,
@@ -1285,6 +1325,17 @@ callRouter.post("/:callId/end", requireAuth, async (req: AuthRequest, res: Respo
     }
     io?.to(`user:${userId}`).emit("call:ended", endPayload);
     io?.to(`user:${userId}`).emit("call.ended", endPayload);
+
+    void ChatPreferencesService.recordCallTimelineEvent({
+      tenantId,
+      callSessionId: callId,
+      threadId: dbCallBefore?.threadId || session?.threadId || null,
+      callerId: dbCallBefore?.startedBy || session?.callerId || userId,
+      receiverId: Array.from(recipientIds)[0] || session?.targetUserId || null,
+      callType: dbCallBefore?.media || session?.callType || "audio",
+      status: durationSeconds > 0 ? "completed" : "missed",
+      durationSeconds,
+    });
 
     return res.json({
       success: true,

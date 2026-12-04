@@ -8,17 +8,41 @@ export const notesRouter = Router();
 
 notesRouter.use(requireAuth, resolveTenantContext);
 
-// GET /api/notes - List notes for current tenant/user
+// GET /api/notes - List notes for current tenant/user (including shared project/entity notes)
 notesRouter.get("/", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const userId = req.user!.userId || (req.user as any).id;
-    const { tag, isPinned, isStarred, isTrash, search } = req.query;
+    const { tag, isPinned, isStarred, isTrash, search, sourceModule, sourceId } = req.query;
 
     const whereClause: any = {
       tenantId,
-      userId,
     };
+
+    if (sourceModule && sourceId) {
+      whereClause.sourceModule = String(sourceModule);
+      whereClause.sourceId = String(sourceId);
+      whereClause.OR = [
+        { userId },
+        { visibility: "project_team" },
+        { visibility: "team" },
+      ];
+    } else {
+      // Personal notes + shared team notes from projects the caller belongs to
+      const memberships = await prisma.projectMember
+        .findMany({
+          where: { tenantId, userId, accessLevel: { not: "no_access" } },
+          select: { projectId: true },
+        })
+        .catch(() => []);
+      const projectIds = memberships.map((m) => m.projectId).filter(Boolean);
+      whereClause.OR = projectIds.length > 0
+        ? [
+            { userId },
+            { sourceModule: "project", sourceId: { in: projectIds }, visibility: { in: ["project_team", "team"] } },
+          ]
+        : [{ userId }];
+    }
 
     if (isTrash === "all") {
       // Return all notes regardless of trash status
@@ -42,9 +66,13 @@ notesRouter.get("/", async (req: AuthRequest, res: Response) => {
     }
 
     if (search) {
-      whereClause.OR = [
-        { title: { contains: String(search) } },
-        { content: { contains: String(search) } },
+      whereClause.AND = [
+        {
+          OR: [
+            { title: { contains: String(search), mode: "insensitive" } },
+            { content: { contains: String(search), mode: "insensitive" } },
+          ],
+        },
       ];
     }
 
@@ -68,7 +96,7 @@ notesRouter.post("/", enforceIdempotency, async (req: AuthRequest, res: Response
   try {
     const tenantId = req.user!.tenantId!;
     const userId = req.user!.userId || (req.user as any).id;
-    const { title, content, tag, priority, isPinned, isStarred, color } = req.body;
+    const { title, content, tag, priority, isPinned, isStarred, color, sourceModule, sourceId, sourceTitle, visibility } = req.body;
 
     if (!title || !title.trim()) {
       return res.status(400).json({ error: "Note title is required" });
@@ -80,12 +108,16 @@ notesRouter.post("/", enforceIdempotency, async (req: AuthRequest, res: Response
         userId,
         title: title.trim(),
         content: content ? content.trim() : "",
-        tag: tag || "general",
+        tag: tag || (sourceModule === "project" ? "project" : "general"),
         priority: priority || "medium",
         isPinned: Boolean(isPinned),
         isStarred: Boolean(isStarred),
         isTrash: false,
         color: color || "default",
+        sourceModule: sourceModule ? String(sourceModule).trim() : null,
+        sourceId: sourceId ? String(sourceId).trim() : null,
+        sourceTitle: sourceTitle ? String(sourceTitle).trim().slice(0, 200) : null,
+        visibility: visibility ? String(visibility).trim() : sourceModule ? "project_team" : "private",
       },
     });
 
@@ -101,7 +133,7 @@ notesRouter.put("/:id", enforceIdempotency, async (req: AuthRequest, res: Respon
   try {
     const tenantId = req.user!.tenantId!;
     const { id } = req.params;
-    const { title, content, tag, priority, isPinned, isStarred, isTrash, color } = req.body;
+    const { title, content, tag, priority, isPinned, isStarred, isTrash, color, visibility, sourceTitle } = req.body;
 
     const existing = await prisma.workspaceNote.findFirst({
       where: { id, tenantId },
@@ -120,6 +152,8 @@ notesRouter.put("/:id", enforceIdempotency, async (req: AuthRequest, res: Respon
     if (isStarred !== undefined) updateData.isStarred = Boolean(isStarred);
     if (isTrash !== undefined) updateData.isTrash = Boolean(isTrash);
     if (color !== undefined) updateData.color = color;
+    if (visibility !== undefined) updateData.visibility = String(visibility);
+    if (sourceTitle !== undefined) updateData.sourceTitle = String(sourceTitle).slice(0, 200);
 
     const updated = await prisma.workspaceNote.update({
       where: { id },

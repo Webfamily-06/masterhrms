@@ -1,6 +1,12 @@
 import { Request, Response, NextFunction } from "express";
 import { AuthRequest } from "./auth";
 import { prisma, rawPrisma } from "../prisma";
+import {
+  resolveCoreModuleKey,
+  getAddonParentCoreModule,
+  type CoreModuleKey,
+} from "../lib/core-modules";
+import { resolveTenantCoreModules } from "../services/core-modules.service";
 
 export type EntitlementType = "product" | "addon";
 
@@ -97,7 +103,82 @@ export async function checkTenantEntitlement(
 
   const db = rawPrisma || prisma;
 
-  // 2. Check explicitly provisioned TenantModule
+  // 2. Canonical Core Module Resolution (HRMS, CRM, Projects, E-Commerce & POS, Finance, Support)
+  const coreKey = resolveCoreModuleKey(key);
+  if (coreKey) {
+    try {
+      const resolved = await resolveTenantCoreModules(tenantId);
+      const match = resolved.find((m) => m.key === coreKey);
+      if (match) {
+        if (!match.globallyAvailable || match.superAdminOverride === "force_disabled") {
+          return {
+            entitled: false,
+            type: "product",
+            key,
+            source: "module",
+            status: "disabled",
+            reason: `${match.name} is disabled by Platform Administrator`,
+          };
+        }
+        if (match.effectiveEnabled) {
+          return {
+            entitled: true,
+            type: "product",
+            key,
+            source:
+              match.source === "plan"
+                ? "plan"
+                : match.source === "default"
+                ? "core_platform"
+                : "module",
+            status: "active",
+          };
+        }
+        if (match.entitled && !match.isEnabled) {
+          return {
+            entitled: false,
+            type: "product",
+            key,
+            source: "module",
+            status: "disabled",
+            reason: `${match.name} is currently disabled for this workspace`,
+          };
+        }
+        return {
+          entitled: false,
+          type: "product",
+          key,
+          status: "inactive",
+          reason: `${match.name} requires purchase or plan inclusion`,
+        };
+      }
+    } catch {
+      // Fallback to legacy resolution below if needed
+    }
+  } else {
+    // Layer-2 Add-on check: verify parent Core Module (if any) is active
+    const parentCore = getAddonParentCoreModule(normalized);
+    if (parentCore) {
+      try {
+        const resolved = await resolveTenantCoreModules(tenantId);
+        const parentState = resolved.find((m) => m.key === parentCore);
+        if (parentState && !parentState.effectiveEnabled) {
+          return {
+            entitled: false,
+            type: "addon",
+            key,
+            source: "module",
+            status: "disabled",
+            reason: `Requires Core Module '${parentState.name}' to be enabled first`,
+          };
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+
+  // 2b. Check explicitly provisioned legacy TenantModule rows
   try {
     const candidateKeys = getCandidateModuleKeys(normalized, key);
     const tenantMod = await db.tenantModule.findFirst({
@@ -372,6 +453,13 @@ export async function checkTenantEntitlement(
       ? `Product '${key}' is not included in workspace subscription`
       : `Add-on '${key}' is not active on this workspace`,
   };
+}
+
+/**
+ * Route-level enforcement middleware for any of the 6 Core Application Modules.
+ */
+export function requireCoreModule(moduleKey: CoreModuleKey) {
+  return requireEntitlement(moduleKey);
 }
 
 /**

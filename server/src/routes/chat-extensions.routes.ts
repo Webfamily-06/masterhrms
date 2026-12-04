@@ -1,12 +1,23 @@
 import { Router, Response } from "express";
 import crypto from "crypto";
+import ExcelJS from "exceljs";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { prisma } from "../prisma.js";
 import { getIO } from "../socket.js";
+import { ChatService } from "../services/chat.service.js";
 
 export const chatExtensionsRouter = Router();
-chatExtensionsRouter.use(requireAuth, resolveTenantContext);
+chatExtensionsRouter.use((req, res, next) => {
+  // Signed HMAC download URLs (<img>/<audio>/<video>) validate credentials inside chatRouter
+  if (req.method === "GET" && /^\/attachments\/[^/]+\/download\/?$/i.test(req.path)) {
+    return next("router");
+  }
+  return requireAuth(req, res, (authErr?: any) => {
+    if (authErr) return next(authErr);
+    return resolveTenantContext(req, res, next);
+  });
+});
 
 function randomMeetingCode(): string {
   const bytes = crypto.randomBytes(4).toString("hex");
@@ -430,27 +441,40 @@ chatExtensionsRouter.delete("/push/unsubscribe", async (req: AuthRequest, res: R
 });
 
 // =========================================================================
-// 8. CHAT EXPORT / COMPLIANCE ARCHIVAL (CSV & JSON)
+// 8. CHAT EXPORT / COMPLIANCE ARCHIVAL (XLSX EXCEL, CSV & JSON)
 // =========================================================================
 chatExtensionsRouter.get(
   "/conversations/:threadId/export",
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId!;
+      const currentUserId = req.user?.userId!;
       const threadId = req.params.threadId;
-      const format = String(req.query.format || "csv").toLowerCase();
+      const format = String(req.query.format || "xlsx").toLowerCase();
+
+      const authCheck = await ChatService.authorizeThread({
+        threadId,
+        tenantId,
+        userId: currentUserId,
+        roles: req.user?.roles,
+        allowAdminModeration: true,
+      });
+      if (!authCheck.authorized) {
+        return res.status(authCheck.status || 403).json({
+          error: authCheck.reason || "Access denied: Cannot export unauthorized conversation.",
+        });
+      }
 
       const messages = await prisma.chatMessage.findMany({
         where: { tenantId, threadId },
         orderBy: { createdAt: "asc" },
       });
 
+      const safeFileBase = `chat-export-${threadId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
       if (format === "json") {
         res.setHeader("Content-Type", "application/json");
-        res.setHeader(
-          "Content-Disposition",
-          `attachment; filename="chat-export-${threadId.replace(/[^a-zA-Z0-9_-]/g, "_")}.json"`
-        );
+        res.setHeader("Content-Disposition", `attachment; filename="${safeFileBase}.json"`);
         return res.json({
           exportedAt: new Date().toISOString(),
           tenantId,
@@ -458,6 +482,56 @@ chatExtensionsRouter.get(
           totalMessages: messages.length,
           messages,
         });
+      }
+
+      if (format === "xlsx" || format === "excel") {
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = "MasterHRMS";
+        workbook.created = new Date();
+        const sheet = workbook.addWorksheet("Chat Transcript", {
+          views: [{ state: "frozen", ySplit: 1 }],
+        });
+
+        sheet.columns = [
+          { header: "Timestamp", key: "timestamp", width: 24 },
+          { header: "Sender", key: "sender", width: 24 },
+          { header: "Message", key: "message", width: 60 },
+          { header: "Attachments", key: "attachments", width: 32 },
+          { header: "Status", key: "status", width: 14 },
+        ];
+
+        const headerRow = sheet.getRow(1);
+        headerRow.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11 };
+        headerRow.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "FF0D6EFD" },
+        };
+        headerRow.alignment = { vertical: "middle" };
+        headerRow.height = 24;
+
+        for (const m of messages) {
+          const attNames = Array.isArray(m.attachments)
+            ? (m.attachments as any[]).map((a) => a.name || a.fileName || "file").join("; ")
+            : "";
+          sheet.addRow({
+            timestamp: new Date(m.createdAt).toLocaleString(),
+            sender: m.senderName || "User",
+            message: m.isDeletedForEveryone ? "[Message deleted]" : m.content || "",
+            attachments: attNames,
+            status: m.isDeletedForEveryone ? "Deleted" : "Active",
+          });
+        }
+
+        sheet.getColumn("message").alignment = { wrapText: true, vertical: "top" };
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        res.setHeader(
+          "Content-Type",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+        res.setHeader("Content-Disposition", `attachment; filename="${safeFileBase}.xlsx"`);
+        return res.send(Buffer.from(buffer));
       }
 
       const escapeCsv = (v: any) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -476,10 +550,7 @@ chatExtensionsRouter.get(
       });
 
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="chat-export-${threadId.replace(/[^a-zA-Z0-9_-]/g, "_")}.csv"`
-      );
+      res.setHeader("Content-Disposition", `attachment; filename="${safeFileBase}.csv"`);
       return res.send([header, ...rows].join("\n"));
     } catch (err: any) {
       return res.status(500).json({ error: err.message });

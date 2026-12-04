@@ -18,6 +18,11 @@ import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
 import { broadcastToTenant } from "../socket";
 import { resolveBranding } from "../services/branding/branding-resolver.service";
 import { SettingsService } from "../services/settings/settings.service";
+import { getAddonParentCoreModule } from "../lib/core-modules";
+import {
+  resolveTenantCoreModules,
+  isAddonParentCoreModuleActive,
+} from "../services/core-modules.service";
 
 export const addonsRouter = Router();
 
@@ -99,6 +104,12 @@ export function getRelatedSlugs(cleanSlug: string): string[] {
     set.add("addon_ai_business_advisor");
     set.add("module-ai-business-advisor");
   }
+  if (cleanSlug.includes("project")) {
+    set.add("projects");
+    set.add("project");
+    set.add("project-workspace");
+    set.add("project-management");
+  }
   return Array.from(set);
 }
 
@@ -147,7 +158,7 @@ addonsRouter.get("/entitlements", async (req: AuthRequest, res: Response) => {
     const activeSub = await db.tenantSubscription.findFirst({
       where: {
         tenantId,
-        status: { in: ["active", "trial"] },
+        status: { in: ["active", "trial", "trialing"] },
       },
       include: { plan: true },
     });
@@ -270,7 +281,33 @@ addonsRouter.get("/entitlements", async (req: AuthRequest, res: Response) => {
       }
     }
 
-    return res.json({ entitlements: entitlementMap });
+    // 3. Evaluate parent Core Module dependencies so add-ons automatically suspend
+    //    when their parent Core Module is disabled by Super Admin or Tenant Admin
+    const coreModules = await resolveTenantCoreModules(tenantId);
+    const activeCoreKeys = new Set(
+      coreModules.filter((m) => m.effectiveEnabled).map((m) => m.key)
+    );
+    const coreModuleByKey = new Map(coreModules.map((m) => [m.key, m]));
+
+    for (const [slug, ent] of Object.entries(entitlementMap)) {
+      const parentCore = getAddonParentCoreModule(slug);
+      if (parentCore && !activeCoreKeys.has(parentCore)) {
+        const parentName = coreModuleByKey.get(parentCore)?.name || parentCore;
+        entitlementMap[slug] = {
+          ...ent,
+          parentCoreModule: parentCore,
+          parentCoreDisabled: true,
+          isEnabled: false,
+          isActive: false,
+          status: "parent_core_disabled",
+          reason: `Enable Core Module "${parentName}" to use this add-on.`,
+        };
+      } else if (parentCore) {
+        ent.parentCoreModule = parentCore;
+      }
+    }
+
+    return res.json({ entitlements: entitlementMap, coreModules });
   } catch (err: any) {
     console.error("[addons/entitlements] error:", err);
     return res.status(500).json({ error: err.message || "Failed to fetch entitlements." });
@@ -384,6 +421,16 @@ addonsRouter.post("/:addonSlug/install", requireTenantAdmin, async (req: AuthReq
 
     const cleanSlug = addonSlug.trim().toLowerCase();
 
+    // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+    const parentCheck = await isAddonParentCoreModuleActive(tenantId, cleanSlug);
+    if (!parentCheck.active) {
+      return res.status(403).json({
+        error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+        code: "PARENT_CORE_MODULE_DISABLED",
+        parentCoreModule: parentCheck.parentCoreModule,
+      });
+    }
+
     // 1. Resolve catalog record from DB
     const catalogItem = await db.addon.findUnique({
       where: { slug: cleanSlug },
@@ -397,7 +444,7 @@ addonsRouter.post("/:addonSlug/install", requireTenantAdmin, async (req: AuthReq
     const activeSub = await db.tenantSubscription.findFirst({
       where: {
         tenantId,
-        status: { in: ["active", "trial"] },
+        status: { in: ["active", "trial", "trialing"] },
       },
       include: { plan: true },
     });
@@ -568,6 +615,16 @@ addonsRouter.post("/:addonSlug/checkout", requireTenantAdmin, async (req: AuthRe
     }
 
     const cleanSlug = addonSlug.trim().toLowerCase();
+
+    // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+    const parentCheck = await isAddonParentCoreModuleActive(tenantId, cleanSlug);
+    if (!parentCheck.active) {
+      return res.status(403).json({
+        error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+        code: "PARENT_CORE_MODULE_DISABLED",
+        parentCoreModule: parentCheck.parentCoreModule,
+      });
+    }
     const catalogItem = await db.addon.findUnique({ where: { slug: cleanSlug } });
     if (!catalogItem) {
       return res.status(404).json({ error: `Add-on "${cleanSlug}" not found in catalog.` });
@@ -658,6 +715,16 @@ addonsRouter.post("/:addonSlug/verify-payment", requireTenantAdmin, async (req: 
     }
 
     const cleanSlug = addonSlug.trim().toLowerCase();
+
+    // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+    const parentCheck = await isAddonParentCoreModuleActive(tenantId, cleanSlug);
+    if (!parentCheck.active) {
+      return res.status(403).json({
+        error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+        code: "PARENT_CORE_MODULE_DISABLED",
+        parentCoreModule: parentCheck.parentCoreModule,
+      });
+    }
     const [invoice, catalogItem] = await Promise.all([
       db.billingInvoice.findFirst({
         where: { id: invoiceId, tenantId },
@@ -952,6 +1019,16 @@ addonsRouter.post("/:addonSlug/submit-offline-payment", requireTenantAdmin, asyn
     }
 
     const cleanSlug = addonSlug.trim().toLowerCase();
+
+    // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+    const parentCheck = await isAddonParentCoreModuleActive(tenantId, cleanSlug);
+    if (!parentCheck.active) {
+      return res.status(403).json({
+        error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+        code: "PARENT_CORE_MODULE_DISABLED",
+        parentCoreModule: parentCheck.parentCoreModule,
+      });
+    }
     const catalogItem = await db.addon.findUnique({ where: { slug: cleanSlug } });
     if (!catalogItem) {
       return res.status(404).json({ error: `Add-on "${cleanSlug}" not found in catalog.` });
@@ -1203,6 +1280,16 @@ addonsRouter.post("/:addonSlug/enable", requireTenantAdmin, async (req: AuthRequ
     }
 
     const cleanSlug = addonSlug.trim().toLowerCase();
+
+    // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+    const parentCheck = await isAddonParentCoreModuleActive(tenantId, cleanSlug);
+    if (!parentCheck.active) {
+      return res.status(403).json({
+        error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+        code: "PARENT_CORE_MODULE_DISABLED",
+        parentCoreModule: parentCheck.parentCoreModule,
+      });
+    }
     const relatedSlugs = getRelatedSlugs(cleanSlug);
 
     // Payment-bypass protection: /enable only RE-ENABLES an entitlement that already exists and was
@@ -1342,6 +1429,16 @@ addonsRouter.post("/:addonSlug/subscribe", requireTenantAdmin, async (req: AuthR
     }
 
     const cleanSlug = addonSlug.trim().toLowerCase();
+
+    // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+    const parentCheck = await isAddonParentCoreModuleActive(tenantId, cleanSlug);
+    if (!parentCheck.active) {
+      return res.status(403).json({
+        error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+        code: "PARENT_CORE_MODULE_DISABLED",
+        parentCoreModule: parentCheck.parentCoreModule,
+      });
+    }
     const catalogItem = await db.addon.findUnique({ where: { slug: cleanSlug } });
     const price = catalogItem?.priceMonthly != null ? Number(catalogItem.priceMonthly) : 0;
 
@@ -1501,6 +1598,16 @@ addonsRouter.put("/:addonSlug/config", requireTenantAdmin, async (req: AuthReque
     }
 
     const cleanSlug = addonSlug.trim().toLowerCase();
+
+    // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+    const parentCheck = await isAddonParentCoreModuleActive(tenantId, cleanSlug);
+    if (!parentCheck.active) {
+      return res.status(403).json({
+        error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+        code: "PARENT_CORE_MODULE_DISABLED",
+        parentCoreModule: parentCheck.parentCoreModule,
+      });
+    }
     const safeConfig = typeof config === "object" && config !== null ? config : {};
 
     await db.$transaction(async (tx: any) => {
@@ -1575,6 +1682,16 @@ addonsRouter.post("/:addonSlug/test-connection", requireTenantAdmin, async (req:
     }
 
     const cleanSlug = addonSlug.trim().toLowerCase();
+
+    // Verify parent Core Module (if this add-on sharpens a Core Module) is enabled
+    const parentCheck = await isAddonParentCoreModuleActive(tenantId, cleanSlug);
+    if (!parentCheck.active) {
+      return res.status(403).json({
+        error: parentCheck.reason || "Parent Core Module must be enabled before installing this add-on.",
+        code: "PARENT_CORE_MODULE_DISABLED",
+        parentCoreModule: parentCheck.parentCoreModule,
+      });
+    }
     const startedAt = Date.now();
 
     const [entitlement, configRow] = await Promise.all([

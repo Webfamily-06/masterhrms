@@ -2,12 +2,17 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
 import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
+import { resolveTenantId } from "../lib/tenant";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
+import { broadcastToTenant } from "../socket";
+import { EcosystemDispatchService } from "../services/ecosystem/ecosystem-dispatch.service";
+import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service";
 
 export const helpdeskRouter = Router();
-helpdeskRouter.use(requireAuth, resolveTenantContext);
+helpdeskRouter.use(requireAuth, resolveTenantContext, requireCoreModule("support"));
 
 const HELPDESK_ADMIN_PERMS = ["hrm.helpdesk", "helpdesk.manage", "support.manage"];
 
@@ -206,6 +211,22 @@ helpdeskRouter.post("/tickets", requireAuth, async (req: AuthRequest, res: Respo
       entityId: ticket.id,
       actorId: (req.user as any)?.userId || (req.user as any)?.id,
       payload: { ticketCode, subject: ticket.subject, priority: ticket.priority },
+    }).catch(() => {});
+
+    // Sync Helpdesk SLA target to Calendar Spine (fail-safe)
+    const slaDue = new Date(Date.now() + slaHours * 60 * 60 * 1000);
+    await CalendarSyncService.upsertLinkedCalendarEvent({
+      tenantId,
+      userId: (req.user as any)?.userId || (req.user as any)?.id,
+      sourceModule: "helpdesk_ticket",
+      sourceId: ticket.id,
+      sourceUrl: "/helpdesk",
+      title: `[SLA ${ticketCode}] ${ticket.subject}`,
+      description: `Priority: ${pri.toUpperCase()} | Assigned: ${agent}`,
+      dueDate: slaDue,
+      allDay: false,
+      category: "helpdesk",
+      participantUserIds: ticket.employee?.userId ? [ticket.employee.userId] : [],
     }).catch(() => {});
 
     return res.status(201).json(refreshed);
@@ -421,6 +442,35 @@ helpdeskRouter.put("/tickets/:id/status", requireAuth, async (req: AuthRequest, 
       payload: { ticketCode: updated.ticketCode, status: updated.status },
     }).catch(() => {});
 
+    if (isResolved) {
+      await CalendarSyncService.deleteLinkedCalendarEvent({
+        tenantId: existing.tenantId,
+        sourceModule: "helpdesk_ticket",
+        sourceId: id,
+      }).catch(() => {});
+    }
+
+    if (updated.employee?.userId) {
+      await EcosystemDispatchService.dispatch({
+        tenantId: existing.tenantId,
+        userIds: [updated.employee.userId],
+        eventKey: "helpdesk.ticket_updated",
+        title: `Ticket ${updated.ticketCode}: ${updated.status}`,
+        message: `Your support ticket "${updated.subject}" was updated to ${updated.status}.`,
+        module: "helpdesk",
+        actionUrl: "/helpdesk",
+        priority: "normal",
+        actorName: req.user?.email || "Support Agent",
+        entityTitle: `${updated.ticketCode} - ${updated.subject}`,
+        whatsappVariables: {
+          ticketCode: updated.ticketCode,
+          status: updated.status,
+          subject: updated.subject,
+        },
+        metadata: { ticketId: id, ticketCode: updated.ticketCode, status: updated.status },
+      }).catch(() => {});
+    }
+
     return res.json({
       success: true,
       message: `Ticket status updated to ${status}!`,
@@ -506,5 +556,102 @@ helpdeskRouter.get("/summary/stats", requireAuth, async (req: AuthRequest, res: 
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to generate helpdesk stats." });
+  }
+});
+
+// POST /api/helpdesk/tickets/:id/escalate-to-project - Escalate Helpdesk Ticket into a Project Task
+helpdeskRouter.post("/tickets/:id/escalate-to-project", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!isHelpdeskAdmin(req)) {
+      return res.status(403).json({ error: "Forbidden: HR or Helpdesk Admin privileges required to escalate tickets." });
+    }
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const { id } = req.params;
+    const requestedProjectId = req.body?.projectId ? String(req.body.projectId).trim() : null;
+
+    const ticket = await prisma.helpdeskTicket.findFirst({
+      where: { id, tenantId },
+    });
+    if (!ticket) {
+      return res.status(404).json({ error: "Helpdesk ticket not found." });
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      let targetProject = requestedProjectId
+        ? await tx.project.findFirst({ where: { id: requestedProjectId, tenantId } })
+        : await tx.project.findFirst({ where: { tenantId, name: "Support Escalations" } });
+
+      if (!targetProject) {
+        targetProject = await tx.project.create({
+          data: {
+            tenantId,
+            name: "Support Escalations",
+            description: "Cross-module engineering escalations originating from Support & Helpdesk.",
+            status: "active",
+            priority: "high",
+            startDate: new Date(),
+          },
+        });
+      }
+
+      const task = await tx.projectTask.create({
+        data: {
+          tenantId,
+          projectId: targetProject.id,
+          title: `[Ticket ${ticket.ticketCode}] ${ticket.subject}`,
+          description: `${ticket.description || ""}\n\nEscalated from Helpdesk Ticket ${ticket.ticketCode} (${ticket.category}).`.trim(),
+          status: "todo",
+          priority: ticket.priority || "medium",
+        },
+      });
+
+      const updatedTicket = ticket.status === "open"
+        ? await tx.helpdeskTicket.update({
+            where: { id: ticket.id },
+            data: { status: "in_progress" },
+          })
+        : ticket;
+
+      return { project: targetProject, task, ticket: updatedTicket };
+    });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: (req.user as any)?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "helpdesk.ticket.escalated_to_project",
+      entityType: "HelpdeskTicket",
+      entityId: ticket.id,
+      newState: { projectId: result.project.id, taskId: result.task.id, status: result.ticket.status },
+    }).catch(() => {});
+
+    await OutboxService.createOutboxEvent({
+      tenantId,
+      eventType: "helpdesk.ticket.escalated",
+      entityType: "helpdesk_ticket",
+      entityId: ticket.id,
+      actorId: (req.user as any)?.userId || (req.user as any)?.id,
+      payload: { ticketCode: ticket.ticketCode, projectId: result.project.id, taskId: result.task.id },
+    }).catch(() => {});
+
+    broadcastToTenant(tenantId, "helpdesk:ticket:escalated", {
+      ticketId: ticket.id,
+      ticketCode: ticket.ticketCode,
+      projectId: result.project.id,
+      taskId: result.task.id,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: `Ticket ${ticket.ticketCode} escalated to Project "${result.project.name}".`,
+      projectId: result.project.id,
+      taskId: result.task.id,
+      task: result.task,
+      ticket: result.ticket,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to escalate helpdesk ticket." });
   }
 });

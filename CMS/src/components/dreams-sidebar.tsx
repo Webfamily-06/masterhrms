@@ -44,6 +44,7 @@ const EMPLOYEE_SUBMENU_KEY_MAP: Record<string, string> = {
   "Documents & Files": "meDocs",
   "Documents & Contracts": "meDocs",
   "Media Library": "meMedia",
+  Projects: "meProjects",
   Chat: "meChat",
 };
 
@@ -68,7 +69,7 @@ const HR_SUBMENU_KEY_MAP: Record<string, string> = {
   "Strategic Planning": "hrPlanning",
   Applications: "hrApps",
   Chat: "hrAppsChat",
-  Scrumboard: "hrAppsScrum",
+  Projects: "hrProjects",
   "Todo & Tasks": "hrAppsTodo",
   Settings: "hrSettings",
   "Settings & Administration": "hrSettingsAdmin",
@@ -78,7 +79,10 @@ const HR_ICON_MAP: Record<string, string> = {
   // Applications
   Applications: "ph-grid-four",
   Chat: "ph-chat-circle-dots",
-  Scrumboard: "ph-kanban",
+  Projects: "ph-kanban",
+  "Projects Workspace": "ph-kanban",
+  "My Projects": "ph-kanban",
+  "Notification Settings": "ph-bell-ringing",
   "File Manager": "ph-folder-open",
   Files: "ph-folder-open",
   "Todo & Tasks": "ph-check-square-offset",
@@ -225,6 +229,7 @@ export function DreamsSidebar({
   const { brand: wsBrand, tenant: wsTenant } = useWorkspaceSettings();
   const { isEntitled } = useNavigationResolver();
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
+  const currentProjectTab = useRouterState({ select: (r) => String(r.location.search?.tab || "") });
   const [isHovered, setIsHovered] = useState(false);
   const [ignoreHover, setIgnoreHover] = useState(false);
   const isMiniLayout = wsBrand?.layoutMode === "mini";
@@ -281,6 +286,8 @@ export function DreamsSidebar({
     hrMeetings: false,
     hrDocs: false,
     hrPlanning: false,
+    hrProjects: false,
+    meProjects: false,
     meChat: false,
     hrAppsChat: false,
     tenantChat: false,
@@ -308,6 +315,10 @@ export function DreamsSidebar({
       setOpenMenus((p) => ({ ...p, hrmLeave: true }));
     }
     if (currentPath.startsWith("/me/todo")) setOpenMenus((p) => ({ ...p, meTodo: true }));
+    if (currentPath.startsWith("/me/projects")) setOpenMenus((p) => ({ ...p, meProjects: true }));
+    if (currentPath.startsWith("/projects") || currentPath.startsWith("/addons/projects")) {
+      setOpenMenus((p) => ({ ...p, hrProjects: true }));
+    }
     if (currentPath === "/me/organization/holidays" || currentPath === "/me/organization/announcements") {
       setOpenMenus((p) => ({ ...p, meOrg: true }));
     }
@@ -438,6 +449,21 @@ export function DreamsSidebar({
     wsTenant?.id ||
     null;
 
+  const enabledModules = profile?.enabledModules || (profile as any)?.tenant?.enabledModules || [];
+  const coreModulesList: Array<{ key: string; effectiveEnabled: boolean }> =
+    (profile as any)?.coreModules || [];
+  const coreModuleActiveMap = new Map<string, boolean>(
+    coreModulesList.map((m) => [m.key, Boolean(m.effectiveEnabled)])
+  );
+
+  const isCoreActive = (coreKey: string, legacyAliases: string[]) => {
+    if (isSuperAdmin) return true;
+    if (coreModuleActiveMap.has(coreKey)) {
+      return coreModuleActiveMap.get(coreKey)!;
+    }
+    return enabledModules.includes(coreKey) || legacyAliases.some((a) => enabledModules.includes(a));
+  };
+
   const filteredHrSidebar = useMemo(() => {
     return filterHRSidebar(hrSidebar, {
       isWorkspaceAdmin: isTenantAdmin || isSuperAdmin,
@@ -445,10 +471,11 @@ export function DreamsSidebar({
       isHrAdmin,
       permissions: profile?.permissions || [],
       isAddonActive: (slug: string) => isEntitled(slug),
+      isCoreModuleActive: (coreKey: string) => isCoreActive(coreKey, [coreKey]),
       tenantSlug: currentTenantSlug,
       tenantId: currentTenantId,
     });
-  }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, isEntitled, currentTenantSlug, currentTenantId]);
+  }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, isEntitled, currentTenantSlug, currentTenantId, coreModulesList]);
 
   const hasDirectReports = Boolean(
     (profile as any)?.hasDirectReports ||
@@ -483,26 +510,27 @@ export function DreamsSidebar({
       hasManagerDelegation,
       permissions: profile?.permissions || [],
       isAddonActive: (slug: string) => isEntitled(slug),
+      isCoreModuleActive: (coreKey: string) => isCoreActive(coreKey, [coreKey]),
     });
-  }, [canInterviews, canAssessments, hasDirectReports, hasManagerDelegation, profile?.permissions, isEntitled]);
-
-  const enabledModules = profile?.enabledModules || (profile as any)?.tenant?.enabledModules || [];
+  }, [canInterviews, canAssessments, hasDirectReports, hasManagerDelegation, profile?.permissions, isEntitled, coreModulesList]);
 
   const isPosUnlocked = isSuperAdmin ||
-    ((isEntitled("pos") || isEntitled("product_pos")) && isModuleAllowed("pos", profile));
+    (isCoreActive("commerce", ["pos", "product_pos", "inventory", "ecommerce"]) && isModuleAllowed("pos", profile));
 
   const isFinanceUnlocked = isSuperAdmin ||
-    ((isEntitled("accounting") || isEntitled("finance") || isEntitled("product_finance")) && isModuleAllowed("finance", profile));
+    (isCoreActive("finance", ["accounting", "finance", "product_finance"]) && isModuleAllowed("finance", profile));
 
   const isCrmUnlocked = isSuperAdmin ||
-    ((isEntitled("crm") || isEntitled("product_crm")) && isModuleAllowed("crm", profile));
+    (isCoreActive("crm", ["crm", "product_crm"]) && isModuleAllowed("crm", profile));
 
   const isHrmsUnlocked = isSuperAdmin ||
-    ((isEntitled("hrm") || isEntitled("hrms") || isEntitled("product_hrms") || isEntitled("core_platform")) && isModuleAllowed("hrm", profile));
+    (isCoreActive("hrms", ["hrm", "hrms", "product_hrms", "core_platform"]) && isModuleAllowed("hrm", profile));
 
   const isAiUnlocked = isSuperAdmin || isEntitled("ai-assistant") || isEntitled("ai-document") || isEntitled("ai-business-advisor");
-  const isProjectsUnlocked = isSuperAdmin || isEntitled("projects") || isCrmUnlocked;
-  const isSupportUnlocked = isSuperAdmin || isEntitled("support") || isCrmUnlocked;
+  const isProjectsUnlocked = isSuperAdmin ||
+    (isCoreActive("projects", ["projects", "project", "product_projects"]) && isModuleAllowed("project", profile));
+  const isSupportUnlocked = isSuperAdmin ||
+    (isCoreActive("support", ["support", "helpdesk"]) && isModuleAllowed("support", profile));
 
   const homeRoute = isSuperAdmin
     ? "/super"
@@ -738,16 +766,6 @@ export function DreamsSidebar({
                 >
                   <i className="ph-duotone ph-kanban"></i>
                   <span>Contracted Projects</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/task-board"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/task-board" && "active")}
-                >
-                  <i className="ph-duotone ph-kanban"></i>
-                  <span>Global Task Board</span>
                 </Link>
               </li>
 
@@ -1312,11 +1330,6 @@ export function DreamsSidebar({
                   <li>
                     <Link to="/notes" onClick={onCloseMobile} className={cn(currentPath === "/notes" && "active")}>
                       Notes
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/todo" onClick={onCloseMobile} className={cn(currentPath === "/todo" && "active")}>
-                      To Do
                     </Link>
                   </li>
                   <li>
@@ -1886,46 +1899,104 @@ export function DreamsSidebar({
               </>
               )}
 
-              {/* ===================== 8. PROJECTS (Entitled Projects plans only) ===================== */}
+              {/* ===================== 8. PROJECT MANAGEMENT (Core Module) ===================== */}
               {isProjectsUnlocked && (
               <>
               <li className="menu-title">
                 <span>PROJECTS</span>
               </li>
               <li>
-                <Link to="/projects" onClick={onCloseMobile} className={cn(currentPath === "/projects" && "active")}>
+                <Link
+                  to="/projects"
+                  onClick={onCloseMobile}
+                  className={cn(
+                    (currentPath === "/projects" || currentPath === "/addons/projects") &&
+                      (!currentProjectTab || currentProjectTab === "overview") &&
+                      "active"
+                  )}
+                >
                   <i className="ph-duotone ph-kanban"></i>
                   <span>Projects</span>
                 </Link>
               </li>
               <li>
-                <Link to="/tasks" onClick={onCloseMobile} className={cn(currentPath === "/tasks" && "active")}>
-                  <i className="ph-duotone ph-check-square"></i>
+                <Link
+                  to="/projects?tab=tasks"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/projects" && currentProjectTab === "tasks" && "active")}
+                >
+                  <i className="ph-duotone ph-check-square-offset"></i>
                   <span>Tasks</span>
                 </Link>
               </li>
               <li>
-                <Link to="/task-board" onClick={onCloseMobile} className={cn(currentPath === "/task-board" && "active")}>
-                  <i className="ph-duotone ph-kanban"></i>
-                  <span>Task Board</span>
+                <Link
+                  to="/projects?tab=discussions"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/projects" && currentProjectTab === "discussions" && "active")}
+                >
+                  <i className="ph-duotone ph-chats-circle"></i>
+                  <span>Discussions</span>
                 </Link>
               </li>
               <li>
-                <Link to="/milestones" onClick={onCloseMobile} className={cn(currentPath === "/milestones" && "active")}>
-                  <i className="ph-duotone ph-flag"></i>
-                  <span>Milestones</span>
+                <Link
+                  to="/projects?tab=members"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/projects" && currentProjectTab === "members" && "active")}
+                >
+                  <i className="ph-duotone ph-users-three"></i>
+                  <span>Team member</span>
                 </Link>
               </li>
               <li>
-                <Link to="/resource-allocation" onClick={onCloseMobile} className={cn(currentPath === "/resource-allocation" && "active")}>
-                  <i className="ph-duotone ph-users-four"></i>
-                  <span>Resource Allocation</span>
+                <Link
+                  to="/projects?tab=files"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/projects" && currentProjectTab === "files" && "active")}
+                >
+                  <i className="ph-duotone ph-files"></i>
+                  <span>Files</span>
                 </Link>
               </li>
               <li>
-                <Link to="/project-analytics" onClick={onCloseMobile} className={cn(currentPath === "/project-analytics" && "active")}>
-                  <i className="ph-duotone ph-presentation-chart"></i>
-                  <span>Project Analytics</span>
+                <Link
+                  to="/projects/portfolio"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/projects/portfolio" && "active")}
+                >
+                  <i className="ph-duotone ph-chart-bar"></i>
+                  <span>Portfolio &amp; Budgets</span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/projects/workload"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/projects/workload" && "active")}
+                >
+                  <i className="ph-duotone ph-calendar-check"></i>
+                  <span>Team Workload</span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/projects/templates"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/projects/templates" && "active")}
+                >
+                  <i className="ph-duotone ph-stack"></i>
+                  <span>Templates &amp; Rules</span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/timesheets"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/timesheets" && "active")}
+                >
+                  <i className="ph-duotone ph-timer"></i>
+                  <span>Timesheets</span>
                 </Link>
               </li>
               </>
@@ -2027,10 +2098,16 @@ export function DreamsSidebar({
 
               {/* ===================== 13. MEMBERSHIP & ADD-ONS ===================== */}
               <AddonSectionHeading
-                label="MEMBERSHIP & ADD-ONS"
+                label="MODULES & ADD-ONS"
                 tag="ADD-ONS"
                 icon="ph-puzzle-piece"
               />
+              <li>
+                <Link to="/tenant/modules" onClick={onCloseMobile} className={cn(currentPath === "/tenant/modules" && "active")}>
+                  <i className="ph-duotone ph-squares-four text-primary"></i>
+                  <span>Core Modules</span>
+                </Link>
+              </li>
               <li>
                 <Link to="/tenant/addon" onClick={onCloseMobile} className={cn(currentPath === "/tenant/addon" && "active")}>
                   <i className="ph-duotone ph-storefront text-indigo-500"></i>
@@ -2052,7 +2129,9 @@ export function DreamsSidebar({
 
               {/* Standalone Add-on Modules (E-Commerce, Planning, Strategy Studio, Smart Dashboard, Smart Reports, AI Advisor) */}
               {(() => {
-                const standaloneModules = resolveStandaloneModules(isEntitled, isAdminOrSuper, currentPath);
+                const standaloneModules = resolveStandaloneModules(isEntitled, isAdminOrSuper, currentPath).filter(
+                  (m) => m.key !== "projects"
+                );
                 if (!standaloneModules.length) return null;
 
                 return standaloneModules.map((mod) =>

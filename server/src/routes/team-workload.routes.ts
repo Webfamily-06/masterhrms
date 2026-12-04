@@ -2,10 +2,12 @@ import { Router, Response } from "express";
 import { TeamWorkloadService } from "../services/team-workload.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
+import { resolveTenantId } from "../lib/tenant";
 
 export const teamWorkloadRouter = Router();
 
-teamWorkloadRouter.use(requireAuth, resolveTenantContext as any);
+teamWorkloadRouter.use(requireAuth, resolveTenantContext as any, requireCoreModule("projects") as any);
 
 /**
  * GET /api/team-workload/summary
@@ -13,7 +15,8 @@ teamWorkloadRouter.use(requireAuth, resolveTenantContext as any);
  */
 teamWorkloadRouter.get("/summary", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { departmentId, startDate, endDate } = req.query;
 
     const summary = await TeamWorkloadService.getWorkloadSummary(tenantId, {
@@ -35,7 +38,8 @@ teamWorkloadRouter.get("/summary", async (req: AuthRequest, res: Response) => {
  */
 teamWorkloadRouter.get("/employee/:employeeId", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const workload = await TeamWorkloadService.getEmployeeWorkload(tenantId, req.params.employeeId);
 
     if (!workload) {

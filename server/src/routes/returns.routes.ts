@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
 import {
   autoPostSalesReturnToLedger,
@@ -17,7 +18,10 @@ export const returnsRouter = Router();
 // Enforce auth + tenant on all routes
 returnsRouter.use((req, res, next) => {
   return requireAuth(req as AuthRequest, res, () => {
-    return resolveTenantContext(req as any, res, next);
+    return resolveTenantContext(req as any, res, (err?: any) => {
+      if (err) return next(err);
+      return requireCoreModule("commerce")(req as any, res, next);
+    });
   });
 });
 

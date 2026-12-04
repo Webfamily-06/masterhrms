@@ -28,6 +28,10 @@ import {
 } from "../services/gateway-verification.service";
 import { resolveBranding } from "../services/branding/branding-resolver.service";
 import { SettingsService } from "../services/settings/settings.service";
+import {
+  syncTenantEntitlementsAndRoles,
+  invalidateTenantCaches,
+} from "../services/tenant-lifecycle-sync.service";
 
 export const billingRouter = Router();
 
@@ -510,6 +514,13 @@ billingRouter.post("/change-plan", requireAuth, async (req: AuthRequest, res: Re
         });
       }
 
+      await syncTenantEntitlementsAndRoles(tenantId, {
+        planId: plan.id,
+        syncRoles: true,
+        replacePlanModuleStates: true,
+      });
+      await invalidateTenantCaches(tenantId);
+
       broadcastToTenant(tenantId, "subscription:activated", {
         invoiceId: invoice.id,
         planId: plan.id,
@@ -887,6 +898,13 @@ billingRouter.post("/verify", requireAuth, async (req: AuthRequest, res: Respons
         storageLimitGb: plan?.storageLimitGb ?? undefined,
       },
     });
+
+    await syncTenantEntitlementsAndRoles(tenantId, {
+      planId: invoice.planId,
+      syncRoles: true,
+      replacePlanModuleStates: true,
+    });
+    await invalidateTenantCaches(tenantId);
 
     broadcastToTenant(tenantId, "subscription:activated", {
       invoiceId: invoice.id,
@@ -1497,6 +1515,13 @@ export async function handleRazorpayWebhook(req: any, res: Response) {
               storageLimitGb: plan?.storageLimitGb ?? undefined,
             },
           });
+
+          await syncTenantEntitlementsAndRoles(invoice.tenantId, {
+            planId: invoice.planId,
+            syncRoles: true,
+            replacePlanModuleStates: true,
+          });
+          await invalidateTenantCaches(invoice.tenantId);
 
           broadcastToTenant(invoice.tenantId, "subscription:activated", {
             invoiceId: invoice.id,

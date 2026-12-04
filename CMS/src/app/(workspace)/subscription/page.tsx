@@ -200,12 +200,8 @@ function SubscriptionPage() {
     queryFn: async () => {
       try {
         const res = await api.get("/addons/purchased");
-        if (Array.isArray(res) && res.length > 0) {
+        if (Array.isArray(res)) {
           return res as PurchasedAddonItem[];
-        }
-        const page = await api.get(`/cms/pages/${purchasedSlugKey}`);
-        if (Array.isArray(page?.content) && page.content.length > 0) {
-          return page.content as PurchasedAddonItem[];
         }
         return [];
       } catch {
@@ -376,7 +372,9 @@ function SubscriptionPage() {
           <div className="flex items-center gap-3">
             <Sparkles className="size-5 shrink-0" />
             <div>
-              <p className="font-bold text-sm">14-Day Free Trial Active</p>
+              <p className="font-bold text-sm">
+                {`${liveSubscription.trialDays || matchedPlan?.trialDays || 14}-Day Free Trial Active`}
+              </p>
               <p className="text-xs">
                 {liveSubscription.trialDaysRemaining != null
                   ? `You have ${liveSubscription.trialDaysRemaining} days remaining in your free trial period.`
@@ -657,8 +655,17 @@ function SubscriptionPage() {
                         {formatSystemAmount(inv.amount, sysConfig)}
                       </td>
                       <td className="p-3 text-center">
-                        <Badge className="text-[9px] bg-emerald-500 text-white font-bold py-0 h-4 uppercase">
-                          PAID
+                        <Badge
+                          variant={
+                            inv.status === "paid"
+                              ? "success"
+                              : ["failed", "void"].includes(String(inv.status).toLowerCase())
+                                ? "destructive"
+                                : "warning"
+                          }
+                          className="text-[9px] font-bold py-0 h-4 uppercase"
+                        >
+                          {inv.status || "OPEN"}
                         </Badge>
                       </td>
                       <td className="p-3 text-center">
@@ -1045,8 +1052,13 @@ function SubscriptionPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Starter Plan">Starter Plan (25 Employees)</SelectItem>
-                  <SelectItem value="Growth Plan">Growth Plan (100 Employees)</SelectItem>
+                  {plansData
+                    .filter((p) => p.id !== currentPlanId && p.status === "active")
+                    .map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name} ({p.maxUsers || p.maxEmployees || "Flexible"} Users)
+                      </SelectItem>
+                    ))}
                 </SelectContent>
               </Select>
             </div>
@@ -1148,6 +1160,7 @@ function SubscriptionPage() {
           itemId={pendingCheckout.planId}
           itemName={pendingCheckout.planName}
           amount={pendingCheckout.amount}
+          orderId={pendingCheckout.orderId}
           description={`Subscription plan checkout (${pendingCheckout.planName})`}
           onSuccess={handleCheckoutSuccess}
         />

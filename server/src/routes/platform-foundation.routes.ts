@@ -186,7 +186,7 @@ platformFoundationRouter.get(
 // 2. NOTIFICATIONS (GET & POST /api/v1/shared/notifications)
 // =========================================================================
 platformFoundationRouter.get(
-  "/shared/notifications",
+  ["/shared/notifications", "/notifications"],
   requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
@@ -216,7 +216,22 @@ platformFoundationRouter.get(
 );
 
 platformFoundationRouter.post(
-  "/shared/notifications/:id/read",
+  ["/shared/notifications/read-all", "/notifications/read-all"],
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId!;
+      const userId = req.user?.userId!;
+      await NotificationService.markAllAsRead(tenantId, userId);
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+);
+
+platformFoundationRouter.post(
+  ["/shared/notifications/:id/read", "/notifications/:id/read"],
   requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
@@ -230,14 +245,14 @@ platformFoundationRouter.post(
   }
 );
 
-platformFoundationRouter.post(
-  "/shared/notifications/read-all",
+platformFoundationRouter.delete(
+  ["/shared/notifications/clear-all", "/notifications/clear-all"],
   requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId!;
       const userId = req.user?.userId!;
-      await NotificationService.markAllAsRead(tenantId, userId);
+      await NotificationService.clearAll(tenantId, userId);
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });

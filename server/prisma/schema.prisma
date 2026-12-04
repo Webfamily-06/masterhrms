@@ -235,6 +235,16 @@ model Tenant {
   projectMilestones            ProjectMilestone[]
   projectTasks                 ProjectTask[]
   projects                     Project[]
+  projectMembers               ProjectMember[]
+  projectDiscussions           ProjectDiscussion[]
+  projectNotifications         ProjectNotification[]
+  projectNotificationPrefs     ProjectNotificationPreference[]
+  projectFileRecords           ProjectFileRecord[]
+  projectIntegrations          ProjectIntegrationConnection[]
+  projectSprints               ProjectSprint[]
+  projectActiveTimers          ProjectActiveTimer[]
+  projectAutomationRules       ProjectAutomationRule[]
+  projectIntakeForms           ProjectIntakeForm[]
   promotionRecords             PromotionRecord[]
   providentFundRecords         ProvidentFundRecord[]
   purchasePayments             PurchasePayment[]
@@ -1308,6 +1318,7 @@ model SubscriptionPlan {
   maxUsers             Int?                 @map("max_users")
   features             Json?
   includedAddonIds     Json?                @map("included_addon_ids")
+  includedCoreModules  Json?                @map("included_core_modules")
   isPopular            Boolean              @default(false) @map("is_popular")
   createdAt            DateTime             @default(now()) @map("created_at")
   updatedAt            DateTime             @updatedAt @map("updated_at")
@@ -3850,13 +3861,18 @@ model UserRoleAssignment {
 }
 
 model TenantModule {
-  id        String   @id @default(uuid()) @db.VarChar(36)
-  tenantId  String   @map("tenant_id") @db.VarChar(36)
-  moduleKey String   @map("module_key") @db.VarChar(50)
-  isEnabled Boolean  @default(true) @map("is_enabled")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id                 String    @id @default(uuid()) @db.VarChar(36)
+  tenantId           String    @map("tenant_id") @db.VarChar(36)
+  moduleKey          String    @map("module_key") @db.VarChar(50)
+  isEnabled          Boolean   @default(true) @map("is_enabled")
+  superAdminOverride String    @default("inherit") @map("super_admin_override") @db.VarChar(30)
+  source             String    @default("default") @db.VarChar(30)
+  purchasedAt        DateTime? @map("purchased_at")
+  expiresAt          DateTime? @map("expires_at")
+  updatedByUserId    String?   @map("updated_by_user_id") @db.VarChar(36)
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  tenant             Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, moduleKey])
   @@map("tenant_modules")
@@ -4033,49 +4049,213 @@ model WorkspaceSlugRedirect {
 }
 
 model Project {
-  id          String             @id @default(uuid()) @db.VarChar(36)
-  tenantId    String             @map("tenant_id") @db.VarChar(36)
-  name        String             @db.VarChar(200)
-  description String?
-  status      String             @default("in_progress") @db.VarChar(50)
-  priority    String             @default("medium") @db.VarChar(20)
-  startDate   DateTime?          @map("start_date")
-  dueDate     DateTime?          @map("due_date")
-  budget      Decimal?           @default(0.00) @db.Decimal(15, 2)
-  progress    Int                @default(0)
-  clientName  String?            @map("client_name") @db.VarChar(150)
-  files       Json?
-  notes       Json?
-  activities  Json?
-  createdAt   DateTime           @default(now()) @map("created_at")
-  updatedAt   DateTime           @updatedAt @map("updated_at")
-  milestones  ProjectMilestone[]
-  tasks       ProjectTask[]
-  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  timesheets  Timesheet[]
+  id           String                         @id @default(uuid()) @db.VarChar(36)
+  tenantId     String                         @map("tenant_id") @db.VarChar(36)
+  name         String                         @db.VarChar(200)
+  description  String?
+  status       String                         @default("in_progress") @db.VarChar(50)
+  priority     String                         @default("medium") @db.VarChar(20)
+  color        String                         @default("#f59e0b") @db.VarChar(30)
+  section      String                         @default("all") @db.VarChar(30)
+  isFavorite   Boolean                        @default(false) @map("is_favorite")
+  isArchived   Boolean                        @default(false) @map("is_archived")
+  isDeleted    Boolean                        @default(false) @map("is_deleted")
+  taskStates   Json?                          @map("task_states")
+  tagsCatalog  Json?                          @map("tags_catalog")
+  shareToken   String?                        @map("share_token") @db.VarChar(80)
+  startDate    DateTime?                      @map("start_date")
+  dueDate      DateTime?                      @map("due_date")
+  budget       Decimal?                       @default(0.00) @db.Decimal(15, 2)
+  hourlyRate   Decimal?                       @default(0.00) @map("hourly_rate") @db.Decimal(10, 2)
+  healthStatus String                         @default("on_track") @map("health_status") @db.VarChar(30)
+  healthSummary String?                       @map("health_summary")
+  isTemplate   Boolean                        @default(false) @map("is_template")
+  progress     Int                            @default(0)
+  clientName   String?                        @map("client_name") @db.VarChar(150)
+  chatGroupId  String?                        @map("chat_group_id") @db.VarChar(36)
+  files        Json?
+  notes        Json?
+  activities   Json?
+  createdAt    DateTime                       @default(now()) @map("created_at")
+  updatedAt    DateTime                       @updatedAt @map("updated_at")
+  milestones   ProjectMilestone[]
+  tasks        ProjectTask[]
+  members      ProjectMember[]
+  discussions  ProjectDiscussion[]
+  notifications ProjectNotification[]
+  projectFiles ProjectFileRecord[]
+  integrations ProjectIntegrationConnection[]
+  sprints      ProjectSprint[]
+  activeTimers ProjectActiveTimer[]
+  automationRules ProjectAutomationRule[]
+  intakeForms  ProjectIntakeForm[]
+  tenant       Tenant                         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  timesheets   Timesheet[]
 
   @@index([tenantId, status])
+  @@index([tenantId, isArchived, isDeleted])
+  @@index([tenantId, chatGroupId])
+  @@index([shareToken])
   @@map("projects")
 }
 
 model ProjectTask {
+  id               String    @id @default(uuid()) @db.VarChar(36)
+  tenantId         String    @map("tenant_id") @db.VarChar(36)
+  projectId        String    @map("project_id") @db.VarChar(36)
+  taskKey          String?   @map("task_key") @db.VarChar(30)
+  title            String    @db.VarChar(255)
+  description      String?
+  status           String    @default("todo") @db.VarChar(50)
+  priority         String    @default("medium") @db.VarChar(20)
+  assignedTo       String?   @map("assigned_to") @db.VarChar(150)
+  assignees        Json?
+  viewers          Json?
+  tags             Json?
+  subtasks         Json?
+  parentTaskId     String?   @map("parent_task_id") @db.VarChar(36)
+  sprintId         String?   @map("sprint_id") @db.VarChar(36)
+  storyPoints      Int?      @default(0) @map("story_points")
+  blockedByTaskIds Json?     @map("blocked_by_task_ids")
+  estimatedHours   Decimal?  @default(0.00) @map("estimated_hours") @db.Decimal(8, 2)
+  billable         Boolean   @default(true)
+  recurrenceRule   Json?     @map("recurrence_rule")
+  customFields     Json?     @map("custom_fields")
+  attachments      Json?
+  progress         Int       @default(0)
+  coverUrl       String?   @map("cover_url") @db.VarChar(500)
+  createdBy      String?   @map("created_by") @db.VarChar(150)
+  comments       Json?
+  activities     Json?
+  isFavorite     Boolean   @default(false) @map("is_favorite")
+  dueDate        DateTime? @map("due_date")
+  scheduledStart DateTime? @map("scheduled_start")
+  scheduledEnd   DateTime? @map("scheduled_end")
+  closedAt       DateTime? @map("closed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+  project     Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sprint      ProjectSprint? @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+  tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, projectId])
+  @@index([tenantId, status])
+  @@index([tenantId, sprintId])
+  @@map("project_tasks")
+}
+
+model ProjectMember {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  tenantId     String   @map("tenant_id") @db.VarChar(36)
+  projectId    String   @map("project_id") @db.VarChar(36)
+  userId       String?  @map("user_id") @db.VarChar(36)
+  email        String   @db.VarChar(255)
+  name         String   @db.VarChar(200)
+  avatarUrl    String?  @map("avatar_url") @db.VarChar(500)
+  accessLevel  String   @default("can_edit") @map("access_level") @db.VarChar(30)
+  inviteStatus String   @default("active") @map("invite_status") @db.VarChar(30)
+  lastActiveAt DateTime? @map("last_active_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, email])
+  @@index([tenantId, projectId])
+  @@index([tenantId, userId])
+  @@map("project_members")
+}
+
+model ProjectDiscussion {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  tenantId     String   @map("tenant_id") @db.VarChar(36)
+  projectId    String   @map("project_id") @db.VarChar(36)
+  parentId     String?  @map("parent_id") @db.VarChar(36)
+  authorId     String?  @map("author_id") @db.VarChar(36)
+  authorName   String   @map("author_name") @db.VarChar(200)
+  authorAvatar String?  @map("author_avatar") @db.VarChar(500)
+  content      String   @db.Text
+  reactions    Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, projectId, parentId])
+  @@map("project_discussions")
+}
+
+model ProjectNotification {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  tenantId  String   @map("tenant_id") @db.VarChar(36)
+  projectId String   @map("project_id") @db.VarChar(36)
+  userId    String?  @map("user_id") @db.VarChar(36)
+  type      String   @db.VarChar(50)
+  title     String   @db.VarChar(255)
+  message   String   @db.Text
+  isUnread  Boolean  @default(true) @map("is_unread")
+  createdAt DateTime @default(now()) @map("created_at")
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, projectId, isUnread])
+  @@map("project_notifications")
+}
+
+model ProjectNotificationPreference {
+  id                 String   @id @default(uuid()) @db.VarChar(36)
+  tenantId           String   @map("tenant_id") @db.VarChar(36)
+  userId             String   @map("user_id") @db.VarChar(36)
+  mentionedMode      String   @default("in_app") @map("mentioned_mode") @db.VarChar(20)
+  replyMode          String   @default("in_app") @map("reply_mode") @db.VarChar(20)
+  assignedMode       String   @default("in_app") @map("assigned_mode") @db.VarChar(20)
+  overdueMode        String   @default("in_app") @map("overdue_mode") @db.VarChar(20)
+  dailySummaryMode   String   @default("none") @map("daily_summary_mode") @db.VarChar(20)
+  weeklySummaryMode  String   @default("none") @map("weekly_summary_mode") @db.VarChar(20)
+  monthlySummaryMode String   @default("none") @map("monthly_summary_mode") @db.VarChar(20)
+  updatedAt          DateTime @updatedAt @map("updated_at")
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@map("project_notification_preferences")
+}
+
+model ProjectFileRecord {
+  id         String   @id @default(uuid()) @db.VarChar(36)
+  tenantId   String   @map("tenant_id") @db.VarChar(36)
+  projectId  String   @map("project_id") @db.VarChar(36)
+  name       String   @db.VarChar(255)
+  extension  String   @default("file") @db.VarChar(20)
+  mimeType   String?  @map("mime_type") @db.VarChar(120)
+  sizeBytes  Int      @default(0) @map("size_bytes")
+  url        String   @db.VarChar(600)
+  uploadedBy String?  @map("uploaded_by") @db.VarChar(150)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, projectId])
+  @@map("project_file_records")
+}
+
+model ProjectIntegrationConnection {
   id          String    @id @default(uuid()) @db.VarChar(36)
   tenantId    String    @map("tenant_id") @db.VarChar(36)
   projectId   String    @map("project_id") @db.VarChar(36)
-  title       String    @db.VarChar(255)
-  description String?
-  status      String    @default("todo") @db.VarChar(50)
-  priority    String    @default("medium") @db.VarChar(20)
-  assignedTo  String?   @map("assigned_to") @db.VarChar(150)
-  dueDate     DateTime? @map("due_date")
-  createdAt   DateTime  @default(now()) @map("created_at")
+  providerKey String    @map("provider_key") @db.VarChar(50)
+  category    String    @default("management") @db.VarChar(30)
+  isEnabled   Boolean   @default(false) @map("is_enabled")
+  scopes      Json?
+  connectedBy String?   @map("connected_by") @db.VarChar(150)
+  connectedAt DateTime? @map("connected_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
   project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  @@unique([projectId, providerKey])
   @@index([tenantId, projectId])
-  @@index([tenantId, status])
-  @@map("project_tasks")
+  @@map("project_integration_connections")
 }
 
 model ProjectMilestone {
@@ -4087,14 +4267,97 @@ model ProjectMilestone {
   cost        Decimal   @default(0.00) @db.Decimal(15, 2)
   status      String    @default("pending") @db.VarChar(30)
   dueDate     DateTime? @map("due_date")
-  completedAt DateTime? @map("completed_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
-  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  completedAt           DateTime? @map("completed_at")
+  clientApprovalStatus  String    @default("pending") @map("client_approval_status") @db.VarChar(30)
+  clientApprovalComment String?   @map("client_approval_comment")
+  clientApprovedAt      DateTime? @map("client_approved_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+  project               Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tenant                Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, projectId])
   @@map("project_milestones")
+}
+
+model ProjectSprint {
+  id             String        @id @default(uuid()) @db.VarChar(36)
+  tenantId       String        @map("tenant_id") @db.VarChar(36)
+  projectId      String        @map("project_id") @db.VarChar(36)
+  name           String        @db.VarChar(150)
+  goal           String?
+  status         String        @default("planning") @db.VarChar(30)
+  startDate      DateTime?     @map("start_date")
+  endDate        DateTime?     @map("end_date")
+  velocityTarget Int?          @default(0) @map("velocity_target")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  project        Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tenant         Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tasks          ProjectTask[]
+
+  @@index([tenantId, projectId, status])
+  @@map("project_sprints")
+}
+
+model ProjectActiveTimer {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  tenantId  String   @map("tenant_id") @db.VarChar(36)
+  userId    String   @map("user_id") @db.VarChar(36)
+  projectId String   @map("project_id") @db.VarChar(36)
+  taskId    String?  @map("task_id") @db.VarChar(36)
+  notes     String?
+  startedAt DateTime @default(now()) @map("started_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([tenantId, projectId])
+  @@map("project_active_timers")
+}
+
+model ProjectAutomationRule {
+  id              String    @id @default(uuid()) @db.VarChar(36)
+  tenantId        String    @map("tenant_id") @db.VarChar(36)
+  projectId       String?   @map("project_id") @db.VarChar(36)
+  name            String    @db.VarChar(150)
+  triggerEvent    String    @map("trigger_event") @db.VarChar(60)
+  conditionJson   Json?     @map("condition_json")
+  actionType      String    @map("action_type") @db.VarChar(60)
+  actionConfig    Json?     @map("action_config")
+  isActive        Boolean   @default(true) @map("is_active")
+  triggerCount    Int       @default(0) @map("trigger_count")
+  lastTriggeredAt DateTime? @map("last_triggered_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  project         Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, projectId, isActive])
+  @@map("project_automation_rules")
+}
+
+model ProjectIntakeForm {
+  id              String   @id @default(uuid()) @db.VarChar(36)
+  tenantId        String   @map("tenant_id") @db.VarChar(36)
+  projectId       String   @map("project_id") @db.VarChar(36)
+  title           String   @db.VarChar(200)
+  description     String?
+  publicToken     String   @unique @map("public_token") @db.VarChar(80)
+  isPublic        Boolean  @default(true) @map("is_public")
+  isActive        Boolean  @default(true) @map("is_active")
+  defaultStatus   String   @default("todo") @map("default_status") @db.VarChar(40)
+  defaultPriority String   @default("medium") @map("default_priority") @db.VarChar(20)
+  fieldsJson      Json?    @map("fields_json")
+  submissionCount Int      @default(0) @map("submission_count")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, projectId])
+  @@map("project_intake_forms")
 }
 
 model Timesheet {
@@ -5462,24 +5725,29 @@ model WorkspaceTodo {
 }
 
 model WorkspaceNote {
-  id        String   @id @default(uuid()) @db.VarChar(36)
-  tenantId  String   @map("tenant_id") @db.VarChar(36)
-  userId    String   @map("user_id") @db.VarChar(36)
-  title     String   @db.VarChar(255)
-  content   String
-  tag       String   @default("personal") @db.VarChar(50)
-  priority  String   @default("medium") @db.VarChar(50)
-  isPinned  Boolean  @default(false) @map("is_pinned")
-  isStarred Boolean  @default(false) @map("is_starred")
-  isTrash   Boolean  @default(false) @map("is_trash")
-  color     String   @default("default") @db.VarChar(50)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  tenantId     String   @map("tenant_id") @db.VarChar(36)
+  userId       String   @map("user_id") @db.VarChar(36)
+  title        String   @db.VarChar(255)
+  content      String
+  tag          String   @default("personal") @db.VarChar(50)
+  priority     String   @default("medium") @db.VarChar(50)
+  isPinned     Boolean  @default(false) @map("is_pinned")
+  isStarred    Boolean  @default(false) @map("is_starred")
+  isTrash      Boolean  @default(false) @map("is_trash")
+  color        String   @default("default") @db.VarChar(50)
+  sourceModule String?  @map("source_module") @db.VarChar(40)
+  sourceId     String?  @map("source_id") @db.VarChar(64)
+  sourceTitle  String?  @map("source_title") @db.VarChar(200)
+  visibility   String   @default("private") @db.VarChar(30)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
   @@index([userId])
+  @@index([tenantId, sourceModule, sourceId])
   @@map("workspace_notes")
 }
 
@@ -5495,6 +5763,9 @@ model CalendarEvent {
   category      String                  @default("general") @db.VarChar(50)
   location      String?                 @db.VarChar(255)
   meetingLink   String?                 @map("meeting_link") @db.VarChar(500)
+  sourceModule  String?                 @map("source_module") @db.VarChar(40)
+  sourceId      String?                 @map("source_id") @db.VarChar(64)
+  sourceUrl     String?                 @map("source_url") @db.VarChar(300)
   status        String                  @default("confirmed") @db.VarChar(30)
   visibility    String                  @default("team") @db.VarChar(30)
   timezone          String                  @default("Asia/Kolkata") @db.VarChar(100)
@@ -5521,6 +5792,7 @@ model CalendarEvent {
   @@index([status])
   @@index([recurringSeriesId])
   @@index([tenantId, roomId])
+  @@index([tenantId, sourceModule, sourceId])
   @@map("calendar_events")
 }
 

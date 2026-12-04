@@ -225,18 +225,25 @@ export function DreamsVoiceCallScreen({
       )}
 
       {/* Clean Single Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5 lg:mb-3 px-1 shrink-0">
-        <div className="flex items-center gap-2">
-          <h1 className="text-gray-900 dark:text-white text-base sm:text-lg font-bold mb-0">
-            Voice Call
-          </h1>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-            <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Encrypted</span>
-          </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20">
-            {stageParticipants.length} Participants
-          </span>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3 px-1 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onMinimize}
+            className="size-9 rounded-xl bg-muted/60 hover:bg-muted text-foreground inline-flex items-center justify-center border border-border/50 transition-colors cursor-pointer"
+            title="Minimize to chat"
+            aria-label="Minimize"
+          >
+            <MessageSquare className="size-4" />
+          </button>
+          <div className="text-left">
+            <h1 className="text-foreground text-base font-bold leading-tight mb-0">
+              Voice Call
+            </h1>
+            <p className="text-[11px] text-muted-foreground mb-0">
+              {stageParticipants.length} Participants · Encrypted
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {onTogglePiP && (
@@ -269,7 +276,7 @@ export function DreamsVoiceCallScreen({
       </div>
 
       {/* Main voice call card wrapper */}
-      <div className="bg-white dark:bg-card border border-border-color rounded-md p-3 sm:p-4 flex flex-col justify-between flex-1 min-h-0 overflow-hidden shadow-xs">
+      <div className="bg-card border border-border/80 rounded-2xl p-3 sm:p-4 flex flex-col justify-between flex-1 min-h-0 overflow-hidden shadow-xs">
         {/* Caller bar */}
         <div className="flex items-center justify-between gap-3 mb-3 sm:mb-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -447,7 +454,7 @@ export function DreamsVoiceCallScreen({
             type="button"
             data-testid="call-btn-hangup"
             onClick={onEndCall}
-            className="size-10 sm:size-11 rounded-full bg-rose-600 text-white inline-flex items-center justify-center hover:bg-rose-500 cursor-pointer shadow-md transition-transform hover:scale-105 active:scale-95"
+            className="size-10 sm:size-11 rounded-full bg-[#FF5A5F] text-white inline-flex items-center justify-center hover:bg-[#f0474d] cursor-pointer shadow-md transition-transform hover:scale-105 active:scale-95"
             title="End Call"
             aria-label="End call"
           >

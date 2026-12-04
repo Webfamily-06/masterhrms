@@ -2,6 +2,7 @@ import { Router } from "express";
 import { AiAssistantService, PLATFORM_LANGUAGES } from "../services/ai-assistant.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { requireAddon } from "../middleware/entitlements";
+import { resolveTenantId } from "../lib/tenant";
 
 const router = Router();
 
@@ -14,7 +15,8 @@ router.use(requireAddon("ai-assistant"));
  */
 router.get("/settings", async (req: any, res) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const config = await AiAssistantService.getProviderConfig(tenantId);
     res.json(config);
   } catch (err: any) {
@@ -27,7 +29,8 @@ router.get("/settings", async (req: any, res) => {
  */
 router.put("/settings", async (req: any, res) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const config = await AiAssistantService.updateProviderConfig(tenantId, req.body);
     res.json(config);
   } catch (err: any) {
@@ -40,7 +43,8 @@ router.put("/settings", async (req: any, res) => {
  */
 router.post("/settings/test", async (req: any, res) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const result = await AiAssistantService.testConnection(tenantId, req.body?.apiKey);
     res.json(result);
   } catch (err: any) {
@@ -80,7 +84,8 @@ router.get("/languages", (_req, res) => {
  */
 router.get("/fields", async (req: any, res) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const fields = await AiAssistantService.getFieldRules(tenantId);
     res.json(fields);
   } catch (err: any) {
@@ -93,7 +98,8 @@ router.get("/fields", async (req: any, res) => {
  */
 router.put("/fields/:id", async (req: any, res) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { isEnabled } = req.body;
     const updated = await AiAssistantService.updateFieldRule(tenantId, req.params.id, Boolean(isEnabled));
     res.json(updated);
@@ -107,7 +113,8 @@ router.put("/fields/:id", async (req: any, res) => {
  */
 router.post("/generate", async (req: any, res) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const userId = req.user?.id || "user-unknown";
     const result = await AiAssistantService.generate(tenantId, userId, req.body);
     res.json(result);
@@ -121,7 +128,8 @@ router.post("/generate", async (req: any, res) => {
  */
 router.get("/history", async (req: any, res) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const history = await AiAssistantService.getHistory(tenantId);
     res.json(history);
   } catch (err: any) {
@@ -134,7 +142,8 @@ router.get("/history", async (req: any, res) => {
  */
 router.get("/history/:id", async (req: any, res) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const detail = await AiAssistantService.getHistoryDetail(tenantId, req.params.id);
     if (!detail) {
       return res.status(404).json({ error: "Generation record not found" });
@@ -150,7 +159,8 @@ router.get("/history/:id", async (req: any, res) => {
  */
 router.get("/usage", async (req: any, res) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const from = req.query.from as string | undefined;
     const to = req.query.to as string | undefined;
     const analytics = await AiAssistantService.getUsageAnalytics(tenantId, from, to);

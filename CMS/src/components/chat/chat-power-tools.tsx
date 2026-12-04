@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, API_BASE, unwrapArray } from "@/lib/api";
+import { api, API_BASE, getAuthToken, unwrapArray } from "@/lib/api";
 import { getSocketClient } from "@/lib/socket";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,6 +39,7 @@ import {
   Trash2,
   Send,
   Mic,
+  FileSpreadsheet,
 } from "lucide-react";
 
 interface UpcomingMeeting {
@@ -267,6 +268,471 @@ export function UpcomingMeetingsSyncBar({
   );
 }
 
+export async function downloadChatExport(
+  threadId: string,
+  format: "xlsx" | "csv" | "json" = "xlsx"
+) {
+  if (!threadId) {
+    toast.info("Open a conversation first to export its transcript.");
+    return;
+  }
+  try {
+    const token = getAuthToken();
+    const url = `/api/chat/conversations/${encodeURIComponent(threadId)}/export?format=${format}`;
+    const res = await fetch(url, {
+      credentials: "include",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error(`Export failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const downloadUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeThread = threadId.replace(/[^a-zA-Z0-9_-]/g, "_");
+    a.href = downloadUrl;
+    a.download = `chat-export-${safeThread}.${format === "xlsx" ? "xlsx" : format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(downloadUrl);
+    toast.success(`Exported conversation as ${format === "xlsx" ? "Excel (.xlsx)" : format.toUpperCase()}`);
+  } catch (err: any) {
+    toast.error(err?.message || "Failed to export conversation.");
+  }
+}
+
+export function StarredMessagesDialog({
+  open,
+  onOpenChange,
+  onSelectThreadMessage,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSelectThreadMessage?: (messageId: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [threadModalMsgId, setThreadModalMsgId] = useState<string | null>(null);
+  const [threadReplyText, setThreadReplyText] = useState("");
+
+  const { data: starredMessages = [] } = useQuery<any[]>({
+    queryKey: ["chat-starred-messages"],
+    enabled: open,
+    queryFn: async () => {
+      const res = await api.get("/chat/messages/starred");
+      return unwrapArray(res);
+    },
+  });
+
+  const { data: threadData } = useQuery<{ root: any; replies: any[] }>({
+    queryKey: ["chat-thread-replies", threadModalMsgId],
+    enabled: Boolean(threadModalMsgId),
+    queryFn: async () => {
+      const res: any = await api.get(`/chat/messages/${threadModalMsgId}/thread`);
+      return res?.data || res;
+    },
+  });
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-lg max-h-[80vh] overflow-y-auto font-sans">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <Star className="size-4 text-amber-500" />
+              <span>Starred Messages</span>
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 py-1">
+            {starredMessages.length === 0 ? (
+              <p className="py-8 text-center text-xs text-muted-foreground">
+                No starred messages yet. Star any message from hover or right-click actions to bookmark it here.
+              </p>
+            ) : (
+              starredMessages.map((m: any) => (
+                <div
+                  key={m.id}
+                  className="rounded-xl border border-border/80 bg-muted/20 p-3 space-y-1 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">{m.senderName}</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThreadModalMsgId(m.id);
+                          onSelectThreadMessage?.(m.id);
+                        }}
+                        className="text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <MessageSquare className="size-3" />
+                        <span>Thread</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.post(`/chat/messages/${m.id}/star`, {});
+                          queryClient.invalidateQueries({ queryKey: ["chat-starred-messages"] });
+                          toast.success("Removed from starred.");
+                        }}
+                        className="text-destructive hover:underline cursor-pointer"
+                      >
+                        Unstar
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-foreground whitespace-pre-wrap">{m.content}</p>
+                </div>
+              ))
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(threadModalMsgId)} onOpenChange={(o) => !o && setThreadModalMsgId(null)}>
+        <DialogContent className="sm:max-w-lg max-h-[80vh] overflow-y-auto font-sans">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">Thread Replies</DialogTitle>
+          </DialogHeader>
+          {threadData && (
+            <div className="space-y-3 text-xs">
+              <div className="rounded-xl border border-border/80 bg-muted/40 p-3">
+                <div className="font-bold text-foreground">{threadData.root?.senderName}</div>
+                <p className="mt-1 text-foreground">{threadData.root?.content}</p>
+              </div>
+              <div className="space-y-2 pl-3 border-l-2 border-primary/40">
+                {(threadData.replies || []).map((r: any) => (
+                  <div key={r.id} className="rounded-lg bg-card border border-border/70 p-2.5">
+                    <div className="font-semibold text-foreground">{r.senderName}</div>
+                    <p className="mt-0.5 text-foreground">{r.content}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 pt-2">
+                <Input
+                  value={threadReplyText}
+                  onChange={(e) => setThreadReplyText(e.target.value)}
+                  placeholder="Reply in thread..."
+                  className="h-9 text-xs"
+                />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="h-9"
+                  onClick={async () => {
+                    if (!threadModalMsgId || !threadReplyText.trim()) return;
+                    await api.post(`/chat/messages/${threadModalMsgId}/thread`, {
+                      content: threadReplyText.trim(),
+                    });
+                    setThreadReplyText("");
+                    queryClient.invalidateQueries({ queryKey: ["chat-thread-replies", threadModalMsgId] });
+                    toast.success("Thread reply sent.");
+                  }}
+                >
+                  <Send className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+export function ScheduleMessageDialog({
+  open,
+  onOpenChange,
+  threadId,
+  recipientLabel,
+  initialContent = "",
+  onScheduled,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  threadId?: string | null;
+  recipientLabel?: string;
+  initialContent?: string;
+  onScheduled?: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [schedContent, setSchedContent] = useState("");
+  const [schedWhen, setSchedWhen] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const toLocalDateTimeInput = (d: Date) => {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  useEffect(() => {
+    if (open) {
+      if (initialContent?.trim()) {
+        setSchedContent(initialContent);
+      }
+      if (!schedWhen) {
+        const nextHour = new Date(Date.now() + 60 * 60 * 1000);
+        nextHour.setSeconds(0, 0);
+        setSchedWhen(toLocalDateTimeInput(nextHour));
+      }
+    }
+  }, [open, initialContent]);
+
+  const { data: scheduledMessages = [] } = useQuery<any[]>({
+    queryKey: ["chat-scheduled-messages"],
+    enabled: open,
+    queryFn: async () => {
+      const res = await api.get("/chat/messages/scheduled");
+      return unwrapArray(res);
+    },
+  });
+
+  const applyPreset = (hoursFromNow?: number, tomorrowNine?: boolean) => {
+    const d = new Date();
+    if (tomorrowNine) {
+      d.setDate(d.getDate() + 1);
+      d.setHours(9, 0, 0, 0);
+    } else if (hoursFromNow) {
+      d.setTime(d.getTime() + hoursFromNow * 60 * 60 * 1000);
+      d.setSeconds(0, 0);
+    }
+    setSchedWhen(toLocalDateTimeInput(d));
+  };
+
+  const threadScheduled = threadId
+    ? scheduledMessages.filter((sm: any) => sm.threadId === threadId)
+    : scheduledMessages;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent data-testid="schedule-message-dialog" className="sm:max-w-md font-sans">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base font-bold">
+            <Clock className="size-4 text-primary" />
+            <span>Schedule Message</span>
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3 text-xs">
+          {recipientLabel && (
+            <div className="px-3 py-2 rounded-lg bg-muted/50 border border-border/70 flex items-center justify-between">
+              <span className="text-muted-foreground">Sending to</span>
+              <span className="font-semibold text-foreground truncate max-w-[220px]">
+                {recipientLabel}
+              </span>
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <Label className="text-xs font-medium">Message</Label>
+            <Textarea
+              data-testid="input-schedule-message-content"
+              rows={3}
+              value={schedContent}
+              onChange={(e) => setSchedContent(e.target.value)}
+              placeholder="Enter message to schedule..."
+              className="text-xs font-sans"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium">Send Date &amp; Time</Label>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => applyPreset(1)}
+              >
+                In 1 Hour
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => applyPreset(3)}
+              >
+                In 3 Hours
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => applyPreset(undefined, true)}
+              >
+                Tomorrow 9:00 AM
+              </Button>
+            </div>
+            <Input
+              data-testid="input-schedule-message-time"
+              type="datetime-local"
+              value={schedWhen}
+              onChange={(e) => setSchedWhen(e.target.value)}
+              className="h-9 text-xs font-sans"
+            />
+          </div>
+
+          <DialogFooter className="gap-2 pt-1">
+            <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              data-testid="btn-confirm-schedule-message"
+              disabled={submitting || !threadId || !schedContent.trim() || !schedWhen}
+              onClick={async () => {
+                if (!threadId || !schedContent.trim() || !schedWhen) {
+                  toast.error("Please enter a message and future send time.");
+                  return;
+                }
+                setSubmitting(true);
+                try {
+                  await api.post("/chat/messages/schedule", {
+                    threadId,
+                    content: schedContent.trim(),
+                    scheduledFor: new Date(schedWhen).toISOString(),
+                  });
+                  toast.success(`Message scheduled for ${new Date(schedWhen).toLocaleString()}`);
+                  setSchedContent("");
+                  queryClient.invalidateQueries({ queryKey: ["chat-scheduled-messages"] });
+                  onScheduled?.();
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.error || "Failed to schedule message.");
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+            >
+              <Clock className="size-3.5" />
+              <span>{submitting ? "Scheduling..." : "Schedule Send"}</span>
+            </Button>
+          </DialogFooter>
+
+          {threadScheduled.length > 0 && (
+            <div className="pt-2 border-t border-border/60 space-y-2 max-h-40 overflow-y-auto">
+              <div className="text-[11px] font-semibold text-muted-foreground">
+                Pending Scheduled ({threadScheduled.length})
+              </div>
+              {threadScheduled.map((sm: any) => (
+                <div
+                  key={sm.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border/70 p-2 text-xs bg-muted/20"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-foreground mb-0">{sm.content}</p>
+                    <p className="text-[10px] text-muted-foreground mb-0">
+                      {new Date(sm.scheduledFor).toLocaleString()}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.delete(`/chat/messages/scheduled/${sm.id}`);
+                      queryClient.invalidateQueries({ queryKey: ["chat-scheduled-messages"] });
+                      toast.success("Scheduled message cancelled.");
+                    }}
+                    className="text-destructive hover:bg-destructive/10 p-1 rounded cursor-pointer"
+                    title="Cancel scheduled message"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function DisappearingMessagesDialog({
+  open,
+  onOpenChange,
+  threadId,
+  threadTitle,
+  currentTtlSeconds = 0,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  threadId?: string | null;
+  threadTitle?: string;
+  currentTtlSeconds?: number;
+}) {
+  const queryClient = useQueryClient();
+  const [disappearTtl, setDisappearTtl] = useState(String(currentTtlSeconds || 0));
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setDisappearTtl(String(currentTtlSeconds || 0));
+    }
+  }, [open, currentTtlSeconds]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent data-testid="disappearing-messages-dialog" className="sm:max-w-sm font-sans">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base font-bold">
+            <Timer className="size-4 text-primary" />
+            <span>Disappearing Messages</span>
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4 text-xs">
+          <p className="text-muted-foreground leading-relaxed mb-0">
+            Configure auto-expiration for new messages in{" "}
+            <span className="font-semibold text-foreground">{threadTitle || "this chat"}</span>.
+          </p>
+          <Select value={disappearTtl} onValueChange={setDisappearTtl}>
+            <SelectTrigger data-testid="select-disappearing-ttl" className="h-9 text-xs font-sans">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="font-sans text-xs">
+              <SelectItem value="0">Off</SelectItem>
+              <SelectItem value="3600">1 Hour</SelectItem>
+              <SelectItem value="86400">24 Hours</SelectItem>
+              <SelectItem value="604800">7 Days</SelectItem>
+              <SelectItem value="2592000">30 Days</SelectItem>
+            </SelectContent>
+          </Select>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              data-testid="btn-save-disappearing-ttl"
+              disabled={saving || !threadId}
+              onClick={async () => {
+                if (!threadId) return;
+                setSaving(true);
+                try {
+                  await api.patch(
+                    `/chat/conversations/${encodeURIComponent(threadId)}/disappearing`,
+                    { ttlSeconds: Number(disappearTtl) }
+                  );
+                  queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });
+                  toast.success("Disappearing message setting updated.");
+                  onOpenChange(false);
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.error || "Failed to update disappearing timer.");
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              {saving ? "Saving..." : "Save Setting"}
+            </Button>
+          </DialogFooter>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function ChatPowerToolsBar({
   threadId,
   onSelectThreadMessage,
@@ -279,47 +745,13 @@ export function ChatPowerToolsBar({
   const [starredOpen, setStarredOpen] = useState(false);
   const [scheduleMsgOpen, setScheduleMsgOpen] = useState(false);
   const [disappearOpen, setDisappearOpen] = useState(false);
-  const [threadModalMsgId, setThreadModalMsgId] = useState<string | null>(null);
-  const [threadReplyText, setThreadReplyText] = useState("");
   const [transcribing, setTranscribing] = useState(false);
-
-  // Schedule message form
-  const [schedContent, setSchedContent] = useState("");
-  const [schedWhen, setSchedWhen] = useState("");
-  const [disappearTtl, setDisappearTtl] = useState("0");
 
   const { data: pushStatus } = useQuery<{ enabled: boolean; count: number }>({
     queryKey: ["chat-push-status"],
     queryFn: async () => {
       const res: any = await api.get("/chat/push/status");
       return res?.data || res || { enabled: false, count: 0 };
-    },
-  });
-
-  const { data: starredMessages = [] } = useQuery<any[]>({
-    queryKey: ["chat-starred-messages"],
-    enabled: starredOpen,
-    queryFn: async () => {
-      const res = await api.get("/chat/messages/starred");
-      return unwrapArray(res);
-    },
-  });
-
-  const { data: scheduledMessages = [] } = useQuery<any[]>({
-    queryKey: ["chat-scheduled-messages"],
-    enabled: scheduleMsgOpen,
-    queryFn: async () => {
-      const res = await api.get("/chat/messages/scheduled");
-      return unwrapArray(res);
-    },
-  });
-
-  const { data: threadData } = useQuery<{ root: any; replies: any[] }>({
-    queryKey: ["chat-thread-replies", threadModalMsgId],
-    enabled: Boolean(threadModalMsgId),
-    queryFn: async () => {
-      const res: any = await api.get(`/chat/messages/${threadModalMsgId}/thread`);
-      return res?.data || res;
     },
   });
 
@@ -341,21 +773,6 @@ export function ChatPowerToolsBar({
       queryClient.invalidateQueries({ queryKey: ["chat-push-status"] });
     } catch (err: any) {
       toast.error(err?.message || "Failed to update push notifications.");
-    }
-  }
-
-  async function handleExport(format: "csv" | "json") {
-    if (!threadId) {
-      toast.info("Open a conversation first to export its transcript.");
-      return;
-    }
-    try {
-      const base = (API_BASE || "").replace(/\/+$/, "");
-      const url = `${base}/chat/conversations/${encodeURIComponent(threadId)}/export?format=${format}`;
-      window.open(url, "_blank", "noopener,noreferrer");
-      toast.success(`Exporting conversation as ${format.toUpperCase()}...`);
-    } catch {
-      toast.error("Failed to export conversation.");
     }
   }
 
@@ -388,7 +805,7 @@ export function ChatPowerToolsBar({
 
   return (
     <>
-      <div className="px-3 py-1.5 border-b border-border/60 bg-muted/20 flex flex-wrap items-center gap-1.5 text-[11px]">
+      <div className="px-3 py-1.5 border-b border-border/60 bg-muted/20 flex flex-wrap items-center gap-1.5 text-[11px] font-sans">
         <button
           type="button"
           onClick={() => setStarredOpen(true)}
@@ -405,7 +822,7 @@ export function ChatPowerToolsBar({
               onClick={() => setScheduleMsgOpen(true)}
               className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-card hover:bg-muted px-2 py-1 font-medium text-foreground"
             >
-              <Clock className="h-3 w-3 text-blue-600" />
+              <Clock className="h-3 w-3 text-primary" />
               Schedule Msg
             </button>
 
@@ -420,11 +837,11 @@ export function ChatPowerToolsBar({
 
             <button
               type="button"
-              onClick={() => handleExport("csv")}
+              onClick={() => downloadChatExport(threadId, "xlsx")}
               className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-card hover:bg-muted px-2 py-1 font-medium text-foreground"
             >
-              <Download className="h-3 w-3 text-emerald-600" />
-              Export CSV
+              <FileSpreadsheet className="h-3 w-3 text-emerald-600" />
+              Export Excel
             </button>
           </>
         )}
@@ -462,239 +879,21 @@ export function ChatPowerToolsBar({
         </button>
       </div>
 
-      {/* Starred Messages Modal */}
-      <Dialog open={starredOpen} onOpenChange={setStarredOpen}>
-        <DialogContent className="sm:max-w-lg max-h-[80vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Star className="h-4 w-4 text-amber-500" />
-              Starred Messages
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-2">
-            {starredMessages.length === 0 ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">
-                No starred messages yet. Star any message to bookmark it here.
-              </p>
-            ) : (
-              starredMessages.map((m: any) => (
-                <div
-                  key={m.id}
-                  className="rounded-lg border border-border/80 bg-muted/20 p-3 space-y-1 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-foreground">{m.senderName}</span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setThreadModalMsgId(m.id);
-                          onSelectThreadMessage?.(m.id);
-                        }}
-                        className="text-blue-600 hover:underline inline-flex items-center gap-0.5"
-                      >
-                        <MessageSquare className="h-3 w-3" />
-                        Thread
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.post(`/chat/messages/${m.id}/star`, {});
-                          queryClient.invalidateQueries({ queryKey: ["chat-starred-messages"] });
-                          toast.success("Removed from starred.");
-                        }}
-                        className="text-rose-600 hover:underline"
-                      >
-                        Unstar
-                      </button>
-                    </div>
-                  </div>
-                  <p className="text-foreground whitespace-pre-wrap">{m.content}</p>
-                </div>
-              ))
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Schedule Message Modal */}
-      <Dialog open={scheduleMsgOpen} onOpenChange={setScheduleMsgOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Schedule Message</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label>Message</Label>
-              <Textarea
-                rows={3}
-                value={schedContent}
-                onChange={(e) => setSchedContent(e.target.value)}
-                placeholder="Type message to schedule..."
-              />
-            </div>
-            <div className="space-y-1">
-              <Label>Send At</Label>
-              <Input
-                type="datetime-local"
-                value={schedWhen}
-                onChange={(e) => setSchedWhen(e.target.value)}
-              />
-            </div>
-            <Button
-              type="button"
-              onClick={async () => {
-                if (!threadId || !schedContent.trim() || !schedWhen) {
-                  toast.error("Please enter message and future send time.");
-                  return;
-                }
-                try {
-                  await api.post("/chat/messages/schedule", {
-                    threadId,
-                    content: schedContent.trim(),
-                    scheduledFor: new Date(schedWhen).toISOString(),
-                  });
-                  toast.success("Message scheduled.");
-                  setSchedContent("");
-                  setSchedWhen("");
-                  queryClient.invalidateQueries({ queryKey: ["chat-scheduled-messages"] });
-                } catch (err: any) {
-                  toast.error(err?.response?.data?.error || "Failed to schedule message.");
-                }
-              }}
-              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white"
-            >
-              Schedule Message
-            </Button>
-
-            {scheduledMessages.length > 0 && (
-              <div className="pt-2 border-t border-border/60 space-y-2">
-                <div className="text-xs font-semibold text-muted-foreground">
-                  Pending Scheduled ({scheduledMessages.length})
-                </div>
-                {scheduledMessages.map((sm: any) => (
-                  <div
-                    key={sm.id}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border/70 p-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium text-foreground">{sm.content}</p>
-                      <p className="text-[10px] text-muted-foreground">
-                        {new Date(sm.scheduledFor).toLocaleString()}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await api.delete(`/chat/messages/scheduled/${sm.id}`);
-                        queryClient.invalidateQueries({ queryKey: ["chat-scheduled-messages"] });
-                        toast.success("Scheduled message cancelled.");
-                      }}
-                      className="text-rose-600 hover:bg-rose-500/10 p-1 rounded"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Disappearing Messages Modal */}
-      <Dialog open={disappearOpen} onOpenChange={setDisappearOpen}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Disappearing Messages Timer</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <Select value={disappearTtl} onValueChange={setDisappearTtl}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="0">Off</SelectItem>
-                <SelectItem value="3600">1 Hour</SelectItem>
-                <SelectItem value="86400">24 Hours</SelectItem>
-                <SelectItem value="604800">7 Days</SelectItem>
-              </SelectContent>
-            </Select>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setDisappearOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                className="bg-emerald-600 hover:bg-emerald-700 text-white"
-                onClick={async () => {
-                  if (!threadId) return;
-                  await api.patch(
-                    `/chat/conversations/${encodeURIComponent(threadId)}/disappearing`,
-                    { ttlSeconds: Number(disappearTtl) }
-                  );
-                  toast.success("Disappearing message timer saved.");
-                  setDisappearOpen(false);
-                }}
-              >
-                Save Timer
-              </Button>
-            </DialogFooter>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Thread Replies Modal */}
-      <Dialog
-        open={Boolean(threadModalMsgId)}
-        onOpenChange={(o) => !o && setThreadModalMsgId(null)}
-      >
-        <DialogContent className="sm:max-w-lg max-h-[80vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Thread Replies</DialogTitle>
-          </DialogHeader>
-          {threadData && (
-            <div className="space-y-3 text-xs">
-              <div className="rounded-lg border border-border/80 bg-muted/40 p-3">
-                <div className="font-bold text-foreground">{threadData.root?.senderName}</div>
-                <p className="mt-1 text-foreground">{threadData.root?.content}</p>
-              </div>
-              <div className="space-y-2 pl-3 border-l-2 border-emerald-500/40">
-                {(threadData.replies || []).map((r: any) => (
-                  <div key={r.id} className="rounded-md bg-card border border-border/70 p-2.5">
-                    <div className="font-semibold text-foreground">{r.senderName}</div>
-                    <p className="mt-0.5 text-foreground">{r.content}</p>
-                  </div>
-                ))}
-              </div>
-              <div className="flex items-center gap-2 pt-2">
-                <Input
-                  value={threadReplyText}
-                  onChange={(e) => setThreadReplyText(e.target.value)}
-                  placeholder="Reply in thread..."
-                  className="h-9 text-xs"
-                />
-                <Button
-                  size="sm"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white h-9"
-                  onClick={async () => {
-                    if (!threadModalMsgId || !threadReplyText.trim()) return;
-                    await api.post(`/chat/messages/${threadModalMsgId}/thread`, {
-                      content: threadReplyText.trim(),
-                    });
-                    setThreadReplyText("");
-                    queryClient.invalidateQueries({
-                      queryKey: ["chat-thread-replies", threadModalMsgId],
-                    });
-                    toast.success("Thread reply sent.");
-                  }}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      <StarredMessagesDialog
+        open={starredOpen}
+        onOpenChange={setStarredOpen}
+        onSelectThreadMessage={onSelectThreadMessage}
+      />
+      <ScheduleMessageDialog
+        open={scheduleMsgOpen}
+        onOpenChange={setScheduleMsgOpen}
+        threadId={threadId}
+      />
+      <DisappearingMessagesDialog
+        open={disappearOpen}
+        onOpenChange={setDisappearOpen}
+        threadId={threadId}
+      />
     </>
   );
 }

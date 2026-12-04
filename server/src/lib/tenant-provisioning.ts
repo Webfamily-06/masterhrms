@@ -2,6 +2,11 @@ import { prisma, rawPrisma } from "../prisma";
 import crypto from "crypto";
 import { OutboxService } from "../services/outbox.service";
 import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
+import { ensureHrmPermissionsSeeded } from "./hrm-permissions-catalog";
+import {
+  resolveDefaultSignupPlan,
+  syncTenantEntitlementsAndRoles,
+} from "../services/tenant-lifecycle-sync.service";
 
 export interface ProvisionTenantInput {
   name: string;
@@ -63,7 +68,9 @@ export async function provisionTenantWithTrial(input: ProvisionTenantInput) {
     slug = `${baseSlug}-${counter++}`;
   }
 
-  // 1. Create Tenant Organization
+  await ensureHrmPermissionsSeeded();
+
+  // 1. Create Tenant Organization & Resolve Default Signup Plan
   const tenant = await db.tenant.create({
     data: {
       name: input.name,
@@ -74,19 +81,21 @@ export async function provisionTenantWithTrial(input: ProvisionTenantInput) {
     },
   });
 
+  const { plan: defaultPlan } = await resolveDefaultSignupPlan(db);
   const now = new Date();
-  const trialDays = 14;
-  const trialEndsAt = new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000); // 14 Days Free Trial
+  const trialDays = defaultPlan?.trialDays && Number(defaultPlan.trialDays) > 0 ? Number(defaultPlan.trialDays) : 14;
+  const trialEndsAt = new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000);
 
-  // 2. Create TenantSubscription with trialing status
+  // 2. Create TenantSubscription linked to Default Signup Plan
   const subscription = await db.tenantSubscription.create({
     data: {
       tenantId: tenant.id,
+      planId: defaultPlan?.id || null,
       status: "trialing",
       billingCycle: "monthly",
-      maxEmployees: 25,
-      maxUsers: 5,
-      storageLimitGb: 10,
+      maxEmployees: defaultPlan?.maxEmployees ?? 25,
+      maxUsers: defaultPlan?.maxUsers ?? 5,
+      storageLimitGb: defaultPlan?.storageLimitGb ?? 10,
       trialStartedAt: now,
       trialEndsAt,
       expiresAt: trialEndsAt,
@@ -209,6 +218,16 @@ export async function provisionTenantWithTrial(input: ProvisionTenantInput) {
     }
   } catch (roleErr: any) {
     console.warn("[provisionTenantWithTrial] WorkspaceRole assignment warning:", roleErr.message);
+  }
+
+  // 7b. Provision TenantModule, plan-included TenantAddon, and default RolePermissions
+  try {
+    await syncTenantEntitlementsAndRoles(tenant.id, {
+      planId: defaultPlan?.id || null,
+      syncRoles: true,
+    });
+  } catch (syncErr: any) {
+    console.warn("[provisionTenantWithTrial] Entitlement sync warning:", syncErr.message);
   }
 
   // 8. Publish domain outbox events

@@ -2504,24 +2504,24 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
   },
   {
     "code": "ADDON-119",
-    "name": "Project Template",
+    "name": "Projects Workspace",
     "slug": "projects",
     "category": "Mobility & Operations",
-    "priceMonthly": 49,
-    "tagline": "Enterprise Project Template capability with multi-tenant data governance.",
-    "description": "Integrate and operate Project Template within your Master ERP organization. Provides seamless data synchronization, granular RBAC access controls, and automated reporting.",
+    "priceMonthly": 0,
+    "tagline": "Kanban, Table & Timeline task tracking, Discussions, Team Members, Files & Integrations",
+    "description": "Core Project Management Workspace module (elevated to Core Application Modules Layer 1).",
     "features": [
-      "Multi-tenant Isolation",
-      "Audit Logging",
-      "Automated Synchronization"
+      "Kanban Board, Grouped Table & Hourly Timeline Views",
+      "Threaded Discussions, Reactions & Team Member Access Control",
+      "Granular /tenant/roles CRUD Permissions & Segmented Notifications"
     ],
     "icon": "/addons-icons/AsanaProjectManagement.png",
     "featured": false,
-    "status": "available",
+    "status": "retired",
     "developer": "Master ERP Core Team",
     "version": "1.0.0",
-    "installUrl": "/addons/projects",
-    "docsUrl": "/docs/addons/projects"
+    "installUrl": "/projects",
+    "docsUrl": "/docs/core-modules/projects"
   },
   {
     "code": "ADDON-120",

@@ -17,6 +17,7 @@ import {
   Trash2,
   FileText,
   File as FileIcon,
+  Image as ImageIcon,
   Play,
 } from "lucide-react";
 
@@ -55,6 +56,7 @@ export function WhatsAppAttachmentsGrid({
 }: WhatsAppAttachmentsGridProps) {
   const [localHidden, setLocalHidden] = useState<number[]>([]);
   const [deletingIdx, setDeletingIdx] = useState<number | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
 
   const hiddenSet = new Set([...deletedIndexesForMe, ...localHidden]);
   const visibleEntries = attachments
@@ -119,12 +121,19 @@ export function WhatsAppAttachmentsGrid({
               <MoreVertical className="h-3.5 w-3.5" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-44">
-            <DropdownMenuItem onClick={() => onOpenViewer(attachments, origIdx)}>
+          <DropdownMenuContent
+            align="end"
+            className="w-48 p-1.5 rounded-2xl border border-border/80 bg-card text-card-foreground shadow-xl font-sans text-xs"
+          >
+            <DropdownMenuItem
+              className="rounded-xl px-2.5 py-2 font-sans cursor-pointer"
+              onClick={() => onOpenViewer(attachments, origIdx)}
+            >
               <Eye className="h-3.5 w-3.5 mr-2" />
               Preview
             </DropdownMenuItem>
             <DropdownMenuItem
+              className="rounded-xl px-2.5 py-2 font-sans cursor-pointer"
               onClick={() => {
                 const link = document.createElement("a");
                 link.href = downloadHref;
@@ -135,10 +144,10 @@ export function WhatsAppAttachmentsGrid({
               <Download className="h-3.5 w-3.5 mr-2" />
               Download
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
+            <DropdownMenuSeparator className="my-1" />
             <DropdownMenuItem
               onClick={() => handleDeleteAttachment(origIdx, "me")}
-              className="text-amber-600 focus:text-amber-600"
+              className="rounded-xl px-2.5 py-2 font-sans text-amber-600 focus:text-amber-600 cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5 mr-2" />
               Delete for me
@@ -146,7 +155,7 @@ export function WhatsAppAttachmentsGrid({
             {canDeleteForEveryone && (
               <DropdownMenuItem
                 onClick={() => handleDeleteAttachment(origIdx, "everyone")}
-                className="text-rose-600 focus:text-rose-600"
+                className="rounded-xl px-2.5 py-2 font-sans text-rose-600 focus:text-rose-600 cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5 mr-2" />
                 Delete for everyone
@@ -165,6 +174,22 @@ export function WhatsAppAttachmentsGrid({
       getAttachmentMeta(att);
 
     if (isImage) {
+      if (failedImages[origIdx]) {
+        return (
+          <div
+            data-testid="chat-attachment-image-card"
+            onClick={() => onOpenViewer(attachments, origIdx)}
+            className="mt-2 relative flex items-center gap-2.5 p-2.5 pr-9 rounded-xl bg-card text-foreground border border-border/70 max-w-[260px] sm:max-w-xs cursor-pointer hover:bg-muted/60 transition-colors"
+          >
+            {renderTileMenu(att, origIdx, downloadHref)}
+            <ImageIcon className="size-5 text-muted-foreground shrink-0" />
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-xs truncate">{att.name}</p>
+              <p className="text-[10px] text-muted-foreground">Preview unavailable</p>
+            </div>
+          </div>
+        );
+      }
       return (
         <div
           data-testid="chat-attachment-image-card"
@@ -178,9 +203,16 @@ export function WhatsAppAttachmentsGrid({
             loading="lazy"
             onError={(e) => {
               const img = e.currentTarget;
-              if (fallbackInlineUrl && !img.dataset.retriedFallback && img.src !== fallbackInlineUrl) {
+              if (
+                fallbackInlineUrl &&
+                !img.dataset.retriedFallback &&
+                img.src !== fallbackInlineUrl &&
+                !img.src.includes("sig=")
+              ) {
                 img.dataset.retriedFallback = "1";
                 img.src = fallbackInlineUrl;
+              } else {
+                setFailedImages((prev) => ({ ...prev, [origIdx]: true }));
               }
             }}
             className="max-h-56 w-full object-cover group-hover/img:scale-105 transition-transform"
@@ -262,23 +294,35 @@ export function WhatsAppAttachmentsGrid({
             {renderTileMenu(att, origIdx, downloadHref)}
 
             {isImage ? (
-              <img
-                src={previewSrc}
-                alt={att.name}
-                loading="lazy"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  if (
-                    fallbackInlineUrl &&
-                    !img.dataset.retriedFallback &&
-                    img.src !== fallbackInlineUrl
-                  ) {
-                    img.dataset.retriedFallback = "1";
-                    img.src = fallbackInlineUrl;
-                  }
-                }}
-                className="h-full w-full object-cover group-hover/tile:scale-105 transition-transform"
-              />
+              failedImages[origIdx] ? (
+                <div className="h-full w-full p-2.5 flex flex-col items-center justify-center text-center bg-card">
+                  <ImageIcon className="h-6 w-6 text-muted-foreground mb-1" />
+                  <p className="text-[10px] font-medium text-foreground line-clamp-2 break-all">
+                    {att.name}
+                  </p>
+                </div>
+              ) : (
+                <img
+                  src={previewSrc}
+                  alt={att.name}
+                  loading="lazy"
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (
+                      fallbackInlineUrl &&
+                      !img.dataset.retriedFallback &&
+                      img.src !== fallbackInlineUrl &&
+                      !img.src.includes("sig=")
+                    ) {
+                      img.dataset.retriedFallback = "1";
+                      img.src = fallbackInlineUrl;
+                    } else {
+                      setFailedImages((prev) => ({ ...prev, [origIdx]: true }));
+                    }
+                  }}
+                  className="h-full w-full object-cover group-hover/tile:scale-105 transition-transform"
+                />
+              )
             ) : isVideo ? (
               <div className="h-full w-full bg-slate-900 relative flex items-center justify-center">
                 <video

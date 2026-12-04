@@ -150,6 +150,9 @@ export interface TodoItem {
   isCreator?: boolean;
   isAssignee?: boolean;
   sourceDomain?: string;
+  sourceModule?: string;
+  sourceId?: string;
+  sourceUrl?: string;
   badgeLabel?: string;
   badgeColor?: string;
 }
@@ -173,6 +176,7 @@ export interface UnifiedTodoAppProps {
 
 const DEFAULT_TAG_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
   internal: { label: "Internal", color: "text-slate-700 dark:text-slate-300", bg: "bg-slate-500/10 border-slate-500/20" },
+  project: { label: "Project Task", color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-500/10 border-blue-500/20" },
   projects: { label: "Client Projects", color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-500/10 border-blue-500/20" },
   meetings: { label: "Meeting Prep", color: "text-purple-700 dark:text-purple-300", bg: "bg-purple-500/10 border-purple-500/20" },
   reminder: { label: "Action Reminder", color: "text-amber-700 dark:text-amber-300", bg: "bg-amber-500/10 border-amber-500/20" },
@@ -808,11 +812,11 @@ export function UnifiedTodoApp({
     starred: false,
   });
 
-  // 1. Fetch authorized tasks from authoritative API
+  // 1. Fetch authorized tasks + assigned project tasks from authoritative API
   const { data: todosData = [], isLoading, refetch } = useQuery<TodoItem[]>({
     queryKey: ["todos"],
     queryFn: async () => {
-      const res = await api.get<{ success: boolean; data: any[] }>("/todos");
+      const res = await api.get<{ success: boolean; data: any[] }>("/todos?includeAssigned=true");
       return (res.data || []).map((t: any) => ({
         id: t.id,
         title: t.title,
@@ -841,9 +845,15 @@ export function UnifiedTodoApp({
         activity: Array.isArray(t.activity) ? t.activity : [],
         isCreator: Boolean(t.isCreator),
         isAssignee: Boolean(t.isAssignee),
-        sourceDomain: t.sourceDomain,
-        badgeLabel: t.badgeLabel,
-        badgeColor: t.badgeColor,
+        sourceDomain: t.sourceDomain || t.sourceModule,
+        sourceModule: t.sourceModule,
+        sourceId: t.sourceId,
+        sourceUrl: t.sourceUrl,
+        badgeLabel: t.sourceModule === "project_task" ? "Project Sync" : t.badgeLabel,
+        badgeColor:
+          t.sourceModule === "project_task"
+            ? "bg-blue-500/10 text-blue-600 border-blue-500/20"
+            : t.badgeColor,
       }));
     },
   });
@@ -1142,6 +1152,10 @@ export function UnifiedTodoApp({
 
   // Quick Action Handlers
   const handleToggleComplete = (todo: TodoItem) => {
+    if (todo.sourceModule === "project_task" && todo.sourceUrl) {
+      window.location.assign(todo.sourceUrl);
+      return;
+    }
     const nextCompleted = !todo.completed;
     const nextProgress = nextCompleted ? 100 : 0;
     updateMutation.mutate({
@@ -1151,6 +1165,10 @@ export function UnifiedTodoApp({
   };
 
   const handleToggleStar = (todo: TodoItem) => {
+    if (todo.sourceModule === "project_task" && todo.sourceUrl) {
+      window.location.assign(todo.sourceUrl);
+      return;
+    }
     updateMutation.mutate({
       id: todo.id,
       data: { starred: !todo.starred },
@@ -1959,9 +1977,22 @@ export function UnifiedTodoApp({
                           </Badge>
 
                           {todo.badgeLabel && (
-                            <Badge variant="outline" className={cn("text-[10px] px-2 py-0", todo.badgeColor)}>
-                              {todo.badgeLabel}
-                            </Badge>
+                            todo.sourceUrl ? (
+                              <a
+                                href={todo.sourceUrl}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1"
+                              >
+                                <Badge variant="outline" className={cn("text-[10px] px-2 py-0 gap-1 hover:opacity-80", todo.badgeColor)}>
+                                  <i className="ph ph-arrow-square-out text-[10px]" />
+                                  {todo.badgeLabel}
+                                </Badge>
+                              </a>
+                            ) : (
+                              <Badge variant="outline" className={cn("text-[10px] px-2 py-0", todo.badgeColor)}>
+                                {todo.badgeLabel}
+                              </Badge>
+                            )
                           )}
                         </div>
 

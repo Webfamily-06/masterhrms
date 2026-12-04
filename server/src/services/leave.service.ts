@@ -5,6 +5,7 @@ import { NotificationService } from "./notification.service";
 import { AttendanceService } from "./attendance.service";
 import { broadcastToTenant } from "../socket";
 import { SandwichLeaveService } from "./sandwich-leave.service";
+import { CalendarSyncService } from "./ecosystem/calendar-sync.service";
 
 export interface LeaveDryRunOptions {
   tenantId: string;
@@ -2378,6 +2379,27 @@ export class LeaveService {
       metadata: { comments, employeeId: request.employeeId, days: Number(request.days), isCompOff },
     }).catch(() => {});
 
+    if (!options?.tx) {
+      const empName =
+        [request.employee?.firstName, request.employee?.lastName].filter(Boolean).join(" ") || "Employee";
+      await CalendarSyncService.upsertLinkedCalendarEvent({
+        tenantId,
+        userId:
+          request.employee?.userId ||
+          (reviewerId === "SYSTEM_POLICY_AUTO_APPROVAL" ? undefined : reviewerId),
+        sourceModule: "hrms_leave",
+        sourceId: requestId,
+        sourceUrl: "/me/leave/applications",
+        title: `Leave: ${empName} (${request.leaveType?.name || "Leave"})`,
+        description: `${request.days} day(s)${request.reason ? ` - ${request.reason}` : ""}`,
+        startDate: request.startDate,
+        endDate: request.endDate,
+        allDay: true,
+        category: "leave",
+        participantUserIds: request.employee?.userId ? [request.employee.userId] : [],
+      }).catch(() => {});
+    }
+
     return approved;
   }
 
@@ -2732,6 +2754,13 @@ export class LeaveService {
     }).catch(() => {});
 
     broadcastToTenant(tenantId, "leave.cancelled", { id: requestId, employeeId: request.employeeId });
+
+    await CalendarSyncService.deleteLinkedCalendarEvent({
+      tenantId,
+      sourceModule: "hrms_leave",
+      sourceId: requestId,
+    }).catch(() => {});
+
     return cancelled;
   }
 

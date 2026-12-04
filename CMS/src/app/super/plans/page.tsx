@@ -44,6 +44,7 @@ import {
   Star,
 } from "lucide-react";
 import { formatSystemAmount } from "@/lib/currency";
+import { CORE_MODULES, type CoreModuleKey } from "@/lib/core-modules";
 
 export type BillingDurationKey = "1_month" | "1_year";
 
@@ -59,7 +60,7 @@ export interface PlanSubscriber {
   };
 }
 
-export interface SubscriptionPlanRecord {
+export type SubscriptionPlanRecord = {
   id: string;
   name: string;
   description: string | null;
@@ -86,14 +87,16 @@ export interface SubscriptionPlanRecord {
   storageLimitGb: number | null;
   features: string[];
   includedAddonIds: string[];
+  includedCoreModules?: CoreModuleKey[] | null;
   isPopular: boolean;
+  isDefaultSignupPlan?: boolean;
   sortOrder: number;
   isPublic: boolean;
   _count?: {
     subscriptions: number;
   };
   subscriptions?: PlanSubscriber[];
-}
+};
 
 interface PlanCalculationResult {
   durationKey: string;
@@ -161,6 +164,8 @@ function SuperAdminPlansPage() {
     combinedUserLimit: 50,
     storageLimitGb: 10,
     featuresText: "",
+    includedCoreModules: CORE_MODULES.map((m) => m.key) as CoreModuleKey[],
+    includedAddonIds: [] as string[],
     isPopular: false,
     sortOrder: 0,
     isPublic: true,
@@ -181,8 +186,27 @@ function SuperAdminPlansPage() {
     },
   });
 
-  // Auto-select first plan in calculator when plans load
+  // Query: Fetch published add-ons for Plan Bundling
+  const { data: catalogAddons = [] } = useQuery<Array<{ id: string; slug: string; name: string; category?: string }>>({
+    queryKey: ["super-admin-addons-for-plans"],
+    queryFn: async () => {
+      try {
+        const res = await api.get("/super/addons");
+        const unwrapped = res?.data || res || {};
+        const arr = Array.isArray(unwrapped) ? unwrapped : unwrapped?.addons || [];
+        return arr.filter((a: any) => a?.slug);
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  // Sync persisted defaultPlanId + calculator selection when plans load
   useEffect(() => {
+    const persistedDefault = plans.find((p) => p.isDefaultSignupPlan);
+    if (persistedDefault && !defaultPlanId) {
+      setDefaultPlanId(persistedDefault.id);
+    }
     if (!calcPlanId && plans.length > 0) {
       setCalcPlanId(plans[0].id);
       if (plans[0].billableUsers) {
@@ -319,6 +343,8 @@ function SuperAdminPlansPage() {
       storageLimitGb: 10,
       featuresText:
         "Core HR & Employee Directory\nBiometric Attendance & Leave\nEmployee Self-Service Portal\nStandard Email Support",
+      includedCoreModules: CORE_MODULES.map((m) => m.key) as CoreModuleKey[],
+      includedAddonIds: [],
       isPopular: false,
       sortOrder: (plans.length || 0) + 1,
       isPublic: true,
@@ -358,10 +384,15 @@ function SuperAdminPlansPage() {
           : null,
       billableUsers: plan.billableUsers ? Number(plan.billableUsers) : 25,
       isTrial: Boolean(plan.isTrial),
-      trialDays: 3,
+      trialDays: Number(plan.trialDays || 3),
       combinedUserLimit: userLimit,
       storageLimitGb: plan.storageLimitGb ?? 10,
       featuresText: Array.isArray(plan.features) ? plan.features.join("\n") : "",
+      includedCoreModules:
+        Array.isArray(plan.includedCoreModules) && plan.includedCoreModules.length > 0
+          ? (plan.includedCoreModules as CoreModuleKey[])
+          : CORE_MODULES.map((m) => m.key),
+      includedAddonIds: Array.isArray(plan.includedAddonIds) ? plan.includedAddonIds.map(String) : [],
       isPopular: Boolean(plan.isPopular),
       sortOrder: plan.sortOrder ?? 0,
       isPublic: plan.isPublic !== false,
@@ -437,11 +468,13 @@ function SuperAdminPlansPage() {
       billableUsers: Number(formData.billableUsers) || 1,
       durationPrices,
       isTrial: formData.isTrial,
-      trialDays: 3,
+      trialDays: Number(formData.trialDays) || 3,
       maxUsers: userLimit,
       maxEmployees: userLimit,
       storageLimitGb: formData.storageLimitGb ? Number(formData.storageLimitGb) : null,
       features,
+      includedCoreModules: formData.includedCoreModules,
+      includedAddonIds: formData.includedAddonIds,
       isPopular: formData.isPopular,
       sortOrder: Number(formData.sortOrder) || 0,
       isPublic: formData.isPublic,
@@ -1434,6 +1467,79 @@ function SuperAdminPlansPage() {
                 className="text-xs"
               />
             </div>
+
+            <div className="p-3 rounded-lg border border-border/70 bg-muted/15 space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-semibold">Included Core Application Modules</Label>
+                <span className="text-[11px] text-muted-foreground">
+                  Selected: {formData.includedCoreModules.length}/{CORE_MODULES.length}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {CORE_MODULES.map((mod) => {
+                  const checked = formData.includedCoreModules.includes(mod.key);
+                  return (
+                    <label
+                      key={mod.key}
+                      className="flex items-center gap-2 p-2 rounded-md border border-border/60 bg-card text-xs cursor-pointer hover:bg-muted/40"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            includedCoreModules: checked
+                              ? prev.includedCoreModules.filter((k) => k !== mod.key)
+                              : [...prev.includedCoreModules, mod.key],
+                          }))
+                        }
+                        className="rounded border-border"
+                      />
+                      <span className="font-medium text-foreground">{mod.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {catalogAddons.length > 0 && (
+              <div className="p-3 rounded-lg border border-border/70 bg-muted/15 space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-semibold">Included Layer-2 Add-ons Bundle</Label>
+                  <span className="text-[11px] text-muted-foreground">
+                    Selected: {formData.includedAddonIds.length}/{catalogAddons.length}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                  {catalogAddons.map((addon) => {
+                    const slug = addon.slug.toLowerCase();
+                    const checked = formData.includedAddonIds.some((s) => s.toLowerCase() === slug);
+                    return (
+                      <label
+                        key={addon.id || addon.slug}
+                        className="flex items-center gap-2 px-2 py-1.5 rounded-md border border-border/60 bg-card text-xs cursor-pointer hover:bg-muted/40"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              includedAddonIds: checked
+                                ? prev.includedAddonIds.filter((s) => s.toLowerCase() !== slug)
+                                : [...prev.includedAddonIds, addon.slug],
+                            }))
+                          }
+                          className="rounded border-border"
+                        />
+                        <span className="truncate font-medium text-foreground">{addon.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t">
               <div className="flex items-center justify-between p-2 rounded-md border">

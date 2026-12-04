@@ -16,6 +16,10 @@
 import { prisma, rawPrisma } from "../prisma";
 import { AuditService } from "./audit.service";
 import { planTierRank } from "./commerce-fulfillment.service";
+import {
+  syncTenantEntitlementsAndRoles,
+  invalidateTenantCaches,
+} from "./tenant-lifecycle-sync.service";
 
 export class SubscriptionScheduleError extends Error {
   public code: string;
@@ -224,6 +228,13 @@ export class SubscriptionScheduleService {
       });
     });
 
+    await syncTenantEntitlementsAndRoles(tenantId, {
+      planId: targetPlan,
+      syncRoles: true,
+      replacePlanModuleStates: true,
+    });
+    await invalidateTenantCaches(tenantId);
+
     return {
       applied: true,
       previousPlan: sub.planId,
@@ -352,6 +363,13 @@ export class SubscriptionScheduleService {
 
       return { updatedSub, auditRecord };
     });
+
+    await syncTenantEntitlementsAndRoles(targetTenantId, {
+      planId: targetSlug,
+      syncRoles: true,
+      replacePlanModuleStates: true,
+    });
+    await invalidateTenantCaches(targetTenantId);
 
     return {
       success: true,

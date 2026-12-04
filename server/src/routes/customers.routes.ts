@@ -2,13 +2,14 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 
 export const customersRouter = Router();
 
 // Enforce Request-Scoped Tenant Context on all customer endpoints
-customersRouter.use(requireAuth, resolveTenantContext);
+customersRouter.use(requireAuth, resolveTenantContext, requireCoreModule("crm"));
 
 /**
  * GET /api/customers

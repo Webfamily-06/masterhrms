@@ -1,4 +1,5 @@
 import { Router, Response } from "express";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import bcrypt from "bcryptjs";
@@ -7,6 +8,9 @@ import { prisma } from "../prisma";
 import { requireAuth, AuthRequest, invalidateAuthCache } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { ERP_MODULES } from "../lib/erp-modules";
+import { resolveCoreModuleKey } from "../lib/core-modules";
+import { resolveTenantCoreModules } from "../services/core-modules.service";
+import { invalidateTenantCaches } from "../services/tenant-lifecycle-sync.service";
 import { getWorkspacePolicy } from "../services/workspace-policy.service";
 import { SettingsService } from "../services/settings/settings.service";
 import { CompanyProfileService } from "../services/company-profile/company-profile.service";
@@ -692,14 +696,39 @@ workspaceRouter.delete("/roles/:id", requireWorkspaceAdminGuard, async (req: Aut
 workspaceRouter.get("/permissions", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     await ensureHrmPermissionsSeeded();
-    const permissions = await prisma.permission.findMany({
-      orderBy: [{ module: "asc" }, { resource: "asc" }, { code: "asc" }],
-    });
+    const tenantId = req.user?.tenantId;
+    const [allPermissions, coreStates] = await Promise.all([
+      prisma.permission.findMany({
+        orderBy: [{ module: "asc" }, { resource: "asc" }, { code: "asc" }],
+      }),
+      tenantId ? resolveTenantCoreModules(tenantId) : Promise.resolve([]),
+    ]);
+
+    const enabledCoreKeys = new Set(
+      coreStates.filter((m) => m.effectiveEnabled).map((m) => m.key)
+    );
+
+    const permissions =
+      tenantId && coreStates.length > 0
+        ? allPermissions.filter((perm) => {
+            const coreKey = resolveCoreModuleKey(perm.module);
+            return !coreKey || enabledCoreKeys.has(coreKey);
+          })
+        : allPermissions;
+
+    const modules =
+      tenantId && coreStates.length > 0
+        ? ERP_MODULES.filter((mod) => {
+            const coreKey = resolveCoreModuleKey(mod.key);
+            return !coreKey || enabledCoreKeys.has(coreKey);
+          })
+        : ERP_MODULES;
 
     return res.json({
-      modules: ERP_MODULES,
+      modules,
       permissions,
       hrDefaultPermissionCodes: HR_DEFAULT_PERMISSION_CODES,
+      enabledCoreModules: Array.from(enabledCoreKeys),
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch permissions" });
@@ -733,29 +762,50 @@ workspaceRouter.post("/roles/sync-hr-defaults", requireWorkspaceAdminGuard, asyn
 workspaceRouter.get("/modules", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
+    const coreStates = await resolveTenantCoreModules(tenantId);
 
-    const tenantMods = await prisma.tenantModule.findMany({
-      where: { tenantId },
-    });
-
-    const statusMap = new Map<string, boolean>();
-    for (const m of tenantMods) {
-      statusMap.set(m.moduleKey, m.isEnabled);
+    const stateByErpKey = new Map<string, (typeof coreStates)[number]>();
+    for (const c of coreStates) {
+      for (const ek of c.erpModuleKeys) {
+        stateByErpKey.set(ek, c);
+      }
+      stateByErpKey.set(c.key, c);
     }
 
-    const result = ERP_MODULES.map((mod) => ({
-      key: mod.key,
-      name: mod.name,
-      route: mod.route,
-      description: mod.description,
-      permission: mod.permission,
-      iconName: mod.iconName,
-      isEnabled: statusMap.has(mod.key) ? statusMap.get(mod.key) : true,
-    }));
+    const result = ERP_MODULES.map((mod) => {
+      const parent = stateByErpKey.get(mod.key);
+      return {
+        key: mod.key,
+        name: mod.name,
+        route: mod.route,
+        description: mod.description,
+        permission: mod.permission,
+        iconName: mod.iconName,
+        coreModuleKey: parent?.key || null,
+        isEnabled: parent ? parent.effectiveEnabled : true,
+        entitled: parent ? parent.entitled : true,
+        source: parent?.source || "default",
+        superAdminOverride: parent?.superAdminOverride || "inherit",
+        canToggle: parent ? parent.canToggle : true,
+      };
+    });
 
     return res.json(result);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch workspace modules" });
+  }
+});
+
+// -------------------------------------------------------------
+// 8b. GET /api/workspace/core-modules - Canonical 6 Core Modules state
+// -------------------------------------------------------------
+workspaceRouter.get("/core-modules", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const coreModules = await resolveTenantCoreModules(tenantId);
+    return res.json({ coreModules });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load core modules" });
   }
 });
 
@@ -771,39 +821,167 @@ workspaceRouter.put("/modules", requireWorkspaceAdminGuard, async (req: AuthRequ
       return res.status(400).json({ error: "moduleKey and boolean isEnabled are required" });
     }
 
-    const validKeys = ERP_MODULES.map((m) => m.key);
-    if (!validKeys.includes(moduleKey)) {
-      return res.status(400).json({ error: "Unknown ERP module key: " + moduleKey });
+    const coreKey = resolveCoreModuleKey(moduleKey);
+    const targetKey = coreKey || moduleKey;
+
+    if (coreKey) {
+      const currentStates = await resolveTenantCoreModules(tenantId);
+      const state = currentStates.find((m) => m.key === coreKey);
+      if (state) {
+        if (!state.globallyAvailable || state.superAdminOverride === "force_disabled") {
+          return res.status(403).json({
+            error: `${state.name} has been disabled by the Platform Super Admin and cannot be enabled by the workspace.`,
+            code: "SUPERADMIN_MODULE_LOCKED",
+          });
+        }
+        if (isEnabled && !state.entitled) {
+          return res.status(402).json({
+            error: `${state.name} requires activation or purchase before it can be enabled.`,
+            code: "CORE_MODULE_PURCHASE_REQUIRED",
+            moduleKey: coreKey,
+            monthlyPrice: state.monthlyPrice,
+            annualPrice: state.annualPrice,
+            currency: state.currency,
+          });
+        }
+      }
     }
 
     const updated = await prisma.tenantModule.upsert({
       where: {
         tenantId_moduleKey: {
           tenantId,
-          moduleKey,
+          moduleKey: targetKey,
         },
       },
-      update: { isEnabled },
+      update: { isEnabled, updatedByUserId: req.user!.userId },
       create: {
         tenantId,
-        moduleKey,
+        moduleKey: targetKey,
         isEnabled,
+        source: "default",
+        updatedByUserId: req.user!.userId,
       },
     });
 
-    // Invalidate auth/permission cache & broadcast workspace module toggle to all active dashboards
-    invalidateAuthCache(undefined, tenantId);
+    await invalidateTenantCaches(tenantId);
     try {
       const { RealtimeFactory } = await import("../services/factories/realtime.factory");
-      RealtimeFactory.broadcastSettingsUpdate("TENANT", tenantId, "modules", [moduleKey], Date.now());
+      RealtimeFactory.broadcastSettingsUpdate("TENANT", tenantId, "modules", [targetKey], Date.now());
     } catch { }
 
+    const coreModules = await resolveTenantCoreModules(tenantId);
+
     return res.json({
-      message: "Module " + moduleKey + " " + (isEnabled ? "enabled" : "disabled") + " for workspace",
+      message: "Module " + targetKey + " " + (isEnabled ? "enabled" : "disabled") + " for workspace",
       module: updated,
+      coreModules,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update module state" });
+  }
+});
+
+// -------------------------------------------------------------
+// 9b. POST /api/workspace/core-modules/:moduleKey/purchase
+//     Self-service purchase & activation of a Core Application Module
+// -------------------------------------------------------------
+workspaceRouter.post("/core-modules/:moduleKey/purchase", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const coreKey = resolveCoreModuleKey(req.params.moduleKey);
+    if (!coreKey) {
+      return res.status(400).json({ error: "Unknown Core Module: " + req.params.moduleKey });
+    }
+
+    const { billingCycle = "monthly", paymentReference, gateway = "instant_activation" } = req.body || {};
+    const states = await resolveTenantCoreModules(tenantId);
+    const target = states.find((m) => m.key === coreKey);
+    if (!target) {
+      return res.status(404).json({ error: "Core Module not found" });
+    }
+    if (!target.globallyAvailable || target.superAdminOverride === "force_disabled") {
+      return res.status(403).json({
+        error: `${target.name} is currently disabled by Platform Administrator.`,
+        code: "SUPERADMIN_MODULE_LOCKED",
+      });
+    }
+
+    const amount = billingCycle === "annual" ? target.annualPrice : target.monthlyPrice;
+    if (amount > 0 && !paymentReference && gateway !== "self_serve_test") {
+      // Allow sandbox/dev activation when RAZORPAY_SECRET is absent, otherwise require reference
+      if (process.env.RAZORPAY_KEY_SECRET && process.env.NODE_ENV === "production") {
+        return res.status(402).json({
+          error: `Complete checkout payment of ${target.currency} ${amount} to activate ${target.name}.`,
+          code: "PAYMENT_VERIFICATION_REQUIRED",
+          amount,
+          currency: target.currency,
+          moduleKey: coreKey,
+        });
+      }
+    }
+
+    const now = new Date();
+    const expiresAt = new Date(
+      now.getTime() + (billingCycle === "annual" ? 365 : 30) * 24 * 60 * 60 * 1000
+    );
+
+    const updated = await prisma.$transaction(async (tx: any) => {
+      const mod = await tx.tenantModule.upsert({
+        where: { tenantId_moduleKey: { tenantId, moduleKey: coreKey } },
+        create: {
+          tenantId,
+          moduleKey: coreKey,
+          isEnabled: true,
+          source: "purchased",
+          purchasedAt: now,
+          expiresAt,
+          updatedByUserId: req.user!.userId,
+        },
+        update: {
+          isEnabled: true,
+          source: "purchased",
+          purchasedAt: now,
+          expiresAt,
+          updatedByUserId: req.user!.userId,
+        },
+      });
+
+      const count = await tx.billingInvoice.count({ where: { tenantId } });
+      await tx.billingInvoice.create({
+        data: {
+          tenantId,
+          invoiceNo: `CORE-INV-${now.getFullYear()}-${String(count + 1).padStart(4, "0")}`,
+          amount,
+          currency: target.currency || "INR",
+          status: "paid",
+          planId: `core_${coreKey}`,
+          gateway: paymentReference ? gateway : amount > 0 ? "direct_checkout" : "included_activation",
+          gatewayPaymentId: paymentReference || `CORE-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+          paidAt: now,
+          periodStart: now,
+          periodEnd: expiresAt,
+        },
+      });
+
+      return mod;
+    });
+
+    await invalidateTenantCaches(tenantId);
+    try {
+      const { RealtimeFactory } = await import("../services/factories/realtime.factory");
+      RealtimeFactory.broadcastSettingsUpdate("TENANT", tenantId, "modules", [coreKey], Date.now());
+    } catch { }
+
+    const coreModules = await resolveTenantCoreModules(tenantId);
+    return res.json({
+      success: true,
+      message: `${target.name} purchased and enabled for your workspace`,
+      module: updated,
+      coreModules,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to purchase Core Module" });
   }
 });
 
@@ -2760,6 +2938,24 @@ function buildDefaultSystemSettings(tenant: { name?: string | null; logoUrl?: st
       clientId: "",
       clientSecret: "",
     },
+    clickup: {
+      enabled: false,
+      clientId: "",
+      clientSecret: "",
+      webhookUrl: "",
+    },
+    asana: {
+      enabled: false,
+      clientId: "",
+      clientSecret: "",
+      webhookUrl: "",
+    },
+    wrike: {
+      enabled: false,
+      clientId: "",
+      clientSecret: "",
+      webhookUrl: "",
+    },
     working_days: {
       monday: true,
       tuesday: true,
@@ -2874,6 +3070,9 @@ const ALLOWED_SETTING_SECTIONS = new Set([
   "telegram",
   "twilio",
   "zoom",
+  "clickup",
+  "asana",
+  "wrike",
   "working_days",
   "ip_restriction",
   "noc",

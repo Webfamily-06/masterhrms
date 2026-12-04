@@ -17,6 +17,7 @@ export type EmployeeMenuItem = {
   children?: EmployeeMenuItem[];
   permission?: string;
   addonSlug?: string;
+  coreModule?: string;
   badge?: string;
 };
 
@@ -57,6 +58,19 @@ export const employeeSidebar: EmployeeMenuSection[] = [
       { label: "Worker Mode (6 Languages)", path: "/me/vernacular", icon: "ph-translate", addonSlug: "vernacular-kiosk" },
       { label: "Calendar", path: "/me/calendar", icon: "ph-calendar" },
       EMPLOYEE_TODO_NAV_GROUP,
+      {
+        label: "Projects",
+        icon: "ph-kanban",
+        coreModule: "projects",
+        permission: "project.dashboard.view",
+        children: [
+          { label: "Projects", path: "/me/projects", icon: "ph-kanban", coreModule: "projects", permission: "project.dashboard.view" },
+          { label: "Tasks", path: "/me/projects?tab=tasks", icon: "ph-check-square-offset", coreModule: "projects", permission: "project.tasks.view" },
+          { label: "Discussions", path: "/me/projects?tab=discussions", icon: "ph-chats-circle", coreModule: "projects", permission: "project.discussions.view" },
+          { label: "Team member", path: "/me/projects?tab=members", icon: "ph-users-three", coreModule: "projects", permission: "project.members.view" },
+          { label: "Files", path: "/me/projects?tab=files", icon: "ph-files", coreModule: "projects", permission: "project.files.view" },
+        ],
+      },
       { label: "My Notes", path: "/me/notes", icon: "ph-note-pencil" },
       { label: "Chat", path: "/me/chat", icon: "ph-chat-circle-dots" },
       { label: "My Reminders", path: "/me/notifications/reminders", icon: "ph-alarm" },
@@ -230,6 +244,7 @@ export interface EmployeeSidebarFilterContext {
   hasManagerDelegation?: boolean;
   permissions?: string[];
   isAddonActive?: (slug: string) => boolean;
+  isCoreModuleActive?: (coreKey: string) => boolean;
 }
 
 /**
@@ -242,9 +257,14 @@ export function filterEmployeeSidebar(
   const {
     permissions = [],
     isAddonActive,
+    isCoreModuleActive,
   } = context;
 
   function isItemAllowed(item: EmployeeMenuItem): boolean {
+    if (item.coreModule && isCoreModuleActive && !isCoreModuleActive(item.coreModule)) {
+      return false;
+    }
+
     if (item.addonSlug && isAddonActive && !isAddonActive(item.addonSlug)) {
       return false;
     }

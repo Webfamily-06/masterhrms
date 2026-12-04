@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { resolveTenantId } from "../lib/tenant";
 import { broadcastToTenant } from "../socket";
 
 export const workflowsRouter = Router();
@@ -9,7 +10,8 @@ export const workflowsRouter = Router();
 // GET /api/workflows/rules - List all automation rules for tenant
 workflowsRouter.get("/rules", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
 
     const rules = await prisma.automationRule.findMany({
       where: { tenantId },
@@ -40,7 +42,8 @@ workflowsRouter.get("/rules", requireAuth, resolveTenantContext, async (req: Aut
 // POST /api/workflows/rules - Create automation rule
 workflowsRouter.post("/rules", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const body = req.body;
 
     if (!body.name?.trim()) {
@@ -84,7 +87,8 @@ workflowsRouter.post("/rules", requireAuth, resolveTenantContext, async (req: Au
 // PUT /api/workflows/rules/:id - Update rule
 workflowsRouter.put("/rules/:id", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
     const body = req.body;
 
@@ -125,7 +129,8 @@ workflowsRouter.put("/rules/:id", requireAuth, resolveTenantContext, async (req:
 // DELETE /api/workflows/rules/:id - Delete rule
 workflowsRouter.delete("/rules/:id", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
 
     const deleted = await prisma.automationRule.deleteMany({ where: { id, tenantId } });
@@ -142,7 +147,8 @@ workflowsRouter.delete("/rules/:id", requireAuth, resolveTenantContext, async (r
 // GET /api/workflows/logs - List execution logs for tenant
 workflowsRouter.get("/logs", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
 
     const logs = await prisma.automationLog.findMany({
       where: { tenantId },
@@ -170,7 +176,8 @@ workflowsRouter.get("/logs", requireAuth, resolveTenantContext, async (req: Auth
 // POST /api/workflows/rules/:id/trigger - Trigger/test a rule (creates log entry)
 workflowsRouter.post("/rules/:id/trigger", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
     const { entityDetails } = req.body;
 

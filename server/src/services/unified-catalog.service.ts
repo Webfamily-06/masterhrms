@@ -19,6 +19,11 @@ import {
   SeatBandTier,
   ProductPriceConfig,
 } from "../config/commerce-pricing.config";
+import {
+  getAddonParentCoreModule,
+  resolveCoreModuleKey,
+  type CoreModuleKey,
+} from "../lib/core-modules";
 
 export type ProductType = "BASE_PLAN" | "STANDALONE_PRODUCT" | "ADDON_FEATURE" | "ADDON_INTEGRATION";
 export type TargetEngine = "subscription" | "module" | "addon";
@@ -92,6 +97,8 @@ export interface CatalogProductDefinition {
   screenshots?: string[];
   developer?: string;
   wave?: "WAVE_1" | "WAVE_2" | "WAVE_3";
+  layer?: "core_module" | "base_plan" | "addon";
+  parentCoreModule?: CoreModuleKey | null;
 }
 
 export interface CatalogQueryOptions {
@@ -1192,6 +1199,35 @@ export const CANONICAL_CATALOG_REGISTRY: CanonicalProductTemplate[] = [
     ],
   },
 
+  {
+    id: "prod_projects",
+    slug: "projects",
+    name: "Project Management",
+    productType: "STANDALONE_PRODUCT",
+    entitlementKey: "product_projects",
+    targetEngine: "module",
+    description: "Core Project Management Workspace with Kanban, Table & Timeline task views, threaded Discussions, Team Member permissions, Files, Notifications, and App Integrations.",
+    category: "Operations",
+    isPublic: false,
+    status: "ACTIVE",
+    version: "1.0.0",
+    wave: "WAVE_3",
+    navigationMode: "standalone_with_submenu",
+    navigationLabel: "Projects",
+    navigationIcon: "ph-kanban",
+    navigationGroup: "PROJECTS",
+    navigationOrder: 1,
+    navigationRoute: "/projects",
+    navigationChildren: [
+      { label: "Projects Workspace", route: "/projects", requiredAddonSlug: "projects", order: 1 },
+      { label: "Notification Settings", route: "/projects/settings/notifications", requiredAddonSlug: "projects", order: 2 },
+    ],
+    features: [
+      "Kanban Board, Table View & Hourly Timeline Scheduler",
+      "Threaded Project Discussions, Reactions & Member Access Control",
+      "Granular Role-Based CRUD Permissions & Notification Preferences",
+    ],
+  },
   // ─── Feature Add-Ons (Wave 3: Strategy & Regional) ────────────────────────────
   {
     id: "addon_planning",
@@ -1563,6 +1599,7 @@ export class UnifiedCatalogService {
       "smart-dashboard",
       "smart-reports",
       "ai-business-advisor",
+      "projects",
       "swot",
       "pestel",
     ]);
@@ -1964,6 +2001,16 @@ export class UnifiedCatalogService {
         navigationChildren: template.navigationChildren,
         eligibility,
         wave: template.wave,
+        layer:
+          template.productType === "BASE_PLAN"
+            ? "base_plan"
+            : resolveCoreModuleKey(template.slug)
+            ? "core_module"
+            : "addon",
+        parentCoreModule:
+          template.targetEngine === "addon"
+            ? getAddonParentCoreModule(template.slug)
+            : null,
       });
     }
 

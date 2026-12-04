@@ -57,6 +57,7 @@ const ALL_SUPER_SEARCH_ITEMS: SuperNavItem[] = [
 
   // ── Tenants & Billing
   { to: '/super/tenants', label: 'Tenant Workspaces', iconClass: 'ph-buildings', group: 'Tenants & Billing' },
+  { to: '/super/modules', label: 'Core Modules', iconClass: 'ph-squares-four', group: 'Tenants & Billing' },
   { to: '/super/tenant-usage-metrics', label: 'Tenant Usage Metrics', iconClass: 'ph-chart-bar', group: 'Tenants & Billing' },
   {
     to: '/super/plans',

@@ -267,7 +267,7 @@ export default function TenantDashboardPage() {
       : `${headcount.active} active`;
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto w-full min-w-0">
+    <div className="p-3.5 lg:p-5 space-y-4 max-w-7xl mx-auto w-full min-w-0">
       <PageHeader
         title="Admin Dashboard"
         description={`Real-time workforce, attendance, leave, and operational telemetry for ${tenantName}.`}
@@ -311,7 +311,7 @@ export default function TenantDashboardPage() {
       />
 
       {/* Welcome Banner (Live User & Pending Counts) */}
-      <Card className="border border-border/80 rounded-xl bg-slate-900 text-white p-5 sm:p-6 shadow-xs overflow-hidden">
+      <Card className="border border-border/80 rounded-xl bg-slate-900 text-white p-4 sm:p-5 shadow-xs overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white">
@@ -364,12 +364,9 @@ export default function TenantDashboardPage() {
         </div>
       </Card>
 
-      {/* Organization Announcements */}
-      <OrganizationAnnouncementsWidget />
-
       {/* Row 1: 4 Primary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col justify-between gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <Card className="border border-border/80 rounded-xl bg-card p-4 shadow-xs flex flex-col justify-between gap-2.5">
           <div className="flex items-center justify-between">
             <span className="size-10 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center">
               <i className="ph-duotone ph-users-three text-lg" />
@@ -473,9 +470,9 @@ export default function TenantDashboardPage() {
       </div>
 
       {/* Row 2: Live Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <Card className="lg:col-span-5 border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <Card className="lg:col-span-5 border border-border/80 rounded-xl bg-card p-4 shadow-xs flex flex-col min-w-0 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border/60">
             <h3 className="text-sm font-semibold text-foreground">Employees by Department</h3>
             <Link
               to="/hr/organization/departments"
@@ -484,11 +481,11 @@ export default function TenantDashboardPage() {
               Manage
             </Link>
           </div>
-          <div className="mt-3 flex-1 min-h-[240px] w-full min-w-0 overflow-hidden">
+          <div className="mt-2.5 flex-1 min-h-[210px] w-full min-w-0 overflow-hidden">
             {isMounted && deptDist.length > 0 ? (
               <Suspense
                 fallback={
-                  <div className="h-[240px] flex items-center justify-center text-xs text-muted-foreground">
+                  <div className="h-[210px] flex items-center justify-center text-xs text-muted-foreground">
                     Loading chart...
                   </div>
                 }
@@ -497,12 +494,12 @@ export default function TenantDashboardPage() {
                   options={deptChartOptions}
                   series={deptChartSeries}
                   type="bar"
-                  height={240}
+                  height={210}
                   width="100%"
                 />
               </Suspense>
             ) : (
-              <div className="h-[240px] flex flex-col items-center justify-center text-center text-xs text-muted-foreground gap-2">
+              <div className="h-[210px] flex flex-col items-center justify-center text-center text-xs text-muted-foreground gap-2">
                 <i className="ph-duotone ph-tree-structure text-2xl opacity-60" />
                 <span>No department assignments recorded yet.</span>
               </div>
@@ -510,8 +507,8 @@ export default function TenantDashboardPage() {
           </div>
         </Card>
 
-        <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
+        <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card p-4 shadow-xs flex flex-col min-w-0 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border/60">
             <h3 className="text-sm font-semibold text-foreground">Attendance Trend (5 Days)</h3>
             <Link
               to="/hr/attendance/records"
@@ -520,11 +517,11 @@ export default function TenantDashboardPage() {
               Records
             </Link>
           </div>
-          <div className="mt-3 flex-1 min-h-[240px] w-full min-w-0 overflow-hidden">
+          <div className="mt-2.5 flex-1 min-h-[210px] w-full min-w-0 overflow-hidden">
             {isMounted ? (
               <Suspense
                 fallback={
-                  <div className="h-[240px] flex items-center justify-center text-xs text-muted-foreground">
+                  <div className="h-[210px] flex items-center justify-center text-xs text-muted-foreground">
                     Loading chart...
                   </div>
                 }
@@ -533,7 +530,7 @@ export default function TenantDashboardPage() {
                   options={attendanceChartOptions}
                   series={attendanceChartSeries}
                   type="bar"
-                  height={240}
+                  height={210}
                   width="100%"
                 />
               </Suspense>
@@ -541,18 +538,18 @@ export default function TenantDashboardPage() {
           </div>
         </Card>
 
-        <Card className="lg:col-span-3 border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
+        <Card className="lg:col-span-3 border border-border/80 rounded-xl bg-card p-4 shadow-xs flex flex-col min-w-0 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border/60">
             <h3 className="text-sm font-semibold text-foreground">Leave Breakdown</h3>
             <Badge variant="outline" className="text-[11px]">
               {leaveSummary.totalRequests}
             </Badge>
           </div>
-          <div className="mt-3 flex-1 min-h-[220px] flex items-center justify-center w-full min-w-0 overflow-hidden">
+          <div className="mt-2.5 flex-1 min-h-[200px] flex items-center justify-center w-full min-w-0 overflow-hidden">
             {isMounted && leaveDist.length > 0 ? (
               <Suspense
                 fallback={
-                  <div className="h-[220px] flex items-center justify-center text-xs text-muted-foreground">
+                  <div className="h-[200px] flex items-center justify-center text-xs text-muted-foreground">
                     Loading chart...
                   </div>
                 }
@@ -561,12 +558,12 @@ export default function TenantDashboardPage() {
                   options={leaveDonutOptions}
                   series={leaveDonutSeries}
                   type="donut"
-                  height={220}
+                  height={200}
                   width="100%"
                 />
               </Suspense>
             ) : (
-              <div className="text-center text-xs text-muted-foreground space-y-1.5 py-8">
+              <div className="text-center text-xs text-muted-foreground space-y-1.5 py-6">
                 <i className="ph-duotone ph-calendar-blank text-2xl opacity-60 block" />
                 <span>No leave requests logged yet.</span>
               </div>
@@ -575,9 +572,9 @@ export default function TenantDashboardPage() {
         </Card>
       </div>
 
-      {/* Row 3: Operational Breakdown (Workforce Mix, Pending Approvals, Tasks & Holidays) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col">
+      {/* Row 3: Operational Breakdown (Workforce Mix, Pending Approvals, Tasks & Holidays + 1/3 Announcements) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card p-4 shadow-xs flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-border/60 mb-3">
             <h3 className="text-sm font-semibold text-foreground">Employment Type Mix</h3>
             <Link to="/hr/employees" className="text-xs font-semibold text-primary hover:underline">
@@ -604,7 +601,7 @@ export default function TenantDashboardPage() {
           </div>
         </Card>
 
-        <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col">
+        <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card p-4 shadow-xs flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-border/60 mb-3">
             <h3 className="text-sm font-semibold text-foreground">Pending Leave Approvals</h3>
             <Link
@@ -642,52 +639,57 @@ export default function TenantDashboardPage() {
           )}
         </Card>
 
-        <Card className="lg:col-span-4 border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col">
-          <div className="flex items-center justify-between pb-3 border-b border-border/60 mb-3">
-            <h3 className="text-sm font-semibold text-foreground">Tasks &amp; Upcoming Holidays</h3>
-            <Link
-              to="/hr/organization/holidays"
-              className="text-xs font-semibold text-primary hover:underline"
-            >
-              Holidays
-            </Link>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5 mb-3 text-xs">
-            <Link
-              to="/hr/todo"
-              className="p-2.5 rounded-lg bg-muted/40 border border-border/60 hover:border-primary/40 transition-colors"
-            >
-              <span className="text-muted-foreground block">Open Tasks</span>
-              <span className="text-lg font-bold text-foreground tabular-nums">{openTodos}</span>
-            </Link>
-            <Link
-              to="/hr/todo"
-              className="p-2.5 rounded-lg bg-muted/40 border border-border/60 hover:border-primary/40 transition-colors"
-            >
-              <span className="text-muted-foreground block">Completed</span>
-              <span className="text-lg font-bold text-emerald-600 tabular-nums">{completedTodos}</span>
-            </Link>
-          </div>
-          {upcomingHolidays.length === 0 ? (
-            <p className="text-xs text-muted-foreground text-center py-4">
-              No upcoming holidays scheduled.
-            </p>
-          ) : (
-            <div className="space-y-2 text-xs">
-              {upcomingHolidays.slice(0, 4).map((h: any) => (
-                <div
-                  key={h.id}
-                  className="flex items-center justify-between gap-2 py-1 border-b border-border/50 last:border-0"
-                >
-                  <span className="font-medium text-foreground truncate">{h.name}</span>
-                  <span className="text-[11px] text-muted-foreground shrink-0">
-                    {h.date ? format(new Date(h.date), "dd MMM yyyy") : "—"}
-                  </span>
-                </div>
-              ))}
+        <div className="lg:col-span-4 flex flex-col gap-4">
+          <Card className="border border-border/80 rounded-xl bg-card p-4 shadow-xs flex flex-col">
+            <div className="flex items-center justify-between pb-2.5 border-b border-border/60 mb-2.5">
+              <h3 className="text-sm font-semibold text-foreground">Tasks &amp; Upcoming Holidays</h3>
+              <Link
+                to="/hr/organization/holidays"
+                className="text-xs font-semibold text-primary hover:underline"
+              >
+                Holidays
+              </Link>
             </div>
-          )}
-        </Card>
+            <div className="grid grid-cols-2 gap-2.5 mb-2.5 text-xs">
+              <Link
+                to="/hr/todo"
+                className="p-2.5 rounded-lg bg-muted/40 border border-border/60 hover:border-primary/40 transition-colors"
+              >
+                <span className="text-muted-foreground block">Open Tasks</span>
+                <span className="text-lg font-bold text-foreground tabular-nums">{openTodos}</span>
+              </Link>
+              <Link
+                to="/hr/todo"
+                className="p-2.5 rounded-lg bg-muted/40 border border-border/60 hover:border-primary/40 transition-colors"
+              >
+                <span className="text-muted-foreground block">Completed</span>
+                <span className="text-lg font-bold text-emerald-600 tabular-nums">{completedTodos}</span>
+              </Link>
+            </div>
+            {upcomingHolidays.length === 0 ? (
+              <p className="text-xs text-muted-foreground text-center py-3">
+                No upcoming holidays scheduled.
+              </p>
+            ) : (
+              <div className="space-y-1.5 text-xs">
+                {upcomingHolidays.slice(0, 4).map((h: any) => (
+                  <div
+                    key={h.id}
+                    className="flex items-center justify-between gap-2 py-1 border-b border-border/50 last:border-0"
+                  >
+                    <span className="font-medium text-foreground truncate">{h.name}</span>
+                    <span className="text-[11px] text-muted-foreground shrink-0">
+                      {h.date ? format(new Date(h.date), "dd MMM yyyy") : "—"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          {/* 1/3 Width Company Announcements directly under Tasks & Upcoming Holidays */}
+          <OrganizationAnnouncementsWidget compact />
+        </div>
       </div>
     </div>
   );

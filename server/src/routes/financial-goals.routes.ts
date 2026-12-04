@@ -2,10 +2,12 @@ import { Router, Response } from "express";
 import { FinancialGoalService } from "../services/financial-goal.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
+import { resolveTenantId } from "../lib/tenant";
 
 export const financialGoalsRouter = Router();
 
-financialGoalsRouter.use(requireAuth, resolveTenantContext as any);
+financialGoalsRouter.use(requireAuth, resolveTenantContext as any, requireCoreModule("finance") as any);
 
 /**
  * GET /api/financial-goals
@@ -13,7 +15,8 @@ financialGoalsRouter.use(requireAuth, resolveTenantContext as any);
  */
 financialGoalsRouter.get("/", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { status, goalType, search } = req.query;
 
     const goals = await FinancialGoalService.list(tenantId, {
@@ -35,7 +38,8 @@ financialGoalsRouter.get("/", async (req: AuthRequest, res: Response) => {
  */
 financialGoalsRouter.get("/:id", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const goal = await FinancialGoalService.getById(tenantId, req.params.id);
 
     if (!goal) {
@@ -55,7 +59,8 @@ financialGoalsRouter.get("/:id", async (req: AuthRequest, res: Response) => {
  */
 financialGoalsRouter.post("/", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { name, goalType, targetAmount, currentAmount, startDate, targetDate, description } = req.body;
 
     if (!name || !targetAmount || !startDate || !targetDate) {
@@ -85,7 +90,8 @@ financialGoalsRouter.post("/", async (req: AuthRequest, res: Response) => {
  */
 financialGoalsRouter.put("/:id", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const goal = await FinancialGoalService.update(tenantId, req.params.id, req.body);
     return res.json({ goal });
   } catch (err: any) {
@@ -101,7 +107,8 @@ financialGoalsRouter.put("/:id", async (req: AuthRequest, res: Response) => {
  */
 financialGoalsRouter.post("/:id/progress", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { amount } = req.body;
 
     if (amount === undefined || isNaN(Number(amount))) {
@@ -123,7 +130,8 @@ financialGoalsRouter.post("/:id/progress", async (req: AuthRequest, res: Respons
  */
 financialGoalsRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     await FinancialGoalService.delete(tenantId, req.params.id);
     return res.json({ success: true, message: "Financial goal deleted." });
   } catch (err: any) {

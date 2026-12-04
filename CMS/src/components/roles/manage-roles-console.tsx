@@ -82,6 +82,7 @@ function normalizeModuleLabel(rawModule: string): string {
   if (lower === "hrm" || lower === "hr" || lower === "hrms") return "HRM";
   if (lower === "crm") return "CRM";
   if (lower === "pos") return "POS";
+  if (lower === "project" || lower === "projects") return "Projects";
   if (lower === "core" || lower === "system" || lower === "workspace" || lower === "general" || lower === "platform") {
     return "General";
   }

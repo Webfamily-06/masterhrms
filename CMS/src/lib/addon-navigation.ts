@@ -137,6 +137,34 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
     ],
   },
 
+  // ─── Pattern 3: Standalone With Submenu (Projects Workspace Add-on) ───────────
+  {
+    id: "module-projects-workspace",
+    slug: "projects",
+    aliases: ["projects", "project", "project-workspace", "project-management"],
+    name: "Projects",
+    category: "Operations",
+    navigationMode: "standalone_with_submenu",
+    navigationLabel: "Projects",
+    navigationIcon: "ph-kanban",
+    navigationGroup: "PROJECTS",
+    navigationOrder: 1,
+    route: "/projects",
+    requiredAddonSlugs: ["projects", "project-workspace"],
+    adminOnly: false,
+    children: [
+      { id: "projects-workspace-main", label: "Projects", route: "/projects", requiredAddonKey: "projects", order: 1 },
+      { id: "projects-tasks", label: "Tasks", route: "/projects?tab=tasks", requiredAddonKey: "projects", order: 2 },
+      { id: "projects-discussions", label: "Discussions", route: "/projects?tab=discussions", requiredAddonKey: "projects", order: 3 },
+      { id: "projects-members", label: "Team member", route: "/projects?tab=members", requiredAddonKey: "projects", order: 4 },
+      { id: "projects-files", label: "Files", route: "/projects?tab=files", requiredAddonKey: "projects", order: 5 },
+      { id: "projects-portfolio", label: "Portfolio & Budgets", route: "/projects/portfolio", requiredAddonKey: "projects", order: 6 },
+      { id: "projects-workload", label: "Team Workload", route: "/projects/workload", requiredAddonKey: "projects", order: 7 },
+      { id: "projects-templates", label: "Templates & Rules", route: "/projects/templates", requiredAddonKey: "projects", order: 8 },
+      { id: "projects-timesheets", label: "Timesheets", route: "/timesheets", requiredAddonKey: "projects", order: 9 },
+    ],
+  },
+
   // ─── Pattern 3: Standalone With Submenu (Strategic Planning) ─────────────────
   {
     id: "module-planning",

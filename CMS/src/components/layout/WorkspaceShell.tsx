@@ -56,6 +56,8 @@ import { SubscriptionWarningPopup } from "@/components/subscription/subscription
 import { SubscriptionFooterBar } from "@/components/subscription/subscription-footer-bar";
 import { ProductNotSubscribed } from "@/components/product-not-subscribed";
 import { AddonNotInstalled } from "@/components/addon-not-installed";
+import { CoreModuleLockedView } from "@/components/core-module-guard";
+import { type ResolvedCoreModuleState } from "@/lib/core-modules";
 import { useNavigationResolver } from "@/lib/navigation-resolver";
 import { PlatformBroadcastBanner } from "@/components/layout/PlatformBroadcastBanner";
 
@@ -102,9 +104,32 @@ const HRMS_ADMIN_ROUTE_PREFIXES = [
   "/learning-analytics",
   "/asset-dashboard",
   "/it-admin-dashboard",
-  "/help-desk-dashboard",
   "/biometric",
   "/biometric-sync",
+];
+
+const PROJECTS_ROUTE_PREFIXES = [
+  "/projects",
+  "/addons/projects",
+  "/me/projects",
+  "/tasks",
+  "/task-board",
+  "/project",
+  "/project-dashboard",
+  "/milestones",
+  "/resource-allocation",
+  "/project-analytics",
+];
+
+const SUPPORT_ROUTE_PREFIXES = [
+  "/support-dashboard",
+  "/help-desk-dashboard",
+  "/tickets",
+  "/knowledge-base",
+  "/sla-management",
+  "/support",
+  "/helpdesk",
+  "/me/support",
 ];
 
 function isPathMatchingPrefixes(pathname: string, prefixes: string[]) {
@@ -365,32 +390,37 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const isEmployeeOnly = (userRoles.includes("employee") || isManager) && !isAdminOrSuper && !isRecruiter && !isPayrollRole;
 
   const enabledModules = profile?.enabledModules || (profile as any)?.tenant?.enabledModules || [];
+  const coreModulesList: ResolvedCoreModuleState[] = (profile as any)?.coreModules || [];
+  const coreModuleMap = new Map<string, ResolvedCoreModuleState>(
+    coreModulesList.map((m) => [m.key, m])
+  );
 
-  const isPosEntitled = isSuperAdmin ||
-    enabledModules.includes("pos") ||
-    enabledModules.includes("product_pos") ||
-    enabledModules.includes("inventory");
+  const isCoreActive = (coreKey: string, legacyAliases: string[]) => {
+    if (isSuperAdmin) return true;
+    const state = coreModuleMap.get(coreKey);
+    if (state) return Boolean(state.effectiveEnabled);
+    if (coreKey === "hrms" && enabledModules.length === 0) return true;
+    return enabledModules.includes(coreKey) || legacyAliases.some((a) => enabledModules.includes(a));
+  };
+
+  const isPosEntitled = isCoreActive("commerce", ["pos", "product_pos", "inventory", "ecommerce"]);
   const canAccessPos = isPosEntitled && (isModuleAllowed("pos", profile) || hasPermission("pos.terminal.view", profile) || hasPermission("pos.dashboard.view", profile));
 
-  const isFinanceEntitled = isSuperAdmin ||
-    enabledModules.includes("accounting") ||
-    enabledModules.includes("finance") ||
-    enabledModules.includes("product_finance");
+  const isFinanceEntitled = isCoreActive("finance", ["accounting", "finance", "product_finance"]);
 
-  const isCrmEntitled = isSuperAdmin ||
-    enabledModules.includes("crm") ||
-    enabledModules.includes("product_crm");
+  const isCrmEntitled = isCoreActive("crm", ["crm", "product_crm"]);
 
-  const isHrmsEntitled = isSuperAdmin ||
-    enabledModules.length === 0 ||
-    enabledModules.includes("hrm") ||
-    enabledModules.includes("hrms") ||
-    enabledModules.includes("product_hrms");
+  const isHrmsEntitled = isCoreActive("hrms", ["hrm", "hrms", "product_hrms"]);
+
+  const isProjectsEntitled = isCoreActive("projects", ["projects", "project", "product_projects"]);
+  const isSupportEntitled = isCoreActive("support", ["support", "helpdesk"]);
 
   const isCrmRoute = isPathMatchingPrefixes(path, CRM_ROUTE_PREFIXES);
   const isPosRoute = isPathMatchingPrefixes(path, POS_ROUTE_PREFIXES);
   const isFinanceRoute = isPathMatchingPrefixes(path, FINANCE_ROUTE_PREFIXES);
   const isHrmsAdminRoute = isPathMatchingPrefixes(path, HRMS_ADMIN_ROUTE_PREFIXES);
+  const isProjectsRoute = isPathMatchingPrefixes(path, PROJECTS_ROUTE_PREFIXES);
+  const isSupportRoute = isPathMatchingPrefixes(path, SUPPORT_ROUTE_PREFIXES);
 
   const { isEntitled, filterSearchItems } = useNavigationResolver();
   const isWooRoute = isPathMatchingPrefixes(path, ["/integrations"]);
@@ -1485,29 +1515,17 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               description="Your workspace does not have an active installation of AI Business Advisor. Please install or enable it from the Add-ons Marketplace."
             />
           ) : isCrmRoute && !isCrmEntitled ? (
-            <ProductNotSubscribed
-              productName="Sales CRM & Pipeline Suite"
-              moduleKey="crm"
-              description="Your workspace does not have an active subscription for the Sales CRM product suite. Please upgrade your plan or activate product_crm to unlock Deals, Pipelines, Contacts, and Campaigns."
-            />
+            <CoreModuleLockedView moduleKey="crm" state={coreModuleMap.get("crm")} />
           ) : isPosRoute && !isPosEntitled ? (
-            <ProductNotSubscribed
-              productName="Point of Sale & Inventory"
-              moduleKey="pos"
-              description="Your workspace does not have an active subscription for Point of Sale & Inventory. Please upgrade your plan or activate product_pos to unlock the POS terminal, Stock Management, and Procurement."
-            />
+            <CoreModuleLockedView moduleKey="commerce" state={coreModuleMap.get("commerce")} />
           ) : isFinanceRoute && !isFinanceEntitled ? (
-            <ProductNotSubscribed
-              productName="Accounting & Financial Ledgers"
-              moduleKey="finance"
-              description="Your workspace does not have an active subscription for Financial Accounting. Please upgrade your plan or activate product_finance to unlock General Ledgers, Invoices, and Budgets."
-            />
+            <CoreModuleLockedView moduleKey="finance" state={coreModuleMap.get("finance")} />
+          ) : isProjectsRoute && !isProjectsEntitled ? (
+            <CoreModuleLockedView moduleKey="projects" state={coreModuleMap.get("projects")} />
+          ) : isSupportRoute && !isSupportEntitled ? (
+            <CoreModuleLockedView moduleKey="support" state={coreModuleMap.get("support")} />
           ) : isHrmsAdminRoute && !isHrmsEntitled ? (
-            <ProductNotSubscribed
-              productName="HRMS Administration Suite"
-              moduleKey="hrms"
-              description="Your workspace does not have an active subscription for the Human Resource Management suite. Please upgrade your plan or activate product_hrms to access HR management."
-            />
+            <CoreModuleLockedView moduleKey="hrms" state={coreModuleMap.get("hrms")} />
           ) : (
             children
           )}

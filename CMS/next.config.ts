@@ -65,6 +65,16 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
+        source: '/addons/projects',
+        destination: '/projects',
+        permanent: false,
+      },
+      {
+        source: '/addons/projects/:path*',
+        destination: '/projects',
+        permanent: false,
+      },
+      {
         source: '/super/media',
         destination: '/super/files',
         permanent: false,
@@ -119,7 +129,7 @@ const nextConfig: NextConfig = {
       "img-src 'self' data: blob: https:",
       "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com",
       connectSrc,
-      "frame-src 'self' https://challenges.cloudflare.com https://api.razorpay.com https://checkout.razorpay.com https://www.facebook.com https://web.facebook.com https://business.facebook.com",
+      "frame-src 'self' https://challenges.cloudflare.com https://api.razorpay.com https://checkout.razorpay.com https://www.facebook.com https://web.facebook.com https://business.facebook.com https://maps.google.com https://www.google.com",
       "media-src 'self' blob: data:",
       "object-src 'none'",
       "base-uri 'self'",

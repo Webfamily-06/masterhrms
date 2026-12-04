@@ -2,11 +2,12 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
 
 export const budgetsRouter = Router();
 
-budgetsRouter.use(requireAuth, resolveTenantContext as any);
+budgetsRouter.use(requireAuth, resolveTenantContext as any, requireCoreModule("finance") as any);
 
 /**
  * GET /api/budgets

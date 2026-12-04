@@ -2,6 +2,8 @@ import { Router, Request, Response } from "express";
 import { GoogleLeadsService } from "../services/google-leads.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
+import { resolveTenantId } from "../lib/tenant";
 
 export const googleLeadsRouter = Router();
 
@@ -26,7 +28,7 @@ googleLeadsRouter.post("/webhook/:tenantId", async (req: Request, res: Response)
   }
 });
 
-googleLeadsRouter.use(requireAuth, resolveTenantContext as any);
+googleLeadsRouter.use(requireAuth, resolveTenantContext as any, requireCoreModule("crm") as any);
 
 /**
  * GET /api/google-leads
@@ -34,7 +36,8 @@ googleLeadsRouter.use(requireAuth, resolveTenantContext as any);
  */
 googleLeadsRouter.get("/", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const leads = await GoogleLeadsService.listLeads(tenantId);
     return res.json({ leads, total: leads.length });
   } catch (err: any) {

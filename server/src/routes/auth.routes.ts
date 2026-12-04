@@ -10,6 +10,8 @@ import {
 import { EmailOutboxService } from "../services/email-outbox.service";
 import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail } from "../lib/otp";
 import { ERP_MODULES } from "../lib/erp-modules";
+import { CORE_MODULES, resolveCoreModuleKey } from "../lib/core-modules";
+import { resolveTenantCoreModules, expandEnabledModuleKeys, getGlobalCoreModuleSettings, type ResolvedCoreModuleState } from "../services/core-modules.service";
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
 import fs from "fs";
@@ -30,6 +32,8 @@ import { checkTenantIpAccess } from "../services/tenant-ip-restriction.service";
 import { createDeviceSession, getActiveSessions, revokeSession, revokeAllSessions, hashRefreshToken, rotateRefreshToken } from "../services/device-session.service";
 import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
 import { provisionTenantWithTrial } from "../lib/tenant-provisioning";
+import { ensureHrmPermissionsSeeded } from "../lib/hrm-permissions-catalog";
+import { resolveDefaultSignupPlan, syncTenantEntitlementsAndRoles } from "../services/tenant-lifecycle-sync.service";
 import {
   resolveHostContext,
   validateWorkspaceSlug,
@@ -2251,6 +2255,7 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
     let workspaceRole: any = null;
     let permissions: string[] = [];
     let enabledModules: string[] = [];
+    let coreModules: ResolvedCoreModuleState[] = [];
     let activeAddons: string[] = [];
     let allowedDashboards: string[] = [];
 
@@ -2276,22 +2281,29 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
         isActive: true,
         isSystem: true,
       };
-      allowedDashboards = ERP_MODULES.map((m) => m.key);
-      enabledModules = ERP_MODULES.map((m) => m.key);
+      allowedDashboards = ERP_MODULES.filter((m) => m.key !== "analytics").map((m) => m.key);
+      allowedDashboards.push("analytics");
+      enabledModules = Array.from(new Set([...ERP_MODULES.map((m) => m.key), ...CORE_MODULES.map((m) => m.key)]));
+      const gSettings = await getGlobalCoreModuleSettings();
+      coreModules = CORE_MODULES.map((m) => ({
+        ...m,
+        globallyAvailable: gSettings[m.key]?.globallyAvailable ?? true,
+        defaultMode: gSettings[m.key]?.defaultMode ?? m.defaultMode,
+        superAdminOverride: "inherit" as const,
+        entitled: true,
+        isEnabled: true,
+        effectiveEnabled: true,
+        source: "super_admin" as const,
+        canToggle: true,
+        canPurchase: false,
+        monthlyPrice: gSettings[m.key]?.monthlyPrice ?? m.defaultMonthlyPrice,
+        annualPrice: gSettings[m.key]?.annualPrice ?? m.defaultAnnualPrice,
+        currency: gSettings[m.key]?.currency ?? "INR",
+      }));
       activeAddons = ["*"];
     } else if (tenantId) {
-      const [tenantMods, sub, tenantAddons, initialAssignment] = await Promise.all([
-        db.tenantModule.findMany({
-          where: { tenantId },
-        }),
-        db.tenantSubscription.findFirst({
-          where: {
-            tenantId,
-            status: { in: ["active", "trialing", "trial"] },
-          },
-          orderBy: { createdAt: "desc" },
-          include: { plan: true },
-        }),
+      const [resolvedCoreMods, tenantAddons, initialAssignment] = await Promise.all([
+        resolveTenantCoreModules(tenantId),
         db.tenantAddon.findMany({
           where: {
             tenantId,
@@ -2317,65 +2329,22 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
         }),
       ]);
 
-      const disabledKeySet = new Set(
-        tenantMods.filter((m) => !m.isEnabled).map((m) => m.moduleKey)
-      );
-      const explicitlyEnabledSet = new Set(
-        tenantMods.filter((m) => m.isEnabled).map((m) => m.moduleKey)
-      );
-
-      const isSubActive = Boolean(sub && (!sub.expiresAt || new Date(sub.expiresAt) > new Date()));
-      const isSovereignOrGrowth = isSubActive && Boolean(
-        sub?.plan && (
-          sub.plan.id === "sovereign" ||
-          sub.plan.id === "growth" ||
-          (sub.plan.name || "").toLowerCase().includes("sovereign") ||
-          (sub.plan.name || "").toLowerCase().includes("growth enterprise")
-        )
-      );
-
-      const planFeatures: string[] = (isSubActive && sub?.plan && Array.isArray(sub.plan.features))
-        ? (sub.plan.features as any[]).map((f) => String(f).toLowerCase())
-        : [];
-      const includedAddonIds: string[] = (isSubActive && sub?.plan && Array.isArray(sub.plan.includedAddonIds))
-        ? (sub.plan.includedAddonIds as any[]).map((a) => String(a).toLowerCase())
-        : [];
-
+      coreModules = resolvedCoreMods;
       const activeAddonSlugs = new Set(
         tenantAddons
           .filter((a) => !a.trialEndsAt || new Date(a.trialEndsAt) > new Date())
           .map((a) => a.addonSlug.toLowerCase())
       );
 
-      const isPlanEntitled = (modKey: string): boolean => {
-        if (isSovereignOrGrowth) return true;
-        if (activeAddonSlugs.has(modKey) || activeAddonSlugs.has(`product_${modKey}`)) return true;
-        if (includedAddonIds.includes(modKey) || includedAddonIds.includes(`product_${modKey}`)) return true;
+      enabledModules = expandEnabledModuleKeys(coreModules);
 
-        if (modKey === "pos") return planFeatures.some((f) => f.includes("pos"));
-        if (modKey === "inventory") return planFeatures.some((f) => f.includes("inventory") || f.includes("pos"));
-        if (modKey === "crm") return planFeatures.some((f) => f.includes("crm"));
-        if (modKey === "finance") return planFeatures.some((f) => f.includes("financial") || f.includes("ledger") || f.includes("accounting") || f.includes("finance"));
-        if (modKey === "procurement") return planFeatures.some((f) => f.includes("procurement") || f.includes("purchase") || f.includes("inventory") || f.includes("pos"));
-        if (modKey === "project") return planFeatures.some((f) => f.includes("project"));
-        if (modKey === "support") return planFeatures.some((f) => f.includes("support"));
-        if (modKey === "analytics") return planFeatures.some((f) => f.includes("analytics") || f.includes("bi") || f.includes("report"));
-
-        return false;
-      };
-
-      const CORE_PLATFORM_MODULES = new Set(["hrm", "project", "support", "analytics"]);
-
-      enabledModules = ERP_MODULES.filter((m) => {
-        if (disabledKeySet.has(m.key) || disabledKeySet.has(`product_${m.key}`)) return false;
-        if (explicitlyEnabledSet.has(m.key) || explicitlyEnabledSet.has(`product_${m.key}`)) return true;
-        if (isPlanEntitled(m.key)) return true;
-        if (CORE_PLATFORM_MODULES.has(m.key)) return true;
-        return false;
-      }).map((m) => m.key);
-
-      // Include active tenant add-on slugs in enabledModules
+      // Include active tenant add-on slugs in enabledModules when their parent Core Module is enabled
+      const { getAddonParentCoreModule } = await import("../lib/core-modules");
+      const activeCoreKeySet = new Set(coreModules.filter((m) => m.effectiveEnabled).map((m) => m.key));
       for (const addonSlug of activeAddonSlugs) {
+        if (resolveCoreModuleKey(addonSlug)) continue;
+        const parentCore = getAddonParentCoreModule(addonSlug);
+        if (parentCore && !activeCoreKeySet.has(parentCore)) continue;
         if (!enabledModules.includes(addonSlug)) {
           enabledModules.push(addonSlug);
         }
@@ -2504,6 +2473,7 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
       workspaceRole,
       permissions,
       enabledModules,
+      coreModules,
       activeAddons,
       allowedDashboards,
       twoFactorEnabled: user!.twoFactorEnabled,
@@ -2558,6 +2528,7 @@ authRouter.post("/claim-super-admin", requireAuth, requireSuperAdmin, async (req
 authRouter.post("/bootstrap-tenant", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { name, slug } = z.object({ name: z.string().trim().min(1).max(255), slug: z.string().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) }).parse(req.body);
+    await ensureHrmPermissionsSeeded();
     const tenant = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${req.user!.userId} FOR UPDATE`;
       const profile = await tx.profile.findUnique({ where: { userId: req.user!.userId } });
@@ -2572,45 +2543,34 @@ authRouter.post("/bootstrap-tenant", requireAuth, async (req: AuthRequest, res: 
       const role = await tx.workspaceRole.create({
         data: { tenantId: created.id, name: "Workspace Admin", description: "Full access to workspace", isSystem: true, isActive: true },
       });
-      const allPermissions = await tx.permission.findMany({ select: { id: true, code: true } });
-      if (allPermissions.length > 0) {
-        await tx.rolePermission.createMany({
-          data: allPermissions.map((p) => ({ roleId: role.id, permissionId: p.id })),
-          skipDuplicates: true,
-        });
-      }
-      const hrRole = await tx.workspaceRole.create({
+      await tx.workspaceRole.create({
         data: { tenantId: created.id, name: "HR Manager", description: "Manages employees, attendance, leave and payroll", isSystem: true, isActive: true },
       });
-      const hrPerms = allPermissions.filter((p) =>
-        p.code.startsWith("hrm.") || p.code.startsWith("analytics.") || p.code.startsWith("assets.") || p.code.startsWith("documents.")
-      );
-      if (hrPerms.length > 0) {
-        await tx.rolePermission.createMany({
-          data: hrPerms.map((p) => ({ roleId: hrRole.id, permissionId: p.id })),
-          skipDuplicates: true,
-        });
-      }
       await tx.workspaceRole.create({
         data: { tenantId: created.id, name: "Employee", description: "Standard employee self-service access", isSystem: true, isActive: true },
       });
       await tx.userRoleAssignment.create({ data: { tenantId: created.id, userId: req.user!.userId, roleId: role.id } });
-      const defaultPlan = await tx.subscriptionPlan.findFirst({
-        where: { status: "active" },
-        orderBy: [{ isTrial: "desc" }, { priceMonthly: "asc" }],
-      });
+      const { plan: defaultPlan } = await resolveDefaultSignupPlan(tx);
       if (defaultPlan) {
         const trialDays = defaultPlan.trialDays || 14;
         await tx.tenantSubscription.create({
           data: {
             tenantId: created.id,
             planId: defaultPlan.id,
-            status: "trial",
+            status: "trialing",
             billingCycle: "monthly",
+            maxEmployees: defaultPlan.maxEmployees ?? 25,
+            maxUsers: defaultPlan.maxUsers ?? 5,
+            storageLimitGb: defaultPlan.storageLimitGb ?? 10,
             expiresAt: new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000),
           },
         });
       }
+      await syncTenantEntitlementsAndRoles(created.id, {
+        planId: defaultPlan?.id || null,
+        tx,
+        syncRoles: true,
+      });
       return created;
     });
     // Auto-assign dedicated Cloudflare R2 bucket for newly bootstrapped organization

@@ -36,37 +36,14 @@ export function useAddon(addonSlug: "okr-performance" | "asset-management" | str
     staleTime: 2 * 60 * 1000,
   });
 
-  const purchasedSlugKey = `tenant-${tenantId}-purchased-addons-v2`;
-  const { data: installedAddons = [] } = useQuery({
-    queryKey: ["realtime-tenant-installed-addons", tenantId],
-    queryFn: async () => {
-      if (!tenantId) return [];
-      try {
-        const page = await api.get(`/cms/pages/${purchasedSlugKey}`);
-        if (page?.content && Array.isArray(page.content)) {
-          return page.content as any[];
-        }
-        return [];
-      } catch {
-        return [];
-      }
-    },
-    enabled: !!tenantId,
-  });
-
   const isSuperAdmin = profile?.roles?.includes("super_admin");
   const serverEntitlement = serverEntitlements[addonSlug];
-  const isPurchasedLocally = installedAddons.some(
-    (a: any) =>
-      (a.addonSlug === addonSlug || a.addonId === addonSlug || a.slug === addonSlug || (a.name && a.name.toLowerCase() === addonSlug.toLowerCase())) &&
-      (a.status === "active" || a.status === "trial")
-  );
 
   // Fail-closed: while loading or on error, do NOT treat as entitled
   const isEntitled =
     !isEntitlementsLoading &&
     !isEntitlementsError &&
-    (isSuperAdmin || Boolean(serverEntitlement?.isActive) || isPurchasedLocally);
+    (isSuperAdmin || Boolean(serverEntitlement?.isActive));
 
   const entitlement: AddonEntitlement = serverEntitlement || {
     addonSlug,

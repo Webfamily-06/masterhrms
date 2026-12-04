@@ -42,7 +42,20 @@ import {
   type MeetingParticipant,
 } from "./multi-participant-meeting-dialog";
 import { WhatsAppAttachmentsGrid } from "./whatsapp-attachments-grid";
-import { UpcomingMeetingsSyncBar, ChatPowerToolsBar } from "./chat-power-tools";
+import {
+  UpcomingMeetingsSyncBar,
+  ScheduleMessageDialog,
+  DisappearingMessagesDialog,
+  StarredMessagesDialog,
+  downloadChatExport,
+} from "./chat-power-tools";
+import {
+  ChatPreferencesPopover,
+  ThreadActionsPopover,
+  type UserChatPreferencesState,
+} from "./chat-preferences-popover";
+import { LocationPickerDialog, type ChatLocationPayload } from "./location-picker-dialog";
+import { LocationMessageCard, parseLocationFromMessage } from "./location-message-card";
 
 export function resolveChatAttachmentUrl(rawUrl?: string | null): string {
   if (!rawUrl) return "";
@@ -151,6 +164,9 @@ import {
   Search,
   Settings,
   Plus,
+  MapPin,
+  Star,
+  CalendarClock,
   Phone,
   PhoneCall,
   PhoneIncoming,
@@ -170,6 +186,7 @@ import {
   Send,
   Smile,
   SmilePlus,
+  ChevronUp,
   ChevronDown,
   UserPlus,
   Users,
@@ -223,6 +240,7 @@ import {
   FolderOpen,
   RotateCcw,
   Ban,
+  ShieldBan,
   ArrowDown,
   Maximize2,
   Minimize2,
@@ -369,15 +387,21 @@ export interface ConversationSummaryItem {
   avatarUrl?: string | null;
   avatarLetter: string;
   avatarColor: string;
+  memberPreviews?: Array<{ userId: string; fullName: string; avatarUrl?: string | null }>;
   lastMessage: string;
   lastMessageTime: string;
+  lastEventType?: string | null;
+  lastEventMetadata?: any;
   unreadCount: number;
   status?: "online" | "offline";
   otherParticipantId?: string;
   groupId?: string;
   isPinned?: boolean;
   isMuted?: boolean;
+  isRestricted?: boolean;
+  isBlocked?: boolean;
   isArchived?: boolean;
+  disappearingTtlSeconds?: number;
   markedUnread?: boolean;
   notificationLevel?: "all" | "mentions" | "none";
   mutedUntil?: string | null;
@@ -664,8 +688,46 @@ interface UnifiedChatAppProps {
   onModeChange?: (mode: ChatMode) => void;
 }
 
-function getAvatarColor(_name: string): string {
-  return "bg-primary text-primary-foreground";
+const SOFT_AVATAR_PALETTES = [
+  "bg-amber-400 text-slate-900",
+  "bg-teal-300 text-slate-900",
+  "bg-violet-300 text-slate-900",
+  "bg-sky-300 text-slate-900",
+  "bg-rose-300 text-slate-900",
+  "bg-emerald-300 text-slate-900",
+];
+
+function getAvatarColor(name: string): string {
+  const clean = (name || "U").trim();
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) | 0;
+  }
+  return SOFT_AVATAR_PALETTES[Math.abs(hash) % SOFT_AVATAR_PALETTES.length];
+}
+
+function getTwoLetterInitials(name?: string | null): string {
+  const cleaned = cleanPersonName(name || "User");
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase() || "U";
+}
+
+function formatDateTimeDivider(dateString?: string | null): string {
+  if (!dateString) return "Today";
+  try {
+    const d = new Date(dateString);
+    if (isNaN(d.getTime())) return getDateGroupLabel(dateString);
+    const day = String(d.getDate()).padStart(2, "0");
+    const month = d.toLocaleDateString("en-GB", { month: "long" });
+    const year = d.getFullYear();
+    const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return `${day} ${month} ${year} - ${time}`;
+  } catch {
+    return getDateGroupLabel(dateString);
+  }
 }
 
 function formatDuration(seconds: number) {
@@ -803,7 +865,7 @@ function VoiceNotePlayer({ voiceNote, isSent = false }: { voiceNote: ChatMessage
         onError={() => {
           setIsPlaying(false);
           const fallbackId = (voiceNote as any)?.mediaId || (voiceNote as any)?.id;
-          if (!retriedFallbackRef.current && fallbackId) {
+          if (!retriedFallbackRef.current && fallbackId && !audioSrc.includes("sig=")) {
             retriedFallbackRef.current = true;
             setAudioSrc(resolveChatAttachmentUrl(`/api/chat/attachments/${encodeURIComponent(fallbackId)}/download?inline=1`));
           }
@@ -817,9 +879,7 @@ function VoiceNotePlayer({ voiceNote, isSent = false }: { voiceNote: ChatMessage
         onClick={togglePlay}
         className={cn(
           "size-9 rounded-full flex-shrink-0 shadow-2xs transition-transform active:scale-95",
-          isSent
-            ? "bg-primary-foreground/20 hover:bg-primary-foreground/30 text-primary-foreground"
-            : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400"
+          "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400"
         )}
       >
         {isPlaying ? <Pause className="size-4" /> : <Play className="size-4 fill-current ml-0.5" />}
@@ -841,13 +901,7 @@ function VoiceNotePlayer({ voiceNote, isSent = false }: { voiceNote: ChatMessage
               style={{ height: `${Math.max(24, barH)}%` }}
               className={cn(
                 "flex-1 min-w-[2px] max-w-[3.5px] rounded-full transition-colors duration-100",
-                isSent
-                  ? isPlayed
-                    ? "bg-primary-foreground"
-                    : "bg-primary-foreground/35"
-                  : isPlayed
-                  ? "bg-emerald-500"
-                  : "bg-muted-foreground/35"
+                isPlayed ? "bg-emerald-500" : "bg-muted-foreground/35"
               )}
             />
           );
@@ -859,22 +913,12 @@ function VoiceNotePlayer({ voiceNote, isSent = false }: { voiceNote: ChatMessage
         <button
           type="button"
           onClick={cycleSpeed}
-          className={cn(
-            "text-[10px] px-1.5 py-0.5 rounded-full font-sans font-bold cursor-pointer transition-colors",
-            isSent
-              ? "bg-primary-foreground/20 hover:bg-primary-foreground/30 text-primary-foreground"
-              : "bg-muted hover:bg-muted/80 text-foreground/80"
-          )}
+          className="text-[10px] px-1.5 py-0.5 rounded-full font-sans font-bold cursor-pointer transition-colors bg-muted hover:bg-muted/80 text-foreground/80"
           title="Playback speed"
         >
           {playbackRate}x
         </button>
-        <Mic
-          className={cn(
-            "size-3.5 flex-shrink-0",
-            isSent ? "text-primary-foreground/80" : "text-emerald-500"
-          )}
-        />
+        <Mic className="size-3.5 flex-shrink-0 text-emerald-500" />
       </div>
     </div>
   );
@@ -941,7 +985,7 @@ export function UnifiedChatApp({
   const [activeInviteToken, setActiveInviteToken] = useState<string | null>(null);
   const [messageInput, setMessageInput] = useState("");
   const [isSending, setIsSending] = useState(false);
-  const [showInfo, setShowInfo] = useState(true);
+  const [showInfo, setShowInfo] = useState(false);
   // Small screens intentionally show one workspace pane at a time, matching
   // the familiar chat-list → conversation → details flow. Deep-links (?threadId=...) open directly into chat.
   const [mobilePane, setMobilePane] = useState<"list" | "chat" | "details">(() => {
@@ -963,6 +1007,14 @@ export function UnifiedChatApp({
   // In-conversation search state
   const [inThreadSearchOpen, setInThreadSearchOpen] = useState(false);
   const [inThreadSearchQuery, setInThreadSearchQuery] = useState("");
+  const [inThreadMatchIdx, setInThreadMatchIdx] = useState(0);
+
+  // Live Call Recording State (MediaRecorder WebM capture)
+  const [isCallRecording, setIsCallRecording] = useState(false);
+  const [callRecordingSeconds, setCallRecordingSeconds] = useState(0);
+  const callRecorderRef = useRef<MediaRecorder | null>(null);
+  const callRecordedChunksRef = useRef<Blob[]>([]);
+  const callRecordingTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Mention autocomplete state
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -999,6 +1051,13 @@ export function UnifiedChatApp({
   const [selectedAddMemberId, setSelectedAddMemberId] = useState("");
   const [selectedAddMemberIds, setSelectedAddMemberIds] = useState<string[]>([]);
   const [addMemberSearch, setAddMemberSearch] = useState("");
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
+  const [isSendingLocation, setIsSendingLocation] = useState(false);
+  const [scheduleMsgOpen, setScheduleMsgOpen] = useState(false);
+  const [disappearOpen, setDisappearOpen] = useState(false);
+  const [starredOpen, setStarredOpen] = useState(false);
+  const [isPushUpdating, setIsPushUpdating] = useState(false);
+  const [isTranscribingVoice, setIsTranscribingVoice] = useState(false);
 
   // Pre-Call Permission & Device Check Modal State
   const [preCallModalOpen, setPreCallModalOpen] = useState(false);
@@ -1011,6 +1070,7 @@ export function UnifiedChatApp({
     avatarUrl?: string | null;
   } | null>(null);
   const [preCallPermissionState, setPreCallPermissionState] = useState<"checking" | "granted" | "denied">("checking");
+  const [preCallErrorReason, setPreCallErrorReason] = useState<"denied" | "not_found" | null>(null);
   const [preCallMicMuted, setPreCallMicMuted] = useState(false);
   const [preCallVideoOff, setPreCallVideoOff] = useState(false);
   const [preCallStream, setPreCallStream] = useState<MediaStream | null>(null);
@@ -1033,6 +1093,11 @@ export function UnifiedChatApp({
   // Web Audio API Ringtone Refs
   const ringtoneContextRef = useRef<AudioContext | null>(null);
   const ringtoneIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const userChatPreferencesRef = useRef<UserChatPreferencesState>({
+    activeStatus: true,
+    notificationSound: true,
+    doNotDisturb: false,
+  });
 
   // Message Actions: Reply, Edit, Forward, Delete
   const [replyingToMessage, setReplyingToMessage] = useState<ChatMessageItem | null>(null);
@@ -1052,6 +1117,7 @@ export function UnifiedChatApp({
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const chatFileInputRef = useRef<HTMLInputElement>(null);
+  const chatImageInputRef = useRef<HTMLInputElement>(null);
 
   // In-App Attachment Viewer Modal State (Images, PDFs & Office Documents)
   const [activeViewer, setActiveViewer] = useState<{
@@ -1100,6 +1166,18 @@ export function UnifiedChatApp({
   const [contextMenuMessage, setContextMenuMessage] = useState<any | null>(null);
   const [contextMenuPos, setContextMenuPos] = useState<{ x: number; y: number } | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  useEffect(() => {
+    if (!contextMenuMessage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setContextMenuMessage(null);
+        setContextMenuPos(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [contextMenuMessage]);
 
   const handleContextMenu = (e: React.MouseEvent, msg: any) => {
     e.preventDefault();
@@ -1794,6 +1872,8 @@ export function UnifiedChatApp({
   // Synthesize standard telephone ringtone via Web Audio API (440Hz + 480Hz dual tone)
   const startRingtone = useCallback(() => {
     try {
+      const prefs = userChatPreferencesRef.current;
+      if (prefs.doNotDisturb || !prefs.notificationSound) return;
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
       if (!ringtoneContextRef.current || ringtoneContextRef.current.state === "closed") {
@@ -2078,19 +2158,25 @@ export function UnifiedChatApp({
           type: c.type || "direct",
           title,
           avatarUrl: c.avatarUrl || null,
-          avatarLetter: title.charAt(0).toUpperCase(),
+          avatarLetter: getTwoLetterInitials(title),
           avatarColor: getAvatarColor(title),
+          memberPreviews: Array.isArray(c.memberPreviews) ? c.memberPreviews : undefined,
           lastMessage: c.lastMessage || "",
           lastMessageTime: c.lastMessageTime
             ? new Date(c.lastMessageTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
             : "",
+          lastEventType: c.lastEventType || null,
+          lastEventMetadata: c.lastEventMetadata || null,
           unreadCount: c.unreadCount || 0,
           status: "offline" as const,
           otherParticipantId: isDirect ? (c.otherParticipantId || c.userId || c.id) : undefined,
           groupId: !isDirect ? (c.groupId || c.id) : undefined,
           isPinned: Boolean(c.isPinned),
           isMuted: Boolean(c.isMuted),
+          isRestricted: Boolean(c.isRestricted),
+          isBlocked: Boolean(c.isBlocked),
           isArchived: Boolean(c.isArchived),
+          disappearingTtlSeconds: Number(c.disappearingTtlSeconds || 0),
           markedUnread: Boolean(c.markedUnread),
           notificationLevel: c.notificationLevel || "all",
           mutedUntil: c.mutedUntil || null,
@@ -2486,6 +2572,10 @@ export function UnifiedChatApp({
 
   // Clean up media tracks helper (strictly releases ALL camera & mic hardware tracks)
   const cleanUpMedia = useCallback(() => {
+    if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+    }
+    stopCallRecording();
     if (callTimeoutTimerRef.current) {
       clearTimeout(callTimeoutTimerRef.current);
       callTimeoutTimerRef.current = null;
@@ -3701,6 +3791,30 @@ export function UnifiedChatApp({
           socket.emit("chat:delivered", { threadId: activeThreadId, messageIds: [msg.id] });
         }
 
+        // Play soft message notification sound when enabled & not in Do Not Disturb
+        const prefs = userChatPreferencesRef.current;
+        if (msg.senderId !== currentUserId && prefs.notificationSound && !prefs.doNotDisturb) {
+          try {
+            const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+            if (AudioCtx) {
+              const ctx = new AudioCtx();
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = "sine";
+              osc.frequency.setValueAtTime(660, ctx.currentTime);
+              gain.gain.setValueAtTime(0.06, ctx.currentTime);
+              gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start();
+              osc.stop(ctx.currentTime + 0.15);
+              setTimeout(() => {
+                ctx.close().catch(() => {});
+              }, 250);
+            }
+          } catch {}
+        }
+
         // Auto-scroll if near bottom
         const container = scrollContainerRef.current;
         if (container) {
@@ -3723,6 +3837,8 @@ export function UnifiedChatApp({
               ...conv,
               lastMessage: msg?.content || (msg?.attachments?.length ? "Shared attachment" : (msg?.voiceNote ? "Voice message" : "Message")),
               lastMessageTime: new Date(msg?.createdAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+              lastEventType: msg?.eventType || null,
+              lastEventMetadata: msg?.eventMetadata || null,
               unreadCount: threadId === activeThreadId ? 0 : (conv.unreadCount || 0) + 1,
             };
           }
@@ -3970,7 +4086,11 @@ export function UnifiedChatApp({
       }
       acceptedOfferSentForCallRef.current = cId;
 
-      if (callTimeoutTimerRef.current) {
+      if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+    }
+    stopCallRecording();
+    if (callTimeoutTimerRef.current) {
         clearTimeout(callTimeoutTimerRef.current);
         callTimeoutTimerRef.current = null;
       }
@@ -3994,7 +4114,11 @@ export function UnifiedChatApp({
     };
 
     const handleCallRejected = (data: any) => {
-      if (callTimeoutTimerRef.current) {
+      if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+    }
+    stopCallRecording();
+    if (callTimeoutTimerRef.current) {
         clearTimeout(callTimeoutTimerRef.current);
         callTimeoutTimerRef.current = null;
       }
@@ -4013,7 +4137,11 @@ export function UnifiedChatApp({
       if (data?.callId && curCallId && data.callId !== curCallId) {
         return;
       }
-      if (callTimeoutTimerRef.current) {
+      if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+    }
+    stopCallRecording();
+    if (callTimeoutTimerRef.current) {
         clearTimeout(callTimeoutTimerRef.current);
         callTimeoutTimerRef.current = null;
       }
@@ -4063,7 +4191,11 @@ export function UnifiedChatApp({
         return;
       }
 
-      if (callTimeoutTimerRef.current) {
+      if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+    }
+    stopCallRecording();
+    if (callTimeoutTimerRef.current) {
         clearTimeout(callTimeoutTimerRef.current);
         callTimeoutTimerRef.current = null;
       }
@@ -4083,7 +4215,11 @@ export function UnifiedChatApp({
     };
 
     const handleCallTimeout = (data: any) => {
-      if (callTimeoutTimerRef.current) {
+      if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+    }
+    stopCallRecording();
+    if (callTimeoutTimerRef.current) {
         clearTimeout(callTimeoutTimerRef.current);
         callTimeoutTimerRef.current = null;
       }
@@ -4307,7 +4443,11 @@ export function UnifiedChatApp({
         return;
       }
 
-      if (callTimeoutTimerRef.current) {
+      if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+    }
+    stopCallRecording();
+    if (callTimeoutTimerRef.current) {
         clearTimeout(callTimeoutTimerRef.current);
         callTimeoutTimerRef.current = null;
       }
@@ -4758,11 +4898,12 @@ export function UnifiedChatApp({
     },
   });
 
-  // Per-Conversation User Preferences (Mute, Archive, Mark Unread, Notification Level)
+  // Per-Conversation User Preferences (Mute, Restrict, Archive, Mark Unread, Notification Level)
   const updateConversationPreferenceMutation = useMutation({
     mutationFn: async (data: {
       threadId: string;
       isMuted?: boolean;
+      isRestricted?: boolean;
       mutedUntil?: string | null;
       isArchived?: boolean;
       markedUnread?: boolean;
@@ -4780,6 +4921,73 @@ export function UnifiedChatApp({
       toast.error(err?.response?.data?.error || "Failed to update conversation preferences");
     },
   });
+
+  // Global Chat Preferences (Active Status, Notification Sound, Do Not Disturb)
+  const { data: userChatPreferences = { activeStatus: true, notificationSound: true, doNotDisturb: false } } =
+    useQuery<UserChatPreferencesState>({
+      queryKey: ["chat", "user-preferences"],
+      queryFn: async () => {
+        try {
+          const res: any = await api.get("/api/chat/user-preferences");
+          const p = res?.preferences || res?.data?.preferences || res || {};
+          return {
+            activeStatus: typeof p.activeStatus === "boolean" ? p.activeStatus : true,
+            notificationSound: typeof p.notificationSound === "boolean" ? p.notificationSound : true,
+            doNotDisturb: typeof p.doNotDisturb === "boolean" ? p.doNotDisturb : false,
+          };
+        } catch {
+          return { activeStatus: true, notificationSound: true, doNotDisturb: false };
+        }
+      },
+      staleTime: 30000,
+    });
+
+  const updateUserPreferencesMutation = useMutation({
+    mutationFn: async (patch: Partial<UserChatPreferencesState>) => {
+      return api.patch("/api/chat/user-preferences", patch);
+    },
+    onSuccess: (res: any) => {
+      const next = res?.preferences || res?.data?.preferences;
+      if (next) {
+        queryClient.setQueryData(["chat", "user-preferences"], next);
+      } else {
+        queryClient.invalidateQueries({ queryKey: ["chat", "user-preferences"] });
+      }
+      queryClient.invalidateQueries({ queryKey: ["chat", "presence"] });
+      queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });
+      toast.success("Chat preferences updated");
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || "Failed to update preferences");
+    },
+  });
+
+  const handleBlockUser = async (targetId: string, block: boolean) => {
+    try {
+      await api.post(`/api/chat/users/${encodeURIComponent(targetId)}/block`, { blocked: block });
+      await queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });
+      toast.success(block ? "User blocked from messaging & calls" : "User unblocked");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to update block status");
+    }
+  };
+
+  const handleReportUser = async (targetId: string, reason: string, details?: string) => {
+    try {
+      await api.post(`/api/chat/users/${encodeURIComponent(targetId)}/report`, {
+        threadId: activeThreadId || undefined,
+        reason,
+        details,
+      });
+      toast.success("Report submitted to workspace administrators");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to submit report");
+    }
+  };
+
+  useEffect(() => {
+    userChatPreferencesRef.current = userChatPreferences;
+  }, [userChatPreferences]);
 
   // Archive Group (Owner/Admin)
   const archiveGroupMutation = useMutation({
@@ -5096,6 +5304,7 @@ export function UnifiedChatApp({
     setPreCallTarget({ targetUserId: resolvedTargetId, name, phone, email, avatarUrl: resolvedAvatar });
     setPreCallModalOpen(true);
     setPreCallPermissionState("checking");
+    setPreCallErrorReason(null);
     setPreCallMicMuted(false);
     setPreCallVideoOff(false);
 
@@ -5103,6 +5312,7 @@ export function UnifiedChatApp({
       const stream = await navigator.mediaDevices.getUserMedia(mediaConstraints(type === "video"));
       setPreCallStream(stream);
       setPreCallPermissionState("granted");
+      setPreCallErrorReason(null);
 
       if (navigator.mediaDevices.enumerateDevices) {
         const devices = await navigator.mediaDevices.enumerateDevices();
@@ -5118,6 +5328,8 @@ export function UnifiedChatApp({
       }
     } catch (err: any) {
       console.warn("Pre-call media acquisition error:", err);
+      const isNotFound = err?.name === "NotFoundError" || err?.name === "DevicesNotFoundError";
+      setPreCallErrorReason(isNotFound ? "not_found" : "denied");
       setPreCallPermissionState("denied");
     }
   };
@@ -5133,10 +5345,12 @@ export function UnifiedChatApp({
 
   const retryPreCallPermission = async () => {
     setPreCallPermissionState("checking");
+    setPreCallErrorReason(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia(mediaConstraints(preCallType === "video"));
       setPreCallStream(stream);
       setPreCallPermissionState("granted");
+      setPreCallErrorReason(null);
       if (navigator.mediaDevices.enumerateDevices) {
         const devices = await navigator.mediaDevices.enumerateDevices();
         const audios = devices.filter((d) => d.kind === "audioinput");
@@ -5149,9 +5363,15 @@ export function UnifiedChatApp({
         setSelectedVideoDeviceId((prev) => (prev && videos.some((v) => v.deviceId === prev) ? prev : videos[0]?.deviceId || ""));
         setSelectedAudioOutputId((prev) => (prev && outputs.some((o) => o.deviceId === prev) ? prev : outputs[0]?.deviceId || ""));
       }
-    } catch {
+    } catch (err: any) {
+      const isNotFound = err?.name === "NotFoundError" || err?.name === "DevicesNotFoundError";
+      setPreCallErrorReason(isNotFound ? "not_found" : "denied");
       setPreCallPermissionState("denied");
-      toast.error("Permission still denied. Please check your browser address bar.");
+      toast.error(
+        isNotFound
+          ? "No camera or microphone detected. You can still start the call in listen & chat mode."
+          : "Permission still denied. Please check your browser address bar."
+      );
     }
   };
 
@@ -5251,7 +5471,8 @@ export function UnifiedChatApp({
     passedStream?: MediaStream | null,
     initialMicMuted = false,
     initialVideoOff = false,
-    avatarUrl?: string | null
+    avatarUrl?: string | null,
+    allowNoMedia = false
   ) => {
     try {
       let resolvedTargetId = targetUserId;
@@ -5269,7 +5490,11 @@ export function UnifiedChatApp({
 
       let stream = passedStream;
       if (!stream || stream.getTracks().length === 0) {
-        stream = await acquireCallMediaStream(type === "video");
+        if (allowNoMedia) {
+          stream = new MediaStream();
+        } else {
+          stream = await acquireCallMediaStream(type === "video");
+        }
       }
       registerActiveMediaStream(stream);
 
@@ -5326,8 +5551,17 @@ export function UnifiedChatApp({
       });
       peerConnectionRef.current = pc;
 
-      // Add local media tracks
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream!));
+      // Add local media tracks (or recvonly transceivers when joining without cam/mic)
+      if (stream.getTracks().length > 0) {
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream!));
+      } else {
+        try {
+          pc.addTransceiver("audio", { direction: "recvonly" });
+          if (type === "video") {
+            pc.addTransceiver("video", { direction: "recvonly" });
+          }
+        } catch {}
+      }
 
       if (type === "video" && localVideoRef.current && !initialVideoOff) {
         localVideoRef.current.srcObject = stream;
@@ -6177,6 +6411,104 @@ export function UnifiedChatApp({
     };
   }, [currentUserId, activeMeeting, handleAcceptIncomingCall, handleAcceptGroupMeeting]);
 
+  // Live Call Video/Audio Recording (WebM local capture & save)
+  const stopCallRecording = useCallback(() => {
+    if (callRecordingTimerRef.current) {
+      clearInterval(callRecordingTimerRef.current);
+      callRecordingTimerRef.current = null;
+    }
+    if (callRecorderRef.current && callRecorderRef.current.state !== "inactive") {
+      try {
+        callRecorderRef.current.stop();
+      } catch {}
+    }
+    setIsCallRecording(false);
+  }, []);
+
+  const toggleCallRecording = useCallback(() => {
+    if (isCallRecording) {
+      stopCallRecording();
+      return;
+    }
+    const targetStream =
+      remoteStreamState || remoteStreamRef.current || localStreamState || localStreamRef.current;
+    if (!targetStream) {
+      toast.error("No active call stream available to record.");
+      return;
+    }
+    try {
+      const tracks: MediaStreamTrack[] = [...targetStream.getTracks()];
+      const localAudio = (localStreamState || localStreamRef.current)?.getAudioTracks()?.[0];
+      if (localAudio && !tracks.some((t) => t.id === localAudio.id)) {
+        tracks.push(localAudio);
+      }
+      const composedStream = new MediaStream(tracks);
+      const preferredMime = ["video/webm;codecs=vp8,opus", "video/webm", "audio/webm"].find((m) =>
+        typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)
+      );
+      const recorder = preferredMime
+        ? new MediaRecorder(composedStream, { mimeType: preferredMime })
+        : new MediaRecorder(composedStream);
+
+      callRecordedChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) callRecordedChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(callRecordedChunksRef.current, { type: recorder.mimeType || "video/webm" });
+        if (blob.size > 0) {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `call-recording-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.webm`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          toast.success("Call recording saved");
+        }
+        setCallRecordingSeconds(0);
+      };
+      recorder.start(1000);
+      callRecorderRef.current = recorder;
+      setCallRecordingSeconds(0);
+      setIsCallRecording(true);
+      callRecordingTimerRef.current = setInterval(() => {
+        setCallRecordingSeconds((s) => s + 1);
+      }, 1000);
+      toast.success("Call recording started");
+    } catch {
+      toast.error("Browser does not support recording this stream.");
+    }
+  }, [isCallRecording, stopCallRecording]);
+
+  const handleSendRoomChatMessage = useCallback(
+    async (text: string) => {
+      const content = text.trim();
+      if (!content || !activeThreadId) return;
+      const clientTempId = `temp_room_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      try {
+        const res: any = await api.post("/api/chat/messages", {
+          threadId: activeThreadId,
+          content,
+          clientTempId,
+          recipientId: activeThreadType === "direct" ? activeTargetUserId : undefined,
+          groupId: activeThreadType === "group" ? activeGroupId : undefined,
+        });
+        const canonicalMsg = res?.message || res;
+        const formatted = formatMessageItem(canonicalMsg, currentUserId);
+        queryClient.setQueryData(["chat", "messages", activeThreadId], (old: any) => {
+          if (!old?.messages) return { messages: [formatted], hasMore: false };
+          if (old.messages.some((m: any) => m.id === formatted.id)) return old;
+          return { ...old, messages: [...old.messages, formatted] };
+        });
+      } catch (err: any) {
+        toast.error(err?.response?.data?.error || "Failed to send message in Room Chat");
+      }
+    },
+    [activeThreadId, activeThreadType, activeTargetUserId, activeGroupId, currentUserId, queryClient]
+  );
+
   // End / Cancel Call — Immediately releases hardware camera & mic and closes call UI (Items 5 & 6)
   const handleEndCall = async () => {
     const finalDuration = callDurationSeconds;
@@ -6192,6 +6524,10 @@ export function UnifiedChatApp({
     const isConnectedCall =
       prevStatus === "connected" || Boolean(remoteStreamRef.current) || finalDuration > 0;
 
+    if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+    }
+    stopCallRecording();
     if (callTimeoutTimerRef.current) {
       clearTimeout(callTimeoutTimerRef.current);
       callTimeoutTimerRef.current = null;
@@ -7234,6 +7570,99 @@ export function UnifiedChatApp({
     }
   };
 
+  const handleSendLocation = async (loc: ChatLocationPayload) => {
+    if (!activeThreadId || isSendingLocation) return;
+    setIsSendingLocation(true);
+    const tempId = `temp_loc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const contentText = `${loc.isLive ? "Live Location" : "Location"}: ${loc.placeName || loc.address || "Pinned Location"} [${loc.latitude}, ${loc.longitude}]`;
+    const optimisticItem: ChatMessageItem = {
+      id: tempId,
+      clientTempId: tempId,
+      senderId: currentUserId,
+      senderName: (currentUser as any)?.profile?.fullName || (currentUser as any)?.name || "Me",
+      content: contentText,
+      eventType: "location",
+      eventMetadata: {
+        ...loc,
+        mapsUrl: `https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`,
+      },
+      types: "sent",
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      createdAt: new Date().toISOString(),
+      status: "pending",
+      deliveryStatus: "sent",
+      isOptimistic: true,
+    };
+
+    setOptimisticMessages((prev) => [...prev, optimisticItem]);
+    scrollToBottom(true);
+
+    try {
+      const res: any = await api.post("/api/chat/messages", {
+        threadId: activeThreadId,
+        content: contentText,
+        clientTempId: tempId,
+        recipientId: activeThreadType === "direct" ? activeTargetUserId : undefined,
+        groupId: activeThreadType === "group" ? activeGroupId : undefined,
+        location: loc,
+      });
+
+      const canonicalMsg = res?.message || res;
+      const formattedCanonical = formatMessageItem(canonicalMsg, currentUserId);
+      setOptimisticMessages((prev) =>
+        prev.filter((m) => m.clientTempId !== tempId && m.id !== tempId && m.id !== formattedCanonical.id)
+      );
+
+      queryClient.setQueryData(["chat", "messages", activeThreadId], (old: any) => {
+        if (!old || !old.messages) return { messages: [formattedCanonical], hasMore: false };
+        const exists = old.messages.some(
+          (m: any) =>
+            m.id === formattedCanonical.id ||
+            (formattedCanonical.clientTempId && m.clientTempId === formattedCanonical.clientTempId)
+        );
+        if (exists) {
+          return {
+            ...old,
+            messages: old.messages.map((m: any) =>
+              m.id === formattedCanonical.id ||
+              (formattedCanonical.clientTempId && m.clientTempId === formattedCanonical.clientTempId)
+                ? formattedCanonical
+                : m
+            ),
+          };
+        }
+        return { ...old, messages: [...old.messages, formattedCanonical] };
+      });
+
+      queryClient.setQueryData(["chat", "conversations"], (old: any) => {
+        if (!Array.isArray(old)) return old;
+        return old.map((c: any) =>
+          c.threadId === activeThreadId
+            ? {
+                ...c,
+                lastMessage: `Location: ${loc.placeName || "Pinned Location"}`,
+                lastMessageTime: new Date(canonicalMsg.createdAt || Date.now()).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+              }
+            : c
+        );
+      });
+
+      setLocationPickerOpen(false);
+      scrollToBottom(true);
+      toast.success("Location shared");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to share location");
+      setOptimisticMessages((prev) =>
+        prev.map((m) => (m.clientTempId === tempId ? { ...m, status: "failed" } : m))
+      );
+    } finally {
+      setIsSendingLocation(false);
+    }
+  };
+
   const retryFailedMessage = async (failedMsg: ChatMessageItem) => {
     const tempId = failedMsg.clientTempId || failedMsg.id;
     setOptimisticMessages((prev) =>
@@ -7298,6 +7727,77 @@ export function UnifiedChatApp({
     } catch (err: any) {
       toast.error(err?.response?.data?.error || "Failed to pin message");
     }
+  };
+
+  const { data: pushStatusData } = useQuery<{ enabled: boolean; count: number }>({
+    queryKey: ["chat-push-status"],
+    queryFn: async () => {
+      const res: any = await api.get("/chat/push/status");
+      return res?.data || res || { enabled: false, count: 0 };
+    },
+  });
+
+  const handleTogglePushNotifications = async () => {
+    setIsPushUpdating(true);
+    try {
+      if (pushStatusData?.enabled) {
+        await api.delete("/chat/push/unsubscribe");
+        toast.success("Desktop push alerts disabled.");
+      } else {
+        if (typeof window !== "undefined" && "Notification" in window) {
+          await Notification.requestPermission();
+        }
+        await api.post("/chat/push/subscribe", {
+          platform: "web",
+          endpoint: typeof window !== "undefined" ? window.location.origin : "web",
+        });
+        toast.success("Desktop push alerts enabled.");
+      }
+      queryClient.invalidateQueries({ queryKey: ["chat-push-status"] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update push notification setting.");
+    } finally {
+      setIsPushUpdating(false);
+    }
+  };
+
+  const handleToggleStar = async (messageId: string) => {
+    try {
+      const res: any = await api.post(`/chat/messages/${messageId}/star`, {});
+      const isNowStarred = Boolean(res?.starred ?? res?.isStarred ?? true);
+      queryClient.invalidateQueries({ queryKey: ["chat-starred-messages"] });
+      toast.success(isNowStarred ? "Message starred" : "Removed from starred");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to update starred state");
+    }
+  };
+
+  const handleVoiceTranscribeToComposer = () => {
+    const SpeechRec =
+      typeof window !== "undefined" &&
+      ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+    if (!SpeechRec) {
+      toast.info("Voice dictation requires Chrome or Edge Web Speech API.");
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    setIsTranscribingVoice(true);
+    rec.onresult = (event: any) => {
+      const transcript = event?.results?.[0]?.[0]?.transcript || "";
+      if (transcript) {
+        setMessageInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        toast.success("Dictation inserted into message composer");
+      }
+      setIsTranscribingVoice(false);
+    };
+    rec.onerror = () => {
+      setIsTranscribingVoice(false);
+      toast.error("Voice dictation failed or microphone was denied.");
+    };
+    rec.onend = () => setIsTranscribingVoice(false);
+    rec.start();
   };
 
   const handleAddReaction = async (messageId: string, emoji: string) => {
@@ -7639,17 +8139,39 @@ export function UnifiedChatApp({
       }
     }
 
-    if (inThreadSearchQuery.trim()) {
-      const q = inThreadSearchQuery.trim().toLowerCase();
-      return uniqueList.filter(
-        (m) =>
-          m.content.toLowerCase().includes(q) ||
-          m.attachments?.some((a) => a.name.toLowerCase().includes(q))
-      );
-    }
-
     return uniqueList;
-  }, [olderMessages, serverMessages, optimisticMessages, inThreadSearchQuery]);
+  }, [olderMessages, serverMessages, optimisticMessages]);
+
+  // In-conversation search matches (keeps context & jumps with Up/Down arrows)
+  const inThreadMatchingIds = useMemo(() => {
+    const q = inThreadSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return allMessages
+      .filter(
+        (m) =>
+          !m.isDeletedForEveryone &&
+          (m.content.toLowerCase().includes(q) ||
+            m.attachments?.some((a) => a.name.toLowerCase().includes(q)))
+      )
+      .map((m) => m.id);
+  }, [allMessages, inThreadSearchQuery]);
+
+  const activeSearchMatchId =
+    inThreadMatchingIds.length > 0
+      ? inThreadMatchingIds[Math.min(inThreadMatchIdx, inThreadMatchingIds.length - 1)]
+      : null;
+
+  useEffect(() => {
+    setInThreadMatchIdx(inThreadMatchingIds.length > 0 ? inThreadMatchingIds.length - 1 : 0);
+  }, [inThreadSearchQuery, inThreadMatchingIds.length]);
+
+  useEffect(() => {
+    if (!activeSearchMatchId) return;
+    const el = document.querySelector(`[data-message-id="${activeSearchMatchId}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [activeSearchMatchId]);
 
   const pinnedMessages = useMemo(() => {
     return serverMessages.filter((m) => m.isPinned);
@@ -7764,6 +8286,18 @@ export function UnifiedChatApp({
   }, [contacts, newGroupMemberSearch]);
 
   // Current active entity details for right drawer
+  const activeConversationItem = useMemo(
+    () => conversations.find((c) => c.threadId === activeThreadId) || null,
+    [conversations, activeThreadId]
+  );
+  const pinnedChats = useMemo(
+    () => filteredConversations.filter((c) => c.isPinned),
+    [filteredConversations]
+  );
+  const peopleChats = useMemo(
+    () => filteredConversations.filter((c) => !c.isPinned),
+    [filteredConversations]
+  );
   const activeGroup = groups.find((g) => g.id === activeGroupId || `group_${g.id}` === activeThreadId);
   const activeContact = contacts.find(
     (c) =>
@@ -7790,7 +8324,6 @@ export function UnifiedChatApp({
   return (
     <div
       className="flex h-full max-h-full min-h-0 w-full overflow-hidden bg-background border-t border-border font-sans"
-      style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
     >
       {/* ─────────────────────────────────────────────────────────────────── */}
       {/* LEFT COLUMN: LISTS (CHATS / GROUPS / CONTACTS / CALLS)              */}
@@ -7836,211 +8369,220 @@ export function UnifiedChatApp({
             </div>
           )}
 
-        {/* Upcoming Meetings Sync Bar + Chat Power Tools (Starred, Scheduled, Disappearing, Voice Transcribe, Push, Export) */}
-        <UpcomingMeetingsSyncBar workspacePrefix={workspacePrefix} />
-        <ChatPowerToolsBar threadId={activeThreadId} />
-
-        {/* Segmented Top Navigation: Personal / Group / Call Logs */}
-        <div className="p-3 border-b border-border bg-card">
-          <div className="flex items-center justify-between mb-2.5">
-            <h2 className="text-base font-bold text-foreground font-sans">
+        {/* Clean Chats Header matching Reference Image 1 & 4 */}
+        <div className="px-4 pt-4 pb-2.5 bg-card">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-lg font-bold tracking-tight text-foreground font-sans">
               {mode === "chats"
-                ? "Personal Chats"
+                ? "Chats"
                 : mode === "groups"
-                ? "Group Chats"
+                ? "Groups"
                 : mode === "contacts"
-                ? "Directory"
-                : "Call Logs"}
+                ? "Contacts"
+                : "Calls"}
             </h2>
             <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
+              <button
+                type="button"
                 data-testid="btn-global-chat-search"
                 onClick={() => setGlobalSearchOpen(true)}
-                className="size-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted"
+                className="size-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
                 title="Global Search across messages & files"
+                aria-label="Search messages"
               >
                 <Search className="size-4" />
-              </Button>
+              </button>
               {mode === "chats" && (
-                <Button
-                  variant="ghost"
-                  size="icon"
+                <button
+                  type="button"
                   onClick={() => setNewChatOpen(true)}
-                  className="size-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted"
+                  className="size-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
                   title="New Chat"
+                  aria-label="New Chat"
                 >
                   <Plus className="size-4" />
-                </Button>
+                </button>
               )}
               {mode === "groups" && (
                 <>
-                  <Button
-                    variant="ghost"
-                    size="icon"
+                  <button
+                    type="button"
                     data-testid="btn-join-group-invite"
                     onClick={() => setJoinInviteOpen(true)}
-                    className="size-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted"
+                    className="size-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
                     title="Join Group via Invite Token"
                   >
                     <UserPlus className="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setCreateGroupOpen(true)}
-                    className="size-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted"
+                    className="size-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
                     title="Create Group"
                   >
                     <Plus className="size-4" />
-                  </Button>
+                  </button>
                 </>
               )}
               {mode === "calls" && (
-                <Button
-                  variant="ghost"
-                  size="icon"
+                <button
+                  type="button"
                   onClick={() => setScheduleMeetingOpen(true)}
-                  className="size-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted"
+                  className="size-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
                   title="Schedule Meeting"
                 >
                   <CalendarPlus className="size-4" />
-                </Button>
+                </button>
               )}
+              <ChatPreferencesPopover
+                preferences={userChatPreferences}
+                isUpdating={updateUserPreferencesMutation.isPending}
+                onUpdate={(patch) => updateUserPreferencesMutation.mutate(patch)}
+                pushEnabled={Boolean(pushStatusData?.enabled)}
+                isPushUpdating={isPushUpdating}
+                onTogglePush={handleTogglePushNotifications}
+              />
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-1 p-1 bg-muted/60 rounded-lg border border-border/40">
-            <button
-              type="button"
-              onClick={() => handleModeSelect("chats")}
-              className={cn(
-                "flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-semibold transition-all cursor-pointer",
-                mode === "chats"
-                  ? "bg-background text-foreground shadow-xs font-bold border border-border/30"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <MessageSquare className="size-3.5" />
-              <span>Personal</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleModeSelect("groups")}
-              className={cn(
-                "flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-semibold transition-all cursor-pointer",
-                mode === "groups"
-                  ? "bg-background text-foreground shadow-xs font-bold border border-border/30"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <Users className="size-3.5" />
-              <span>Group</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleModeSelect("calls")}
-              className={cn(
-                "flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-semibold transition-all cursor-pointer",
-                mode === "calls"
-                  ? "bg-background text-foreground shadow-xs font-bold border border-border/30"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <PhoneCall className="size-3.5" />
-              <span>Call Logs</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Search & Filter Bar */}
-        <div className="p-3 border-b border-border/80 space-y-2">
-          <div className="relative">
+          {/* Search Input matching Image 1 */}
+          <div className="relative mb-2.5">
             <Search className="size-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
                 mode === "chats"
-                  ? "Search chats..."
+                  ? "Search..."
                   : mode === "groups"
                   ? "Search groups..."
                   : mode === "contacts"
                   ? "Search contacts..."
                   : "Search call records..."
               }
-              className="pl-8 text-xs h-8.5 bg-muted/40 font-sans border-border/70"
+              className="pl-8 text-xs h-9 bg-muted/50 border-border/50 rounded-xl font-sans focus-visible:ring-1"
             />
             {searchQuery && (
               <button
+                type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
               >
-                <X className="size-3" />
+                <X className="size-3.5" />
               </button>
             )}
           </div>
 
-          {mode === "chats" && (
-            <div className="flex items-center gap-1 flex-wrap">
-              <button
-                onClick={() => setFilterFilter("all")}
-                className={cn(
-                  "px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer",
-                  filterFilter === "all"
-                    ? "bg-primary text-primary-foreground font-semibold"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                )}
-              >
-                All
-              </button>
-              <button
-                onClick={() => setFilterFilter("unread")}
-                className={cn(
-                  "px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer",
-                  filterFilter === "unread"
-                    ? "bg-primary text-primary-foreground font-semibold"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                )}
-              >
-                Unread
-              </button>
-              <button
-                onClick={() => setFilterFilter("archived")}
-                data-testid="filter-archived-chats"
-                className={cn(
-                  "px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer",
-                  filterFilter === "archived"
-                    ? "bg-primary text-primary-foreground font-semibold"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                )}
-              >
-                Archived
-              </button>
-            </div>
-          )}
-
-          {mode === "contacts" && contactDepartments.length > 0 && (
-            <select
-              value={contactDepartmentFilter}
-              onChange={(e) => setContactDepartmentFilter(e.target.value)}
-              aria-label="Filter contacts by department"
-              className="w-full h-7.5 rounded-md border border-border/70 bg-muted/30 px-2 text-xs font-sans text-foreground"
+          {/* Subtle Mode Switcher Pills */}
+          <div className="grid grid-cols-3 gap-1 p-0.5 bg-muted/40 rounded-lg border border-border/40">
+            <button
+              type="button"
+              onClick={() => handleModeSelect("chats")}
+              className={cn(
+                "flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[11px] font-medium transition-all cursor-pointer",
+                mode === "chats"
+                  ? "bg-card text-foreground shadow-2xs font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
             >
-              <option value="all">All Departments ({contacts.length})</option>
-              {contactDepartments.map((dept) => (
-                <option key={dept} value={dept}>
-                  {dept}
-                </option>
-              ))}
-            </select>
-          )}
+              <MessageSquare className="size-3" />
+              <span>Chats</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleModeSelect("groups")}
+              className={cn(
+                "flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[11px] font-medium transition-all cursor-pointer",
+                mode === "groups"
+                  ? "bg-card text-foreground shadow-2xs font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Users className="size-3" />
+              <span>Groups</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleModeSelect("calls")}
+              className={cn(
+                "flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[11px] font-medium transition-all cursor-pointer",
+                mode === "calls"
+                  ? "bg-card text-foreground shadow-2xs font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <PhoneCall className="size-3" />
+              <span>Calls</span>
+            </button>
+          </div>
         </div>
 
+        {/* Filter Chips */}
+        {(mode === "chats" || (mode === "contacts" && contactDepartments.length > 0)) && (
+          <div className="px-4 pb-2 space-y-2">
+            {mode === "chats" && (
+              <div className="flex items-center gap-1 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setFilterFilter("all")}
+                  className={cn(
+                    "px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer",
+                    filterFilter === "all"
+                      ? "bg-foreground text-background font-semibold"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                  )}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterFilter("unread")}
+                  className={cn(
+                    "px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer",
+                    filterFilter === "unread"
+                      ? "bg-foreground text-background font-semibold"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                  )}
+                >
+                  Unread
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterFilter("archived")}
+                  data-testid="filter-archived-chats"
+                  className={cn(
+                    "px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer",
+                    filterFilter === "archived"
+                      ? "bg-foreground text-background font-semibold"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                  )}
+                >
+                  Archived
+                </button>
+              </div>
+            )}
+
+            {mode === "contacts" && contactDepartments.length > 0 && (
+              <select
+                value={contactDepartmentFilter}
+                onChange={(e) => setContactDepartmentFilter(e.target.value)}
+                aria-label="Filter contacts by department"
+                className="w-full h-7.5 rounded-md border border-border/70 bg-muted/30 px-2 text-xs font-sans text-foreground"
+              >
+                <option value="all">All Departments ({contacts.length})</option>
+                {contactDepartments.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+
         {/* Side List View */}
-        <div className="flex-1 overflow-y-auto divide-y divide-border/40">
-          {/* MODE: CHATS */}
+        <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
+          {/* MODE: CHATS (Pinned + People Sections matching Image 1 & 5) */}
           {mode === "chats" && (
             <>
               {isConversationsLoading ? (
@@ -8056,140 +8598,146 @@ export function UnifiedChatApp({
                     Retry
                   </Button>
                 </div>
-              ) : filteredPersonalConversations.length === 0 ? (
+              ) : filteredConversations.length === 0 ? (
                 <div className="p-8 text-center text-xs text-muted-foreground space-y-2">
                   <MessageSquare className="size-8 mx-auto text-muted-foreground/40" />
                   <p className="font-semibold text-foreground">No conversations yet</p>
                   <p className="text-[11px]">Click + to start communicating with colleagues.</p>
                 </div>
               ) : (
-                filteredPersonalConversations.map((item) => {
-                  const isSelected = activeThreadId === item.threadId;
-                  return (
-                    <div
-                      key={item.threadId}
-                      data-testid="chat-thread-direct"
-                      onClick={() => {
-                        setActiveThreadId(item.threadId);
-                        setActiveThreadTitle(item.title);
-                        setActiveThreadType(item.type);
-                        setActiveTargetUserId(item.otherParticipantId || "");
-                        setActiveGroupId(item.groupId || (item.threadId?.startsWith("group_") ? item.threadId.replace("group_", "") : ""));
-                        setMobilePane("chat");
-                      }}
-                      className={cn(
-                        "group p-3 flex items-start gap-3 cursor-pointer transition-colors relative hover:bg-muted/50",
-                        isSelected && "bg-muted/80"
-                      )}
-                    >
-                      <div className="relative flex-shrink-0">
-                        <Avatar className="size-10 shadow-xs">
-                          {item.avatarUrl && (
-                            <AvatarImage src={item.avatarUrl} alt={item.title} className="object-cover" />
-                          )}
-                          <AvatarFallback className={cn("text-foreground font-bold text-xs", item.avatarColor)}>
-                            {item.avatarLetter}
-                          </AvatarFallback>
-                        </Avatar>
-                        {item.type === "direct" && (
-                          <span
-                            className={cn(
-                              "size-2.5 rounded-full absolute -bottom-0.5 -right-0.5 border-2 border-card",
-                              item.status === "online" ? "bg-success" : "bg-muted-foreground/40"
-                            )}
-                          />
-                        )}
-                      </div>
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between mb-0.5">
-                          <h4 className="text-xs font-semibold text-foreground truncate flex items-center gap-1">
-                            {item.isPinned && <Pin className="size-3 text-primary flex-shrink-0" />}
-                            {item.isMuted && <BellOff className="size-3 text-muted-foreground flex-shrink-0" />}
-                            <span className="truncate">{item.title}</span>
-                          </h4>
-                          <span className="text-[10px] text-muted-foreground whitespace-nowrap ml-1">
-                            {item.lastMessageTime}
-                          </span>
+                <>
+                  {[
+                    { label: "Pinned", items: pinnedChats },
+                    { label: "People", items: peopleChats },
+                  ]
+                    .filter((sec) => sec.items.length > 0)
+                    .map((sec) => (
+                      <div key={sec.label} className="pt-1.5">
+                        <div className="px-2.5 pb-1.5 text-[11px] font-medium text-muted-foreground">
+                          {sec.label}
                         </div>
-                        <p className="text-[11px] text-muted-foreground truncate">
-                          {item.lastMessage || "No messages yet"}
-                        </p>
-                      </div>
+                        <div className="space-y-0.5">
+                          {sec.items.map((item) => {
+                            const isSelected = activeThreadId === item.threadId;
+                            const hasGroupPair =
+                              item.type === "group" &&
+                              Array.isArray(item.memberPreviews) &&
+                              item.memberPreviews.length >= 2 &&
+                              !item.avatarUrl;
+                            const isCallPreview = item.lastEventType === "call_event";
 
-                      <div className="flex items-center gap-0.5">
-                        {(item.unreadCount > 0 || item.markedUnread) && (
-                          <Badge className="bg-primary text-primary-foreground text-[10px] h-4.5 px-1.5 rounded-full flex-shrink-0">
-                            {item.unreadCount > 0 ? item.unreadCount : "•"}
-                          </Badge>
-                        )}
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <button
-                              type="button"
-                              aria-label="Conversation options"
-                              onClick={(e) => e.stopPropagation()}
-                              className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground opacity-70 group-hover:opacity-100 transition-opacity"
-                            >
-                              <MoreVertical className="size-3.5" />
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-48 font-sans text-xs" onClick={(e) => e.stopPropagation()}>
-                            <DropdownMenuItem onClick={() => togglePinConversationMutation.mutate(item.threadId)}>
-                              <Pin className="size-3.5 mr-2" />
-                              {item.isPinned ? "Unpin Conversation" : "Pin Conversation"}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() =>
-                                updateConversationPreferenceMutation.mutate({
-                                  threadId: item.threadId,
-                                  markedUnread: !item.markedUnread && item.unreadCount === 0,
-                                })
-                              }
-                            >
-                              <MessageSquare className="size-3.5 mr-2" />
-                              {item.markedUnread || item.unreadCount > 0 ? "Mark as Read" : "Mark as Unread"}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() =>
-                                updateConversationPreferenceMutation.mutate({
-                                  threadId: item.threadId,
-                                  isMuted: !item.isMuted,
-                                })
-                              }
-                            >
-                              {item.isMuted ? <Bell className="size-3.5 mr-2" /> : <BellOff className="size-3.5 mr-2" />}
-                              {item.isMuted ? "Unmute Notifications" : "Mute Notifications"}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() =>
-                                updateConversationPreferenceMutation.mutate({
-                                  threadId: item.threadId,
-                                  notificationLevel: item.notificationLevel === "mentions" ? "all" : "mentions",
-                                })
-                              }
-                            >
-                              <Sliders className="size-3.5 mr-2" />
-                              {item.notificationLevel === "mentions" ? "Notify: All Messages" : "Notify: Mentions Only"}
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onClick={() =>
-                                updateConversationPreferenceMutation.mutate({
-                                  threadId: item.threadId,
-                                  isArchived: !item.isArchived,
-                                })
-                              }
-                            >
-                              <FolderOpen className="size-3.5 mr-2" />
-                              {item.isArchived ? "Unarchive Chat" : "Archive Chat"}
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                            return (
+                              <div
+                                key={item.threadId}
+                                data-testid={item.type === "group" ? "chat-thread-group" : "chat-thread-direct"}
+                                onClick={() => {
+                                  setActiveThreadId(item.threadId);
+                                  setActiveThreadTitle(item.title);
+                                  setActiveThreadType(item.type);
+                                  setActiveTargetUserId(item.otherParticipantId || "");
+                                  setActiveGroupId(
+                                    item.groupId ||
+                                      (item.threadId?.startsWith("group_")
+                                        ? item.threadId.replace("group_", "")
+                                        : "")
+                                  );
+                                  setMobilePane("chat");
+                                }}
+                                className={cn(
+                                  "group px-2.5 py-2.5 rounded-xl flex items-center gap-3 cursor-pointer transition-colors relative",
+                                  isSelected
+                                    ? "bg-muted/75 shadow-2xs"
+                                    : "hover:bg-muted/45"
+                                )}
+                              >
+                                <div className="relative flex-shrink-0">
+                                  {hasGroupPair ? (
+                                    <div className="relative size-10">
+                                      <Avatar className="size-7 absolute top-0 left-0 border-2 border-card shadow-2xs">
+                                        {item.memberPreviews?.[0]?.avatarUrl && (
+                                          <AvatarImage
+                                            src={item.memberPreviews[0].avatarUrl}
+                                            alt={item.memberPreviews[0].fullName}
+                                            className="object-cover"
+                                          />
+                                        )}
+                                        <AvatarFallback className={cn("text-[9px] font-bold", getAvatarColor(item.memberPreviews?.[0]?.fullName || "A"))}>
+                                          {getTwoLetterInitials(item.memberPreviews?.[0]?.fullName)}
+                                        </AvatarFallback>
+                                      </Avatar>
+                                      <Avatar className="size-7 absolute bottom-0 right-0 border-2 border-card shadow-2xs">
+                                        {item.memberPreviews?.[1]?.avatarUrl && (
+                                          <AvatarImage
+                                            src={item.memberPreviews[1].avatarUrl}
+                                            alt={item.memberPreviews[1].fullName}
+                                            className="object-cover"
+                                          />
+                                        )}
+                                        <AvatarFallback className={cn("text-[9px] font-bold", getAvatarColor(item.memberPreviews?.[1]?.fullName || "B"))}>
+                                          {getTwoLetterInitials(item.memberPreviews?.[1]?.fullName)}
+                                        </AvatarFallback>
+                                      </Avatar>
+                                    </div>
+                                  ) : (
+                                    <Avatar className="size-10 shadow-2xs">
+                                      {item.avatarUrl && (
+                                        <AvatarImage src={item.avatarUrl} alt={item.title} className="object-cover" />
+                                      )}
+                                      <AvatarFallback className={cn("font-bold text-xs", item.avatarColor)}>
+                                        {item.avatarLetter}
+                                      </AvatarFallback>
+                                    </Avatar>
+                                  )}
+                                  {item.type === "direct" && item.status === "online" && (
+                                    <span className="size-2.5 rounded-full absolute bottom-0 right-0 border-2 border-card bg-lime-400" />
+                                  )}
+                                </div>
+
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2 mb-0.5">
+                                    <h4 className="text-xs font-semibold text-foreground truncate flex items-center gap-1">
+                                      <span className="truncate">{item.title}</span>
+                                      {item.isMuted && (
+                                        <BellOff className="size-3 text-muted-foreground flex-shrink-0" />
+                                      )}
+                                      {item.isRestricted && (
+                                        <LockIcon className="size-3 text-amber-500 flex-shrink-0" />
+                                      )}
+                                    </h4>
+                                    <span className="text-[10px] text-muted-foreground whitespace-nowrap shrink-0">
+                                      {item.lastMessageTime}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p
+                                      className={cn(
+                                        "text-[11px] truncate flex items-center gap-1",
+                                        isCallPreview
+                                          ? "text-rose-500 font-medium"
+                                          : "text-muted-foreground"
+                                      )}
+                                    >
+                                      {isCallPreview && (
+                                        <PhoneOff className="size-3 text-rose-500 shrink-0" />
+                                      )}
+                                      <span className="truncate">
+                                        {item.lastMessage || "No messages yet"}
+                                      </span>
+                                    </p>
+                                    {(item.unreadCount > 0 || item.markedUnread) && (
+                                      <span className="min-w-4.5 h-4.5 px-1 rounded-full bg-sky-500 text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0">
+                                        {item.unreadCount > 0 ? item.unreadCount : "•"}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
+                    ))}
+                </>
               )}
             </>
           )}
@@ -8240,52 +8788,53 @@ export function UnifiedChatApp({
                         setMobilePane("chat");
                       }}
                       className={cn(
-                        "group p-3 flex items-start gap-3 cursor-pointer transition-colors relative hover:bg-muted/50",
-                        isSelected && "bg-muted/80"
+                        "group px-2.5 py-2.5 rounded-xl flex items-center gap-3 cursor-pointer transition-colors relative",
+                        isSelected ? "bg-muted/75 shadow-2xs" : "hover:bg-muted/45"
                       )}
                     >
-                      <Avatar className="size-10 shadow-xs flex-shrink-0">
+                      <Avatar className="size-10 shadow-2xs flex-shrink-0">
                         {group.avatarUrl && (
                           <AvatarImage src={group.avatarUrl} alt={group.name} className="object-cover" />
                         )}
-                        <AvatarFallback className={cn("text-foreground font-bold text-xs", group.avatarColor)}>
-                          {group.avatarLetter}
+                        <AvatarFallback className={cn("font-bold text-xs", getAvatarColor(group.name))}>
+                          {getTwoLetterInitials(group.name)}
                         </AvatarFallback>
                       </Avatar>
 
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between mb-0.5">
+                        <div className="flex items-center justify-between gap-2 mb-0.5">
                           <h4 className="text-xs font-semibold text-foreground truncate flex items-center gap-1">
-                            {group.isPinned && <Pin className="size-3 text-primary flex-shrink-0" />}
+                            {group.isPinned && <Pin className="size-3 text-amber-500 flex-shrink-0" />}
                             <span className="truncate">{group.name}</span>
                           </h4>
-                          <span className="text-[10px] text-muted-foreground">{group.time}</span>
+                          <span className="text-[10px] text-muted-foreground whitespace-nowrap shrink-0">{group.time}</span>
                         </div>
-                        <p className="text-[11px] text-muted-foreground truncate">
-                          {group.lastMessage || `${group.memberCount} members`}
-                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] text-muted-foreground truncate">
+                            {group.lastMessage || `${group.memberCount} members`}
+                          </p>
+                          {group.unreadCount && group.unreadCount > 0 ? (
+                            <span className="min-w-4.5 h-4.5 px-1 rounded-full bg-sky-500 text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0">
+                              {group.unreadCount}
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-1">
-                        <button
-                          title={group.isPinned ? "Unpin group" : "Pin group"}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            togglePinConversationMutation.mutate(threadId);
-                          }}
-                          className={cn(
-                            "p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-opacity",
-                            group.isPinned ? "text-primary opacity-100" : "opacity-0 group-hover:opacity-100"
-                          )}
-                        >
-                          <Pin className="size-3.5" />
-                        </button>
-                        {group.unreadCount && group.unreadCount > 0 ? (
-                          <Badge className="bg-primary text-primary-foreground text-[10px] h-4.5 px-1.5 rounded-full flex-shrink-0">
-                            {group.unreadCount}
-                          </Badge>
-                        ) : null}
-                      </div>
+                      <button
+                        type="button"
+                        title={group.isPinned ? "Unpin group" : "Pin group"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePinConversationMutation.mutate(threadId);
+                        }}
+                        className={cn(
+                          "p-1 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-opacity cursor-pointer",
+                          group.isPinned ? "text-amber-500 opacity-100" : "opacity-0 group-hover:opacity-100"
+                        )}
+                      >
+                        <Pin className="size-3.5" />
+                      </button>
                     </div>
                   );
                 })
@@ -8325,8 +8874,8 @@ export function UnifiedChatApp({
                         startDirectConversationMutation.mutate(contact.userId || contact.id);
                       }}
                       className={cn(
-                        "p-3 flex items-start gap-3 cursor-pointer transition-colors relative hover:bg-muted/50",
-                        isSelected && "bg-muted/80"
+                        "px-2.5 py-2.5 rounded-xl flex items-center gap-3 cursor-pointer transition-colors relative",
+                        isSelected ? "bg-muted/75 shadow-2xs" : "hover:bg-muted/45"
                       )}
                     >
                       <div className="relative flex-shrink-0">
@@ -8334,39 +8883,28 @@ export function UnifiedChatApp({
                           <img
                             src={contact.avatarUrl}
                             alt={contact.name}
-                            className="size-10 rounded-full object-cover shadow-xs"
+                            className="size-10 rounded-full object-cover shadow-2xs"
                           />
                         ) : (
                           <div
                             className={cn(
-                              "size-10 rounded-full flex items-center justify-center font-bold text-xs shadow-xs",
-                              contact.avatarColor
+                              "size-10 rounded-full flex items-center justify-center font-bold text-xs shadow-2xs",
+                              getAvatarColor(contact.name)
                             )}
                           >
-                            {contact.avatarLetter}
+                            {getTwoLetterInitials(contact.name)}
                           </div>
                         )}
-                        <span
-                          className={cn(
-                            "size-2.5 rounded-full absolute -bottom-0.5 -right-0.5 border-2 border-card",
-                            contact.status === "online" ? "bg-success" : "bg-muted-foreground/40"
-                          )}
-                        />
+                        {contact.status === "online" && (
+                          <span className="size-2.5 rounded-full absolute bottom-0 right-0 border-2 border-card bg-lime-400" />
+                        )}
                       </div>
 
                       <div className="flex-1 min-w-0">
                         <h4 className="text-xs font-semibold text-foreground truncate flex items-center gap-1.5">
                           <span className="truncate">{contact.name}</span>
-                          {contact.employeeCode && (
-                            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-muted text-muted-foreground shrink-0">
-                              {contact.employeeCode}
-                            </span>
-                          )}
                         </h4>
                         <p className="text-[11px] text-muted-foreground truncate">{contact.designation}</p>
-                        <p className="text-[10px] text-muted-foreground/80 truncate">
-                          {[contact.department, contact.branch].filter(Boolean).join(" • ")}
-                        </p>
                       </div>
 
                       <div className="flex items-center gap-1">
@@ -8384,7 +8922,7 @@ export function UnifiedChatApp({
                               contact.email || ""
                             );
                           }}
-                          className="size-7 text-muted-foreground hover:text-primary"
+                          className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
                         >
                           <Phone className="size-3.5" />
                         </Button>
@@ -8402,20 +8940,9 @@ export function UnifiedChatApp({
                               contact.email || ""
                             );
                           }}
-                          className="size-7 text-muted-foreground hover:text-primary"
+                          className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
                         >
                           <Video className="size-3.5" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            startDirectConversationMutation.mutate(contact.userId || contact.id);
-                          }}
-                          className="h-7 px-2 text-xs text-primary hover:text-primary"
-                        >
-                          Message
                         </Button>
                       </div>
                     </div>
@@ -8427,41 +8954,62 @@ export function UnifiedChatApp({
 
           {/* MODE: CALL HISTORY (Side List) */}
           {mode === "calls" && (
-            <div className="p-2 space-y-2">
-              <div className="p-2 bg-muted/30 rounded-lg">
-                <p className="text-xs font-semibold text-foreground mb-1">Call History</p>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Authoritative voice and video call records and meeting schedules.
+            <div className="space-y-1.5 pt-1">
+              <div className="px-2.5 py-2 bg-muted/40 rounded-xl mb-2">
+                <p className="text-xs font-semibold text-foreground mb-1">Recent Calls</p>
+                <p className="text-[11px] text-muted-foreground leading-relaxed mb-2">
+                  Voice & video call history and scheduled meetings.
                 </p>
                 <Button
                   size="sm"
-                  className="w-full mt-2 text-xs bg-primary hover:bg-primary text-primary-foreground gap-1.5"
+                  className="w-full h-8 text-xs rounded-xl gap-1.5"
                   onClick={() => setScheduleMeetingOpen(true)}
                 >
                   <CalendarPlus className="size-3.5" /> Schedule Meeting
                 </Button>
               </div>
 
-              {callLogs.slice(0, 8).map((call) => (
-                <div
-                  key={call.id}
-                  onClick={() => setViewCallerDetails(call)}
-                  className="p-2.5 rounded-lg border border-border/60 hover:bg-muted/50 cursor-pointer space-y-1"
-                >
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-foreground truncate">
-                      {call.contactName || call.callerName}
-                    </p>
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                      {formatDuration(call.durationSeconds)}
-                    </span>
+              {callLogs.slice(0, 12).map((call, idx) => {
+                const isMissed = ["missed", "rejected", "cancelled"].includes(String(call.status || "").toLowerCase());
+                return (
+                  <div
+                    key={call.id ? `${call.id}-${idx}` : `recent-call-${idx}`}
+                    onClick={() => setViewCallerDetails(call)}
+                    className="px-2.5 py-2.5 rounded-xl hover:bg-muted/45 cursor-pointer flex items-center gap-3 transition-colors"
+                  >
+                    <div
+                      className={cn(
+                        "size-9 rounded-xl flex items-center justify-center shrink-0",
+                        isMissed ? "bg-[#FF5A5F] text-white" : "bg-muted text-muted-foreground"
+                      )}
+                    >
+                      {isMissed ? (
+                        <PhoneMissed className="size-4" />
+                      ) : call.callType === "video" ? (
+                        <Video className="size-4" />
+                      ) : (
+                        <PhoneIncoming className="size-4" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-foreground truncate mb-0">
+                          {cleanPersonName(call.contactName || call.callerName || "Colleague")}
+                        </p>
+                        <span className="text-[10px] text-muted-foreground font-mono shrink-0">
+                          {formatDuration(call.durationSeconds)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span className={cn("capitalize truncate", isMissed && "text-[#FF5A5F] font-medium")}>
+                          {isMissed ? "Missed Call" : `${call.callType} call`}
+                        </span>
+                        <span className="shrink-0">{fmtCallDate(call.callTime)}</span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                    <span className="capitalize">{call.callType} call</span>
-                    <span>{fmtCallDate(call.callTime)}</span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -8478,6 +9026,7 @@ export function UnifiedChatApp({
         {mode === "calls" ? (
           /* ─── FULL CALL HISTORY VIEW ─── */
           <div className="flex-1 flex flex-col overflow-y-auto p-4 md:p-6 space-y-5">
+            <UpcomingMeetingsSyncBar workspacePrefix={workspacePrefix} />
             <div className="flex items-center justify-between border-b pb-4">
               <div className="flex items-center gap-2">
                 <button
@@ -8508,14 +9057,6 @@ export function UnifiedChatApp({
                 >
                   <RotateCw className="size-3.5" />
                   <span>Refresh</span>
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => setScheduleMeetingOpen(true)}
-                  className="text-xs h-8.5 bg-primary hover:bg-primary text-primary-foreground gap-1.5"
-                >
-                  <CalendarPlus className="size-3.5" />
-                  <span>Schedule Meeting</span>
                 </Button>
               </div>
             </div>
@@ -8642,14 +9183,14 @@ export function UnifiedChatApp({
                       </TableCell>
                     </TableRow>
                   ) : (
-                    callLogs.map((call) => {
+                    callLogs.map((call, idx) => {
                       const isIncoming = call.computedDirection === "incoming" || call.direction === "incoming";
                       const isVideo = call.callType === "video";
                       const contactDisplayName = call.contactName || call.callerName || "Colleague";
                       const contactDisplayAvatar = call.contactAvatarUrl || call.callerAvatarUrl;
 
                       return (
-                        <TableRow key={call.id} className="hover:bg-muted/40">
+                        <TableRow key={call.id ? `${call.id}-${idx}` : `call-row-${idx}`} className="hover:bg-muted/40">
                           <TableCell>
                             <div className="flex items-center gap-2.5">
                               {contactDisplayAvatar ? (
@@ -8838,27 +9379,29 @@ export function UnifiedChatApp({
           </div>
         ) : activeThreadId ? (
           <>
-            {/* Conversation Header */}
-            <div className="p-3.5 border-b border-border flex items-center justify-between bg-card">
-              <div className="flex items-center gap-2 min-w-0">
+            {/* Conversation Header matching Reference Images 1, 2, 3, 5 */}
+            <div className="px-5 py-3.5 border-b border-border/70 flex items-center justify-between bg-card shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   data-testid="btn-mobile-back-to-list"
                   onClick={() => setMobilePane("list")}
-                  className="md:hidden p-2 -ml-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
+                  className="md:hidden p-2 -ml-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted"
                   aria-label="Back to conversations"
                 >
                   <ArrowLeft className="size-4" />
                 </button>
                 <div
-                  className="flex items-center gap-2 min-w-0 cursor-pointer"
+                  className="flex items-center gap-3 min-w-0 cursor-pointer"
                   data-testid="btn-mobile-open-details"
                   onClick={() => {
+                    queryClient.invalidateQueries({ queryKey: ["chat", "presence"] });
+                    queryClient.invalidateQueries({ queryKey: ["chat", "participant"] });
                     setShowInfo(true);
                     setMobilePane("details");
                   }}
                 >
-                  <Avatar className="size-9.5 flex-shrink-0 shadow-xs">
+                  <Avatar className="size-10 flex-shrink-0 shadow-2xs">
                     {(activeThreadType === "direct"
                       ? participantProfile?.avatarUrl || activeContact?.avatarUrl
                       : activeGroup?.avatarUrl) ? (
@@ -8872,77 +9415,82 @@ export function UnifiedChatApp({
                         className="object-cover"
                       />
                     ) : null}
-                    <AvatarFallback className={cn("text-foreground font-bold text-xs", getAvatarColor(activeThreadTitle))}>
-                      {(activeThreadTitle || "C").charAt(0).toUpperCase()}
+                    <AvatarFallback className={cn("font-bold text-xs", getAvatarColor(activeThreadTitle))}>
+                      {getTwoLetterInitials(activeThreadTitle)}
                     </AvatarFallback>
                   </Avatar>
                   <div className="min-w-0">
-                    <h3 className="font-bold text-sm text-foreground truncate">
-                      {activeThreadType === "group" && activeGroup?.name ? activeGroup.name : activeThreadTitle}
-                    </h3>
-                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      {activeThreadType === "direct" ? (
-                        <>
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="font-bold text-sm text-foreground truncate mb-0">
+                        {activeThreadType === "group" && activeGroup?.name ? activeGroup.name : activeThreadTitle}
+                      </h3>
+                      {activeThreadType === "direct" &&
+                        isUserOnline(
+                          activeTargetUserId,
+                          (participantProfile as any)?.userId,
+                          (participantProfile as any)?.id,
+                          activeContact?.userId,
+                          activeContact?.id
+                        ) && (
                           <span
-                            className={cn(
-                              "size-1.5 rounded-full",
-                              isUserOnline(
-                                activeTargetUserId,
-                                (participantProfile as any)?.userId,
-                                (participantProfile as any)?.id,
-                                activeContact?.userId,
-                                activeContact?.id
-                              )
-                                ? "bg-success"
-                                : "bg-muted-foreground/40"
-                            )}
+                            className="size-2 rounded-full bg-lime-400 shrink-0"
+                            title="Online"
                           />
-                          <span>
-                            {isUserOnline(
-                              activeTargetUserId,
-                              (participantProfile as any)?.userId,
-                              (participantProfile as any)?.id,
-                              activeContact?.userId,
-                              activeContact?.id
-                            )
-                              ? "Online"
-                              : "Offline"}
-                          </span>
-                          {(participantProfile?.designation || activeContact?.designation) && (
-                            <>
-                              <span>•</span>
-                              <span className="truncate max-w-[160px]">
-                                {participantProfile?.designation || activeContact?.designation}
-                              </span>
-                            </>
-                          )}
-                        </>
-                      ) : (
-                        <span>{activeGroup?.memberCount || 0} members</span>
+                        )}
+                      {activeConversationItem?.isBlocked && (
+                        <Badge variant="destructive" className="text-[10px] h-4 px-1.5">
+                          Blocked
+                        </Badge>
+                      )}
+                      {activeConversationItem?.isRestricted && (
+                        <Badge variant="outline" className="text-[10px] h-4 px-1.5 border-amber-400 text-amber-600">
+                          Restricted
+                        </Badge>
                       )}
                     </div>
+                    <p className="text-[11px] text-muted-foreground truncate mb-0">
+                      {activeThreadType === "direct"
+                        ? participantProfile?.designation ||
+                          activeContact?.designation ||
+                          (isUserOnline(
+                            activeTargetUserId,
+                            (participantProfile as any)?.userId,
+                            (participantProfile as any)?.id,
+                            activeContact?.userId,
+                            activeContact?.id
+                          )
+                            ? "Online"
+                            : "Offline")
+                        : `${activeGroup?.memberCount || 0} members`}
+                    </p>
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-2 shrink-0">
                 {/* Search in Conversation Button */}
                 <button
+                  type="button"
+                  data-testid="btn-in-thread-search"
                   onClick={() => setInThreadSearchOpen((prev) => !prev)}
                   className={cn(
-                    "p-2 rounded-lg transition-colors cursor-pointer",
+                    "size-9 rounded-xl border border-border/70 inline-flex items-center justify-center transition-colors cursor-pointer",
                     inThreadSearchOpen
-                      ? "text-primary bg-primary/10 dark:bg-primary/40"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                      ? "bg-muted text-foreground border-border"
+                      : "bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70"
                   )}
                   title="Search in Conversation"
+                  aria-label="Search in Conversation"
                 >
-                  <Search className="size-4.5" />
+                  <Search className="size-4" />
                 </button>
 
                 {activeThreadType === "direct" && (
                   <>
                     <button
+                      type="button"
+                      data-testid="btn-header-audio-call"
+                      disabled={Boolean(activeConversationItem?.isBlocked)}
                       onClick={() =>
                         handleInitiateCall(
                           "audio",
@@ -8952,12 +9500,16 @@ export function UnifiedChatApp({
                           participantProfile?.email || activeContact?.email || ""
                         )
                       }
-                      className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer"
+                      className="size-9 rounded-xl border border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70 inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40"
                       title="Audio Call (WebRTC)"
+                      aria-label="Audio Call"
                     >
-                      <Phone className="size-4.5" />
+                      <Phone className="size-4" />
                     </button>
                     <button
+                      type="button"
+                      data-testid="btn-header-video-call"
+                      disabled={Boolean(activeConversationItem?.isBlocked)}
                       onClick={() =>
                         handleInitiateCall(
                           "video",
@@ -8967,10 +9519,11 @@ export function UnifiedChatApp({
                           participantProfile?.email || activeContact?.email || ""
                         )
                       }
-                      className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer"
+                      className="size-9 rounded-xl border border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70 inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40"
                       title="Video Call (WebRTC)"
+                      aria-label="Video Call"
                     >
-                      <Video className="size-4.5" />
+                      <Video className="size-4" />
                     </button>
                   </>
                 )}
@@ -8978,33 +9531,63 @@ export function UnifiedChatApp({
                 {activeThreadType === "group" && (
                   <>
                     <button
+                      type="button"
                       onClick={() => handleStartGroupMeeting("audio")}
-                      className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer"
+                      className="size-9 rounded-xl border border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70 inline-flex items-center justify-center transition-colors cursor-pointer"
                       title="Start Group Audio Meeting"
                       data-testid="btn-start-group-audio"
                     >
-                      <Phone className="size-4.5 text-primary" />
+                      <Phone className="size-4 text-primary" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleStartGroupMeeting("video")}
-                      className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer"
+                      className="size-9 rounded-xl border border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70 inline-flex items-center justify-center transition-colors cursor-pointer"
                       title="Start Group Video Meeting"
                       data-testid="btn-start-group-video"
                     >
-                      <Video className="size-4.5 text-primary" />
-                    </button>
-                    <button
-                      onClick={() => setAddMemberOpen(true)}
-                      className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer"
-                      title="Add Member"
-                    >
-                      <UserPlus className="size-4.5" />
+                      <Video className="size-4 text-primary" />
                     </button>
                   </>
                 )}
 
-                <button
-                  onClick={() => {
+                {/* Thread Action Popover Menu (Image 3: Mute Notifications, Restrict, Pin, Block User, Report User, Details) */}
+                <ThreadActionsPopover
+                  threadId={activeThreadId}
+                  threadTitle={activeGroup?.name || activeThreadTitle}
+                  threadType={activeThreadType}
+                  targetUserId={activeTargetUserId || undefined}
+                  isMuted={Boolean(activeConversationItem?.isMuted)}
+                  isRestricted={Boolean(activeConversationItem?.isRestricted)}
+                  isPinned={Boolean(activeConversationItem?.isPinned)}
+                  isBlocked={Boolean(activeConversationItem?.isBlocked)}
+                  isArchived={Boolean(activeConversationItem?.isArchived)}
+                  disappearingTtlSeconds={activeConversationItem?.disappearingTtlSeconds || 0}
+                  onToggleMute={(nextMuted) =>
+                    updateConversationPreferenceMutation.mutate({
+                      threadId: activeThreadId,
+                      isMuted: nextMuted,
+                    })
+                  }
+                  onToggleRestrict={(nextRestricted) =>
+                    updateConversationPreferenceMutation.mutate({
+                      threadId: activeThreadId,
+                      isRestricted: nextRestricted,
+                    })
+                  }
+                  onTogglePin={() => togglePinConversationMutation.mutate(activeThreadId)}
+                  onToggleArchive={() =>
+                    updateConversationPreferenceMutation.mutate({
+                      threadId: activeThreadId,
+                      isArchived: !activeConversationItem?.isArchived,
+                    })
+                  }
+                  onOpenDisappearing={() => setDisappearOpen(true)}
+                  onOpenStarred={() => setStarredOpen(true)}
+                  onExportExcel={() => downloadChatExport(activeThreadId, "xlsx")}
+                  onBlockUser={handleBlockUser}
+                  onReportUser={handleReportUser}
+                  onOpenDetails={() => {
                     queryClient.invalidateQueries({ queryKey: ["chat", "presence"] });
                     queryClient.invalidateQueries({ queryKey: ["chat", "participant"] });
                     if (typeof window !== "undefined" && window.innerWidth < 1280) {
@@ -9014,16 +9597,7 @@ export function UnifiedChatApp({
                       setShowInfo((prev) => !prev);
                     }
                   }}
-                  className={cn(
-                    "p-2 rounded-lg transition-colors cursor-pointer",
-                    showInfo
-                      ? "text-primary bg-primary/10 dark:bg-primary/40"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                  )}
-                  title="Toggle Details Panel"
-                >
-                  <InfoIcon className="size-4.5" />
-                </button>
+                />
               </div>
             </div>
 
@@ -9066,32 +9640,71 @@ export function UnifiedChatApp({
                 </div>
               )}
 
-            {/* In-Thread Search Bar */}
+            {/* In-Thread Search Bar matching Image 2 (Search + Match Count + Clear + Prev/Next Match) */}
             {inThreadSearchOpen && (
-              <div className="px-4 py-2 bg-muted/30 border-b border-border flex items-center gap-2">
-                <Search className="size-4 text-muted-foreground" />
-                <Input
+              <div
+                data-testid="in-thread-search-bar"
+                className="px-5 py-2.5 bg-card border-b border-border/70 flex items-center gap-2.5 shrink-0"
+              >
+                <Search className="size-4 text-muted-foreground shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
                   value={inThreadSearchQuery}
                   onChange={(e) => setInThreadSearchQuery(e.target.value)}
-                  placeholder="Search messages or filenames in this conversation..."
-                  className="h-8 text-xs flex-1 bg-background"
+                  placeholder="Search"
+                  className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none min-w-0"
                 />
                 {inThreadSearchQuery && (
-                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                    {allMessages.length} match(es)
+                  <span className="text-[11px] text-muted-foreground whitespace-nowrap font-mono">
+                    {inThreadMatchingIds.length > 0
+                      ? `${Math.min(inThreadMatchIdx + 1, inThreadMatchingIds.length)} / ${inThreadMatchingIds.length}`
+                      : "0 matches"}
                   </span>
                 )}
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="size-7"
+                <button
+                  type="button"
                   onClick={() => {
-                    setInThreadSearchOpen(false);
-                    setInThreadSearchQuery("");
+                    if (inThreadSearchQuery) {
+                      setInThreadSearchQuery("");
+                    } else {
+                      setInThreadSearchOpen(false);
+                    }
                   }}
+                  className="size-7 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                  title="Clear search"
+                  aria-label="Clear search"
                 >
                   <X className="size-3.5" />
-                </Button>
+                </button>
+                <button
+                  type="button"
+                  disabled={inThreadMatchingIds.length === 0}
+                  onClick={() =>
+                    setInThreadMatchIdx((idx) =>
+                      idx <= 0 ? Math.max(0, inThreadMatchingIds.length - 1) : idx - 1
+                    )
+                  }
+                  className="size-7 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 cursor-pointer"
+                  title="Previous match"
+                  aria-label="Previous match"
+                >
+                  <ChevronUp className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={inThreadMatchingIds.length === 0}
+                  onClick={() =>
+                    setInThreadMatchIdx((idx) =>
+                      idx >= inThreadMatchingIds.length - 1 ? 0 : idx + 1
+                    )
+                  }
+                  className="size-7 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 cursor-pointer"
+                  title="Next match"
+                  aria-label="Next match"
+                >
+                  <ChevronDown className="size-4" />
+                </button>
               </div>
             )}
 
@@ -9117,13 +9730,13 @@ export function UnifiedChatApp({
               </div>
             )}
 
-            {/* Messages Feed with Drag-and-Drop Area & Cursor-based Infinite Scroll */}
+            {/* Messages Feed with Drag-and-Drop Area & Soft Reference Canvas */}
             <div
               ref={scrollContainerRef}
               onScroll={handleScroll}
               className={cn(
-                "flex-1 overflow-y-auto p-4 space-y-3.5 relative",
-                isDraggingOver && "bg-primary/50 dark:bg-primary/20"
+                "flex-1 overflow-y-auto px-5 py-4 space-y-4 relative bg-slate-50/75 dark:bg-muted/20",
+                isDraggingOver && "bg-primary/10 dark:bg-primary/20"
               )}
               onDragOver={(e) => {
                 e.preventDefault();
@@ -9193,17 +9806,86 @@ export function UnifiedChatApp({
                   return (
                     <React.Fragment key={msg.id || msg.clientTempId || index}>
                       {showDateSeparator && (
-                        <div className="flex items-center justify-center my-3">
-                          <span className="px-3 py-1 rounded-full text-[11px] font-medium bg-muted text-muted-foreground shadow-2xs border border-border/50">
-                            {currentDateLabel}
+                        <div className="flex items-center justify-center my-4">
+                          <span className="text-[11px] font-medium text-muted-foreground">
+                            {formatDateTimeDivider(msg.createdAt)}
                           </span>
                         </div>
                       )}
 
-                      {/* Distinct System Event Row */}
-                      {msg.isSystemEvent ? (
+                      {/* In-Thread Call Event Card (Image 1 & 5: Coral-Red Interactive Call Back Card) */}
+                      {msg.isSystemEvent && msg.eventType === "call_event" ? (
+                        <div
+                          data-message-id={msg.id || msg.clientTempId}
+                          className={cn(
+                            "flex w-full my-1",
+                            msg.eventMetadata?.callerId === currentUserId
+                              ? "justify-end"
+                              : "justify-start"
+                          )}
+                        >
+                          <button
+                            type="button"
+                            data-testid="chat-call-event-card"
+                            disabled={activeThreadType !== "direct" || !activeTargetUserId || Boolean(activeConversationItem?.isBlocked)}
+                            onClick={() => {
+                              if (activeThreadType === "direct" && activeTargetUserId) {
+                                const cType = msg.eventMetadata?.callType === "video" ? "video" : "audio";
+                                void handleInitiateCall(
+                                  cType,
+                                  activeTargetUserId,
+                                  activeThreadTitle,
+                                  participantProfile?.phone || activeContact?.phone || "",
+                                  participantProfile?.email || activeContact?.email || ""
+                                );
+                              }
+                            }}
+                            title="Click to call back"
+                            className="rounded-2xl bg-card hover:bg-muted/30 border border-border/70 shadow-2xs px-3.5 py-2.5 flex items-center gap-3 min-w-[240px] max-w-xs text-left transition-colors cursor-pointer disabled:cursor-default"
+                          >
+                            <div className="size-10 rounded-xl bg-[#FF5A5F] text-white flex items-center justify-center shrink-0 shadow-xs">
+                              {msg.eventMetadata?.status === "missed" ||
+                              msg.eventMetadata?.status === "cancelled" ||
+                              msg.eventMetadata?.status === "rejected" ? (
+                                <PhoneMissed className="size-4.5" />
+                              ) : (
+                                <PhoneIncoming className="size-4.5" />
+                              )}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-foreground truncate">
+                                  {msg.eventMetadata?.callerId === currentUserId
+                                    ? msg.eventMetadata?.callType === "video"
+                                      ? "Outgoing Video Call"
+                                      : "Outgoing Call"
+                                    : msg.eventMetadata?.callType === "video"
+                                    ? "Incoming Video Call"
+                                    : "Incoming Call"}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 mt-0.5">
+                                <span className="text-[11px] text-muted-foreground truncate">
+                                  {msg.eventMetadata?.status === "missed" ||
+                                  msg.eventMetadata?.status === "cancelled"
+                                    ? "Missed"
+                                    : msg.eventMetadata?.status === "rejected" ||
+                                      msg.eventMetadata?.status === "declined"
+                                    ? "Declined"
+                                    : msg.eventMetadata?.durationSeconds > 0
+                                    ? `Ended · ${formatDuration(msg.eventMetadata.durationSeconds)}`
+                                    : "Call Ended"}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+                                  {msg.time}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        </div>
+                      ) : msg.isSystemEvent ? (
                         <div className="flex items-center justify-center my-2 w-full">
-                          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-muted/60 text-muted-foreground text-[11px] max-w-md text-center border border-border/40">
+                          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-card text-muted-foreground text-[11px] max-w-md text-center border border-border/60 shadow-2xs">
                             <InfoIcon className="size-3 flex-shrink-0 text-primary" />
                             <span>{msg.content}</span>
                             {msg.time && (
@@ -9263,18 +9945,21 @@ export function UnifiedChatApp({
                           </div>
                         )}
 
-                        {/* Main Message Bubble */}
+                        {/* Main Message Bubble (Clean White Elevated Cards matching Reference Images) */}
                         <div
                           onContextMenu={(e) => handleContextMenu(e, msg)}
                           onTouchStart={(e) => handleTouchStart(e, msg)}
                           onTouchEnd={(e) => handleTouchEnd(e, msg)}
                           className={cn(
-                            "px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed break-words shadow-2xs relative select-text",
+                            "px-4 py-3 rounded-2xl text-xs leading-relaxed break-words shadow-2xs relative select-text transition-all",
                             msg.isDeletedForEveryone
                               ? "bg-muted/50 text-muted-foreground border border-dashed border-border italic"
-                              : isSent
-                              ? "bg-primary text-primary-foreground rounded-br-none"
-                              : "bg-muted/80 text-foreground border border-border/60 rounded-bl-none"
+                              : "bg-card text-foreground border border-border/70",
+                            activeSearchMatchId === msg.id &&
+                              "ring-2 ring-amber-400 border-amber-400 bg-amber-50/40 dark:bg-amber-950/20",
+                            inThreadMatchingIds.includes(msg.id) &&
+                              activeSearchMatchId !== msg.id &&
+                              "ring-1 ring-amber-300/60"
                           )}
                         >
                           {msg.isDeletedForEveryone ? (
@@ -9284,8 +9969,14 @@ export function UnifiedChatApp({
                             </div>
                           ) : (
                             <>
-                              {/* Message Content */}
-                              {msg.content}
+                              {/* Message Content or Interactive Google Maps Card */}
+                              {(() => {
+                                const parsedLocation = parseLocationFromMessage(msg);
+                                if (parsedLocation) {
+                                  return <LocationMessageCard location={parsedLocation} />;
+                                }
+                                return msg.content;
+                              })()}
 
                               {/* URL Previews */}
                               {msg.urlPreviews && msg.urlPreviews.length > 0 && (
@@ -9512,7 +10203,12 @@ export function UnifiedChatApp({
                           const pills = normalizeReactions(msg.reactions, currentUserId);
                           if (pills.length === 0) return null;
                           return (
-                            <div className="flex flex-wrap gap-1 mt-1">
+                            <div
+                              className={cn(
+                                "flex flex-wrap gap-1 -mt-2 relative z-10",
+                                isSent ? "justify-end pr-2" : "justify-end pr-2"
+                              )}
+                            >
                               {pills.map(({ emoji, count, hasReacted, users }) => (
                                 <Popover key={emoji}>
                                   <PopoverTrigger asChild>
@@ -9520,10 +10216,10 @@ export function UnifiedChatApp({
                                       type="button"
                                       data-testid={`reaction-pill-${emoji}`}
                                       className={cn(
-                                        "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] border transition-colors cursor-pointer",
+                                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] border shadow-xs transition-colors cursor-pointer",
                                         hasReacted
-                                          ? "bg-primary/10 dark:bg-primary text-primary dark:text-primary border-primary/30 dark:border-primary/30"
-                                          : "bg-muted/60 hover:bg-muted border-border text-foreground"
+                                          ? "bg-card text-foreground border-amber-400/60"
+                                          : "bg-card hover:bg-muted border-border text-foreground"
                                       )}
                                       title="Click to view who reacted"
                                     >
@@ -9647,9 +10343,9 @@ export function UnifiedChatApp({
                         {!msg.isDeletedForEveryone && (
                           <div
                             className={cn(
-                              "absolute -top-7 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5 bg-card/95 backdrop-blur-xs border border-border rounded-lg shadow-sm px-1 py-0.5 z-10",
+                              "absolute -top-8 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity flex items-center gap-0.5 bg-card/95 backdrop-blur-xs border border-border rounded-lg shadow-sm px-1 py-0.5 z-20",
                               isSent ? "right-0" : "left-0",
-                              reactionPickerMessageId === msg.id && "opacity-100"
+                              reactionPickerMessageId === msg.id && "opacity-100 pointer-events-auto"
                             )}
                           >
                             {/* Quick Emoji Reaction */}
@@ -9706,10 +10402,21 @@ export function UnifiedChatApp({
                               <CornerUpLeft className="size-3.5" />
                             </button>
 
+                            {/* Star */}
+                            <button
+                              type="button"
+                              onClick={() => handleToggleStar(msg.id)}
+                              className="p-1 hover:bg-muted rounded text-muted-foreground hover:text-amber-500 cursor-pointer"
+                              title="Star message"
+                            >
+                              <Star className="size-3.5" />
+                            </button>
+
                             {/* Pin */}
                             <button
+                              type="button"
                               onClick={() => handleTogglePin(msg.id)}
-                              className="p-1 hover:bg-muted rounded text-muted-foreground hover:text-foreground"
+                              className="p-1 hover:bg-muted rounded text-muted-foreground hover:text-foreground cursor-pointer"
                               title={msg.isPinned ? "Unpin message" : "Pin message"}
                             >
                               <Pin className="size-3.5" />
@@ -9718,52 +10425,67 @@ export function UnifiedChatApp({
                             {/* Dropdown for More Actions */}
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
-                                <button className="p-1 hover:bg-muted rounded text-muted-foreground hover:text-foreground">
+                                <button
+                                  type="button"
+                                  className="p-1 hover:bg-muted rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                                >
                                   <MoreVertical className="size-3.5" />
                                 </button>
                               </DropdownMenuTrigger>
-                              <DropdownMenuContent align={isSent ? "start" : "end"} className="w-44 font-sans">
+                              <DropdownMenuContent
+                                align={isSent ? "start" : "end"}
+                                className="w-48 p-1.5 rounded-2xl border border-border/80 bg-card text-card-foreground shadow-xl font-sans text-xs"
+                              >
                                 <DropdownMenuItem
+                                  className="rounded-xl px-2.5 py-2 gap-2 text-xs font-sans cursor-pointer"
+                                  onClick={() => handleToggleStar(msg.id)}
+                                >
+                                  <Star className="size-3.5 text-amber-500" /> Star Message
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  className="rounded-xl px-2.5 py-2 gap-2 text-xs font-sans cursor-pointer"
                                   onClick={() => {
                                     setForwardMessage(msg);
                                     setForwardTargetThreadId(activeThreadId);
                                   }}
                                 >
-                                  <Share2 className="size-3.5 mr-2" /> Forward
+                                  <Share2 className="size-3.5" /> Forward
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
+                                  className="rounded-xl px-2.5 py-2 gap-2 text-xs font-sans cursor-pointer"
                                   onClick={() => {
                                     navigator.clipboard.writeText(msg.content);
                                     toast.success("Copied to clipboard");
                                   }}
                                 >
-                                  <Copy className="size-3.5 mr-2" /> Copy Message
+                                  <Copy className="size-3.5" /> Copy Message
                                 </DropdownMenuItem>
 
                                 {isAuthor && (
                                   <DropdownMenuItem
+                                    className="rounded-xl px-2.5 py-2 gap-2 text-xs font-sans cursor-pointer"
                                     onClick={() => {
                                       setEditingMessage(msg);
                                       setEditingContent(msg.content);
                                     }}
                                   >
-                                    <Edit3 className="size-3.5 mr-2" /> Edit Message
+                                    <Edit3 className="size-3.5" /> Edit Message
                                   </DropdownMenuItem>
                                 )}
 
-                                <DropdownMenuSeparator />
+                                <DropdownMenuSeparator className="my-1" />
                                 <DropdownMenuItem
                                   onClick={() => handleDeleteMessage(msg.id, "me")}
-                                  className="text-destructive focus:text-destructive"
+                                  className="rounded-xl px-2.5 py-2 gap-2 text-xs font-sans text-destructive focus:text-destructive cursor-pointer"
                                 >
-                                  <Trash2 className="size-3.5 mr-2" /> Delete for Me
+                                  <Trash2 className="size-3.5" /> Delete for Me
                                 </DropdownMenuItem>
                                 {isAuthor && (
                                   <DropdownMenuItem
                                     onClick={() => handleDeleteMessage(msg.id, "everyone")}
-                                    className="text-destructive focus:text-destructive"
+                                    className="rounded-xl px-2.5 py-2 gap-2 text-xs font-sans text-destructive focus:text-destructive cursor-pointer"
                                   >
-                                    <Trash2 className="size-3.5 mr-2" /> Delete for Everyone
+                                    <Trash2 className="size-3.5" /> Delete for Everyone
                                   </DropdownMenuItem>
                                 )}
                               </DropdownMenuContent>
@@ -9807,7 +10529,7 @@ export function UnifiedChatApp({
               {/* Floating Context Action Menu (Desktop Right-Click & Mobile Long-Press) */}
               {contextMenuMessage && contextMenuPos && (
                 <div
-                  className="fixed inset-0 z-50 bg-black/10"
+                  className="fixed inset-0 z-50 bg-transparent"
                   onClick={() => {
                     setContextMenuMessage(null);
                     setContextMenuPos(null);
@@ -9819,96 +10541,134 @@ export function UnifiedChatApp({
                   }}
                 >
                   <div
+                    data-testid="message-context-menu"
                     style={{
-                      top: Math.min(contextMenuPos.y, typeof window !== "undefined" ? window.innerHeight - 250 : 400),
-                      left: Math.min(contextMenuPos.x, typeof window !== "undefined" ? window.innerWidth - 200 : 400),
+                      top: Math.max(12, Math.min(contextMenuPos.y, typeof window !== "undefined" ? window.innerHeight - 350 : 400)),
+                      left: Math.max(12, Math.min(contextMenuPos.x, typeof window !== "undefined" ? window.innerWidth - 230 : 400)),
                     }}
-                    className="absolute bg-popover text-popover-foreground border border-border shadow-xl rounded-xl p-1 w-48 font-sans z-50 text-xs"
+                    className="absolute w-52 rounded-2xl border border-border/80 bg-card text-card-foreground shadow-xl p-1.5 font-sans text-xs z-50 animate-in fade-in-0 zoom-in-95 duration-100"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground border-b border-border mb-1">
-                      Message Actions
+                    <div className="flex items-center justify-between px-2.5 py-2 border-b border-border/60 mb-1">
+                      <span className="text-xs font-semibold text-foreground">Message Actions</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenuMessage(null);
+                          setContextMenuPos(null);
+                        }}
+                        className="text-muted-foreground hover:text-foreground rounded-md p-0.5 cursor-pointer"
+                        aria-label="Close context menu"
+                      >
+                        <X className="size-3.5" />
+                      </button>
                     </div>
                     <button
+                      type="button"
                       onClick={() => {
                         setReplyingToMessage(contextMenuMessage);
                         setContextMenuMessage(null);
                         setContextMenuPos(null);
                       }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-accent rounded text-left transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-muted/70 rounded-xl text-left text-foreground font-medium transition-colors cursor-pointer"
                     >
-                      <CornerUpLeft className="size-3.5" /> Reply
+                      <CornerUpLeft className="size-3.5 text-muted-foreground" />
+                      <span>Reply</span>
                     </button>
                     <button
+                      type="button"
+                      onClick={() => {
+                        handleToggleStar(contextMenuMessage.id);
+                        setContextMenuMessage(null);
+                        setContextMenuPos(null);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-muted/70 rounded-xl text-left text-foreground font-medium transition-colors cursor-pointer"
+                    >
+                      <Star className="size-3.5 text-amber-500" />
+                      <span>Star Message</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         handleTogglePin(contextMenuMessage.id);
                         setContextMenuMessage(null);
                         setContextMenuPos(null);
                       }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-accent rounded text-left transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-muted/70 rounded-xl text-left text-foreground font-medium transition-colors cursor-pointer"
                     >
-                      <Pin className="size-3.5" /> {contextMenuMessage.isPinned ? "Unpin Message" : "Pin Message"}
+                      <Pin className="size-3.5 text-muted-foreground" />
+                      <span>{contextMenuMessage.isPinned ? "Unpin Message" : "Pin Message"}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setForwardMessage(contextMenuMessage);
                         setForwardTargetThreadId(activeThreadId);
                         setContextMenuMessage(null);
                         setContextMenuPos(null);
                       }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-accent rounded text-left transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-muted/70 rounded-xl text-left text-foreground font-medium transition-colors cursor-pointer"
                     >
-                      <Share2 className="size-3.5" /> Forward
+                      <Share2 className="size-3.5 text-muted-foreground" />
+                      <span>Forward</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         navigator.clipboard.writeText(contextMenuMessage.content);
                         toast.success("Copied to clipboard");
                         setContextMenuMessage(null);
                         setContextMenuPos(null);
                       }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-accent rounded text-left transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-muted/70 rounded-xl text-left text-foreground font-medium transition-colors cursor-pointer"
                     >
-                      <Copy className="size-3.5" /> Copy Message
+                      <Copy className="size-3.5 text-muted-foreground" />
+                      <span>Copy Message</span>
                     </button>
                     {(contextMenuMessage.senderId === currentUserId ||
                       (currentUser as any)?.id === contextMenuMessage.senderId) &&
                       !contextMenuMessage.isDeletedForEveryone && (
                         <button
+                          type="button"
                           onClick={() => {
                             setEditingMessage(contextMenuMessage);
                             setEditingContent(contextMenuMessage.content);
                             setContextMenuMessage(null);
                             setContextMenuPos(null);
                           }}
-                          className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-accent rounded text-left transition-colors cursor-pointer"
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-muted/70 rounded-xl text-left text-foreground font-medium transition-colors cursor-pointer"
                         >
-                          <Edit3 className="size-3.5" /> Edit Message
+                          <Edit3 className="size-3.5 text-muted-foreground" />
+                          <span>Edit Message</span>
                         </button>
                       )}
-                    <div className="border-t border-border my-1" />
+                    <div className="border-t border-border/60 my-1" />
                     <button
+                      type="button"
                       onClick={() => {
                         handleDeleteMessage(contextMenuMessage.id, "me");
                         setContextMenuMessage(null);
                         setContextMenuPos(null);
                       }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-destructive/10 text-destructive rounded text-left transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-destructive/10 text-destructive rounded-xl text-left font-medium transition-colors cursor-pointer"
                     >
-                      <Trash2 className="size-3.5" /> Delete for Me
+                      <Trash2 className="size-3.5" />
+                      <span>Delete for Me</span>
                     </button>
                     {(contextMenuMessage.senderId === currentUserId ||
                       (currentUser as any)?.id === contextMenuMessage.senderId) &&
                       !contextMenuMessage.isDeletedForEveryone && (
                         <button
+                          type="button"
                           onClick={() => {
                             handleDeleteMessage(contextMenuMessage.id, "everyone");
                             setContextMenuMessage(null);
                             setContextMenuPos(null);
                           }}
-                          className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-destructive/10 text-destructive rounded text-left transition-colors cursor-pointer"
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-destructive/10 text-destructive rounded-xl text-left font-medium transition-colors cursor-pointer"
                         >
-                          <Trash2 className="size-3.5" /> Delete for Everyone
+                          <Trash2 className="size-3.5" />
+                          <span>Delete for Everyone</span>
                         </button>
                       )}
                   </div>
@@ -10168,6 +10928,27 @@ export function UnifiedChatApp({
                   <Send className="size-4.5 ml-0.5" />
                 </button>
               </div>
+            ) : activeConversationItem?.isBlocked && activeThreadType === "direct" ? (
+              <div
+                data-testid="banner-blocked-user"
+                className="mx-5 mb-4 px-4 py-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-xs flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400 font-medium">
+                  <ShieldBan className="size-4 shrink-0" />
+                  <span>You have blocked {activeThreadTitle}. Unblock to resume messaging.</span>
+                </div>
+                {activeTargetUserId && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleBlockUser(activeTargetUserId, false)}
+                    className="h-7 text-xs shrink-0"
+                  >
+                    Unblock
+                  </Button>
+                )}
+              </div>
             ) : activeThreadType === "group" &&
               activeGroup?.isAnnouncementOnly &&
               activeGroup.ownerId !== currentUserId &&
@@ -10176,16 +10957,16 @@ export function UnifiedChatApp({
               ) ? (
               <div
                 data-testid="banner-announcement-only"
-                className="p-3 border-t border-border bg-muted/40 text-center text-xs text-muted-foreground flex items-center justify-center gap-2"
+                className="mx-5 mb-4 p-3 rounded-2xl border border-border bg-muted/40 text-center text-xs text-muted-foreground flex items-center justify-center gap-2"
               >
                 <LockIcon className="size-3.5 text-primary shrink-0" />
                 <span>Announcement-only channel — only group admins and moderators can post messages.</span>
               </div>
             ) : (
-              <div className="p-2 sm:p-3 border-t border-border bg-card flex items-center gap-1 sm:gap-2 relative">
+              <div className="px-5 pb-4 pt-2 bg-slate-50/75 dark:bg-muted/20 relative">
                 {/* Mentions Autocomplete Popover */}
                 {mentionQuery !== null && activeThreadType === "group" && activeGroup && (
-                  <div className="absolute bottom-14 left-12 bg-popover text-popover-foreground border border-border rounded-xl shadow-xl p-1 w-64 z-50 text-xs font-sans">
+                  <div className="absolute bottom-18 left-12 bg-popover text-popover-foreground border border-border rounded-xl shadow-xl p-1 w-64 z-50 text-xs font-sans">
                     <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider border-b mb-1">
                       Mention Colleague
                     </div>
@@ -10224,134 +11005,214 @@ export function UnifiedChatApp({
                   </div>
                 )}
 
-                {/* Attach File Dropdown (Device + Media Library) */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer"
-                      title="Attach files (Device or Media Library)"
-                    >
-                      <Paperclip className="size-4.5" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-52 font-sans text-xs">
-                    <DropdownMenuItem
-                      onClick={() => chatFileInputRef.current?.click()}
-                      className="gap-2 cursor-pointer"
-                    >
-                      <Upload className="size-3.5 text-primary" />
-                      <span>Upload from Device</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setMediaPickerPurpose("composer");
-                        setMediaPickerOpen(true);
-                      }}
-                      className="gap-2 cursor-pointer"
-                    >
-                      <ImageIcon className="size-3.5 text-primary" />
-                      <span>Choose from Media Library</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-
-                <input
-                  ref={chatFileInputRef}
-                  type="file"
-                  multiple
-                  className="hidden"
-                  data-testid="chat-file-input"
-                  onChange={(e) => {
-                    if (e.target.files) handleFilesSelected(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-
-                {/* Create Poll Button */}
-                <button
-                  type="button"
-                  onClick={() => setCreatePollOpen(true)}
-                  className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer"
-                  title="Create a Poll"
+                {/* Floating Pill Composer Card matching Images 1 & 5 (3 Left Icons + Input + Clean Amber Send) */}
+                <div
+                  data-testid="chat-floating-composer"
+                  className="rounded-2xl bg-card border border-border/80 shadow-xs px-3 py-1.5 flex items-center gap-1 sm:gap-1.5"
                 >
-                  <BarChart2 className="size-4.5" />
-                </button>
+                  {/* 1. Emoji Inserter */}
+                  <Popover open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen}>
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="btn-composer-emoji"
+                        className="size-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer shrink-0"
+                        title="Insert emoji"
+                        aria-label="Insert emoji"
+                      >
+                        <Smile className="size-4.5" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      side="top"
+                      align="start"
+                      className="p-0 border-none bg-transparent shadow-none w-auto z-50 mb-1"
+                    >
+                      <EmojiPicker
+                        onSelectEmoji={(emoji) => {
+                          setMessageInput((prev) => prev + ` ${emoji} `);
+                          setEmojiPickerOpen(false);
+                        }}
+                        onClose={() => setEmojiPickerOpen(false)}
+                      />
+                    </PopoverContent>
+                  </Popover>
 
-                {/* Input Field */}
-                <Input
-                  data-no-autosave="true"
-                  value={messageInput}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setMessageInput(val);
-                    if (activeThreadType === "group") {
-                      const lastWord = val.split(/\s+/).pop() || "";
-                      if (lastWord.startsWith("@")) {
-                        setMentionQuery(lastWord.slice(1));
-                      } else {
-                        setMentionQuery(null);
+                  {/* 2. Image Upload / Gallery Button */}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="btn-composer-image"
+                        className="size-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer shrink-0"
+                        title="Send image or pick from gallery"
+                        aria-label="Attach image"
+                      >
+                        <ImageIcon className="size-4.5" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      side="top"
+                      align="start"
+                      className="w-56 p-1.5 rounded-2xl border border-border/80 bg-card text-card-foreground shadow-xl font-sans text-xs"
+                    >
+                      <DropdownMenuItem
+                        onClick={() => chatImageInputRef.current?.click()}
+                        className="rounded-xl px-2.5 py-2 gap-2.5 font-sans cursor-pointer"
+                      >
+                        <ImageIcon className="size-3.5 text-primary" />
+                        <span>Upload Photo / Image</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setMediaPickerPurpose("composer");
+                          setMediaPickerOpen(true);
+                        }}
+                        className="rounded-xl px-2.5 py-2 gap-2.5 font-sans cursor-pointer"
+                      >
+                        <FolderOpen className="size-3.5 text-primary" />
+                        <span>Choose from Media Library</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  {/* 3. Attach / Paperclip Menu (Files, Voice Note, Poll) */}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="btn-composer-attach"
+                        className="size-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer shrink-0"
+                        title="Attach file, voice note or poll"
+                        aria-label="Attach file"
+                      >
+                        <Paperclip className="size-4.5" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      side="top"
+                      align="start"
+                      className="w-56 p-1.5 rounded-2xl border border-border/80 bg-card text-card-foreground shadow-xl font-sans text-xs"
+                    >
+                      <DropdownMenuItem
+                        onClick={() => chatFileInputRef.current?.click()}
+                        className="rounded-xl px-2.5 py-2 gap-2.5 font-sans cursor-pointer"
+                      >
+                        <Upload className="size-3.5 text-primary" />
+                        <span>Upload File from Device</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={startVoiceRecording}
+                        className="rounded-xl px-2.5 py-2 gap-2.5 font-sans cursor-pointer"
+                      >
+                        <Mic className="size-3.5 text-rose-500" />
+                        <span>Record Voice Note</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        data-testid="btn-attach-transcribe"
+                        onClick={handleVoiceTranscribeToComposer}
+                        className="rounded-xl px-2.5 py-2 gap-2.5 font-sans cursor-pointer"
+                      >
+                        <Mic className={cn("size-3.5 text-primary", isTranscribingVoice && "animate-pulse text-rose-500")} />
+                        <span>{isTranscribingVoice ? "Listening (Dictation)..." : "Voice Transcribe (Dictate)"}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => setCreatePollOpen(true)}
+                        className="rounded-xl px-2.5 py-2 gap-2.5 font-sans cursor-pointer"
+                      >
+                        <BarChart2 className="size-3.5 text-amber-500" />
+                        <span>Create Poll</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        data-testid="btn-attach-location"
+                        onClick={() => setLocationPickerOpen(true)}
+                        className="rounded-xl px-2.5 py-2 gap-2.5 font-sans cursor-pointer"
+                      >
+                        <MapPin className="size-3.5 text-emerald-500" />
+                        <span>Send Location</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  <input
+                    ref={chatImageInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    data-testid="chat-image-input"
+                    onChange={(e) => {
+                      if (e.target.files) handleFilesSelected(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+
+                  <input
+                    ref={chatFileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    data-testid="chat-file-input"
+                    onChange={(e) => {
+                      if (e.target.files) handleFilesSelected(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+
+                  {/* Borderless Composer Input */}
+                  <Input
+                    data-no-autosave="true"
+                    value={messageInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMessageInput(val);
+                      if (activeThreadType === "group") {
+                        const lastWord = val.split(/\s+/).pop() || "";
+                        if (lastWord.startsWith("@")) {
+                          setMentionQuery(lastWord.slice(1));
+                        } else {
+                          setMentionQuery(null);
+                        }
                       }
+                    }}
+                    onKeyDown={handleKeyDown}
+                    placeholder={
+                      activeThreadType === "group"
+                        ? "Send Your Message ... (@ to mention)"
+                        : "Send Your Message ..."
                     }
-                  }}
-                  onKeyDown={handleKeyDown}
-                  placeholder={
-                    activeThreadType === "group"
-                      ? "Type a message... (Use @ to mention group members)"
-                      : "Type your message... (Paste images or drag files directly)"
-                  }
-                  className="flex-1 text-xs h-9 bg-muted/30 border-border/80 rounded-full px-4 focus-visible:ring-primary font-sans"
-                />
+                    className="flex-1 text-xs h-9 bg-transparent border-0 shadow-none px-2 focus-visible:ring-0 focus-visible:ring-offset-0 font-sans"
+                  />
 
-                {/* Emoji Inserter */}
-                <Popover open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen}>
-                  <PopoverTrigger asChild>
-                    <button
-                      type="button"
-                      className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer"
-                      title="Insert emoji"
-                    >
-                      <Smile className="size-4.5" />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverContent
-                    side="top"
-                    align="end"
-                    className="p-0 border-none bg-transparent shadow-none w-auto z-50 mb-1"
+                  {/* Schedule Message Button directly inside Composer (enter text -> pick time -> send) */}
+                  <button
+                    type="button"
+                    data-testid="btn-composer-schedule"
+                    onClick={() => setScheduleMsgOpen(true)}
+                    className="size-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-muted/60 transition-colors cursor-pointer shrink-0"
+                    title="Schedule Message for Later"
+                    aria-label="Schedule Message"
                   >
-                    <EmojiPicker
-                      onSelectEmoji={(emoji) => {
-                        setMessageInput((prev) => prev + ` ${emoji} `);
-                        setEmojiPickerOpen(false);
-                      }}
-                      onClose={() => setEmojiPickerOpen(false)}
-                    />
-                  </PopoverContent>
-                </Popover>
+                    <CalendarClock className="size-4" />
+                  </button>
 
-                {/* Voice Note Button */}
-                <button
-                  type="button"
-                  onClick={startVoiceRecording}
-                  className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer"
-                  title="Record voice note"
-                >
-                  <Mic className="size-4.5" />
-                </button>
-
-                {/* Send Button */}
-                <Button
-                  onClick={handleSendMessage}
-                  disabled={isSending || (!messageInput.trim() && composerAttachments.length === 0)}
-                  size="sm"
-                  className="rounded-full size-8.5 p-0 bg-primary hover:bg-primary text-primary-foreground cursor-pointer shadow-xs disabled:opacity-50"
-                >
-                  {isSending ? (
-                    <RefreshCw className="size-4 animate-spin" />
-                  ) : (
-                    <Send className="size-4" />
-                  )}
-                </Button>
+                  {/* Clean Golden Amber Send Button matching Images 1 & 5 */}
+                  <button
+                    type="button"
+                    data-testid="btn-composer-send"
+                    onClick={handleSendMessage}
+                    disabled={isSending || (!messageInput.trim() && composerAttachments.length === 0)}
+                    className="size-9 rounded-xl inline-flex items-center justify-center hover:bg-muted/50 cursor-pointer disabled:opacity-40 transition-transform active:scale-95 shrink-0"
+                    title="Send message"
+                    aria-label="Send message"
+                  >
+                    {isSending ? (
+                      <RefreshCw className="size-4 animate-spin text-amber-500" />
+                    ) : (
+                      <Send className="size-4.5 fill-amber-400 text-amber-500" />
+                    )}
+                  </button>
+                </div>
               </div>
             )}
           </>
@@ -11024,11 +11885,15 @@ export function UnifiedChatApp({
                               <MoreVertical className="size-3.5" />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-44 font-sans text-xs">
-                            <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground border-b mb-1">
+                          <DropdownMenuContent
+                            align="end"
+                            className="w-48 p-1.5 rounded-2xl border border-border/80 bg-card text-card-foreground shadow-xl font-sans text-xs"
+                          >
+                            <div className="px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground border-b border-border/60 mb-1">
                               Manage Member
                             </div>
                             <DropdownMenuItem
+                              className="rounded-xl px-2.5 py-2 font-sans cursor-pointer"
                               onClick={() =>
                                 changeMemberRoleMutation.mutate({
                                   groupId: activeGroup.id,
@@ -11041,6 +11906,7 @@ export function UnifiedChatApp({
                               {m.role === "admin" ? "Demote to Member" : "Promote to Admin"}
                             </DropdownMenuItem>
                             <DropdownMenuItem
+                              className="rounded-xl px-2.5 py-2 font-sans cursor-pointer"
                               onClick={() =>
                                 changeMemberRoleMutation.mutate({
                                   groupId: activeGroup.id,
@@ -11054,6 +11920,7 @@ export function UnifiedChatApp({
                             </DropdownMenuItem>
                             {isCurrentMemberOwner && (
                               <DropdownMenuItem
+                                className="rounded-xl px-2.5 py-2 font-sans cursor-pointer"
                                 onClick={() => {
                                   setSelectedNewOwnerId(m.userId);
                                   setTransferOwnershipOpen(true);
@@ -11063,9 +11930,9 @@ export function UnifiedChatApp({
                                 Transfer Ownership
                               </DropdownMenuItem>
                             )}
-                            <DropdownMenuSeparator />
+                            <DropdownMenuSeparator className="my-1" />
                             <DropdownMenuItem
-                              className="text-destructive focus:text-destructive"
+                              className="rounded-xl px-2.5 py-2 font-sans text-destructive focus:text-destructive cursor-pointer"
                               onClick={() =>
                                 removeMemberMutation.mutate({
                                   groupId: activeGroup.id,
@@ -11078,13 +11945,13 @@ export function UnifiedChatApp({
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
-                      )}
-                    </div>
-                  );
-                })}
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
           {/* TAB 3: ACTIVITY (SYSTEM EVENTS) */}
           {infoTab === "activity" && activeGroup && (
@@ -11182,7 +12049,6 @@ export function UnifiedChatApp({
       <Dialog open={newChatOpen} onOpenChange={setNewChatOpen}>
         <DialogContent
           className="sm:max-w-[420px] font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="font-sans">Start New Direct Chat</DialogTitle>
@@ -11245,7 +12111,6 @@ export function UnifiedChatApp({
       <Dialog open={createGroupOpen} onOpenChange={setCreateGroupOpen}>
         <DialogContent
           className="sm:max-w-[460px] font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="font-sans">Create Chat Group</DialogTitle>
@@ -11613,7 +12478,6 @@ export function UnifiedChatApp({
       >
         <DialogContent
           className="sm:max-w-[460px] font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="font-sans flex items-center justify-between">
@@ -11807,7 +12671,6 @@ export function UnifiedChatApp({
       <Dialog open={preCallModalOpen} onOpenChange={(open) => !open && closePreCallModal()}>
         <DialogContent
           className="sm:max-w-md font-sans text-center"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="font-sans flex items-center justify-center gap-2">
@@ -11824,19 +12687,27 @@ export function UnifiedChatApp({
               <div className="w-full p-4 rounded-lg bg-destructive/10 dark:bg-destructive/40 border border-destructive/30 dark:border-destructive/30 text-destructive dark:text-destructive text-xs text-left space-y-2">
                 <div className="flex items-center gap-2 font-semibold text-destructive dark:text-destructive">
                   <AlertCircle className="size-4 shrink-0" />
-                  <span>Microphone or Camera Permission Blocked</span>
+                  <span>
+                    {preCallErrorReason === "not_found"
+                      ? "No Camera or Microphone Detected"
+                      : "Microphone or Camera Permission Blocked"}
+                  </span>
                 </div>
                 <p className="text-[11px] leading-relaxed">
-                  Your browser has blocked media device access. Please click the permissions icon (padlock) in your browser address bar, set Camera and Microphone to &quot;Allow&quot;, and retry.
+                  {preCallErrorReason === "not_found"
+                    ? "No physical audio or video input device was found on this device. You can plug in a headset/webcam and retry, or start the call in listen, screen-share & room-chat mode."
+                    : 'Your browser has blocked media device access. Please click the permissions icon (padlock) in your browser address bar, set Camera and Microphone to "Allow", and retry.'}
                 </p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="text-xs h-7 mt-1 border-destructive/30 text-destructive hover:bg-destructive/10 dark:hover:bg-destructive/50"
-                  onClick={retryPreCallPermission}
-                >
-                  <RefreshCw className="size-3 mr-1" /> Retry Permissions
-                </Button>
+                <div className="flex items-center gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-xs h-7 border-destructive/30 text-destructive hover:bg-destructive/10 dark:hover:bg-destructive/50"
+                    onClick={retryPreCallPermission}
+                  >
+                    <RefreshCw className="size-3 mr-1" /> Retry Permissions
+                  </Button>
+                </div>
               </div>
             ) : preCallType === "video" ? (
               <div className="w-full h-52 bg-background rounded-xl relative overflow-hidden flex items-center justify-center border border-border">
@@ -12034,30 +12905,51 @@ export function UnifiedChatApp({
             </div>
           </div>
 
-          <DialogFooter className="font-sans flex items-center justify-between sm:justify-between pt-2 border-t">
+          <DialogFooter className="font-sans flex items-center justify-between sm:justify-between pt-2 border-t gap-2">
             <Button variant="outline" size="sm" onClick={closePreCallModal}>
               Cancel
             </Button>
-            <Button
-              size="sm"
-              className="bg-success hover:bg-success text-success-foreground font-sans flex items-center gap-1.5"
-              disabled={preCallPermissionState === "denied"}
-              onClick={() => {
-                if (preCallTarget) {
-                  const target = preCallTarget;
-                  const type = preCallType;
-                  const stream = preCallStream;
-                  const muted = preCallMicMuted;
-                  const vidOff = preCallVideoOff;
-                  setPreCallModalOpen(false);
-                  setPreCallStream(null);
-                  startActualCall(type, target.targetUserId, target.name, target.phone || "", target.email || "", stream, muted, vidOff, target.avatarUrl);
-                }
-              }}
-            >
-              <Phone className="size-3.5" />
-              <span>Start {preCallType === "video" ? "Video" : "Voice"} Call</span>
-            </Button>
+            {preCallPermissionState === "denied" ? (
+              <Button
+                size="sm"
+                data-testid="btn-start-call-no-media"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground font-sans flex items-center gap-1.5"
+                onClick={() => {
+                  if (preCallTarget) {
+                    const target = preCallTarget;
+                    const type = preCallType;
+                    setPreCallModalOpen(false);
+                    setPreCallStream(null);
+                    startActualCall(type, target.targetUserId, target.name, target.phone || "", target.email || "", null, true, true, target.avatarUrl, true);
+                  }
+                }}
+              >
+                <Phone className="size-3.5" />
+                <span>Start Without {preCallType === "video" ? "Camera/Mic" : "Mic"}</span>
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                data-testid="btn-start-call-confirm"
+                className="bg-success hover:bg-success text-success-foreground font-sans flex items-center gap-1.5"
+                disabled={preCallPermissionState === "checking"}
+                onClick={() => {
+                  if (preCallTarget) {
+                    const target = preCallTarget;
+                    const type = preCallType;
+                    const stream = preCallStream;
+                    const muted = preCallMicMuted;
+                    const vidOff = preCallVideoOff;
+                    setPreCallModalOpen(false);
+                    setPreCallStream(null);
+                    startActualCall(type, target.targetUserId, target.name, target.phone || "", target.email || "", stream, muted, vidOff, target.avatarUrl, false);
+                  }
+                }}
+              >
+                <Phone className="size-3.5" />
+                <span>Start {preCallType === "video" ? "Video" : "Voice"} Call</span>
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -12082,10 +12974,9 @@ export function UnifiedChatApp({
             callSummary
               ? "sm:max-w-md bg-card text-foreground p-6 shadow-2xl rounded-2xl border border-border"
               : activeCallType === "video"
-              ? "max-w-6xl w-[96vw] h-[92vh] sm:max-w-6xl p-2 sm:p-4 rounded-xl border border-border-color bg-white dark:bg-card text-foreground shadow-2xl flex flex-col justify-between overflow-hidden"
-              : "max-w-3xl w-[94vw] h-[86vh] sm:max-w-3xl p-2 sm:p-4 rounded-xl border border-border-color bg-white dark:bg-card text-foreground shadow-2xl flex flex-col justify-between overflow-hidden"
+              ? "max-w-6xl w-[95vw] h-[90vh] sm:max-w-6xl p-4 sm:p-5 rounded-3xl border border-border/70 bg-card text-foreground shadow-2xl flex flex-col justify-between overflow-hidden"
+              : "max-w-3xl w-[94vw] h-[86vh] sm:max-w-3xl p-4 rounded-3xl border border-border/70 bg-card text-foreground shadow-2xl flex flex-col justify-between overflow-hidden"
           )}
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           {callSummary ? (
             /* PHASE C1 CALL SUMMARY & END SCREEN */
@@ -12205,6 +13096,11 @@ export function UnifiedChatApp({
                 targetAvatar={activeCallTargetAvatar}
                 targetPhone={activeCallTargetPhone}
                 targetEmail={activeCallTargetEmail}
+                targetDesignation={participantProfile?.designation || activeContact?.designation || "Team Member"}
+                currentUserId={currentUserId}
+                currentUserName={(currentUser as any)?.profile?.fullName || (currentUser as any)?.name || "You"}
+                currentUserAvatar={(currentUser as any)?.profile?.avatarUrl || (currentUser as any)?.avatarUrl || null}
+                currentUserDesignation={(currentUser as any)?.designation || (currentUser as any)?.position || "Host"}
                 callDurationSeconds={callDurationSeconds}
                 callStatus={callStatus}
                 networkQuality={networkQuality}
@@ -12226,6 +13122,37 @@ export function UnifiedChatApp({
                 isCallFullscreen={isCallFullscreen}
                 isReconnecting={isReconnecting}
                 peerReconnecting={peerReconnecting}
+                isRecording={isCallRecording}
+                recordingSeconds={callRecordingSeconds}
+                onToggleRecording={toggleCallRecording}
+                contacts={contacts.map((c) => ({
+                  userId: c.userId || c.id,
+                  name: cleanPersonName(c.name || "Colleague"),
+                  email: c.email || undefined,
+                  avatarUrl: c.avatarUrl || null,
+                  designation: c.designation || undefined,
+                }))}
+                onInviteColleague={handleInviteColleagueToCall}
+                roomMessages={allMessages
+                  .filter((m) => !m.isSystemEvent && !m.isDeletedForEveryone)
+                  .slice(-20)
+                  .map((m) => ({
+                    id: m.id,
+                    senderId: m.senderId,
+                    senderName: m.senderName,
+                    senderAvatar: m.senderAvatar || null,
+                    content: m.content,
+                    time: m.time || "",
+                    isLocal: m.senderId === currentUserId,
+                  }))}
+                onSendRoomMessage={handleSendRoomChatMessage}
+                onRoomTyping={(typing) => {
+                  const sock = getSocketClient();
+                  if (sock?.connected && activeThreadId) {
+                    sock.emit("chat:typing", { threadId: activeThreadId, isTyping: typing });
+                  }
+                }}
+                isPeerTypingInRoom={isUserTyping}
                 onToggleMute={toggleMute}
                 onToggleHold={toggleHold}
                 onToggleVideo={toggleVideo}
@@ -12492,7 +13419,6 @@ export function UnifiedChatApp({
       <Dialog open={inCallSettingsOpen} onOpenChange={setInCallSettingsOpen}>
         <DialogContent
           className="sm:max-w-md font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="font-sans flex items-center gap-2">
@@ -12626,7 +13552,6 @@ export function UnifiedChatApp({
         <Dialog open={!!busyStateData} onOpenChange={() => setBusyStateData(null)}>
           <DialogContent
             className="sm:max-w-sm font-sans text-center"
-            style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
           >
             <div className="py-4 flex flex-col items-center font-sans space-y-3">
               <div className="size-16 rounded-full bg-warning/15 dark:bg-warning/60 text-warning dark:text-warning flex items-center justify-center shadow-inner">
@@ -12769,7 +13694,6 @@ export function UnifiedChatApp({
       <Dialog open={createPollOpen} onOpenChange={setCreatePollOpen}>
         <DialogContent
           className="sm:max-w-md font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="font-sans flex items-center gap-2">
@@ -13016,7 +13940,6 @@ export function UnifiedChatApp({
       <Dialog open={!!editingMessage} onOpenChange={() => setEditingMessage(null)}>
         <DialogContent
           className="sm:max-w-md font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="font-sans">Edit Message</DialogTitle>
@@ -13054,7 +13977,6 @@ export function UnifiedChatApp({
       >
         <DialogContent
           className="sm:max-w-lg font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="font-sans flex items-center justify-between">
@@ -13332,7 +14254,6 @@ export function UnifiedChatApp({
           >
             <DialogContent
               className="sm:max-w-4xl max-w-[95vw] h-[85vh] max-h-[85vh] p-0 overflow-hidden flex flex-col bg-background border shadow-2xl font-sans"
-              style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
             >
               {/* Header */}
               <div className="flex items-center justify-between px-4 py-2.5 border-b bg-muted/40 flex-shrink-0">
@@ -13521,7 +14442,6 @@ export function UnifiedChatApp({
         <Dialog open={!!viewCallerDetails} onOpenChange={() => setViewCallerDetails(null)}>
           <DialogContent
             className="sm:max-w-md font-sans"
-            style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
           >
             <DialogHeader>
               <DialogTitle className="text-base font-bold font-sans">Caller Details</DialogTitle>
@@ -13616,7 +14536,6 @@ export function UnifiedChatApp({
       <Dialog open={scheduleMeetingOpen} onOpenChange={setScheduleMeetingOpen}>
         <DialogContent
           className="sm:max-w-lg font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="text-base font-bold font-sans flex items-center gap-2">
@@ -13787,7 +14706,6 @@ export function UnifiedChatApp({
       <Dialog open={transferOwnershipOpen} onOpenChange={setTransferOwnershipOpen}>
         <DialogContent
           className="sm:max-w-md font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="text-base font-bold font-sans">Transfer Group Ownership</DialogTitle>
@@ -13846,7 +14764,6 @@ export function UnifiedChatApp({
       <Dialog open={leaveGroupOpen} onOpenChange={setLeaveGroupOpen}>
         <DialogContent
           className="sm:max-w-md font-sans"
-          style={{ fontFamily: '"Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}
         >
           <DialogHeader>
             <DialogTitle className="text-base font-bold font-sans">Leave Group</DialogTitle>
@@ -13902,6 +14819,37 @@ export function UnifiedChatApp({
           })()}
         </DialogContent>
       </Dialog>
+
+      {/* Google Maps Location Picker Modal */}
+      <LocationPickerDialog
+        open={locationPickerOpen}
+        onOpenChange={setLocationPickerOpen}
+        onSendLocation={handleSendLocation}
+        isSending={isSendingLocation}
+      />
+
+      {/* Relocated Flow Modals: Schedule Message (Composer), Disappearing (Conversation Settings), Starred */}
+      <ScheduleMessageDialog
+        open={scheduleMsgOpen}
+        onOpenChange={setScheduleMsgOpen}
+        threadId={activeThreadId}
+        recipientLabel={activeGroup?.name || activeThreadTitle}
+        initialContent={messageInput}
+        onScheduled={() => {
+          setMessageInput("");
+          setScheduleMsgOpen(false);
+        }}
+      />
+
+      <DisappearingMessagesDialog
+        open={disappearOpen}
+        onOpenChange={setDisappearOpen}
+        threadId={activeThreadId}
+        threadTitle={activeGroup?.name || activeThreadTitle}
+        currentTtlSeconds={activeConversationItem?.disappearingTtlSeconds || 0}
+      />
+
+      <StarredMessagesDialog open={starredOpen} onOpenChange={setStarredOpen} />
     </div>
   );
 }

@@ -2,13 +2,18 @@ import { Router, Response, NextFunction } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
+import { resolveTenantId } from "../lib/tenant";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { enforceIdempotency } from "../middleware/idempotency.middleware";
+import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service";
+import { EcosystemDispatchService } from "../services/ecosystem/ecosystem-dispatch.service";
+import { autoPostSaleToLedger } from "../services/ledger-posting.service";
 
 export const projectsRouter = Router();
 
-// Enforce Request-Scoped Tenant Context on all project endpoints
-projectsRouter.use(requireAuth, resolveTenantContext);
+// Enforce Request-Scoped Tenant Context + Core Module gating on all project endpoints
+projectsRouter.use(requireAuth, resolveTenantContext, requireCoreModule("projects"));
 
 // ==========================================
 // PROJECTS API (Relational MySQL backed)
@@ -17,7 +22,8 @@ projectsRouter.use(requireAuth, resolveTenantContext);
 // GET /api/projects - List all projects for tenant
 projectsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const pagination = parsePaginationParams(req, "createdAt", 20);
 
     const [total, dbProjects] = await Promise.all([
@@ -275,7 +281,8 @@ projectsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => 
 // GET /api/projects/kanban-state - Retrieve shared board state for tenant
 projectsRouter.get("/kanban-state", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const slug = `system-kanban-state-${tenantId}`;
     const page = await prisma.cmsPage.findUnique({ where: { slug } });
     if (!page?.content) {
@@ -291,7 +298,8 @@ projectsRouter.get("/kanban-state", requireAuth, async (req: AuthRequest, res: R
 // PUT /api/projects/kanban-state - Persist shared board state for tenant
 projectsRouter.put("/kanban-state", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const slug = `system-kanban-state-${tenantId}`;
     const state = req.body.state ?? req.body.boardData;
     if (!state) {
@@ -320,7 +328,8 @@ projectsRouter.put("/kanban-state", requireAuth, async (req: AuthRequest, res: R
 // GET /api/projects/pipeline-state - Retrieve shared pipeline state for tenant
 projectsRouter.get("/pipeline-state", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const slug = `system-pipeline-state-${tenantId}`;
     const page = await prisma.cmsPage.findUnique({ where: { slug } });
     if (!page?.content) {
@@ -336,7 +345,8 @@ projectsRouter.get("/pipeline-state", requireAuth, async (req: AuthRequest, res:
 // PUT /api/projects/pipeline-state - Persist shared pipeline state for tenant
 projectsRouter.put("/pipeline-state", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const slug = `system-pipeline-state-${tenantId}`;
     const state = req.body.state ?? req.body.pipelineData;
     if (!state) {
@@ -432,7 +442,8 @@ projectsRouter.get("/templates", requireAuth, async (req: AuthRequest, res: Resp
 // POST /api/projects/from-template - Instantiate a new project from a selected template
 projectsRouter.post("/from-template", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { templateCode, name, clientName, budget, startDate } = req.body;
 
     const template = STANDARD_PROJECT_TEMPLATES.find((t) => t.code === templateCode || t.id === templateCode);
@@ -497,7 +508,8 @@ projectsRouter.post("/from-template", requireAuth, async (req: AuthRequest, res:
 // POST /api/projects - Create project
 projectsRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { name, description } = req.body;
 
     if (!name || !name.trim()) {
@@ -529,7 +541,8 @@ projectsRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) =>
 // DELETE /api/projects/:id - Delete project & tasks
 projectsRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
 
     const result = await prisma.project.deleteMany({
@@ -550,7 +563,8 @@ projectsRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Respons
 // GET /api/projects/tasks - List tasks across projects with filtering
 projectsRouter.get("/tasks", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { status, priority, assignedTo, search } = req.query;
 
     const where: any = { tenantId };
@@ -597,7 +611,8 @@ projectsRouter.get("/tasks", requireAuth, async (req: AuthRequest, res: Response
 // POST /api/projects/tasks - Create task directly (for global task board)
 projectsRouter.post("/tasks", requireAuth, enforceIdempotency, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { title, description, priority, assignee, dueDate, status, projectId } = req.body;
 
     if (!title || !title.trim()) {
@@ -660,7 +675,8 @@ projectsRouter.post("/tasks", requireAuth, enforceIdempotency, async (req: AuthR
 projectsRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   if (req.params.id === "teams") return next();
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
 
     let project = await prisma.project.findFirst({
@@ -809,7 +825,8 @@ projectsRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response, 
 // PUT /api/projects/:id - Update project fields
 projectsRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
     const body = req.body;
 
@@ -864,7 +881,8 @@ projectsRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Response) 
 // POST /api/projects/:id/notes - Add a note to project
 projectsRouter.post("/:id/notes", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
     const { title, content } = req.body;
 
@@ -901,7 +919,8 @@ projectsRouter.post("/:id/notes", requireAuth, async (req: AuthRequest, res: Res
 // POST /api/projects/:id/files - Add a document/file record
 projectsRouter.post("/:id/files", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
     const { name, size = "2.4 MB", type = "pdf" } = req.body;
 
@@ -939,7 +958,8 @@ projectsRouter.post("/:id/files", requireAuth, async (req: AuthRequest, res: Res
 // GET /api/projects/:id/tasks - Get tasks under a specific project
 projectsRouter.get("/:id/tasks", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id: projectId } = req.params;
 
     const project = await prisma.project.findFirst({
@@ -978,7 +998,8 @@ projectsRouter.get("/:id/tasks", requireAuth, async (req: AuthRequest, res: Resp
 // POST /api/projects/:id/tasks - Create task under project
 projectsRouter.post("/:id/tasks", requireAuth, enforceIdempotency, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id: projectId } = req.params;
     const body = req.body;
 
@@ -1026,7 +1047,8 @@ projectsRouter.post("/:id/tasks", requireAuth, enforceIdempotency, async (req: A
 // PUT /api/projects/tasks/:taskId - Update task
 projectsRouter.put("/tasks/:taskId", requireAuth, enforceIdempotency, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { taskId } = req.params;
     const body = req.body;
 
@@ -1057,7 +1079,8 @@ projectsRouter.put("/tasks/:taskId", requireAuth, enforceIdempotency, async (req
 // DELETE /api/projects/tasks/:taskId - Delete task
 projectsRouter.delete("/tasks/:taskId", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { taskId } = req.params;
 
     const result = await prisma.projectTask.deleteMany({
@@ -1082,7 +1105,8 @@ projectsRouter.delete("/tasks/:taskId", requireAuth, async (req: AuthRequest, re
 // POST /api/projects/:id/generate-invoice
 projectsRouter.post("/:id/generate-invoice", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
     const {
       hourlyRate = 1500,
@@ -1238,7 +1262,8 @@ projectsRouter.post("/:id/generate-invoice", requireAuth, async (req: AuthReques
 // GET /api/projects/:id/milestones
 projectsRouter.get("/:id/milestones", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
 
     const milestones = await prisma.projectMilestone.findMany({
@@ -1268,7 +1293,8 @@ projectsRouter.get("/:id/milestones", requireAuth, async (req: AuthRequest, res:
 // POST /api/projects/:id/milestones
 projectsRouter.post("/:id/milestones", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
     const { title, description, cost, dueDate, status } = req.body;
 
@@ -1296,6 +1322,21 @@ projectsRouter.post("/:id/milestones", requireAuth, async (req: AuthRequest, res
       },
     });
 
+    if (milestone.dueDate) {
+      await CalendarSyncService.upsertLinkedCalendarEvent({
+        tenantId,
+        userId: req.user?.userId || req.user?.id || null,
+        sourceModule: "project_milestone",
+        sourceId: milestone.id,
+        sourceUrl: `/projects?project=${id}&tab=overview`,
+        title: `Milestone: ${milestone.title} (${project.name})`,
+        description: milestone.description || `Project milestone for ${project.name}`,
+        startDate: milestone.dueDate,
+        dueDate: milestone.dueDate,
+        category: "projects",
+      }).catch(() => {});
+    }
+
     return res.status(201).json({
       id: milestone.id,
       projectId: milestone.projectId,
@@ -1315,7 +1356,8 @@ projectsRouter.post("/:id/milestones", requireAuth, async (req: AuthRequest, res
 // PATCH /api/projects/:id/milestones/:mid
 projectsRouter.patch("/:id/milestones/:mid", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id, mid } = req.params;
     const { status, title, description, cost, dueDate } = req.body;
 
@@ -1345,6 +1387,43 @@ projectsRouter.patch("/:id/milestones/:mid", requireAuth, async (req: AuthReques
       data: dataToUpdate,
     });
 
+    if (dueDate !== undefined) {
+      await CalendarSyncService.upsertLinkedCalendarEvent({
+        tenantId,
+        userId: req.user?.userId || req.user?.id || null,
+        sourceModule: "project_milestone",
+        sourceId: updated.id,
+        sourceUrl: `/projects?project=${id}&tab=overview`,
+        title: `Milestone: ${updated.title}`,
+        description: updated.description || undefined,
+        startDate: updated.dueDate,
+        dueDate: updated.dueDate,
+        category: "projects",
+      }).catch(() => {});
+    }
+
+    if (status === "completed" && existing.status !== "completed") {
+      const members = await prisma.projectMember.findMany({
+        where: { tenantId, projectId: id, accessLevel: { not: "no_access" } },
+        select: { userId: true },
+      });
+      const recipientIds = members.map((m) => String(m.userId || "")).filter(Boolean);
+      if (recipientIds.length > 0) {
+        await EcosystemDispatchService.dispatch({
+          tenantId,
+          userIds: recipientIds,
+          eventKey: "project.milestone_completed",
+          title: `Milestone Completed: ${updated.title}`,
+          message: `Milestone "${updated.title}" has been marked completed.`,
+          module: "PROJECTS",
+          actionUrl: `/projects?project=${id}&tab=overview`,
+          entityTitle: updated.title,
+          emailTemplateId: "project-milestone-completed",
+          whatsappEventKey: "project.milestone_completed",
+        }).catch(() => {});
+      }
+    }
+
     // Update project progress percentage based on completed milestones
     const allMilestones = await prisma.projectMilestone.findMany({
       where: { projectId: id, tenantId },
@@ -1368,7 +1447,8 @@ projectsRouter.patch("/:id/milestones/:mid", requireAuth, async (req: AuthReques
 // DELETE /api/projects/:id/milestones/:mid
 projectsRouter.delete("/:id/milestones/:mid", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id, mid } = req.params;
 
     const existing = await prisma.projectMilestone.findFirst({
@@ -1379,11 +1459,82 @@ projectsRouter.delete("/:id/milestones/:mid", requireAuth, async (req: AuthReque
     }
 
     await prisma.projectMilestone.delete({ where: { id: mid } });
+    await CalendarSyncService.deleteLinkedCalendarEvent({
+      tenantId,
+      sourceModule: "project_milestone",
+      sourceId: mid,
+    }).catch(() => {});
 
     return res.json({ success: true, message: "Milestone deleted" });
   } catch (err: any) {
     console.error("Milestone DELETE error:", err);
     return res.status(500).json({ error: err.message || "Failed to delete milestone" });
+  }
+});
+
+// POST /api/projects/:id/milestones/:mid/create-invoice - Bridge Project Milestone into Finance Invoice & GL
+projectsRouter.post("/:id/milestones/:mid/create-invoice", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id, mid } = req.params;
+
+    const [project, milestone] = await Promise.all([
+      prisma.project.findFirst({ where: { id, tenantId } }),
+      prisma.projectMilestone.findFirst({ where: { id: mid, projectId: id, tenantId } }),
+    ]);
+
+    if (!project || !milestone) {
+      return res.status(404).json({ error: "Project or milestone not found" });
+    }
+
+    const amount = Number(req.body?.amount ?? milestone.cost ?? project.budget ?? 0);
+    if (amount <= 0) {
+      return res.status(400).json({ error: "Milestone cost or billing amount must be greater than 0." });
+    }
+
+    const count = await prisma.sale.count({ where: { tenantId } });
+    const invoiceNo = `PRJ-INV-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+
+    const sale = await prisma.sale.create({
+      data: {
+        tenantId,
+        invoiceNo,
+        type: "invoice",
+        customerName: project.clientName || `${project.name} Client`,
+        subtotal: amount,
+        cgst: 0,
+        sgst: 0,
+        igst: 0,
+        totalTax: 0,
+        total: amount,
+        paidAmount: 0,
+        paymentStatus: "unpaid",
+        notes: `Milestone billing for ${project.name}: ${milestone.title}`,
+      },
+    });
+
+    await autoPostSaleToLedger({
+      tenantId,
+      saleId: sale.id,
+      invoiceNo: sale.invoiceNo,
+      total: amount,
+      subtotal: amount,
+      totalTax: 0,
+      paymentMode: "Credit",
+      isPaid: false,
+    }).catch(() => {});
+
+    return res.status(201).json({
+      success: true,
+      message: `Created invoice ${sale.invoiceNo} for milestone "${milestone.title}".`,
+      saleId: sale.id,
+      invoiceNo: sale.invoiceNo,
+      amount,
+    });
+  } catch (err: any) {
+    console.error("Milestone create invoice error:", err);
+    return res.status(500).json({ error: err.message || "Failed to generate milestone invoice" });
   }
 });
 
@@ -1473,7 +1624,8 @@ async function saveTenantTeams(tenantId: string, teams: any[]) {
 // GET /api/projects/teams
 projectsRouter.get("/teams", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const userId = req.user?.userId || (req.user as any)?.id || "";
     const teams = await loadTenantTeams(tenantId);
     const enriched = teams.map((t: any) => ({
@@ -1493,7 +1645,8 @@ projectsRouter.get("/teams", requireAuth, async (req: AuthRequest, res: Response
 // POST /api/projects/teams
 projectsRouter.post("/teams", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const userId = req.user?.userId || (req.user as any)?.id || "";
     const userEmail = req.user?.email || "Team Lead";
     const { name, department, description, color } = req.body || {};
@@ -1536,7 +1689,8 @@ projectsRouter.post("/teams", requireAuth, async (req: AuthRequest, res: Respons
 // POST /api/projects/teams/join
 projectsRouter.post("/teams/join", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const userId = req.user?.userId || (req.user as any)?.id || "";
     const userEmail = req.user?.email || "Member";
     const code = String(req.body?.inviteCode || "").trim().toUpperCase();
@@ -1579,7 +1733,8 @@ projectsRouter.post("/teams/join", requireAuth, async (req: AuthRequest, res: Re
 // POST /api/projects/teams/:teamId/members
 projectsRouter.post("/teams/:teamId/members", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { teamId } = req.params;
     const { name, role, designation } = req.body || {};
 
@@ -1614,7 +1769,8 @@ projectsRouter.post("/teams/:teamId/members", requireAuth, async (req: AuthReque
 // PATCH /api/projects/:id - Update project progress cleanly
 projectsRouter.patch("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
     const progress = req.body?.progress !== undefined ? Math.max(0, Math.min(100, Number(req.body.progress))) : undefined;
 
@@ -1646,7 +1802,8 @@ projectsRouter.patch("/:id", requireAuth, async (req: AuthRequest, res: Response
 // PATCH /api/projects/:id/archive - Archive project cleanly
 projectsRouter.patch("/:id/archive", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const { id } = req.params;
 
     await prisma.project

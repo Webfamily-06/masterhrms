@@ -15,6 +15,7 @@ export type HRMenuItem = {
   children?: HRMenuItem[];
   permission?: string;
   addonSlug?: string;
+  coreModule?: string;
   defaultTenantOnly?: boolean;
 };
 
@@ -73,12 +74,20 @@ export const hrSidebar: HRMenuItem[] = [
     children: [
       HR_CHAT_NAV_GROUP,
       {
-        label: "Scrumboard",
+        label: "Projects",
         icon: "ph-kanban",
+        coreModule: "projects",
+        permission: "project.dashboard.view",
         children: [
-          { label: "Projects Board", path: "/apps/taskboard/projects-board", permission: "hrm.dashboard.view" },
-          { label: "Kanban Board", path: "/apps/taskboard/kanban-board", permission: "hrm.dashboard.view" },
-          { label: "Pipeline", path: "/apps/taskboard/pipeline", permission: "hrm.dashboard.view" },
+          { label: "Projects", path: "/projects", coreModule: "projects", permission: "project.dashboard.view" },
+          { label: "Tasks", path: "/projects?tab=tasks", coreModule: "projects", permission: "project.tasks.view" },
+          { label: "Discussions", path: "/projects?tab=discussions", coreModule: "projects", permission: "project.discussions.view" },
+          { label: "Team member", path: "/projects?tab=members", coreModule: "projects", permission: "project.members.view" },
+          { label: "Files", path: "/projects?tab=files", coreModule: "projects", permission: "project.files.view" },
+          { label: "Portfolio & Budgets", path: "/projects/portfolio", coreModule: "projects", permission: "project.dashboard.view" },
+          { label: "Team Workload", path: "/projects/workload", coreModule: "projects", permission: "project.dashboard.view" },
+          { label: "Templates & Rules", path: "/projects/templates", coreModule: "projects", permission: "project.projects.view" },
+          { label: "Timesheets", path: "/timesheets", coreModule: "projects", permission: "project.dashboard.view" },
         ],
       },
       {
@@ -414,6 +423,7 @@ export function filterHRSidebar(
     permissions?: string[];
     activeAddonSlugs?: string[];
     isAddonActive?: (slug: string) => boolean;
+    isCoreModuleActive?: (coreKey: string) => boolean;
     tenantSlug?: string | null;
     tenantId?: string | null;
   }
@@ -425,6 +435,7 @@ export function filterHRSidebar(
     permissions = [],
     activeAddonSlugs = [],
     isAddonActive,
+    isCoreModuleActive,
     tenantSlug,
     tenantId,
   } = context;
@@ -443,6 +454,10 @@ export function filterHRSidebar(
 
   function isItemAllowed(item: HRMenuItem): boolean {
     if (item.defaultTenantOnly && !isDefaultTenant) {
+      return false;
+    }
+
+    if (item.coreModule && isCoreModuleActive && !isCoreModuleActive(item.coreModule)) {
       return false;
     }
 

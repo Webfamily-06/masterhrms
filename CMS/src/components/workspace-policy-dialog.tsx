@@ -21,11 +21,9 @@ export function WorkspacePolicyDialog({ tenant, onClose }: { tenant: any; onClos
   const { data: plans = [], isLoading, error } = useQuery({
     queryKey: ["workspace-policy-plans"],
     queryFn: async () => {
-      try {
-        const res = await api.get("/super/plans");
-        if (Array.isArray(res) && res.length > 0) return res;
-      } catch {}
-      return (await api.get("/cms/pages/system-monetization-plans"))?.content?.plans || [];
+      const res: any = await api.get("/super/plans");
+      const unwrapped = res?.data || res;
+      return Array.isArray(unwrapped) ? unwrapped : unwrapped?.plans || [];
     },
   });
   const save = useMutation({

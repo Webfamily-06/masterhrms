@@ -45,6 +45,7 @@ export type PaymentCheckoutModalProps = {
   itemName: string;
   amount: number;
   description: string;
+  orderId?: string;
   onSuccess: (paymentDetails: {
     method: string;
     paymentId?: string;
@@ -71,6 +72,7 @@ export function PaymentCheckoutModal({
   itemName,
   amount,
   description,
+  orderId,
   onSuccess,
 }: PaymentCheckoutModalProps) {
   const { user } = useSession();
@@ -129,6 +131,7 @@ export function PaymentCheckoutModal({
           amount: amount,
           name: itemName,
           description: description,
+          orderId: orderId,
           userName: profile?.full_name || user?.email || "Workspace Admin",
           userEmail: user?.email || "admin@workspace.com",
           tenantId: tenantId,

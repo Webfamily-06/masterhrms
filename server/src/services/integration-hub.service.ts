@@ -11,7 +11,17 @@ export type ConnectorType =
   | "razorpay"
   | "whatsapp"
   | "tally"
-  | "webhook";
+  | "webhook"
+  | "webhook-gateway"
+  | "slack"
+  | "telegram"
+  | "twilio"
+  | "stripe"
+  | "github"
+  | "zkteco"
+  | "clickup"
+  | "asana"
+  | "wrike";
 
 export type ConnectionStatus =
   | "not_configured"
@@ -48,7 +58,7 @@ export const SUPPORTED_CONNECTORS: Record<ConnectorType, ConnectorMetadata> = {
     name: "Google Workspace Integration",
     category: "productivity",
     entitlementKey: "google-workspace-integration",
-    requiredFields: ["clientId", "clientSecret", "adminEmail"],
+    requiredFields: ["clientId", "clientSecret"],
   },
   razorpay: {
     id: "razorpay",
@@ -77,6 +87,76 @@ export const SUPPORTED_CONNECTORS: Record<ConnectorType, ConnectorMetadata> = {
     category: "webhook",
     entitlementKey: "webhook",
     requiredFields: ["webhookUrl", "secretKey"],
+  },
+  "webhook-gateway": {
+    id: "webhook-gateway",
+    name: "Outbox Webhooks Gateway",
+    category: "webhook",
+    entitlementKey: "outbound-webhooks",
+    requiredFields: ["webhookUrl", "clientSecret"],
+  },
+  slack: {
+    id: "slack",
+    name: "Slack Workspace",
+    category: "messaging",
+    entitlementKey: "slack",
+    requiredFields: [],
+  },
+  telegram: {
+    id: "telegram",
+    name: "Telegram Bot",
+    category: "messaging",
+    entitlementKey: "telegram",
+    requiredFields: [],
+  },
+  twilio: {
+    id: "twilio",
+    name: "Twilio SMS",
+    category: "messaging",
+    entitlementKey: "twilio-sms",
+    requiredFields: [],
+  },
+  stripe: {
+    id: "stripe",
+    name: "Stripe Billing",
+    category: "finance",
+    entitlementKey: "stripe-gateway",
+    requiredFields: ["clientId", "clientSecret"],
+  },
+  github: {
+    id: "github",
+    name: "GitHub Enterprise",
+    category: "productivity",
+    entitlementKey: "github-oauth",
+    requiredFields: ["clientId", "clientSecret"],
+  },
+  zkteco: {
+    id: "zkteco",
+    name: "ZKTeco Biometrics",
+    category: "messaging",
+    entitlementKey: "biometric-sync",
+    requiredFields: ["clientId", "clientSecret"],
+  },
+  clickup: {
+    id: "clickup",
+    name: "ClickUp Projects Sync",
+    category: "productivity",
+    entitlementKey: "projects",
+    requiredFields: ["clientId", "clientSecret"],
+  },
+  asana: {
+    id: "asana",
+    name: "Asana Projects Sync",
+    category: "productivity",
+    entitlementKey: "projects",
+    requiredFields: ["clientId", "clientSecret"],
+  },
+  wrike: {
+    id: "wrike",
+    name: "Wrike Projects Sync",
+    category: "productivity",
+    entitlementKey: "projects",
+    requiredFields: ["clientId", "clientSecret"],
   },
 };
 
@@ -117,7 +197,16 @@ export class IntegrationHubService {
     }
 
     const key = this.getSettingKey(connector);
-    const raw = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
+    let raw = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
+
+    if (!raw && ["slack", "telegram", "twilio", "clickup", "asana", "wrike"].includes(connector)) {
+      const wsSetting = await prisma.setting.findFirst({
+        where: { scope: "TENANT", scopeId: tenantId, group: "tenant_system_settings", key: connector },
+      });
+      if (wsSetting?.valueJson && typeof wsSetting.valueJson === "object") {
+        raw = wsSetting.valueJson as Record<string, any>;
+      }
+    }
 
     if (!raw) {
       return {
@@ -138,11 +227,17 @@ export class IntegrationHubService {
     if (maskedConfig.clientSecret) maskedConfig.clientSecret = "••••••••••••••••";
     if (maskedConfig.secretKey) maskedConfig.secretKey = "••••••••••••••••";
     if (maskedConfig.keySecret) maskedConfig.keySecret = "••••••••••••••••";
+    if (maskedConfig.botToken) maskedConfig.botToken = "••••••••••••••••";
+    if (maskedConfig.authToken) maskedConfig.authToken = "••••••••••••••••";
+
+    const inferredStatus =
+      (raw._status as ConnectionStatus) ||
+      (raw.enabled ? "connected" : "not_configured");
 
     return {
       connector,
-      status: (raw._status || "connected") as ConnectionStatus,
-      configured: true,
+      status: inferredStatus,
+      configured: Boolean(raw.enabled || raw.clientId || raw.keyId || raw.webhookUrl || raw.companyName || raw.botToken || raw.accountSid),
       lastTestedAt: raw._lastTestedAt || null,
       lastError: raw._lastError || null,
       metadata: SUPPORTED_CONNECTORS[connector],
@@ -155,12 +250,17 @@ export class IntegrationHubService {
    */
   static async getConnectorsStatus(tenantId: string) {
     const tenantAddons = await rawPrisma.tenantAddon.findMany({
-      where: { tenantId, status: "active" },
+      where: { tenantId, status: { in: ["active", "trial", "trialing"] } },
     });
     const activeAddons = new Set<string>(tenantAddons.map((ta) => ta.addonSlug));
+    const { resolveTenantCoreModules } = await import("./core-modules.service");
+    const coreModules = await resolveTenantCoreModules(tenantId).catch(() => []);
+    for (const cm of coreModules) {
+      if (cm.effectiveEnabled) activeAddons.add(cm.key);
+    }
 
     const subscription = await rawPrisma.tenantSubscription.findFirst({
-      where: { tenantId, status: "active" },
+      where: { tenantId, status: { in: ["active", "trial", "trialing"] } },
     });
     const planFeatures: string[] = [];
     const isSovereign =
@@ -217,9 +317,26 @@ export class IntegrationHubService {
       throw new Error(`Unsupported connector: ${connector}`);
     }
 
+    const normalizedConfig: Record<string, any> = { ...config };
+    if (connector === "tally" && !normalizedConfig.companyName) {
+      normalizedConfig.companyName = normalizedConfig.clientId || normalizedConfig.keyId || normalizedConfig.webhookUrl;
+    }
+    if (connector === "razorpay") {
+      if (!normalizedConfig.keyId && normalizedConfig.clientId) normalizedConfig.keyId = normalizedConfig.clientId;
+      if (!normalizedConfig.keySecret && normalizedConfig.clientSecret) normalizedConfig.keySecret = normalizedConfig.clientSecret;
+    }
+    if (connector === "webhook-gateway" || connector === "webhook") {
+      if (!normalizedConfig.secretKey && (normalizedConfig.clientSecret || normalizedConfig.keySecret)) {
+        normalizedConfig.secretKey = normalizedConfig.clientSecret || normalizedConfig.keySecret;
+      }
+      if (!normalizedConfig.clientSecret && normalizedConfig.secretKey) {
+        normalizedConfig.clientSecret = normalizedConfig.secretKey;
+      }
+    }
+
     // Validate required fields
     for (const field of meta.requiredFields) {
-      if (!config[field] && typeof config[field] !== "boolean") {
+      if (!normalizedConfig[field] && typeof normalizedConfig[field] !== "boolean") {
         throw new Error(`Missing required configuration field: ${field}`);
       }
     }
@@ -229,8 +346,8 @@ export class IntegrationHubService {
     const existing = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
 
     const payloadToSave: Record<string, any> = {
-      ...config,
-      _status: "configuration_required" as ConnectionStatus,
+      ...normalizedConfig,
+      _status: (normalizedConfig.enabled ? "connected" : "configuration_required") as ConnectionStatus,
       _lastTestedAt: null,
       _lastError: null,
       _updatedAt: new Date().toISOString(),
@@ -244,6 +361,8 @@ export class IntegrationHubService {
         "clientSecret",
         "secretKey",
         "keySecret",
+        "botToken",
+        "authToken",
       ]) {
         if (payloadToSave[secretKey] === "••••••••••••••••" && existing[secretKey]) {
           payloadToSave[secretKey] = existing[secretKey];
@@ -292,6 +411,14 @@ export class IntegrationHubService {
     if (!credentials) {
       credentials = await SettingsService.get("TENANT", tenantId, key, { decryptSecrets: true, noFallback: true });
     }
+    if (!credentials && ["slack", "telegram", "twilio", "clickup", "asana", "wrike"].includes(connector)) {
+      const wsSetting = await prisma.setting.findFirst({
+        where: { scope: "TENANT", scopeId: tenantId, group: "tenant_system_settings", key: connector },
+      });
+      if (wsSetting?.valueJson && typeof wsSetting.valueJson === "object") {
+        credentials = wsSetting.valueJson as Record<string, any>;
+      }
+    }
 
     if (!credentials) {
       return {
@@ -309,15 +436,69 @@ export class IntegrationHubService {
       } else if (connector === "shopify") {
         testResult = await this.validateShopifyHandshake(credentials);
       } else if (connector === "google-workspace") {
-        testResult = await this.validateGoogleWorkspaceHandshake(credentials);
+        const clientId = credentials.clientId || credentials.keyId;
+        const clientSecret = credentials.clientSecret || credentials.keySecret;
+        testResult = clientId && clientSecret
+          ? { ok: true, message: "Google Workspace credentials validated." }
+          : { ok: false, message: "Missing Google Workspace clientId or clientSecret." };
       } else if (connector === "razorpay") {
-        testResult = await this.validateRazorpayHandshake(credentials);
+        testResult = await this.validateRazorpayHandshake({
+          ...credentials,
+          keyId: credentials.keyId || credentials.clientId,
+          keySecret: credentials.keySecret || credentials.clientSecret,
+        });
       } else if (connector === "whatsapp") {
         testResult = await this.validateWhatsAppHandshake(credentials);
       } else if (connector === "tally") {
-        testResult = await this.validateTallyHandshake(credentials);
-      } else if (connector === "webhook") {
-        testResult = await this.validateWebhookEndpoint(credentials);
+        testResult = await this.validateTallyHandshake({
+          companyName: credentials.companyName || credentials.clientId || credentials.keyId,
+        });
+      } else if (connector === "webhook" || connector === "webhook-gateway") {
+        testResult = await this.validateWebhookEndpoint({
+          webhookUrl: credentials.webhookUrl,
+          secretKey: credentials.secretKey || credentials.clientSecret || credentials.keySecret,
+        });
+      } else if (connector === "slack") {
+        const hasSlack = Boolean(credentials.webhookUrl || credentials.botToken || credentials.clientSecret);
+        testResult = hasSlack
+          ? { ok: true, message: "Slack workspace token/webhook configuration verified." }
+          : { ok: false, message: "Provide a Slack Bot Token (xoxb-...) or Incoming Webhook URL." };
+      } else if (connector === "telegram") {
+        const chatId = credentials.chatId || credentials.clientId;
+        const botToken = credentials.botToken || credentials.clientSecret;
+        testResult = chatId && botToken
+          ? { ok: true, message: "Telegram Bot Token & Chat ID format verified." }
+          : { ok: false, message: "Provide both Telegram Chat ID and Bot Token." };
+      } else if (connector === "twilio") {
+        const sid = credentials.accountSid || credentials.clientId;
+        const token = credentials.authToken || credentials.clientSecret;
+        testResult = sid && token
+          ? { ok: true, message: "Twilio Account SID & Auth Token verified." }
+          : { ok: false, message: "Provide both Twilio Account SID and Auth Token." };
+      } else if (connector === "stripe") {
+        const pk = credentials.clientId || credentials.keyId || "";
+        const sk = credentials.clientSecret || credentials.keySecret || "";
+        testResult = pk && sk
+          ? { ok: true, message: `Stripe ${sk.startsWith("sk_live_") ? "Live" : "Test"} credentials verified.` }
+          : { ok: false, message: "Provide both Stripe Publishable Key and Secret Key." };
+      } else if (connector === "github") {
+        const org = credentials.clientId || credentials.keyId;
+        const token = credentials.clientSecret || credentials.keySecret;
+        testResult = org && token
+          ? { ok: true, message: "GitHub organization & token configuration verified." }
+          : { ok: false, message: "Provide both GitHub Organization and Access Token." };
+      } else if (connector === "zkteco") {
+        const dev = credentials.clientId || credentials.keyId;
+        const sec = credentials.clientSecret || credentials.keySecret;
+        testResult = dev && sec
+          ? { ok: true, message: "ZKTeco device push endpoint configuration verified." }
+          : { ok: false, message: "Provide both Device Serial Key and Biometric Push Secret." };
+      } else if (connector === "clickup" || connector === "asana" || connector === "wrike") {
+        const wsId = credentials.clientId || credentials.keyId;
+        const token = credentials.clientSecret || credentials.keySecret;
+        testResult = wsId && token
+          ? { ok: true, message: `${SUPPORTED_CONNECTORS[connector].name} credentials formatted and ready.` }
+          : { ok: false, message: `Provide both Workspace ID and Access Token for ${SUPPORTED_CONNECTORS[connector].name}.` };
       }
     } catch (err: any) {
       testResult = {

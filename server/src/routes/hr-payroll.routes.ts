@@ -10,6 +10,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import { broadcastToTenant } from "../socket";
+import { autoPostPayrollToLedger } from "../services/ledger-posting.service";
 import { LoanService } from "../services/loan.service";
 import { PayrollAttendanceService } from "../services/payroll-attendance.service";
 import {
@@ -2391,6 +2392,18 @@ hrPayrollRouter.post("/runs/:id/publish", async (req: AuthRequest, res: Response
       payrollRunId: run.id,
       actorUserId: actorId,
       actorEmail: req.user?.email || null,
+    });
+
+    const periodLabel = `${String(run.periodYear)}-${String(run.periodMonth).padStart(2, "0")}`;
+    await autoPostPayrollToLedger({
+      tenantId,
+      payrollRunId: run.id,
+      period: periodLabel,
+      totalGross: Number(run.totalAmount || 0),
+      totalNet: Number(run.totalNet || 0),
+      totalDeductions: Number(run.totalDeductions || 0),
+    }).catch((glErr: any) => {
+      console.warn(`[payroll:publish] Auto-post to GL deferred for run ${run.id}:`, glErr?.message);
     });
 
     await AuditService.log({

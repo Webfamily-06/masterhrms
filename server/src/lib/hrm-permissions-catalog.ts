@@ -1,4 +1,5 @@
 import { prisma as proxiedPrisma, rawPrisma } from "../prisma";
+import { getAllPermissionDefinitions } from "./erp-modules";
 const prisma = rawPrisma || proxiedPrisma;
 
 export interface PermissionSeedDef {
@@ -543,8 +544,9 @@ let seededOnce = false;
 export async function ensureHrmPermissionsSeeded(): Promise<void> {
   if (seededOnce) return;
   try {
+    const erpPermissions = getAllPermissionDefinitions();
     await prisma.permission.createMany({
-      data: HRM_PERMISSION_SEEDS,
+      data: [...HRM_PERMISSION_SEEDS, ...erpPermissions],
       skipDuplicates: true,
     });
     seededOnce = true;

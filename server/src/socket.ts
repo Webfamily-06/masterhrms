@@ -2698,28 +2698,42 @@ export async function getOnlineUsersForTenantAsync(tenantId: string): Promise<st
   const cached = distributedPresenceCache.get(tenantId);
   if (cached && cached.expiresAt > Date.now()) {
     for (const uid of cached.userIds) onlineSet.add(uid);
-    return Array.from(onlineSet);
-  }
-  try {
-    const db: any = rawPrisma || prisma;
-    if (db.chatUserPresence?.findMany) {
-      const freshCutoff = new Date(Date.now() - 60 * 1000);
-      const rows = await db.chatUserPresence.findMany({
-        where: {
-          tenantId,
-          status: "online",
-          lastSeenAt: { gte: freshCutoff },
-        },
-        select: { userId: true },
-      });
-      const dbIds = rows.map((r: any) => String(r.userId));
-      distributedPresenceCache.set(tenantId, { userIds: dbIds, expiresAt: Date.now() + 3000 });
-      for (const uid of dbIds) onlineSet.add(uid);
+  } else {
+    try {
+      const db: any = rawPrisma || prisma;
+      if (db.chatUserPresence?.findMany) {
+        const freshCutoff = new Date(Date.now() - 60 * 1000);
+        const rows = await db.chatUserPresence.findMany({
+          where: {
+            tenantId,
+            status: "online",
+            lastSeenAt: { gte: freshCutoff },
+          },
+          select: { userId: true },
+        });
+        const dbIds = rows.map((r: any) => String(r.userId));
+        distributedPresenceCache.set(tenantId, { userIds: dbIds, expiresAt: Date.now() + 3000 });
+        for (const uid of dbIds) onlineSet.add(uid);
+      }
+    } catch {
+      // Fallback to local map
     }
-  } catch {
-    // Fallback to local map
   }
-  return Array.from(onlineSet);
+  const candidateIds = Array.from(onlineSet);
+  if (candidateIds.length > 0) {
+    try {
+      const { ChatPreferencesService } = await import("./services/chat-preferences.service.js").catch(() =>
+        import("./services/chat-preferences.service")
+      );
+      const hidden = await ChatPreferencesService.getHiddenActiveStatusUsers(tenantId, candidateIds);
+      if (hidden.size > 0) {
+        return candidateIds.filter((uid) => !hidden.has(uid));
+      }
+    } catch {
+      // Ignore preference filter error
+    }
+  }
+  return candidateIds;
 }
 
 export function broadcastToTenant(tenantId: string, event: string, payload: any) {

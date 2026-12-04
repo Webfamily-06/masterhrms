@@ -1488,22 +1488,22 @@ export function MultiParticipantMeetingDialog({
 
               <form
                 onSubmit={handleSendChatMessage}
-                className="p-2 border-t border-border flex items-center gap-2"
+                className="m-2.5 rounded-xl bg-card border border-border/80 px-3 py-1.5 flex items-center gap-2 shadow-2xs"
               >
                 <Input
                   value={inMeetingMessage}
                   onChange={(e) => setInMeetingMessage(e.target.value)}
-                  placeholder="Type a message..."
-                  className="h-8 text-xs bg-background border-border"
+                  placeholder="Send Your Message ..."
+                  className="h-8 text-xs bg-transparent border-0 shadow-none px-0 focus-visible:ring-0"
                 />
-                <Button
+                <button
                   type="submit"
-                  size="icon"
                   disabled={!inMeetingMessage.trim()}
-                  className="size-8 bg-primary text-primary-foreground shrink-0"
+                  className="size-8 rounded-lg inline-flex items-center justify-center hover:bg-muted/60 disabled:opacity-40 cursor-pointer shrink-0"
+                  title="Send message"
                 >
-                  <Send className="size-3.5" />
-                </Button>
+                  <Send className="size-4 fill-amber-400 text-amber-500" />
+                </button>
               </form>
             </div>
           )}
@@ -1623,7 +1623,7 @@ export function MultiParticipantMeetingDialog({
                     size="icon"
                     variant="destructive"
                     data-testid="btn-meeting-leave-or-end"
-                    className="rounded-full size-11 shrink-0 cursor-pointer"
+                    className="rounded-full size-11 shrink-0 cursor-pointer bg-[#FF5A5F] hover:bg-[#f0474d]"
                     title="Leave or End Meeting"
                   >
                     <PhoneOff className="size-5" />
@@ -1654,7 +1654,7 @@ export function MultiParticipantMeetingDialog({
                 variant="destructive"
                 data-testid="btn-meeting-leave-only"
                 onClick={onLeaveMeeting}
-                className="rounded-full size-11 shrink-0 cursor-pointer"
+                className="rounded-full size-11 shrink-0 cursor-pointer bg-[#FF5A5F] hover:bg-[#f0474d]"
                 title="Leave Meeting"
               >
                 <PhoneOff className="size-5" />

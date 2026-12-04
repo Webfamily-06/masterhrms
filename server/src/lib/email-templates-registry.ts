@@ -954,9 +954,103 @@ export function getAuthoritativeTemplates(): EmailTemplate[] {
     ...UNIVERSAL_SUPER_ADMIN_TEMPLATES,
   ];
   const universalIds = new Set(universalList.map((t) => t.id));
+  const ecosystemModuleTemplates: EmailTemplate[] = [
+    {
+      id: "project-task-assigned",
+      name: "Project Task Assigned",
+      subject: "Task Assigned: {{task_title}} — {{app_name}}",
+      category: "Projects",
+      variables: ["{{assignee_name}}", "{{task_title}}", "{{assigner_name}}", "{{due_date}}", "{{priority}}", "{{task_url}}", "{{app_name}}"],
+      html_body: `<div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+  <div style="background: #0d6efd; padding: 20px 28px; color: #ffffff;">
+    <h2 style="margin:0; font-size: 18px;">Project Task Assigned</h2>
+    <p style="margin:4px 0 0 0; font-size: 12px; opacity: 0.9;">{{app_name}}</p>
+  </div>
+  <div style="padding: 24px 28px; color: #0f172a;">
+    <p style="margin:0 0 12px 0;">Hello <strong>{{assignee_name}}</strong>,</p>
+    <p style="margin:0 0 16px 0; color:#475569;"><strong>{{assigner_name}}</strong> assigned a project task to you:</p>
+    <div style="background:#f8fafc; border-left:4px solid #0d6efd; padding:14px 16px; border-radius:6px; margin-bottom:20px;">
+      <div style="font-weight:700; font-size:15px;">{{task_title}}</div>
+      <div style="font-size:12px; color:#64748b; margin-top:6px;">Priority: <strong>{{priority}}</strong> &bull; Due: <strong>{{due_date}}</strong></div>
+      <p style="font-size:13px; color:#475569; margin:10px 0 0 0;">{{task_description}}</p>
+    </div>
+    <a href="{{task_url}}" style="display:inline-block; background:#0d6efd; color:#fff; text-decoration:none; padding:10px 18px; border-radius:6px; font-weight:600; font-size:13px;">Open Task in Workspace</a>
+  </div>
+</div>`,
+    },
+    {
+      id: "project-deadline-reminder",
+      name: "Project & Task Deadline Reminder",
+      subject: "Upcoming Deadline: {{task_title}} ({{due_date}})",
+      category: "Projects",
+      variables: ["{{assignee_name}}", "{{task_title}}", "{{due_date}}", "{{task_url}}", "{{app_name}}"],
+      html_body: `<div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+  <div style="background: #f59e0b; padding: 20px 28px; color: #0f172a;">
+    <h2 style="margin:0; font-size: 18px;">Project Deadline Reminder</h2>
+  </div>
+  <div style="padding: 24px 28px; color: #0f172a;">
+    <p>Hello <strong>{{assignee_name}}</strong>,</p>
+    <p style="color:#475569;">This is a reminder that <strong>{{task_title}}</strong> is scheduled for <strong>{{due_date}}</strong>.</p>
+    <a href="{{task_url}}" style="display:inline-block; background:#0d6efd; color:#fff; text-decoration:none; padding:10px 18px; border-radius:6px; font-weight:600; font-size:13px;">View Schedule & Task</a>
+  </div>
+</div>`,
+    },
+    {
+      id: "project-milestone-completed",
+      name: "Project Milestone Completed",
+      subject: "Milestone Reached: {{task_title}} — {{app_name}}",
+      category: "Projects",
+      variables: ["{{assignee_name}}", "{{task_title}}", "{{assigner_name}}", "{{task_url}}", "{{app_name}}"],
+      html_body: `<div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+  <div style="background: #16a34a; padding: 20px 28px; color: #ffffff;">
+    <h2 style="margin:0; font-size: 18px;">Project Milestone Completed</h2>
+  </div>
+  <div style="padding: 24px 28px; color: #0f172a;">
+    <p>Hello <strong>{{assignee_name}}</strong>,</p>
+    <p style="color:#475569;">{{assigner_name}} marked milestone <strong>{{task_title}}</strong> as completed.</p>
+    <a href="{{task_url}}" style="display:inline-block; background:#0d6efd; color:#fff; text-decoration:none; padding:10px 18px; border-radius:6px; font-weight:600; font-size:13px;">Review Project Overview</a>
+  </div>
+</div>`,
+    },
+    {
+      id: "crm-deal-won",
+      name: "CRM Deal Won",
+      subject: "Deal Won: {{task_title}} — {{app_name}}",
+      category: "CRM",
+      variables: ["{{assignee_name}}", "{{task_title}}", "{{task_description}}", "{{task_url}}", "{{app_name}}"],
+      html_body: `<div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+  <div style="background: #16a34a; padding: 20px 28px; color: #ffffff;">
+    <h2 style="margin:0; font-size: 18px;">CRM Deal Won</h2>
+  </div>
+  <div style="padding: 24px 28px; color: #0f172a;">
+    <p>Hello <strong>{{assignee_name}}</strong>,</p>
+    <p style="color:#475569;">Deal <strong>{{task_title}}</strong> has been closed-won. {{task_description}}</p>
+    <a href="{{task_url}}" style="display:inline-block; background:#0d6efd; color:#fff; text-decoration:none; padding:10px 18px; border-radius:6px; font-weight:600; font-size:13px;">Open CRM Deal</a>
+  </div>
+</div>`,
+    },
+    {
+      id: "helpdesk-ticket-updated",
+      name: "Support Ticket Update",
+      subject: "Support Ticket Update: {{task_title}}",
+      category: "Support",
+      variables: ["{{assignee_name}}", "{{task_title}}", "{{task_description}}", "{{task_url}}", "{{app_name}}"],
+      html_body: `<div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+  <div style="background: #0d6efd; padding: 20px 28px; color: #ffffff;">
+    <h2 style="margin:0; font-size: 18px;">Helpdesk Ticket Update</h2>
+  </div>
+  <div style="padding: 24px 28px; color: #0f172a;">
+    <p>Hello <strong>{{assignee_name}}</strong>,</p>
+    <p style="color:#475569;">Update on ticket <strong>{{task_title}}</strong>: {{task_description}}</p>
+    <a href="{{task_url}}" style="display:inline-block; background:#0d6efd; color:#fff; text-decoration:none; padding:10px 18px; border-radius:6px; font-weight:600; font-size:13px;">View Ticket</a>
+  </div>
+</div>`,
+    },
+  ];
   const merged = [
     ...universalList,
     ...AUTHORITATIVE_EMAIL_TEMPLATES.filter((t) => !universalIds.has(t.id)),
+    ...ecosystemModuleTemplates.filter((t) => !universalIds.has(t.id)),
     ...HR_EMAIL_TEMPLATES,
   ];
   return JSON.parse(JSON.stringify(merged));

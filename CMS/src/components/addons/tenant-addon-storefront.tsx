@@ -23,6 +23,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { formatSystemAmount } from "@/lib/currency";
 import { openRazorpayCheckout } from "@/lib/razorpay";
 import { PlanGuard } from "@/components/plan-guard";
+import { CORE_MODULES, getAddonParentCoreModule, resolveCoreModuleKey } from "@/lib/core-modules";
 import { toast } from "sonner";
 
 export type CatalogPriceDefinition = {
@@ -325,6 +326,10 @@ function MarketplacePage() {
     return new URLSearchParams(window.location.search).get("search") || "";
   });
   const [filterCategory, setFilterCategory] = useState("all");
+  const [filterCoreModule, setFilterCoreModule] = useState<string>(() => {
+    if (typeof window === "undefined") return "all";
+    return new URLSearchParams(window.location.search).get("coreModule") || "all";
+  });
   const [statusFilter, setStatusFilter] = useState<StatusQuickFilter>("all");
   const [selectedProductForDetails, setSelectedProductForDetails] = useState<CatalogProduct | null>(null);
   const deepLinkedAddonHandledRef = useRef(false);
@@ -379,10 +384,16 @@ function MarketplacePage() {
     staleTime: 60 * 1000,
   });
 
-  // Strict Separation: Add-on Marketplace products ONLY (filter out base subscription plans)
+  // Strict Separation: Layer-2 Add-on Marketplace products ONLY
+  // (exclude Layer-1 Core Application Modules & Base Plans; Core Modules live in /tenant/modules)
   const addOnProducts = useMemo(() => {
     const raw = catalogData?.products || [];
-    return raw.filter((p) => p.productType !== "BASE_PLAN");
+    return raw.filter((p: any) => {
+      if (p.productType === "BASE_PLAN" || p.productType === "STANDALONE_PRODUCT") return false;
+      if (p.layer === "core_module" || p.layer === "base_plan") return false;
+      if (resolveCoreModuleKey(p.slug)) return false;
+      return true;
+    });
   }, [catalogData]);
 
   // Auto-open purchase / details modal when deep-linked from /tenant/integrations (?addon=<slug>)
@@ -745,15 +756,23 @@ function MarketplacePage() {
         matchesStatus = !installed;
       }
 
-      return matchesSearch && matchesCategory && matchesStatus;
-    });
-  }, [addOnProducts, search, filterCategory, statusFilter, profile]);
+      const parentCore = (p as any).parentCoreModule ?? getAddonParentCoreModule(p.slug);
+      const matchesCoreModule =
+        filterCoreModule === "all" ||
+        (filterCoreModule === "cross" && !parentCore) ||
+        parentCore === filterCoreModule;
 
-  const hasActiveFilters = search.trim() !== "" || filterCategory !== "all" || statusFilter !== "all";
+      return matchesSearch && matchesCategory && matchesStatus && matchesCoreModule;
+    });
+  }, [addOnProducts, search, filterCategory, filterCoreModule, statusFilter, profile]);
+
+  const hasActiveFilters =
+    search.trim() !== "" || filterCategory !== "all" || filterCoreModule !== "all" || statusFilter !== "all";
 
   function handleResetFilters() {
     setSearch("");
     setFilterCategory("all");
+    setFilterCoreModule("all");
     setStatusFilter("all");
   }
 
@@ -901,6 +920,40 @@ function MarketplacePage() {
                         <i className="ph ph-x text-sm" />
                       </button>
                     )}
+                  </div>
+                </div>
+
+                {/* Sharpen Core Module Filter */}
+                <div className="space-y-1.5 pt-3 border-t border-border/70">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block">
+                    Sharpen Core Module
+                  </label>
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => setFilterCoreModule("all")}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                        filterCoreModule === "all"
+                          ? "bg-primary/10 text-primary font-semibold"
+                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                      }`}
+                    >
+                      All Modules
+                    </button>
+                    {CORE_MODULES.map((cm) => (
+                      <button
+                        key={cm.key}
+                        type="button"
+                        onClick={() => setFilterCoreModule(cm.key)}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                          filterCoreModule === cm.key
+                            ? "bg-primary/10 text-primary font-semibold"
+                            : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                        }`}
+                      >
+                        {cm.name}
+                      </button>
+                    ))}
                   </div>
                 </div>
 

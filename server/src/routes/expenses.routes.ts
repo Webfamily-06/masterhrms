@@ -2,6 +2,8 @@ import { Router, Response } from "express";
 import multer from "multer";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
 import { autoPostExpenseToLedger } from "../services/ledger-posting.service";
 import { StorageFactory } from "../services/factories/storage.factory";
 import { validateFileBuffer, MAX_UPLOAD_SIZE_BYTES } from "../services/storage/file-validator";
@@ -11,6 +13,7 @@ import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 
 export const expensesRouter = Router();
+expensesRouter.use(requireAuth, resolveTenantContext, requireCoreModule("finance"));
 const approvalService = new ReimbursementApprovalService(prisma as any);
 
 // Configure disk-backed streaming memory buffer with strict 10MB early rejection

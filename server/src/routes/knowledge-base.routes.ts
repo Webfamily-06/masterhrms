@@ -1,12 +1,13 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
 import { KnowledgeBaseService, ArticleStatus } from "../services/knowledge-base.service";
 
 export const knowledgeBaseRouter = Router();
 
-knowledgeBaseRouter.use(requireAuth, resolveTenantContext);
+knowledgeBaseRouter.use(requireAuth, resolveTenantContext, requireCoreModule("support"));
 
 // GET /api/knowledge-base/categories
 knowledgeBaseRouter.get("/categories", async (req: AuthRequest, res: Response) => {

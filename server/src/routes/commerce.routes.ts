@@ -349,6 +349,13 @@ commerceRouter.post("/checkout/simulate", requireAuth, async (req: Request, res:
       notes
     );
 
+    if (result.success && outcomeVal === "SUCCESS") {
+      await CommerceFulfillmentService.processOutboxBatch({
+        batchSize: 5,
+        workerId: "SIMULATE_AUTO_FULFILL",
+      }).catch(() => {});
+    }
+
     return res.json({
       success: result.success,
       isReplay: result.isReplay,
@@ -479,6 +486,13 @@ commerceRouter.post("/webhook", async (req: Request, res: Response) => {
       : JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : rawBody);
 
     const result = await CommerceOrderService.settleRazorpayWebhook(eventPayload);
+
+    if (!result.isReplay && result.orderId) {
+      await CommerceFulfillmentService.processOutboxBatch({
+        batchSize: 10,
+        workerId: "WEBHOOK_AUTO_FULFILL",
+      }).catch(() => {});
+    }
 
     if (result.isReplay) {
       res.setHeader("X-Idempotent-Replay", "true");

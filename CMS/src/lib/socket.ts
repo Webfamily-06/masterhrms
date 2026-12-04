@@ -574,6 +574,8 @@ export function useRealtimeSocket() {
       };
 
       broadcastNotifications([newNotif, ...memoryNotifications]);
+      qc.invalidateQueries({ queryKey: ["hr-notifications-list"] });
+      qc.invalidateQueries({ queryKey: ["me-notifications-list"] });
 
       toast(title, {
         description,
@@ -830,6 +832,7 @@ export function useRealtimeSocket() {
 
   const clearAllNotifications = () => {
     broadcastNotifications([]);
+    api.delete("/notifications/clear-all").catch(() => {});
   };
 
   const unreadCount = notifications.filter((n) => !n.read).length;

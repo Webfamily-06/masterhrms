@@ -25,6 +25,15 @@ import { getLanguagesList, getLanguagePhrases, saveLanguagePhrases, createLangua
 import { handleTenantSuspension, handleTenantReactivation } from "../services/subscription-lifecycle.service";
 import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
 import {
+  ensureHrmPermissionsSeeded,
+} from "../lib/hrm-permissions-catalog";
+import {
+  getConfiguredDefaultSignupPlanId,
+  invalidateTenantCaches,
+  resolveDefaultSignupPlan,
+  syncTenantEntitlementsAndRoles,
+} from "../services/tenant-lifecycle-sync.service";
+import {
   validateBillableUserCount,
   calculatePlanPricing,
   ACTIVE_BILLING_DURATIONS,
@@ -63,6 +72,13 @@ import { complianceControlRouter } from "./compliance-control.routes";
 import { QuotaGovernanceService } from "../services/files/quota-governance.service";
 import { syncCanonical133Addons } from "../seeds/canonical-133-addons.seed";
 import { superAuditMiddleware } from "../lib/super-audit";
+import { CORE_MODULES, resolveCoreModuleKey, type CoreModuleKey } from "../lib/core-modules";
+import {
+  getGlobalCoreModuleSettings,
+  saveGlobalCoreModuleSettings,
+  resolveTenantCoreModules,
+} from "../services/core-modules.service";
+import { ERP_MODULES } from "../lib/erp-modules";
 
 export const superRouter = Router();
 
@@ -90,12 +106,19 @@ superRouter.put("/tenants/:id/policy", requireAuth, requireSuperAdmin, async (re
     const result = await prisma.$transaction(async (tx: any) => {
       const rows = await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${req.params.id} FOR UPDATE`;
       if (!rows.length) throw Object.assign(new Error("Workspace not found"), { status: 404 });
+
+      let dbPlan: any = null;
       const catalog = await tx.cmsPage.findUnique({ where: { slug: "system-monetization-plans" } });
       const plans = catalog?.content?.plans || [];
-      if (policy.planId && !plans.some((p: any) => p.id === policy.planId)) {
-        throw Object.assign(new Error("Select a saved subscription plan."), { status: 400 });
+      if (policy.planId) {
+        dbPlan = await tx.subscriptionPlan.findUnique({ where: { id: policy.planId } });
+        if (!dbPlan && !plans.some((p: any) => p.id === policy.planId)) {
+          throw Object.assign(new Error("Select a saved subscription plan."), { status: 400 });
+        }
       }
-      await syncSubscriptionPlans(plans, tx);
+      if (!dbPlan && plans.length > 0) {
+        await syncSubscriptionPlans(plans, tx);
+      }
       const slug = `tenant-${req.params.id}-subscription`;
       const previous = await tx.cmsPage.findUnique({ where: { slug } });
       const content = { ...(previous?.content || {}), ...policy };
@@ -134,6 +157,12 @@ superRouter.put("/tenants/:id/policy", requireAuth, requireSuperAdmin, async (re
           after: policy,
         },
       });
+      await syncTenantEntitlementsAndRoles(req.params.id, {
+        planId: policy.planId,
+        tx,
+        syncRoles: true,
+        replacePlanModuleStates: true,
+      });
       await tx.cmsPage.upsert({ where: { slug },
         create: { slug, title: "Workspace subscription", content, published: false, updatedBy: req.user!.userId },
         update: { content, published: false, updatedBy: req.user!.userId },
@@ -144,9 +173,20 @@ superRouter.put("/tenants/:id/policy", requireAuth, requireSuperAdmin, async (re
         updatedBy: req.user!.userId,
         content: { tenant_id: req.params.id, actor: req.user!.userId, before: previous?.content || null, after: policy, at: new Date().toISOString() },
       } });
-      return resolveWorkspacePolicy(content, plans);
+      const effectivePlans = dbPlan
+        ? [
+            {
+              id: dbPlan.id,
+              name: dbPlan.name,
+              maxEmployees: dbPlan.maxEmployees,
+              maxUsers: dbPlan.maxUsers,
+            },
+            ...plans,
+          ]
+        : plans;
+      return resolveWorkspacePolicy(content, effectivePlans);
     });
-    invalidateWorkspacePolicyCache(req.params.id);
+    invalidateTenantCaches(req.params.id);
     if (result.status === "suspended" || (result.expiresAt && new Date(result.expiresAt) <= new Date())) {
       getIO()?.in(`tenant:${req.params.id}`).disconnectSockets(true);
     }
@@ -1188,9 +1228,14 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
       return res.status(409).json({ error: `A company with subdomain '${finalSlug}' already exists.` });
     }
 
+    await ensureHrmPermissionsSeeded();
+
     let resolvedPlan: any = null;
     if (planId) {
       resolvedPlan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
+    } else {
+      const def = await resolveDefaultSignupPlan(prisma);
+      resolvedPlan = def.plan;
     }
 
     const billingCycle = String(rawBillingCycle || "monthly").toLowerCase() === "annual" ? "annual" : "monthly";
@@ -1409,6 +1454,11 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
       }
 
       return { createdTenant, createdOwnerUser, createdCompanyProfile, createdInvoice };
+    });
+
+    await syncTenantEntitlementsAndRoles(createdTenant.id, {
+      planId: resolvedPlan?.id || null,
+      syncRoles: true,
     });
 
     // Automatically assign & provision dedicated Cloudflare R2 bucket for this new organization
@@ -2153,26 +2203,29 @@ superRouter.put("/users/:id/roles", requireAuth, requireSuperAdmin, async (req: 
 // GET /api/super/plans
 superRouter.get("/plans", requireAuth, requireSuperAdmin, async (_req: AuthRequest, res: Response) => {
   try {
-    const plans = await prisma.subscriptionPlan.findMany({
-      include: {
-        _count: {
-          select: { subscriptions: true },
-        },
-        subscriptions: {
-          select: {
-            id: true,
-            tenantId: true,
-            status: true,
-            expiresAt: true,
-            tenant: {
-              select: { id: true, name: true, slug: true },
+    const [plans, defaultPlanId] = await Promise.all([
+      prisma.subscriptionPlan.findMany({
+        include: {
+          _count: {
+            select: { subscriptions: true },
+          },
+          subscriptions: {
+            select: {
+              id: true,
+              tenantId: true,
+              status: true,
+              expiresAt: true,
+              tenant: {
+                select: { id: true, name: true, slug: true },
+              },
             },
           },
         },
-      },
-      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-    });
-    return res.json(plans);
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      }),
+      getConfiguredDefaultSignupPlanId(prisma),
+    ]);
+    return res.json(plans.map((p: any) => ({ ...p, isDefaultSignupPlan: Boolean(defaultPlanId && p.id === defaultPlanId) })));
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch subscription plans" });
   }
@@ -2205,6 +2258,7 @@ superRouter.post("/plans", requireAuth, requireSuperAdmin, async (req: AuthReque
       storageLimitGb = null,
       features = [],
       includedAddonIds = [],
+      includedCoreModules = null,
       isPopular = false,
       sortOrder = 0,
       isPublic = true,
@@ -2282,6 +2336,7 @@ superRouter.post("/plans", requireAuth, requireSuperAdmin, async (req: AuthReque
         storageLimitGb: storageLimitGb ? Number(storageLimitGb) : null,
         features,
         includedAddonIds,
+        ...(Array.isArray(includedCoreModules) ? { includedCoreModules } : {}),
         isPopular: Boolean(isPopular),
         sortOrder: Number(sortOrder) || 0,
         isPublic: Boolean(isPublic),
@@ -2322,6 +2377,7 @@ superRouter.put("/plans/:id", requireAuth, requireSuperAdmin, async (req: AuthRe
       storageLimitGb,
       features,
       includedAddonIds,
+      includedCoreModules,
       isPopular,
       sortOrder,
       isPublic,
@@ -2405,6 +2461,7 @@ superRouter.put("/plans/:id", requireAuth, requireSuperAdmin, async (req: AuthRe
         ...(storageLimitGb !== undefined && { storageLimitGb: storageLimitGb ? Number(storageLimitGb) : null }),
         ...(features !== undefined && { features }),
         ...(includedAddonIds !== undefined && { includedAddonIds }),
+        ...(includedCoreModules !== undefined && { includedCoreModules }),
         ...(isPopular !== undefined && { isPopular: Boolean(isPopular) }),
         ...(sortOrder !== undefined && { sortOrder: Number(sortOrder) }),
         ...(isPublic !== undefined && { isPublic: Boolean(isPublic) }),
@@ -2542,6 +2599,7 @@ superRouter.post("/plans/:id/duplicate", requireAuth, requireSuperAdmin, async (
         storageLimitGb: existing.storageLimitGb,
         features: existing.features as any,
         includedAddonIds: existing.includedAddonIds as any,
+        includedCoreModules: (existing as any).includedCoreModules as any,
         isPopular: false,
         sortOrder: existing.sortOrder + 1,
         isPublic: existing.isPublic,
@@ -6638,6 +6696,178 @@ superRouter.patch("/languages/:code/toggle", requireAuth, requireSuperAdmin, asy
     });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to toggle language status." });
+  }
+});
+
+// ==========================================
+// 11. CORE APPLICATION MODULES GOVERNANCE
+// ==========================================
+superRouter.get("/core-modules", requireAuth, requireSuperAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const [globalSettings, tenantMods, tenantCount] = await Promise.all([
+      getGlobalCoreModuleSettings(),
+      prisma.tenantModule.findMany({
+        select: { tenantId: true, moduleKey: true, isEnabled: true, superAdminOverride: true, source: true },
+      }),
+      prisma.tenant.count(),
+    ]);
+
+    const modules = CORE_MODULES.map((mod) => {
+      const cfg = globalSettings[mod.key];
+      const matchingRows = tenantMods.filter((r) => resolveCoreModuleKey(r.moduleKey) === mod.key);
+      const forceDisabledCount = matchingRows.filter((r) => r.superAdminOverride === "force_disabled").length;
+      const forceEnabledCount = matchingRows.filter((r) => r.superAdminOverride === "force_enabled").length;
+      const purchasedCount = matchingRows.filter((r) => r.source === "purchased").length;
+      const erpResourcesCount = ERP_MODULES.filter((e) => mod.erpModuleKeys.includes(e.key)).reduce(
+        (acc, e) => acc + e.resources.length,
+        0
+      );
+
+      return {
+        ...mod,
+        globallyAvailable: cfg.globallyAvailable,
+        defaultMode: cfg.defaultMode,
+        monthlyPrice: cfg.monthlyPrice,
+        annualPrice: cfg.annualPrice,
+        currency: cfg.currency,
+        erpResourcesCount,
+        stats: {
+          totalTenants: tenantCount,
+          forceDisabledCount,
+          forceEnabledCount,
+          purchasedCount,
+        },
+      };
+    });
+
+    return res.json({ modules });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load Core Modules configuration" });
+  }
+});
+
+superRouter.put("/core-modules", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { modules: updates } = req.body || {};
+    if (!updates || typeof updates !== "object") {
+      return res.status(400).json({ error: "modules configuration map is required" });
+    }
+
+    const updated = await saveGlobalCoreModuleSettings(updates, req.user?.userId);
+    invalidateAuthCache();
+    invalidateWorkspacePolicyCache();
+
+    try {
+      const { RealtimeFactory } = await import("../services/factories/realtime.factory");
+      RealtimeFactory.broadcastSettingsUpdate("PLATFORM", null, "core-modules", Object.keys(updates), Date.now());
+    } catch { }
+
+    return res.json({
+      success: true,
+      message: "Platform Core Modules policy updated",
+      modules: updated,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to update Core Modules policy" });
+  }
+});
+
+superRouter.get("/tenants/:id/core-modules", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true, name: true, slug: true } });
+    if (!tenant) {
+      return res.status(404).json({ error: "Tenant not found" });
+    }
+    const coreModules = await resolveTenantCoreModules(tenant.id);
+    return res.json({ tenant, coreModules });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to resolve tenant Core Modules" });
+  }
+});
+
+const tenantCoreModuleOverrideSchema = z.object({
+  superAdminOverride: z.enum(["inherit", "force_enabled", "force_disabled"]).optional(),
+  isEnabled: z.boolean().optional(),
+  source: z.enum(["default", "plan", "purchased", "super_admin"]).optional(),
+  reason: z.string().max(400).optional(),
+});
+
+superRouter.put("/tenants/:id/core-modules/:moduleKey", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.params.id;
+    const coreKey = resolveCoreModuleKey(req.params.moduleKey);
+    if (!coreKey) {
+      return res.status(400).json({ error: "Unknown Core Module key: " + req.params.moduleKey });
+    }
+
+    const body = tenantCoreModuleOverrideSchema.parse(req.body || {});
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true } });
+    if (!tenant) {
+      return res.status(404).json({ error: "Tenant not found" });
+    }
+
+    const nextOverride = body.superAdminOverride ?? "inherit";
+    const nextIsEnabled =
+      nextOverride === "force_disabled"
+        ? false
+        : nextOverride === "force_enabled"
+        ? true
+        : body.isEnabled ?? true;
+    const nextSource =
+      nextOverride === "force_enabled"
+        ? "super_admin"
+        : body.source ?? "default";
+
+    await prisma.tenantModule.upsert({
+      where: {
+        tenantId_moduleKey: { tenantId, moduleKey: coreKey },
+      },
+      create: {
+        tenantId,
+        moduleKey: coreKey,
+        isEnabled: nextIsEnabled,
+        superAdminOverride: nextOverride,
+        source: nextSource,
+        updatedByUserId: req.user?.userId || null,
+      },
+      update: {
+        isEnabled: nextIsEnabled,
+        superAdminOverride: nextOverride,
+        ...(body.source ? { source: body.source } : nextOverride === "force_enabled" ? { source: "super_admin" } : {}),
+        updatedByUserId: req.user?.userId || null,
+      },
+    });
+
+    await prisma.subscriptionPolicyAudit.create({
+      data: {
+        tenantId,
+        actorUserId: req.user!.userId,
+        before: { moduleKey: coreKey },
+        after: {
+          moduleKey: coreKey,
+          superAdminOverride: nextOverride,
+          isEnabled: nextIsEnabled,
+          reason: body.reason || "Super Admin Core Module governance update",
+        },
+      },
+    });
+
+    invalidateAuthCache(undefined, tenantId);
+    invalidateWorkspacePolicyCache(tenantId);
+
+    try {
+      const { RealtimeFactory } = await import("../services/factories/realtime.factory");
+      RealtimeFactory.broadcastSettingsUpdate("TENANT", tenantId, "modules", [coreKey], Date.now());
+    } catch { }
+
+    const coreModules = await resolveTenantCoreModules(tenantId);
+    return res.json({
+      success: true,
+      message: `Core Module '${coreKey}' updated for ${tenant.name}`,
+      coreModules,
+    });
+  } catch (err: any) {
+    return res.status(err instanceof z.ZodError ? 400 : 500).json({ error: err.message || "Failed to update tenant Core Module" });
   }
 });
 

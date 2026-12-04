@@ -1908,12 +1908,14 @@ export const TENANT_NAVIGATION_REGISTRY: NavRegistryItem[] = [
   { id: "crm-feedback", portal: "tenant", heading: "7. CRM", label: "Customer Feedback", path: "/customer-feedback", icon: "ThumbsUp", order: 760 },
 
   // ===================== 8. PROJECTS =====================
-  { id: "proj-list", portal: "tenant", heading: "8. Projects", label: "Projects", path: "/projects", icon: "FolderGit2", order: 800 },
-  { id: "proj-tasks", portal: "tenant", heading: "8. Projects", label: "Tasks", path: "/tasks", icon: "ListTodo", order: 810 },
-  { id: "proj-board", portal: "tenant", heading: "8. Projects", label: "Task Board", path: "/task-board", icon: "Kanban", order: 820 },
-  { id: "proj-milestones", portal: "tenant", heading: "8. Projects", label: "Milestones", path: "/milestones", icon: "Flag", order: 830 },
-  { id: "proj-allocation", portal: "tenant", heading: "8. Projects", label: "Resource Allocation", path: "/resource-allocation", icon: "Users2", order: 840 },
-  { id: "proj-analytics", portal: "tenant", heading: "8. Projects", label: "Project Analytics", path: "/project-analytics", icon: "PieChart", order: 850 },
+  { id: "proj-workspace", portal: "tenant", heading: "8. Projects", label: "Projects", path: "/projects", icon: "Kanban", order: 800 },
+  { id: "proj-tasks", portal: "tenant", heading: "8. Projects", label: "Tasks", path: "/projects?tab=tasks", icon: "CheckSquare", order: 805 },
+  { id: "proj-discussions", portal: "tenant", heading: "8. Projects", label: "Discussions", path: "/projects?tab=discussions", icon: "MessageSquare", order: 810 },
+  { id: "proj-members", portal: "tenant", heading: "8. Projects", label: "Team member", path: "/projects?tab=members", icon: "Users", order: 815 },
+  { id: "proj-files", portal: "tenant", heading: "8. Projects", label: "Files", path: "/projects?tab=files", icon: "Files", order: 820 },
+  { id: "proj-portfolio", portal: "tenant", heading: "8. Projects", label: "Portfolio & Budgets", path: "/projects/portfolio", icon: "BarChart3", order: 825 },
+  { id: "proj-workload", portal: "tenant", heading: "8. Projects", label: "Team Workload", path: "/projects/workload", icon: "CalendarClock", order: 830 },
+  { id: "proj-templates", portal: "tenant", heading: "8. Projects", label: "Templates & Rules", path: "/projects/templates", icon: "Layers", order: 835 },
 
   // ===================== 9. POS =====================
   { id: "pos-terminal", portal: "tenant", heading: "9. POS", label: "POS Terminal", path: "/pos", icon: "Store", order: 900 },

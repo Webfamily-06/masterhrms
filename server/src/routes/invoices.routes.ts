@@ -13,7 +13,7 @@ import {
   calculateNextBillingDate,
 } from "../services/recurring-invoice.service";
 import { CompanyProfileService } from "../services/company-profile/company-profile.service";
-import { requireEntitlement } from "../middleware/entitlements";
+import { requireCoreModule } from "../middleware/entitlements";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 
@@ -27,7 +27,7 @@ invoicesRouter.use((req, res, next) => {
   return requireAuth(req as AuthRequest, res, () => {
     return resolveTenantContext(req as any, res, (err?: any) => {
       if (err) return next(err);
-      return requireEntitlement("product_finance")(req as any, res, next);
+      return requireCoreModule("finance")(req as any, res, next);
     });
   });
 });

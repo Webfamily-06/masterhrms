@@ -83,7 +83,10 @@ import {
   AlertTriangle,
   Power,
   Ban,
+  Layers,
+  Lock,
 } from "lucide-react";
+import { CORE_MODULES, type ResolvedCoreModuleState } from "@/lib/core-modules";
 
 type TenantItem = {
   id: string;
@@ -159,7 +162,7 @@ type OffboardingItem = {
   isPurgeEligible?: boolean;
 };
 
-type GovernanceTab = "policy" | "quota" | "addons" | "slug-history" | "offboarding";
+type GovernanceTab = "policy" | "core-modules" | "quota" | "addons" | "slug-history" | "offboarding";
 
 function MiniSparkline({ points, color = "#0d6efd" }: { points: number[]; color?: string }) {
   if (!points || points.length === 0) return null;
@@ -1435,6 +1438,10 @@ function CompaniesManagementPage() {
                                 <DropdownMenuItem onClick={() => openGovernance(tenant, "policy")} className="cursor-pointer gap-2">
                                   <ShieldCheck className="size-3.5 text-primary" />
                                   Subscription & Policy
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => openGovernance(tenant, "core-modules")} className="cursor-pointer gap-2">
+                                  <Layers className="size-3.5 text-emerald-600" />
+                                  Core Modules
                                 </DropdownMenuItem>
                                 <DropdownMenuItem onClick={() => openGovernance(tenant, "quota")} className="cursor-pointer gap-2">
                                   <HardDrive className="size-3.5 text-sky-600" />
@@ -2718,6 +2725,39 @@ function TenantGovernanceDialog({
     }
   }, [quotaData]);
 
+  // Tab 1b Query: Core Application Modules
+  const {
+    data: coreModulesData,
+    isLoading: isLoadingCoreModules,
+    refetch: refetchCoreModules,
+  } = useQuery<{ coreModules: ResolvedCoreModuleState[] }>({
+    queryKey: ["gov-tenant-core-modules", tenant.id],
+    queryFn: async () => {
+      const res: any = await api.get(`/super/tenants/${tenant.id}/core-modules`);
+      return res?.data || res || { coreModules: [] };
+    },
+    enabled: activeTab === "core-modules",
+  });
+
+  const updateCoreModuleMutation = useMutation({
+    mutationFn: async ({
+      moduleKey,
+      superAdminOverride,
+    }: {
+      moduleKey: string;
+      superAdminOverride: "inherit" | "force_enabled" | "force_disabled";
+    }) =>
+      api.put(`/super/tenants/${tenant.id}/core-modules/${moduleKey}`, {
+        superAdminOverride,
+      }),
+    onSuccess: (res: any) => {
+      toast.success(res?.message || "Core Module override saved.");
+      refetchCoreModules();
+      onChanged();
+    },
+    onError: (err: any) => toast.error(err?.message || "Failed to update Core Module override."),
+  });
+
   // Tab 3 Query: Tenant Add-ons
   const {
     data: addonsData,
@@ -2899,10 +2939,14 @@ function TenantGovernanceDialog({
           </DialogHeader>
 
           <Tabs value={activeTab} onValueChange={(v) => onTabChange(v as GovernanceTab)} className="space-y-4">
-            <TabsList className="grid grid-cols-2 sm:grid-cols-5 w-full h-auto gap-1 p-1 bg-muted/70 rounded-xl">
+            <TabsList className="grid grid-cols-3 sm:grid-cols-6 w-full h-auto gap-1 p-1 bg-muted/70 rounded-xl">
               <TabsTrigger value="policy" className="text-[11px] gap-1 py-1.5">
                 <ShieldCheck className="size-3.5" />
                 Policy
+              </TabsTrigger>
+              <TabsTrigger value="core-modules" className="text-[11px] gap-1 py-1.5" data-testid="tab-gov-core-modules">
+                <Layers className="size-3.5" />
+                Core Modules
               </TabsTrigger>
               <TabsTrigger value="quota" className="text-[11px] gap-1 py-1.5">
                 <HardDrive className="size-3.5" />
@@ -3011,6 +3055,86 @@ function TenantGovernanceDialog({
                   Save Subscription Policy
                 </Button>
               </div>
+            </TabsContent>
+
+            {/* ── TAB 1b: CORE APPLICATION MODULES ── */}
+            <TabsContent value="core-modules" className="space-y-3 text-xs" data-testid="gov-core-modules-panel">
+              <Alert variant="info">
+                <AlertDescription className="text-[11px]">
+                  Override the 6 Core Application Modules for <strong>{tenant.name}</strong>.{" "}
+                  <strong>Force Off</strong> locks the module even for Tenant Admins; <strong>Force On</strong> unlocks it regardless of plan/purchase.
+                </AlertDescription>
+              </Alert>
+
+              {isLoadingCoreModules ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-muted-foreground">
+                  <Loader2 className="size-5 animate-spin text-primary" />
+                  Loading Core Modules...
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {(coreModulesData?.coreModules || CORE_MODULES.map((m) => ({
+                    ...m,
+                    effectiveEnabled: true,
+                    superAdminOverride: "inherit" as const,
+                    source: "default" as const,
+                  }))).map((mod: any) => (
+                    <div
+                      key={mod.key}
+                      data-testid={`gov-core-row-${mod.key}`}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl border border-border bg-card"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-foreground">{mod.name}</span>
+                          {mod.superAdminOverride === "force_disabled" ? (
+                            <Badge variant="destructive" className="text-[10px]">Force Disabled</Badge>
+                          ) : mod.superAdminOverride === "force_enabled" ? (
+                            <Badge variant="success" className="text-[10px]">Force Enabled</Badge>
+                          ) : mod.effectiveEnabled ? (
+                            <Badge variant="soft" className="text-[10px]">
+                              Active ({mod.source})
+                            </Badge>
+                          ) : (
+                            <Badge variant="secondary" className="text-[10px]">
+                              Inactive ({mod.source})
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground truncate mt-0.5">{mod.description}</p>
+                      </div>
+
+                      <div className="flex items-center gap-1 bg-muted/50 p-1 rounded-lg shrink-0">
+                        {(["inherit", "force_enabled", "force_disabled"] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            disabled={updateCoreModuleMutation.isPending}
+                            onClick={() =>
+                              updateCoreModuleMutation.mutate({
+                                moduleKey: mod.key,
+                                superAdminOverride: mode,
+                              })
+                            }
+                            data-testid={`btn-gov-core-${mod.key}-${mode}`}
+                            className={`px-2 py-1 rounded-md text-[10px] font-medium transition-colors cursor-pointer ${
+                              mod.superAdminOverride === mode
+                                ? mode === "force_disabled"
+                                  ? "bg-rose-600 text-white"
+                                  : mode === "force_enabled"
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-background text-foreground shadow-xs font-semibold"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {mode === "inherit" ? "Inherit" : mode === "force_enabled" ? "Force On" : "Force Off"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </TabsContent>
 
             {/* ── TAB 2: STORAGE QUOTA ── */}

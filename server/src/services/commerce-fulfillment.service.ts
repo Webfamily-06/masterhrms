@@ -17,6 +17,7 @@
 import { prisma, rawPrisma } from "../prisma";
 import { findCanonicalProduct, CanonicalProductTemplate } from "./unified-catalog.service";
 import { AuditService } from "./audit.service";
+import { invalidateTenantCaches, syncTenantEntitlementsAndRoles } from "./tenant-lifecycle-sync.service";
 
 export class CommerceFulfillmentError extends Error {
   public statusCode: number;
@@ -194,18 +195,60 @@ export class CommerceFulfillmentService {
       // 6. Iterate and Provision Line Items
       for (const item of items) {
         const itemKey = item.productSlug || item.productId || item.slug || item.id;
-        const catalogProduct = findCanonicalProduct(itemKey);
-
-        if (!catalogProduct) {
-          throw new CommerceFulfillmentError(
-            "UNKNOWN_CATALOG_PRODUCT",
-            `Item '${itemKey}' does not resolve to an authoritative canonical catalog product.`,
-            422
-          );
-        }
+        let catalogProduct = findCanonicalProduct(itemKey);
 
         const billingInterval = item.billingInterval || "1_month";
         const periodEnd = calculatePeriodEnd(paidAt, billingInterval);
+
+        // Dynamic database SubscriptionPlan fallback for custom plans created in /super/plans
+        if (!catalogProduct) {
+          const dbPlan = await tx.subscriptionPlan.findUnique({ where: { id: String(itemKey) } });
+          if (dbPlan) {
+            const seats = Math.max(
+              item.includedSeats || 0,
+              item.seats || 0,
+              dbPlan.maxUsers || dbPlan.maxEmployees || 25
+            );
+            await tx.tenantSubscription.upsert({
+              where: { tenantId: orderTenantId },
+              create: {
+                tenantId: orderTenantId,
+                planId: dbPlan.id,
+                status: "active",
+                billingInterval,
+                currentPeriodStart: paidAt,
+                currentPeriodEnd: periodEnd,
+                maxEmployees: seats,
+                maxUsers: seats,
+                storageLimitGb: dbPlan.storageLimitGb ?? 10,
+              },
+              update: {
+                planId: dbPlan.id,
+                status: "active",
+                billingInterval,
+                currentPeriodStart: paidAt,
+                currentPeriodEnd: periodEnd,
+                maxEmployees: seats,
+                maxUsers: seats,
+                storageLimitGb: dbPlan.storageLimitGb ?? 10,
+              },
+            });
+            await syncTenantEntitlementsAndRoles(orderTenantId, {
+              planId: dbPlan.id,
+              tx,
+              syncRoles: true,
+              replacePlanModuleStates: true,
+            });
+            provisioned.subscriptions.push(dbPlan.id);
+            continue;
+          }
+
+          throw new CommerceFulfillmentError(
+            "UNKNOWN_CATALOG_PRODUCT",
+            `Item '${itemKey}' does not resolve to an authoritative canonical catalog product or database plan.`,
+            422
+          );
+        }
 
         // ── Engine 1: Base Plan Subscription ──────────────────────────────────
         if (catalogProduct.targetEngine === "subscription") {
@@ -284,6 +327,13 @@ export class CommerceFulfillmentService {
               },
             });
           }
+
+          await syncTenantEntitlementsAndRoles(orderTenantId, {
+            planId: planRecordId,
+            tx,
+            syncRoles: true,
+            replacePlanModuleStates: true,
+          });
 
           provisioned.subscriptions.push(planRecordId);
         }
@@ -432,6 +482,7 @@ export class CommerceFulfillmentService {
         provisioned,
       };
     });
+    invalidateTenantCaches(orderTenantId);
   }
 
   /**

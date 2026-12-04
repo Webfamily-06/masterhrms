@@ -7,14 +7,14 @@ import { parsePaginationParams, formatPaginatedResponse } from "../lib/paginatio
 import { InventoryMovementService } from "../services/inventory-movement.service";
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
 import { requireWithinLimit } from "../middleware/limits";
-import { requireEntitlement } from "../middleware/entitlements";
+import { requireCoreModule } from "../middleware/entitlements";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 
 export const productsRouter = Router();
 
 // Enforce Request-Scoped Tenant Context and Product POS Entitlement on all product catalog & inventory endpoints
-productsRouter.use(requireAuth, resolveTenantContext, requireEntitlement("product_pos"));
+productsRouter.use(requireAuth, resolveTenantContext, requireCoreModule("commerce"));
 
 // Helper to ensure default warehouse exists
 async function ensureDefaultWarehouse(tenantId: string) {

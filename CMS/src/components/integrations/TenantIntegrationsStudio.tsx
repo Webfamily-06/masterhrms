@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useCurrentProfile } from "@/lib/session";
 import { formatSystemAmount, getCurrencySymbol } from "@/lib/currency";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
@@ -80,7 +81,10 @@ export type TenantIntegrationId =
   | "stripe"
   | "github"
   | "zkteco"
-  | "webhook-gateway";
+  | "webhook-gateway"
+  | "clickup"
+  | "asana"
+  | "wrike";
 
 interface TenantIntegrationCatalogItem {
   id: TenantIntegrationId;
@@ -103,7 +107,14 @@ const CATEGORIES: Array<{ id: TenantIntegrationCategoryId; label: string; icon: 
   { id: "payments_hardware", label: "Payments & Hardware", icon: "ph-credit-card" },
 ];
 
-const WORKSPACE_PERSISTED_SECTIONS = new Set(["slack", "telegram", "twilio"]);
+const WORKSPACE_PERSISTED_SECTIONS = new Set([
+  "slack",
+  "telegram",
+  "twilio",
+  "clickup",
+  "asana",
+  "wrike",
+]);
 
 const WORKSPACE_FIELD_LABELS: Record<
   string,
@@ -181,6 +192,30 @@ const WORKSPACE_FIELD_LABELS: Record<
     secretPlaceholder: "Enter signing secret",
     webhookLabel: "Target Webhook Endpoint URL",
     webhookPlaceholder: "https://your-service.example.com/webhooks/hrms",
+  },
+  clickup: {
+    idLabel: "ClickUp Team / Workspace ID",
+    idPlaceholder: "901234567",
+    secretLabel: "ClickUp Personal / OAuth Token",
+    secretPlaceholder: "pk_...",
+    webhookLabel: "ClickUp Webhook URL (Optional)",
+    webhookPlaceholder: "https://your-domain.com/api/webhooks/clickup",
+  },
+  asana: {
+    idLabel: "Asana Workspace GID",
+    idPlaceholder: "120456789012345",
+    secretLabel: "Asana Personal Access Token",
+    secretPlaceholder: "1/120456...:...",
+    webhookLabel: "Asana Project Webhook URL (Optional)",
+    webhookPlaceholder: "https://your-domain.com/api/webhooks/asana",
+  },
+  wrike: {
+    idLabel: "Wrike Account / Space ID",
+    idPlaceholder: "IEAA...",
+    secretLabel: "Wrike Permanent Access Token",
+    secretPlaceholder: "Enter Wrike permanent token",
+    webhookLabel: "Wrike Callback URL (Optional)",
+    webhookPlaceholder: "https://your-domain.com/api/webhooks/wrike",
   },
 };
 
@@ -317,6 +352,39 @@ function buildCatalog(): TenantIntegrationCatalogItem[] {
       kind: "workspace_connector",
       testLabel: "Test Webhook Endpoint",
     },
+    {
+      id: "clickup",
+      name: "ClickUp",
+      category: "commerce_crm",
+      categoryLabel: "Commerce, CRM & PM",
+      description:
+        "Sync project tasks, lists, assignees, and milestone status seamlessly with your organization's ClickUp workspace.",
+      requiredAddonSlugs: ["projects", "clickup"],
+      kind: "workspace_connector",
+      testLabel: "Verify ClickUp Connection",
+    },
+    {
+      id: "asana",
+      name: "Asana",
+      category: "commerce_crm",
+      categoryLabel: "Commerce, CRM & PM",
+      description:
+        "Synchronize Asana projects, task pipelines, due dates, and team assignments directly with HRMS Projects.",
+      requiredAddonSlugs: ["projects", "asana"],
+      kind: "workspace_connector",
+      testLabel: "Verify Asana Connection",
+    },
+    {
+      id: "wrike",
+      name: "Wrike",
+      category: "commerce_crm",
+      categoryLabel: "Commerce, CRM & PM",
+      description:
+        "Connect Wrike folders, collaborative workflows, and sprint tasks across your organization workspace.",
+      requiredAddonSlugs: ["projects", "wrike"],
+      kind: "workspace_connector",
+      testLabel: "Verify Wrike Connection",
+    },
   ];
 
   return [whatsappItem, ...productivityItems, ...extraWorkspaceItems];
@@ -424,12 +492,41 @@ function renderFallbackVectorIcon(id: TenantIntegrationId) {
           <path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8" />
         </svg>
       );
+    case "clickup":
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="ClickUp">
+          <path d="M5.2 14.9L7.6 13c1.2 1.6 2.7 2.4 4.4 2.4s3.1-.8 4.4-2.4l2.4 1.9C17 17.3 14.7 18.5 12 18.5s-5-1.2-6.8-3.6Z" fill="#7B68EE" />
+          <path d="M12 5.4L6.4 10.2l2 2.3L12 9.4l3.6 3.1 2-2.3L12 5.4Z" fill="#FF02F0" />
+        </svg>
+      );
+    case "asana":
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Asana">
+          <circle cx="12" cy="7.2" r="3.4" fill="#F06A6A" />
+          <circle cx="6.8" cy="15.8" r="3.4" fill="#F06A6A" />
+          <circle cx="17.2" cy="15.8" r="3.4" fill="#F06A6A" />
+        </svg>
+      );
+    case "wrike":
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Wrike">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#08CF65" />
+          <path d="M6.5 9.2l2.6 5.8 2.9-3.9 2.9 3.9 2.6-5.8h-2.1l-1.1 2.7-2.3-3-2.3 3-1.1-2.7H6.5Z" fill="#FFFFFF" />
+        </svg>
+      );
   }
 }
 
 export function TenantIntegrationsStudio() {
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
+  const { data: currentProfile } = useCurrentProfile();
+  const isProjectsCoreEnabled = useMemo(() => {
+    const mods: Array<{ key: string; effectiveEnabled: boolean }> =
+      (currentProfile as any)?.coreModules || [];
+    const projMod = mods.find((m) => m.key === "projects");
+    return projMod ? Boolean(projMod.effectiveEnabled) : true;
+  }, [currentProfile]);
 
   // Single authoritative hook: Tenant Add-on Entitlements + Live App Marketplace Catalog (Icons & Pricing)
   const {
@@ -497,11 +594,22 @@ export function TenantIntegrationsStudio() {
 
   // Resolve entitlement + marketplace metadata for EVERY catalog item
   const resolvedItems = useMemo(() => {
-    return FULL_CATALOG.map((item) => ({
-      item,
-      entitlement: resolveIntegration(item.requiredAddonSlugs, item.name),
-    }));
-  }, [resolveIntegration]);
+    const projectCoreConnectors = new Set<TenantIntegrationId>(["clickup", "asana", "wrike"]);
+    return FULL_CATALOG.map((item) => {
+      const entitlement = resolveIntegration(item.requiredAddonSlugs, item.name);
+      if (isProjectsCoreEnabled && projectCoreConnectors.has(item.id) && !entitlement.isUnlocked) {
+        return {
+          item,
+          entitlement: {
+            ...entitlement,
+            isUnlocked: true,
+            lockReason: null,
+          },
+        };
+      }
+      return { item, entitlement };
+    });
+  }, [resolveIntegration, isProjectsCoreEnabled]);
 
   const entitlementById = useMemo(() => {
     const map = new Map<TenantIntegrationId, ResolvedIntegrationEntitlement>();
@@ -541,7 +649,7 @@ export function TenantIntegrationsStudio() {
     },
   });
 
-  // Tenant-scoped workspace settings (Slack, Telegram, Twilio)
+  // Tenant-scoped workspace settings (Slack, Telegram, Twilio, ClickUp, Asana, Wrike)
   const {
     data: workspaceSettings = {},
     isFetching: isFetchingWorkspace,
@@ -554,6 +662,29 @@ export function TenantIntegrationsStudio() {
     queryFn: async () => {
       const res: any = await api.get("/workspace/system-settings");
       return res?.data?.settings || res?.settings || {};
+    },
+  });
+
+  // Tenant-scoped Integration Hub connector statuses (/integrations/status)
+  const {
+    data: connectorHubMap = {},
+    isFetching: isFetchingConnectors,
+    refetch: refetchConnectors,
+  } = useQuery<Record<string, any>>({
+    queryKey: ["tenant-integrations-hub-status", tenantId || "current"],
+    staleTime: 20_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    queryFn: async () => {
+      const res: any = await api.get("/integrations/status");
+      const list = res?.data?.connectors || res?.connectors || [];
+      const map: Record<string, any> = {};
+      if (Array.isArray(list)) {
+        for (const c of list) {
+          if (c?.connector) map[c.connector] = c;
+        }
+      }
+      return map;
     },
   });
 
@@ -578,12 +709,14 @@ export function TenantIntegrationsStudio() {
     refetchEntitlements();
     refetchProductivity();
     refetchWorkspace();
+    refetchConnectors();
     if (whatsappUnlocked) {
       refetchWhatsApp();
     }
     queryClient.invalidateQueries({ queryKey: ["whatsapp-embedded-signup-config", "TENANT"] });
     queryClient.invalidateQueries({ queryKey: ["tenant-productivity-oauth"] });
-  }, [refetchEntitlements, refetchProductivity, refetchWorkspace, refetchWhatsApp, whatsappUnlocked, queryClient]);
+    queryClient.invalidateQueries({ queryKey: ["tenant-integrations-hub-status"] });
+  }, [refetchEntitlements, refetchProductivity, refetchWorkspace, refetchConnectors, refetchWhatsApp, whatsappUnlocked, queryClient]);
 
   // Live status metadata per integration (ONLY for unlocked integrations — isolated to this tenant)
   const statusMap = useMemo(() => {
@@ -657,30 +790,43 @@ export function TenantIntegrationsStudio() {
             : undefined,
         };
       } else {
-        const saved = workspaceSettings[item.id] || {};
-        const enabled = Boolean(saved.enabled);
+        const hubConn = connectorHubMap[item.id];
+        const hubCfg = hubConn?.config || {};
+        const saved = { ...hubCfg, ...(workspaceSettings[item.id] || {}) };
+        const enabled = Boolean(saved.enabled ?? (hubConn?.status === "connected"));
         const hasCreds = Boolean(
-          saved.botToken ||
+          hubConn?.configured ||
+            saved.botToken ||
             saved.webhookUrl ||
             saved.accountSid ||
             saved.authToken ||
             saved.clientId ||
-            saved.keyId
+            saved.keyId ||
+            saved.companyName
         );
+        const testedConnected = hubConn?.status === "connected";
         map[item.id] = {
           configured: enabled || hasCreds,
-          active: enabled,
-          meta: enabled
-            ? saved.defaultChannel || saved.chatId || saved.fromNumber || "Enabled & Active"
-            : hasCreds
-              ? "Saved (Disabled)"
-              : "Not configured",
+          active: enabled || testedConnected,
+          meta:
+            enabled || testedConnected
+              ? saved.defaultChannel ||
+                saved.chatId ||
+                saved.fromNumber ||
+                saved.companyName ||
+                saved.clientId ||
+                saved.keyId ||
+                (testedConnected ? "Verified & Connected" : "Enabled & Active")
+              : hasCreds
+                ? "Saved (Disabled)"
+                : "Not configured",
+          badge: testedConnected ? "Connected" : undefined,
         };
       }
     }
 
     return map;
-  }, [productivityMap, workspaceSettings, whatsappConfig, liveWhatsAppStatus]);
+  }, [productivityMap, workspaceSettings, connectorHubMap, whatsappConfig, liveWhatsAppStatus]);
 
   // Open an integration's dedicated popup (STRICTLY ONLY IF UNLOCKED / ACTIVATED FOR THIS TENANT)
   const openIntegration = useCallback(
@@ -699,10 +845,11 @@ export function TenantIntegrationsStudio() {
         const connected = Boolean(liveWhatsAppStatus?.connected ?? whatsappConfig?.connection?.connected);
         setWhatsappModalMode(connected && mode === "manual_token" ? "manual" : "embedded");
       } else if (target.kind === "workspace_connector") {
-        const saved = workspaceSettings[id] || {};
+        const hubConn = connectorHubMap[id];
+        const saved = { ...(hubConn?.config || {}), ...(workspaceSettings[id] || {}) };
         if (id === "slack") {
           setConnectorDraft({
-            enabled: Boolean(saved.enabled),
+            enabled: Boolean(saved.enabled ?? (hubConn?.status === "connected")),
             environment: "production",
             clientId: saved.defaultChannel || "#hr-updates",
             clientSecret: saved.botToken || "",
@@ -710,7 +857,7 @@ export function TenantIntegrationsStudio() {
           });
         } else if (id === "telegram") {
           setConnectorDraft({
-            enabled: Boolean(saved.enabled),
+            enabled: Boolean(saved.enabled ?? (hubConn?.status === "connected")),
             environment: "production",
             clientId: saved.chatId || "",
             clientSecret: saved.botToken || "",
@@ -718,7 +865,7 @@ export function TenantIntegrationsStudio() {
           });
         } else if (id === "twilio") {
           setConnectorDraft({
-            enabled: Boolean(saved.enabled),
+            enabled: Boolean(saved.enabled ?? (hubConn?.status === "connected")),
             environment: "production",
             clientId: saved.accountSid || "",
             clientSecret: saved.authToken || "",
@@ -726,10 +873,10 @@ export function TenantIntegrationsStudio() {
           });
         } else {
           setConnectorDraft({
-            enabled: Boolean(saved.enabled),
+            enabled: Boolean(saved.enabled ?? (hubConn?.status === "connected")),
             environment: saved.environment === "sandbox" ? "sandbox" : "production",
-            clientId: saved.clientId || saved.keyId || "",
-            clientSecret: saved.clientSecret || saved.keySecret || "",
+            clientId: saved.clientId || saved.keyId || saved.companyName || "",
+            clientSecret: saved.clientSecret || saved.keySecret || saved.secretKey || "",
             webhookUrl: saved.webhookUrl || "",
           });
         }
@@ -737,7 +884,7 @@ export function TenantIntegrationsStudio() {
 
       setActiveId(id);
     },
-    [entitlementById, workspaceSettings, whatsappConfig, liveWhatsAppStatus]
+    [entitlementById, workspaceSettings, connectorHubMap, whatsappConfig, liveWhatsAppStatus]
   );
 
   // Handle OAuth callback redirects (?productivity_oauth=<provider>&oauth_status=connected|error)
@@ -850,6 +997,13 @@ export function TenantIntegrationsStudio() {
             authToken: connectorDraft.clientSecret.trim(),
             fromNumber: connectorDraft.webhookUrl.trim(),
           };
+        } else {
+          payload = {
+            ...payload,
+            clientId: connectorDraft.clientId.trim(),
+            clientSecret: connectorDraft.clientSecret.trim(),
+            webhookUrl: connectorDraft.webhookUrl.trim(),
+          };
         }
         await api.put(`/workspace/system-settings/${activeItem.id}`, payload);
       } else {
@@ -865,6 +1019,7 @@ export function TenantIntegrationsStudio() {
       }
       toast.success(`${activeItem.name} configuration saved securely for your organization.`);
       refetchWorkspace();
+      refetchConnectors();
       setActiveId(null);
     } catch (err: any) {
       toast.error(err?.response?.data?.error || err?.message || "Failed to save configuration.");
@@ -906,7 +1061,7 @@ export function TenantIntegrationsStudio() {
 
   const isLoading = isLoadingEntitlements || isLoadingProductivity;
   const isFetching =
-    isFetchingEntitlements || isFetchingProductivity || isFetchingWorkspace || isFetchingWhatsApp;
+    isFetchingEntitlements || isFetchingProductivity || isFetchingWorkspace || isFetchingConnectors || isFetchingWhatsApp;
 
   const showUnlockedSection = statusFilter !== "locked";
   const showLockedSection = statusFilter !== "unlocked" && statusFilter !== "active";
