@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -32,6 +32,13 @@ import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 
+function formatMinutesHhMm(totalMinutes: number | undefined): string {
+  const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  const h = String(Math.floor(mins / 60)).padStart(2, '0');
+  const m = String(mins % 60).padStart(2, '0');
+  return `${h}h:${m}m`;
+}
+
 function formatTimer(startIso: string | null | undefined, endIso: string | null | undefined, nowMs: number): string {
   if (!startIso) return '00:00:00';
   const start = new Date(startIso).getTime();
@@ -46,9 +53,11 @@ function formatTimer(startIso: string | null | undefined, endIso: string | null 
 function LiveShiftClock({
   checkInIso,
   checkOutIso,
+  color,
 }: {
   checkInIso: string | null | undefined;
   checkOutIso: string | null | undefined;
+  color?: string;
 }) {
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -59,7 +68,7 @@ function LiveShiftClock({
   }, [checkInIso, checkOutIso]);
 
   return (
-    <AppText variant="h3" tabular>
+    <AppText variant="h3" color={color} tabular>
       {formatTimer(checkInIso, checkOutIso, nowTick)}
     </AppText>
   );
@@ -94,7 +103,11 @@ export default function HomeDashboardScreen() {
   const shift = dash?.shiftToday || null;
   const tasks = dash?.tasks || [];
   const meetings = dash?.meetings || [];
-  const announcements = dash?.announcements || (dash as unknown as { recentAnnouncements?: typeof dash.announcements })?.recentAnnouncements || [];
+  const announcements =
+    dash?.announcements ||
+    (dash as unknown as { recentAnnouncements?: NonNullable<typeof dash>['announcements'] } | undefined)
+      ?.recentAnnouncements ||
+    [];
 
   const todayHours = Number(summary.todayHours || 0);
   const weekHours = Number(summary.weekHours || 0);
@@ -257,11 +270,48 @@ export default function HomeDashboardScreen() {
                   size={128}
                   strokeWidth={9}
                   progress={isCheckedIn ? Math.max(0.1, todayPct) : todayPct}
-                  color={isCheckedIn ? theme.success : theme.brandPrimary}
+                  color={
+                    attToday.timerColor === 'red'
+                      ? theme.danger
+                      : attToday.timerColor === 'yellow'
+                        ? theme.warning
+                        : attToday.timerColor === 'green' || isCheckedIn
+                          ? theme.success
+                          : theme.brandPrimary
+                  }
                 >
-                  <LiveShiftClock checkInIso={checkInIso} checkOutIso={checkOutIso} />
-                  <AppText variant="micro" color={isCheckedIn ? theme.success : theme.textMuted}>
-                    {isCheckedIn ? 'ON SHIFT' : 'READY'}
+                  <LiveShiftClock
+                    checkInIso={checkInIso}
+                    checkOutIso={checkOutIso}
+                    color={
+                      attToday.timerColor === 'red'
+                        ? theme.danger
+                        : attToday.timerColor === 'yellow'
+                          ? theme.warning
+                          : attToday.timerColor === 'green'
+                            ? theme.success
+                            : theme.textPrimary
+                    }
+                  />
+                  <AppText
+                    variant="micro"
+                    color={
+                      attToday.timerColor === 'red'
+                        ? theme.danger
+                        : attToday.timerColor === 'yellow'
+                          ? theme.warning
+                          : isCheckedIn || attToday.timerColor === 'green'
+                            ? theme.success
+                            : theme.textMuted
+                    }
+                  >
+                    {attToday.punctualityStatus === 'late'
+                      ? `LATE (${formatMinutesHhMm(attToday.lateMinutes)})`
+                      : attToday.punctualityStatus === 'grace_period'
+                        ? `GRACE (${formatMinutesHhMm(attToday.graceUsedMinutes)})`
+                        : isCheckedIn || attToday.punctualityStatus === 'on_time'
+                          ? 'ON TIME'
+                          : 'READY'}
                   </AppText>
                 </CircularProgress>
 
@@ -284,6 +334,13 @@ export default function HomeDashboardScreen() {
                       {todayHours.toFixed(1)} / 9.0 hrs
                     </AppText>
                   </View>
+                  {attToday.checkInLocation?.googleMapsUrl ? (
+                    <Pressable onPress={() => void Linking.openURL(attToday.checkInLocation!.googleMapsUrl)}>
+                      <AppText variant="micro" color={theme.accentInfo} numberOfLines={1}>
+                        View Location ({attToday.checkInLocation.latitude.toFixed(3)}, {attToday.checkInLocation.longitude.toFixed(3)})
+                      </AppText>
+                    </Pressable>
+                  ) : null}
                 </View>
               </View>
 

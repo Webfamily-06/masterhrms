@@ -118,10 +118,19 @@ function EmployeeAttendancePage() {
   // Quick Punch In/Out Mutation (Server authoritative timestamps)
   const punchMut = useMutation({
     mutationFn: async (type: "check_in" | "check_out") => {
+      const coords = await new Promise<{ latitude: number; longitude: number } | null>((resolve) => {
+        if (typeof navigator === "undefined" || !navigator.geolocation) { resolve(null); return; }
+        navigator.geolocation.getCurrentPosition(
+          (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+          () => resolve(null),
+          { enableHighAccuracy: true, timeout: 7000, maximumAge: 60000 }
+        );
+      });
+      const payload = coords ? { latitude: coords.latitude, longitude: coords.longitude } : {};
       if (type === "check_in") {
-        return await api.post("/api/v1/me/attendance/check-in");
+        return await api.post("/api/v1/me/attendance/check-in", payload);
       } else {
-        return await api.post("/api/v1/me/attendance/check-out");
+        return await api.post("/api/v1/me/attendance/check-out", payload);
       }
     },
     onSuccess: (_, type) => {
@@ -427,7 +436,12 @@ function EmployeeAttendancePage() {
                       </TableCell>
 
                       <TableCell className="max-w-[200px] truncate text-muted-foreground text-[11px]" title={r.notes}>
-                        {r.notes || (isWeekend ? "Weekly Off" : "Standard Punch")}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate max-w-[160px]">{r.notes ? String(r.notes).replace(/\|?\s*Map-(?:IN|OUT):\s*https:\/\/\S+/gi, "").trim() : isWeekend ? "Weekly Off" : "Standard Punch"}</span>
+                          {typeof r.notes === "string" && r.notes.match(/https:\/\/www\.google\.com\/maps\?q=-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?/) ? (
+                            <a href={r.notes.match(/https:\/\/www\.google\.com\/maps\?q=-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?/)![0]} target="_blank" rel="noopener noreferrer" className="text-primary font-semibold hover:underline shrink-0">View Location</a>
+                          ) : null}
+                        </div>
                       </TableCell>
 
                       <TableCell className="text-right">

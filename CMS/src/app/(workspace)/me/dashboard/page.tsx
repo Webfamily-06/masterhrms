@@ -32,6 +32,30 @@ function safeFormatDate(val?: string | Date | null, fmt = "dd MMM yyyy") {
   return format(d, fmt);
 }
 
+function formatDurationMinutes(totalMinutes: number | string | null | undefined): string {
+  const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  const h = String(Math.floor(mins / 60)).padStart(2, "0");
+  const m = String(mins % 60).padStart(2, "0");
+  return `${h}h : ${m}m`;
+}
+
+function captureBrowserLocation(): Promise<{ latitude: number; longitude: number } | null> {
+  if (typeof navigator === "undefined" || !navigator.geolocation) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        resolve({
+          latitude: Number(pos.coords.latitude),
+          longitude: Number(pos.coords.longitude),
+        }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 7000, maximumAge: 60000 }
+    );
+  });
+}
+
 export default function EmployeeDashboardPage() {
   const queryClient = useQueryClient();
   const { data: profile } = useCurrentProfile();
@@ -90,9 +114,20 @@ export default function EmployeeDashboardPage() {
   }, [attendanceToday?.checkIn, attendanceToday?.checkOut, nowTick]);
 
   const checkInMutation = useMutation({
-    mutationFn: async () => api.post("/me/attendance/check-in", {}),
-    onSuccess: () => {
-      toast.success("Punched in successfully.");
+    mutationFn: async () => {
+      const coords = await captureBrowserLocation();
+      const res: any = await api.post("/me/attendance/check-in", {
+        ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
+        clientTimestamp: new Date().toISOString(),
+      });
+      return { res, coords };
+    },
+    onSuccess: ({ coords }) => {
+      toast.success(
+        coords
+          ? `Punched in at ${format(new Date(), "hh:mm a")} with GPS location saved.`
+          : `Punched in at ${format(new Date(), "hh:mm a")} (GPS location unavailable).`
+      );
       queryClient.invalidateQueries({ queryKey: ["me-dashboard-realtime"] });
     },
     onError: (err: any) => {
@@ -101,9 +136,20 @@ export default function EmployeeDashboardPage() {
   });
 
   const checkOutMutation = useMutation({
-    mutationFn: async () => api.post("/me/attendance/check-out", {}),
-    onSuccess: () => {
-      toast.success("Punched out successfully.");
+    mutationFn: async () => {
+      const coords = await captureBrowserLocation();
+      const res: any = await api.post("/me/attendance/check-out", {
+        ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
+        clientTimestamp: new Date().toISOString(),
+      });
+      return { res, coords };
+    },
+    onSuccess: ({ coords }) => {
+      toast.success(
+        coords
+          ? `Punched out at ${format(new Date(), "hh:mm a")} with GPS location saved.`
+          : `Punched out at ${format(new Date(), "hh:mm a")}.`
+      );
       queryClient.invalidateQueries({ queryKey: ["me-dashboard-realtime"] });
     },
     onError: (err: any) => {
@@ -204,6 +250,49 @@ export default function EmployeeDashboardPage() {
   const weekPct = Math.min(100, Math.round((weekHours / 40) * 100));
   const monthPct = Math.min(100, Math.round((monthHours / 160) * 100));
   const overtimePct = Math.min(100, Math.round((overtimeHours / 20) * 100));
+
+  const timerColorKey: "green" | "yellow" | "red" | "neutral" =
+    attendanceToday?.timerColor ||
+    (attendanceToday?.checkIn
+      ? Number(attendanceToday?.lateMinutes || 0) > 0 || attendanceToday?.status === "late"
+        ? "red"
+        : "green"
+      : "neutral");
+
+  const timerMeta =
+    timerColorKey === "green"
+      ? {
+          hex: "#16a34a",
+          borderClass: "border-success",
+          badgeClass: "bg-success text-white",
+          label: attendanceToday?.approvedLeaveToday?.halfDay
+            ? "On Time (Approved Half-Day)"
+            : "On Time",
+        }
+      : timerColorKey === "yellow"
+        ? {
+            hex: "#eab308",
+            borderClass: "border-warning",
+            badgeClass: "bg-warning text-dark",
+            label: `Grace Period (${formatDurationMinutes(attendanceToday?.graceUsedMinutes || 0)} / ${formatDurationMinutes(attendanceToday?.graceMinutes || 15)})`,
+          }
+        : timerColorKey === "red"
+          ? {
+              hex: "#e11d48",
+              borderClass: "border-danger",
+              badgeClass: "bg-danger text-white",
+              label: `Late (${formatDurationMinutes(attendanceToday?.lateMinutes || 0)})`,
+            }
+          : {
+              hex: "#0d6efd",
+              borderClass: "border-primary",
+              badgeClass: "bg-dark text-white",
+              label: "Ready to Punch In",
+            };
+
+  const checkInLoc = attendanceToday?.checkInLocation || null;
+  const checkOutLoc = attendanceToday?.checkOutLocation || null;
+  const approvedLeaveToday = attendanceToday?.approvedLeaveToday || null;
 
   return (
     <div className="dashboard-scope w-full">
@@ -449,26 +538,70 @@ export default function EmployeeDashboardPage() {
               </div>
               <div className="attendance-circle-progress attendance-progress mx-auto mb-3" data-value={todayPct}>
                 <span className="progress-left">
-                  <span className="progress-bar border-success"></span>
+                  <span className={`progress-bar ${timerMeta.borderClass}`} style={{ borderColor: timerMeta.hex }}></span>
                 </span>
                 <span className="progress-right">
-                  <span className="progress-bar border-success"></span>
+                  <span className={`progress-bar ${timerMeta.borderClass}`} style={{ borderColor: timerMeta.hex }}></span>
                 </span>
                 <div className="total-work-hours text-center w-100">
                   <span className="fs-13 d-block mb-1">Total Hours</span>
-                  <h6 className="tabular-nums">{liveTimer}</h6>
+                  <h6 className="tabular-nums fw-bold" style={{ color: timerMeta.hex }}>{liveTimer}</h6>
                 </div>
               </div>
               <div className="text-center">
-                <div className="badge badge-dark badge-md mb-3">
-                  Logged Today : {todayHours.toFixed(2)} hrs
+                <div className="d-flex align-items-center justify-content-center flex-wrap gap-2 mb-3">
+                  <span className={`badge badge-md ${timerMeta.badgeClass}`}>
+                    {timerMeta.label}
+                  </span>
+                  <span className="badge badge-dark badge-md">
+                    Logged Today : {todayHours.toFixed(2)} hrs
+                  </span>
                 </div>
-                <h6 className="fw-medium d-flex align-items-center justify-content-center mb-4">
+                {approvedLeaveToday?.halfDay ? (
+                  <div className="alert bg-success-transparent py-1 px-2 fs-12 mb-3">
+                    <i className="ti ti-calendar-check me-1"></i>
+                    Approved Half-Day Leave
+                    {approvedLeaveToday.halfDaySession ? ` (${approvedLeaveToday.halfDaySession.replace("_", " ")})` : ""}
+                    {attendanceToday?.effectiveShiftStartTime ? ` · Expected ${attendanceToday.effectiveShiftStartTime}` : ""}
+                  </div>
+                ) : null}
+                <h6 className="fw-medium d-flex align-items-center justify-content-center mb-2">
                   <i className="ti ti-fingerprint text-primary me-1"></i>
                   {attendanceToday?.checkIn
                     ? `Punched In at ${format(new Date(attendanceToday.checkIn), "hh:mm a")}`
                     : "Not punched in yet today"}
                 </h6>
+                {(checkInLoc || checkOutLoc) ? (
+                  <div className="d-flex flex-column align-items-center gap-1 mb-3 fs-12">
+                    {checkInLoc?.googleMapsUrl ? (
+                      <a
+                        href={checkInLoc.googleMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-primary fw-medium d-inline-flex align-items-center gap-1"
+                      >
+                        <i className="ti ti-map-pin"></i>
+                        Check-In Location ({checkInLoc.latitude.toFixed(4)}, {checkInLoc.longitude.toFixed(4)})
+                      </a>
+                    ) : null}
+                    {checkOutLoc?.googleMapsUrl ? (
+                      <a
+                        href={checkOutLoc.googleMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-success fw-medium d-inline-flex align-items-center gap-1"
+                      >
+                        <i className="ti ti-map-pin-check"></i>
+                        Check-Out Location ({checkOutLoc.latitude.toFixed(4)}, {checkOutLoc.longitude.toFixed(4)})
+                      </a>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="fs-12 text-muted mb-3">
+                    <i className="ti ti-map-pin me-1"></i>
+                    GPS location link captured on punch
+                  </p>
+                )}
                 {isClockedIn ? (
                   <button
                     type="button"
@@ -605,7 +738,7 @@ export default function EmployeeDashboardPage() {
                         <p className="d-flex align-items-center mb-1">
                           <i className="ti ti-point-filled text-warning me-1"></i>Late Arrival
                         </p>
-                        <h3>{attendanceToday?.lateMinutes || 0}m</h3>
+                        <h3>{formatDurationMinutes(attendanceToday?.lateMinutes || 0)}</h3>
                       </div>
                     </div>
                     <div className="col-xl-3">
@@ -613,7 +746,7 @@ export default function EmployeeDashboardPage() {
                         <p className="d-flex align-items-center mb-1">
                           <i className="ti ti-point-filled text-info me-1"></i>Overtime Today
                         </p>
-                        <h3>{Math.round(Number(attendanceToday?.overtimeMinutes || 0))}m</h3>
+                        <h3>{formatDurationMinutes(Math.round(Number(attendanceToday?.overtimeMinutes || 0)))}</h3>
                       </div>
                     </div>
                   </div>

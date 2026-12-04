@@ -210,7 +210,12 @@ hrAttendanceRouter.get("/records", async (req: AuthRequest, res: Response) => {
       }),
     ]);
 
-    return res.json(formatPaginatedResponse(records, total, pagination));
+    const enriched = records.map((r: any) => ({
+      ...r,
+      ...AttendanceService.extractPunchLocations(r.notes),
+    }));
+
+    return res.json(formatPaginatedResponse(enriched, total, pagination));
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to list attendance records" });
   }
@@ -518,6 +523,8 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
           absentCount++;
         }
 
+        const locations = AttendanceService.extractPunchLocations(notes);
+
         days.push({
           day,
           date: curDate.toISOString().slice(0, 10),
@@ -534,6 +541,10 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
           overtimeMinutes: record?.overtimeMinutes || 0,
           notes,
           source: record?.source || (leave ? "LEAVE" : holiday ? "HOLIDAY" : undefined),
+          checkInIp: record?.checkInIp || null,
+          checkOutIp: record?.checkOutIp || null,
+          checkInLocation: locations.checkInLocation,
+          checkOutLocation: locations.checkOutLocation,
         });
       }
 

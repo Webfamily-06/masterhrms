@@ -9,8 +9,6 @@ import {
 } from '@/services/storage';
 import { ThemeMode } from '@/theme/tokens';
 
-export type WorkerLanguage = 'en' | 'ta' | 'hi' | 'te' | 'kn' | 'mr';
-
 export interface UserSession {
   id: string;
   email: string;
@@ -65,7 +63,6 @@ interface AppState {
   isLocked: boolean;
   biometricEnabled: boolean;
   themeMode: ThemeMode;
-  language: WorkerLanguage;
   isOnline: boolean;
   mfaPending: MfaPendingState | null;
   offlineQueue: OfflinePunchItem[];
@@ -93,7 +90,6 @@ interface AppState {
   lockSession: () => void;
   setBiometricEnabled: (enabled: boolean) => Promise<void>;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
-  setLanguage: (lang: WorkerLanguage) => Promise<void>;
   setOnline: (online: boolean) => void;
   queueOfflinePunch: (item: OfflinePunchItem) => Promise<void>;
   clearOfflineQueue: () => Promise<void>;
@@ -122,7 +118,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   isLocked: false,
   biometricEnabled: true,
   themeMode: 'system',
-  language: 'en',
   isOnline: true,
   mfaPending: null,
   offlineQueue: [],
@@ -146,7 +141,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         hasLoggedInRaw,
         bioRaw,
         themeRaw,
-        langRaw,
         queue,
       ] = await Promise.all([
         getSecureItem(STORAGE_KEYS.AUTH_TOKEN),
@@ -159,7 +153,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         getSecureItem(STORAGE_KEYS.HAS_LOGGED_IN_BEFORE),
         getSecureItem(STORAGE_KEYS.BIOMETRIC_ENABLED),
         getSecureItem(STORAGE_KEYS.THEME_MODE),
-        getSecureItem(STORAGE_KEYS.LANGUAGE_CODE),
         getJsonItem<OfflinePunchItem[]>(STORAGE_KEYS.OFFLINE_PUNCH_QUEUE),
       ]);
 
@@ -170,7 +163,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         hydrated: true,
         onboardingDone: onboardingRaw === 'true',
         permissionsDone: permissionsRaw === 'true',
-        hasLoggedInBefore: hasLoggedInRaw === 'true' || hasSession,
+        hasLoggedInBefore: hasSession || hasLoggedInRaw === 'true',
         token,
         refreshToken,
         sessionId,
@@ -179,7 +172,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         biometricEnabled,
         isLocked: hasSession && biometricEnabled,
         themeMode: (themeRaw as ThemeMode) || 'system',
-        language: (langRaw as WorkerLanguage) || 'en',
         offlineQueue: Array.isArray(queue) ? queue : [],
       });
     } catch {
@@ -250,11 +242,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setThemeMode: async (themeMode) => {
     await setSecureItem(STORAGE_KEYS.THEME_MODE, themeMode);
     set({ themeMode });
-  },
-
-  setLanguage: async (language) => {
-    await setSecureItem(STORAGE_KEYS.LANGUAGE_CODE, language);
-    set({ language });
   },
 
   setOnline: (isOnline) => set({ isOnline }),

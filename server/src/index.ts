@@ -130,7 +130,6 @@ import {
   hrPeopleAnalyticsAiRouter,
 } from "./routes/wave3-talent-ewa-ai.routes";
 import {
-  meVernacularRouter,
   hrEnterpriseIntegrationsRouter,
   hrPlantOpsRouter,
 } from "./routes/wave3-vernacular-integrations-plant.routes";
@@ -765,7 +764,6 @@ app.use(["/api/me/career-skills", "/api/v1/me/career-skills"], meSuccessionSkill
 app.use(["/api/hr/ewa", "/api/v1/hr/ewa"], hrEwaRouter);
 app.use(["/api/me/ewa", "/api/v1/me/ewa"], meEwaRouter);
 app.use(["/api/hr/people-analytics-ai", "/api/v1/hr/people-analytics-ai"], hrPeopleAnalyticsAiRouter);
-app.use(["/api/me/vernacular", "/api/v1/me/vernacular"], meVernacularRouter);
 app.use(["/api/hr/enterprise-integrations", "/api/v1/hr/enterprise-integrations"], hrEnterpriseIntegrationsRouter);
 app.use(["/api/hr/plant-ops", "/api/v1/hr/plant-ops"], hrPlantOpsRouter);
 app.use("/api/addons/assets", assetsRouter);

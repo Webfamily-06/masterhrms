@@ -1912,7 +1912,6 @@ export class UnifiedCatalogService {
         "succession-skills": "/addons-icons/RoadmapCentral.png",
         "earned-wage-access": "/addons-icons/PettyCash.png",
         "people-analytics-ai": "/addons-icons/SmartDashboardAnalytics.png",
-        "vernacular-kiosk": "/addons-icons/InnovationCenter.png",
         "enterprise-integrations": "/addons-icons/APIModule.png",
         "plant-operations": "/addons-icons/Assets.png",
       };

@@ -35,6 +35,8 @@ import {
   FileSpreadsheet,
   FileText,
   Settings2,
+  MapPin,
+  ExternalLink,
 } from "lucide-react";
 import {
   Dialog,
@@ -44,6 +46,13 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+
+function formatDurationMinutes(totalMinutes?: number | null): string {
+  const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  const h = String(Math.floor(mins / 60)).padStart(2, "0");
+  const m = String(mins % 60).padStart(2, "0");
+  return `${h}h : ${m}m`;
+}
 
 export default function HrAttendanceRecordsPage() {
   const queryClient = useQueryClient();
@@ -80,6 +89,7 @@ export default function HrAttendanceRecordsPage() {
   const [filterModalOpen, setFilterModalOpen] = useState(false);
   const [lockModalOpen, setLockModalOpen] = useState(false);
   const [dayDetailModalOpen, setDayDetailModalOpen] = useState(false);
+  const [activeMapTab, setActiveMapTab] = useState<"check_in" | "check_out">("check_in");
   const [selectedDayCell, setSelectedDayCell] = useState<{
     employee: any;
     dayData: any;
@@ -383,6 +393,7 @@ export default function HrAttendanceRecordsPage() {
 
   const handleCellClick = (employee: any, dayData: any) => {
     setSelectedDayCell({ employee, dayData });
+    setActiveMapTab(dayData?.checkInLocation ? "check_in" : dayData?.checkOutLocation ? "check_out" : "check_in");
     setDayDetailModalOpen(true);
   };
 
@@ -1113,17 +1124,17 @@ export default function HrAttendanceRecordsPage() {
                               {(day.isLate || day.isEarlyOut || day.isOvertime) && (
                                 <div className="flex items-center justify-center gap-0.5 mt-0.5">
                                   {day.isLate && (
-                                    <span title={`Late: ${day.lateMinutes}m`}>
+                                    <span title={`Late: ${formatDurationMinutes(day.lateMinutes)}`}>
                                       <Clock className="h-2.5 w-2.5 text-amber-500" />
                                     </span>
                                   )}
                                   {day.isEarlyOut && (
-                                    <span title={`Early departure: ${day.earlyOutMinutes}m`}>
+                                    <span title={`Early departure: ${formatDurationMinutes(day.earlyOutMinutes)}`}>
                                       <ArrowDownRight className="h-2.5 w-2.5 text-rose-500 stroke-[2.5]" />
                                     </span>
                                   )}
                                   {day.isOvertime && (
-                                    <span title={`Overtime: ${day.overtimeMinutes}m`}>
+                                    <span title={`Overtime: ${formatDurationMinutes(day.overtimeMinutes)}`}>
                                       <Timer className="h-2.5 w-2.5 text-blue-500" />
                                     </span>
                                   )}
@@ -1149,87 +1160,216 @@ export default function HrAttendanceRecordsPage() {
 
       {/* MODAL 1: Day Details View Modal */}
       <Dialog open={dayDetailModalOpen} onOpenChange={setDayDetailModalOpen}>
-        <DialogContent className="sm:max-w-md" style={{ fontFamily: "var(--font-sans)" }}>
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto" style={{ fontFamily: "var(--font-sans)" }}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-foreground">
               <Calendar className="h-4 w-4 text-emerald-600" />
-              Day Attendance Details
+              Day Attendance Details &amp; Location Log
             </DialogTitle>
             <DialogDescription className="text-xs">
               {selectedDayCell?.employee?.name} ({selectedDayCell?.employee?.code}) — {selectedDayCell?.dayData?.date}
             </DialogDescription>
           </DialogHeader>
 
-          {selectedDayCell && (
-            <div className="space-y-3 py-2 text-xs">
-              <div className="grid grid-cols-2 gap-3 p-3 bg-muted/40 rounded-lg">
-                <div>
-                  <span className="text-muted-foreground block text-[11px]">Status</span>
-                  <span className="font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
-                    {renderStatusIcon(selectedDayCell.dayData)}
-                    {selectedDayCell.dayData.statusCode}
-                  </span>
+          {selectedDayCell && (() => {
+            const d = selectedDayCell.dayData;
+            const inLoc = d.checkInLocation;
+            const outLoc = d.checkOutLocation;
+            const activeLoc = activeMapTab === "check_out" ? (outLoc || inLoc) : (inLoc || outLoc);
+
+            return (
+              <div className="space-y-3 py-2 text-xs">
+                <div className="grid grid-cols-2 gap-3 p-3 bg-muted/40 rounded-lg">
+                  <div>
+                    <span className="text-muted-foreground block text-[11px]">Status</span>
+                    <span className="font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
+                      {renderStatusIcon(d)}
+                      {d.statusCode}
+                      {d.source ? (
+                        <span className="ml-1 px-1.5 py-0.5 rounded bg-muted text-[10px] font-medium uppercase">
+                          {d.source}
+                        </span>
+                      ) : null}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block text-[11px]">Total Hours</span>
+                    <span className="font-semibold text-foreground text-sm">
+                      {d.hours ? `${d.hours} hrs` : "0 hrs"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block text-[11px]">Check-In</span>
+                    <span className="font-semibold text-foreground block">
+                      {d.checkIn
+                        ? new Date(d.checkIn).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : "—"}
+                    </span>
+                    {d.checkInIp ? (
+                      <span className="text-[10px] text-muted-foreground font-mono">IP: {d.checkInIp}</span>
+                    ) : null}
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block text-[11px]">Check-Out</span>
+                    <span className="font-semibold text-foreground block">
+                      {d.checkOut
+                        ? new Date(d.checkOut).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : "—"}
+                    </span>
+                    {d.checkOutIp ? (
+                      <span className="text-[10px] text-muted-foreground font-mono">IP: {d.checkOutIp}</span>
+                    ) : null}
+                  </div>
                 </div>
-                <div>
-                  <span className="text-muted-foreground block text-[11px]">Total Hours</span>
-                  <span className="font-semibold text-foreground text-sm">
-                    {selectedDayCell.dayData.hours ? `${selectedDayCell.dayData.hours} hrs` : "0 hrs"}
-                  </span>
+
+                {(d.isLate || d.isEarlyOut || d.isOvertime) && (
+                  <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md text-[11px] space-y-1">
+                    {d.isLate && (
+                      <p className="text-rose-700 dark:text-rose-300 font-medium">
+                        • Late arrival by {formatDurationMinutes(d.lateMinutes || 0)}
+                      </p>
+                    )}
+                    {d.isEarlyOut && (
+                      <p className="text-amber-800 dark:text-amber-300 font-medium">
+                        • Early departure by {formatDurationMinutes(d.earlyOutMinutes || 0)}
+                      </p>
+                    )}
+                    {d.isOvertime && (
+                      <p className="text-blue-800 dark:text-blue-300 font-medium">
+                        • Overtime logged: {formatDurationMinutes(d.overtimeMinutes || 0)}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Check-In & Check-Out GPS Location Panel */}
+                <div className="border rounded-lg overflow-hidden bg-background">
+                  <div className="p-2.5 bg-muted/30 border-b flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground flex items-center gap-1.5 text-[11px]">
+                      <MapPin className="h-3.5 w-3.5 text-primary" />
+                      Punch Location Log
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {inLoc && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={activeMapTab === "check_in" ? "primary" : "outline"}
+                          className="h-6 px-2 text-[10px]"
+                          onClick={() => setActiveMapTab("check_in")}
+                        >
+                          Check-In Location
+                        </Button>
+                      )}
+                      {outLoc && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={activeMapTab === "check_out" ? "primary" : "outline"}
+                          className="h-6 px-2 text-[10px]"
+                          onClick={() => setActiveMapTab("check_out")}
+                        >
+                          Check-Out Location
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                      <div className="p-2 rounded bg-muted/20 border">
+                        <span className="text-muted-foreground block text-[10px] font-semibold uppercase">
+                          Check-In Location
+                        </span>
+                        {inLoc ? (
+                          <div className="mt-1 flex items-center justify-between gap-2">
+                            <span className="font-mono text-foreground">
+                              {Number(inLoc.latitude).toFixed(5)}, {Number(inLoc.longitude).toFixed(5)}
+                            </span>
+                            <a
+                              href={inLoc.googleMapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-primary font-semibold inline-flex items-center gap-0.5 hover:underline shrink-0"
+                            >
+                              View Location <ExternalLink className="h-3 w-3" />
+                            </a>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground italic block mt-1">Not captured</span>
+                        )}
+                      </div>
+
+                      <div className="p-2 rounded bg-muted/20 border">
+                        <span className="text-muted-foreground block text-[10px] font-semibold uppercase">
+                          Check-Out Location
+                        </span>
+                        {outLoc ? (
+                          <div className="mt-1 flex items-center justify-between gap-2">
+                            <span className="font-mono text-foreground">
+                              {Number(outLoc.latitude).toFixed(5)}, {Number(outLoc.longitude).toFixed(5)}
+                            </span>
+                            <a
+                              href={outLoc.googleMapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-emerald-600 font-semibold inline-flex items-center gap-0.5 hover:underline shrink-0"
+                            >
+                              View Location <ExternalLink className="h-3 w-3" />
+                            </a>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground italic block mt-1">Not captured</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {activeLoc ? (
+                      <div className="space-y-1.5">
+                        <div className="rounded-md overflow-hidden border bg-muted/20 h-44 w-full">
+                          <iframe
+                            title={activeMapTab === "check_out" ? "Check-Out Location" : "Check-In Location"}
+                            src={`https://maps.google.com/maps?q=${Number(activeLoc.latitude).toFixed(6)},${Number(activeLoc.longitude).toFixed(6)}&z=16&output=embed`}
+                            className="w-full h-full border-0"
+                            loading="lazy"
+                            referrerPolicy="no-referrer-when-downgrade"
+                          />
+                        </div>
+                        <div className="flex justify-end">
+                          <a
+                            href={activeLoc.googleMapsUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] font-semibold text-primary inline-flex items-center gap-1 hover:underline"
+                          >
+                            Open Selected Location
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-muted-foreground italic">
+                        No GPS coordinates stored for this attendance record (e.g., biometric sync or punch without browser location).
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <span className="text-muted-foreground block text-[11px]">Check-In</span>
-                  <span className="font-semibold text-foreground">
-                    {selectedDayCell.dayData.checkIn
-                      ? new Date(selectedDayCell.dayData.checkIn).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
-                      : "—"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground block text-[11px]">Check-Out</span>
-                  <span className="font-semibold text-foreground">
-                    {selectedDayCell.dayData.checkOut
-                      ? new Date(selectedDayCell.dayData.checkOut).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
-                      : "—"}
-                  </span>
-                </div>
+
+                {d.notes && (
+                  <div className="p-2.5 bg-muted/20 border rounded-md">
+                    <span className="text-muted-foreground block text-[10px] font-semibold uppercase">Stored Verification Log / Notes</span>
+                    <p className="text-foreground mt-0.5 break-all">{d.notes}</p>
+                  </div>
+                )}
               </div>
-
-              {(selectedDayCell.dayData.isLate ||
-                selectedDayCell.dayData.isEarlyOut ||
-                selectedDayCell.dayData.isOvertime) && (
-                <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md text-[11px] space-y-1">
-                  {selectedDayCell.dayData.isLate && (
-                    <p className="text-amber-800 dark:text-amber-300">
-                      • Late arrival by {selectedDayCell.dayData.lateMinutes || 0} minutes
-                    </p>
-                  )}
-                  {selectedDayCell.dayData.isEarlyOut && (
-                    <p className="text-rose-800 dark:text-rose-300">
-                      • Early departure by {selectedDayCell.dayData.earlyOutMinutes || 0} minutes
-                    </p>
-                  )}
-                  {selectedDayCell.dayData.isOvertime && (
-                    <p className="text-blue-800 dark:text-blue-300">
-                      • Overtime logged: {selectedDayCell.dayData.overtimeMinutes || 0} minutes
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {selectedDayCell.dayData.notes && (
-                <div className="p-2.5 bg-muted/20 border rounded-md">
-                  <span className="text-muted-foreground block text-[10px] font-semibold uppercase">Notes</span>
-                  <p className="text-foreground mt-0.5">{selectedDayCell.dayData.notes}</p>
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           <DialogFooter className="gap-2">
             <Button

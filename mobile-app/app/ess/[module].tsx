@@ -15,7 +15,6 @@ import {
   Eye,
   EyeOff,
   FileText,
-  Globe,
   Laptop,
   LifeBuoy,
   Mail,
@@ -36,7 +35,7 @@ import { ScreenHeader } from '@/components/ui/screen-header';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
-import { useAppStore, WorkerLanguage } from '@/store/app-store';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 
 const MODULE_META: Record<string, { title: string; subtitle: string }> = {
@@ -55,7 +54,6 @@ const MODULE_META: Record<string, { title: string; subtitle: string }> = {
   lifecycle: { title: 'Career & Lifecycle', subtitle: 'Milestones & HR Requests' },
   recruitment: { title: 'Internal Careers & Referrals', subtitle: 'Referrals & HR Inquiries' },
   notifications: { title: 'Notifications Center', subtitle: 'Workspace Alerts & Updates' },
-  vernacular: { title: 'Worker Mode (6 Languages)', subtitle: 'Multilingual Frontline ESS Interface' },
 };
 
 function asStr(value: unknown, fallback = ''): string {
@@ -86,8 +84,6 @@ export default function EssModuleScreen() {
   const key = String(module || 'leave');
   const meta = MODULE_META[key] || { title: 'Employee Service', subtitle: 'Master HRMS ESS' };
 
-  const language = useAppStore((s) => s.language);
-  const setLanguage = useAppStore((s) => s.setLanguage);
   const setShiftState = useAppStore((s) => s.setShiftState);
 
   // Payroll state
@@ -108,9 +104,6 @@ export default function EssModuleScreen() {
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsStatus, setGpsStatus] = useState('Acquire GPS coordinates before punching');
   const [punchFeedback, setPunchFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
-
-  // Vernacular status
-  const [langFeedback, setLangFeedback] = useState<string | null>(null);
 
   // Ticket / request state
   const [ticketTitle, setTicketTitle] = useState('');
@@ -347,19 +340,6 @@ export default function EssModuleScreen() {
       });
     },
   });
-
-  const handleLanguageSelect = async (code: WorkerLanguage) => {
-    setLangFeedback(null);
-    await setLanguage(code);
-    try {
-      await hrmsApi.updateLanguagePreference(code);
-      setLangFeedback(`Saved preference (${code.toUpperCase()})`);
-    } catch (err: unknown) {
-      setLangFeedback(
-        err instanceof Error ? err.message : 'Updated locally; failed to sync to server.'
-      );
-    }
-  };
 
   const payslips = useMemo(
     () => (Array.isArray(payslipsQuery.data) ? payslipsQuery.data : []),
@@ -755,44 +735,6 @@ export default function EssModuleScreen() {
           )
         ) : null}
 
-        {/* ── WORKER MODE 6 LANGUAGES ── */}
-        {key === 'vernacular' ? (
-          <AppCard padding={16} style={styles.card}>
-            <View style={styles.rowGap}>
-              <Globe size={20} color={theme.success} />
-              <AppText variant="cardTitle">Select Preferred Language</AppText>
-            </View>
-            {langFeedback ? <AppBadge label={langFeedback} tone="info" /> : null}
-            {(
-              [
-                ['en', 'English (Default)'],
-                ['ta', 'தமிழ் (Tamil)'],
-                ['hi', 'हिन्दी (Hindi)'],
-                ['te', 'తెలుగు (Telugu)'],
-                ['kn', 'ಕನ್ನಡ (Kannada)'],
-                ['mr', 'मराठी (Marathi)'],
-              ] as [WorkerLanguage, string][]
-            ).map(([code, label]) => (
-              <Pressable
-                key={code}
-                onPress={() => void handleLanguageSelect(code)}
-                style={[
-                  styles.langRow,
-                  {
-                    backgroundColor: language === code ? theme.bgSuccessSoft : theme.bgCanvas,
-                    borderColor: language === code ? theme.success : theme.border,
-                  },
-                ]}
-              >
-                <AppText variant="bodySemiBold" color={language === code ? theme.success : theme.textPrimary}>
-                  {label}
-                </AppText>
-                {language === code ? <CheckCircle2 size={18} color={theme.success} /> : null}
-              </Pressable>
-            ))}
-          </AppCard>
-        ) : null}
-
         {/* ── ASSETS / DOCUMENTS / GOALS / TRAINING / NOTIFICATIONS ── */}
         {key === 'assets' ? renderCollection(assetsQuery, 'No Assigned Assets', 'Equipment assigned to you by IT appears here.', Laptop, theme.accentInfo, (r) => {
           const assetObj = (r.asset && typeof r.asset === 'object' ? r.asset : null) as Record<string, unknown> | null;
@@ -1006,15 +948,6 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  langRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 14,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    minHeight: 52,
   },
   poshBox: {
     flexDirection: 'row',

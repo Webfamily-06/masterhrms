@@ -2019,16 +2019,6 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "section": "Finance & Assets"
   },
   {
-    "id": "me-vernacular",
-    "portal": "me",
-    "module": "core",
-    "label": "Worker Mode (6 Languages)",
-    "route": "/me/vernacular",
-    "icon": "Globe",
-    "order": 517,
-    "section": "Overview"
-  },
-  {
     "id": "me-approvals",
     "portal": "me",
     "module": "approvals",

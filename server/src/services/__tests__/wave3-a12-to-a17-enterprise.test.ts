@@ -6,13 +6,11 @@ import {
   calculateEarnedWageEligibility,
   scoreEmployeeFlightRisk,
   answerNaturalLanguageHrQuery,
-  VERNACULAR_DICTIONARY,
   buildBankH2hNeftCsv,
   buildTallyPayrollJournalXml,
   buildZohoBooksPayrollCsv,
   aggregateCanteenDeductions,
   evaluatePpeRenewalStatus,
-  type VernacularLocale,
 } from "../wave3-enterprise-engine.service";
 
 describe("Wave 3 (A12–A17) Enterprise Engines", () => {
@@ -176,36 +174,6 @@ describe("Wave 3 (A12–A17) Enterprise Engines", () => {
     const qFallback = answerNaturalLanguageHrQuery("Give me an overall summary", snapshot);
     assert.equal(qFallback.intent, "headcount_summary");
     assert.ok(qFallback.answer.includes("120 active employees"));
-  });
-
-  // ── A15: 6-Language Indian Vernacular Mode ──────────────────────────────
-  it("A15: provides complete non-empty vernacular translations across all 6 Indian locales", () => {
-    const locales: VernacularLocale[] = ["en", "hi", "ta", "te", "kn", "mr"];
-    const requiredKeys = [
-      "languageName",
-      "greeting",
-      "subtitle",
-      "attendance",
-      "applyLeave",
-      "payslip",
-      "myShift",
-      "helpdesk",
-      "ewaAdvance",
-      "clockInNow",
-      "presentDays",
-      "latestNetPay",
-    ] as const;
-
-    for (const loc of locales) {
-      const pack = VERNACULAR_DICTIONARY[loc];
-      assert.ok(pack, `Missing locale pack for ${loc}`);
-      for (const key of requiredKeys) {
-        assert.equal(typeof pack[key], "string");
-        assert.ok(pack[key].trim().length > 0, `Empty key ${key} in ${loc}`);
-      }
-    }
-    assert.notEqual(VERNACULAR_DICTIONARY.ta.greeting, VERNACULAR_DICTIONARY.en.greeting);
-    assert.notEqual(VERNACULAR_DICTIONARY.hi.greeting, VERNACULAR_DICTIONARY.en.greeting);
   });
 
   // ── A16: Enterprise Integrations (Bank H2H, TallyPrime XML, Zoho CSV) ──

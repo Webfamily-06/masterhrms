@@ -183,7 +183,6 @@ export const ROUTE_BREADCRUMBS: Record<string, BreadcrumbItem[]> = {
   "/hr/payroll/ewa": [{ label: "Dashboard", href: "/hr/dashboard" }, { label: "Payroll", href: "/hr/payroll/dashboard" }, { label: "Earned Wage Access (EWA)" }],
   "/me/payroll/ewa": [{ label: "Employee Portal", href: "/me/dashboard" }, { label: "Payroll", href: "/me/payroll/payslips" }, { label: "Earned Wage Access (EWA)" }],
   "/hr/analytics/people-ai": [{ label: "Dashboard", href: "/hr/dashboard" }, { label: "Analytics", href: "/hr/reports/headcount" }, { label: "People Analytics & AI Copilot" }],
-  "/me/vernacular": [{ label: "Employee Portal", href: "/me/dashboard" }, { label: "Worker Mode (6 Languages)" }],
   "/hr/integrations/enterprise": [{ label: "Dashboard", href: "/hr/dashboard" }, { label: "Add-ons & Integrations", href: "/tenant/addon" }, { label: "Enterprise Integrations Hub" }],
   "/hr/plant-operations": [{ label: "Dashboard", href: "/hr/dashboard" }, { label: "Operations", href: "/hr/attendance/records" }, { label: "Plant Operations" }],
   "/okr": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "HRM Suite", href: "/hr/dashboard" }, { label: "Objectives & Key Results" }],

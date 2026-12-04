@@ -426,16 +426,6 @@ export const HRMS_ADDONS: HrmsAddonSpec[] = [
     highlights: ['Flight-Risk Scoring by Department', 'Anomaly Alerts on Payroll & OT', 'Natural-Language HR Policy Copilot'],
   },
   {
-    slug: 'vernacular-kiosk',
-    name: 'Blue-Collar Vernacular Mode (6 Languages)',
-    tier: 'Enterprise Suite',
-    category: 'Attendance & Plant',
-    summary: 'Mobile and kiosk worker interface in Hindi, Tamil, Telugu, Kannada, Marathi, and Bengali for payslips, attendance, and leave.',
-    icon: '/addons-icons/TrainingModule.png',
-    workspaceRoute: '/me/vernacular',
-    highlights: ['6 Indian Regional Languages Built-In', 'High-Contrast Simplified Worker UI', 'Audio-Friendly Payslip & Shift View'],
-  },
-  {
     slug: 'enterprise-integrations',
     name: 'Enterprise Integrations Hub (Bank H2H & Tally)',
     tier: 'Enterprise Suite',

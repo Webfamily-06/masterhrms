@@ -5,7 +5,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   CloudOff,
   Fingerprint,
-  Globe,
   LogOut,
   Moon,
   QrCode,
@@ -15,21 +14,11 @@ import {
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
-import { AppBadge } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
-import { useAppStore, WorkerLanguage } from '@/store/app-store';
+import { useAppStore } from '@/store/app-store';
 import { Radius, ThemeMode } from '@/theme/tokens';
-
-const LANGUAGES: { code: WorkerLanguage; label: string }[] = [
-  { code: 'en', label: 'English' },
-  { code: 'ta', label: 'தமிழ்' },
-  { code: 'hi', label: 'हिन्दी' },
-  { code: 'te', label: 'తెలుగు' },
-  { code: 'kn', label: 'ಕನ್ನಡ' },
-  { code: 'mr', label: 'मराठी' },
-];
 
 export default function ProfileTabScreen() {
   const theme = useAppTheme();
@@ -40,8 +29,6 @@ export default function ProfileTabScreen() {
   const setBiometricEnabled = useAppStore((s) => s.setBiometricEnabled);
   const themeMode = useAppStore((s) => s.themeMode);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
-  const language = useAppStore((s) => s.language);
-  const setLanguage = useAppStore((s) => s.setLanguage);
   const signOut = useAppStore((s) => s.signOut);
 
   const [qrOpen, setQrOpen] = useState(false);
@@ -197,43 +184,7 @@ export default function ProfileTabScreen() {
           </View>
         </AppCard>
 
-        {/* 4. 6-Language Worker Mode */}
-        <AppCard padding={16} style={styles.sectionCard}>
-          <View style={styles.rowBetween}>
-            <View style={styles.rowGap}>
-              <Globe size={18} color={theme.success} />
-              <AppText variant="cardTitle">Worker Mode (6 Languages)</AppText>
-            </View>
-            <AppBadge label={language.toUpperCase()} tone="success" />
-          </View>
-          <View style={styles.langGrid}>
-            {LANGUAGES.map((l) => {
-              const active = language === l.code;
-              return (
-                <Pressable
-                  key={l.code}
-                  onPress={() => {
-                    void setLanguage(l.code);
-                    void hrmsApi.updateLanguagePreference(l.code).catch(() => {});
-                  }}
-                  style={[
-                    styles.langChip,
-                    {
-                      backgroundColor: active ? theme.bgSuccessSoft : theme.bgCanvas,
-                      borderColor: active ? theme.success : theme.border,
-                    },
-                  ]}
-                >
-                  <AppText variant="captionSemiBold" color={active ? theme.success : theme.textPrimary}>
-                    {l.label}
-                  </AppText>
-                </Pressable>
-              );
-            })}
-          </View>
-        </AppCard>
-
-        {/* 5. Sign Out */}
+        {/* 4. Sign Out */}
         <AppButton
           label="Sign Out Securely"
           variant="danger"
@@ -327,17 +278,6 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderWidth: 1,
     alignItems: 'center',
-  },
-  langGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  langChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: Radius.md,
-    borderWidth: 1,
   },
   modalScrim: {
     flex: 1,

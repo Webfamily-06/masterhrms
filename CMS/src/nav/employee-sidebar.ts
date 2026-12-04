@@ -55,7 +55,6 @@ export const employeeSidebar: EmployeeMenuSection[] = [
     icon: "ph-squares-four",
     children: [
       { label: "Dashboard", path: "/me/dashboard", icon: "ph-squares-four" },
-      { label: "Worker Mode (6 Languages)", path: "/me/vernacular", icon: "ph-translate", addonSlug: "vernacular-kiosk" },
       { label: "Calendar", path: "/me/calendar", icon: "ph-calendar" },
       EMPLOYEE_TODO_NAV_GROUP,
       {

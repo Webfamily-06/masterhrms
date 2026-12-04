@@ -93,6 +93,45 @@ meAttendanceRouter.get("/status", async (req: AuthRequest, res: Response) => {
       }
     }
 
+    let approvedLeave: any = null;
+    if (attendance || roster) {
+      approvedLeave = await rawPrisma.leaveRequest.findFirst({
+        where: {
+          tenantId,
+          employeeId: employee.id,
+          status: "approved",
+          startDate: { lte: today },
+          endDate: { gte: today },
+        },
+        select: { id: true, halfDay: true, halfDaySession: true, days: true, status: true },
+      });
+    } else {
+      approvedLeave = await rawPrisma.leaveRequest.findFirst({
+        where: {
+          tenantId,
+          employeeId: employee.id,
+          status: "approved",
+          startDate: { lte: today },
+          endDate: { gte: today },
+        },
+        select: { id: true, halfDay: true, halfDaySession: true, days: true, status: true },
+      });
+    }
+
+    const activeShiftDef = roster?.shift || { name: "General Shift", startTime: "09:30", endTime: "18:30" };
+    const graceMinutes = policy?.graceMinutes ?? 15;
+    const punctuality = attendance?.checkIn
+      ? AttendanceService.evaluateCheckInPunctuality({
+          checkIn: new Date(attendance.checkIn),
+          shiftDate: attendance.date || today,
+          shiftInfo: AttendanceService.parseShift(activeShiftDef),
+          graceMinutes,
+          timeZone,
+          approvedLeave,
+        })
+      : null;
+    const locations = AttendanceService.extractPunchLocations(attendance?.notes);
+
     let elapsedSeconds = 0;
     if (attendance?.checkIn && !attendance?.checkOut) {
       elapsedSeconds = Math.round((now.getTime() - attendance.checkIn.getTime()) / 1000);
@@ -106,6 +145,19 @@ meAttendanceRouter.get("/status", async (req: AuthRequest, res: Response) => {
       checkOutTime: attendance?.checkOut || null,
       elapsedSeconds,
       status: attendance?.status || "not_marked",
+      punctualityStatus: punctuality?.punctualityStatus ?? "not_checked_in",
+      timerColor: punctuality?.timerColor ?? "neutral",
+      graceMinutes,
+      graceUsedMinutes: punctuality?.graceUsedMinutes ?? 0,
+      effectiveShiftStartTime: punctuality?.effectiveShiftStartTime ?? activeShiftDef.startTime,
+      approvedLeaveToday: punctuality?.approvedLeaveToday ?? (approvedLeave ? {
+        id: approvedLeave.id,
+        halfDay: Boolean(approvedLeave.halfDay),
+        halfDaySession: approvedLeave.halfDaySession ?? null,
+        days: Number(approvedLeave.days || 0),
+      } : null),
+      checkInLocation: locations.checkInLocation,
+      checkOutLocation: locations.checkOutLocation,
       shift: roster?.shift || { name: "General Shift", startTime: "09:30", endTime: "18:30" },
       policy: policy ? { name: policy.name, graceMinutes: policy.graceMinutes, version: policy.version } : null,
     });

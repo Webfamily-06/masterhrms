@@ -9,6 +9,19 @@ export interface DashboardPayload {
     lateMinutes?: number;
     overtimeMinutes?: number;
     status?: string;
+    punctualityStatus?: 'not_checked_in' | 'on_time' | 'grace_period' | 'late';
+    timerColor?: 'neutral' | 'green' | 'yellow' | 'red';
+    graceMinutes?: number;
+    graceUsedMinutes?: number;
+    effectiveShiftStartTime?: string;
+    approvedLeaveToday?: {
+      id: string;
+      halfDay: boolean;
+      halfDaySession?: string | null;
+      days: number;
+    } | null;
+    checkInLocation?: { latitude: number; longitude: number; googleMapsUrl: string } | null;
+    checkOutLocation?: { latitude: number; longitude: number; googleMapsUrl: string } | null;
   };
   attendanceSummary?: {
     todayHours?: number;
@@ -422,13 +435,6 @@ export const hrmsApi = {
   async getNotifications() {
     const res = await apiRequest<unknown>('/api/v1/me/notifications');
     return asArray<Record<string, unknown>>(res, ['notifications', 'items']);
-  },
-
-  async updateLanguagePreference(language: string) {
-    return apiRequest<Record<string, unknown>>('/api/me/vernacular/preference', {
-      method: 'PUT',
-      body: { preferredLocale: language, language },
-    });
   },
 
   mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {
