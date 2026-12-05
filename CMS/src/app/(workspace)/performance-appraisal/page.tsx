@@ -1,6 +1,6 @@
 'use client';
 import {   createFileRoute, Link, useNavigate  , Route } from "@/src/lib/router-compat";
-import { useState, useEffect } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { api } from "@/lib/api";
@@ -100,6 +100,7 @@ function PerformanceAppraisalPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isPassportModalOpen, setIsPassportModalOpen] = useState(false);
+  const [dismissedDeepLinkId, setDismissedDeepLinkId] = useState<string | null>(null);
   const [selectedAppraisal, setSelectedAppraisal] = useState<any>(null);
 
   // Form state
@@ -173,16 +174,16 @@ function PerformanceAppraisalPage() {
 
   const appraisalsList: any[] = appraisalsData || [];
 
-  // Deep linking: auto-open passport if `id` query parameter is supplied
-  useEffect(() => {
-    if (searchParams.id && appraisalsList.length > 0) {
-      const match = appraisalsList.find((a) => a.id === searchParams.id);
-      if (match) {
-        setSelectedAppraisal(match);
-        setIsPassportModalOpen(true);
-      }
-    }
-  }, [searchParams.id, appraisalsList]);
+  const deepLinkedAppraisal = useMemo(() => {
+    if (!searchParams.id || !Array.isArray(appraisalsData) || appraisalsData.length === 0) return null;
+    return appraisalsData.find((a) => a.id === searchParams.id) ?? null;
+  }, [searchParams.id, appraisalsData]);
+
+  const isDeepLinkPassportOpen = Boolean(
+    deepLinkedAppraisal && dismissedDeepLinkId !== searchParams.id
+  );
+  const effectivePassportOpen = isPassportModalOpen || isDeepLinkPassportOpen;
+  const passportAppraisal = selectedAppraisal ?? (isDeepLinkPassportOpen ? deepLinkedAppraisal : null);
 
   // Mutations
   const createMutation = useMutation({
@@ -951,27 +952,36 @@ function PerformanceAppraisalPage() {
       </Dialog>
 
       {/* Appraisal Passport Modal */}
-      <Dialog open={isPassportModalOpen} onOpenChange={setIsPassportModalOpen}>
+      <Dialog
+        open={effectivePassportOpen}
+        onOpenChange={(open) => {
+          setIsPassportModalOpen(open);
+          if (!open) {
+            setSelectedAppraisal(null);
+            if (searchParams.id) setDismissedDeepLinkId(searchParams.id);
+          }
+        }}
+      >
         <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
-          {selectedAppraisal && (
+          {passportAppraisal && (
             <>
               <DialogHeader>
                 <div className="flex items-center justify-between pr-4">
                   <div className="flex items-center gap-3">
                     <Avatar className="h-11 w-11">
-                      <AvatarImage src={selectedAppraisal.employee?.avatar} />
+                      <AvatarImage src={passportAppraisal.employee?.avatar} />
                       <AvatarFallback className="text-xs bg-muted font-bold">
-                        {selectedAppraisal.employee?.firstName?.[0]}
-                        {selectedAppraisal.employee?.lastName?.[0]}
+                        {passportAppraisal.employee?.firstName?.[0]}
+                        {passportAppraisal.employee?.lastName?.[0]}
                       </AvatarFallback>
                     </Avatar>
                     <div>
                       <DialogTitle className="text-base font-bold">
-                        {selectedAppraisal.employee?.firstName} {selectedAppraisal.employee?.lastName}
+                        {passportAppraisal.employee?.firstName} {passportAppraisal.employee?.lastName}
                       </DialogTitle>
                       <DialogDescription className="text-xs">
-                        {selectedAppraisal.employee?.position || "Employee"} •{" "}
-                        {selectedAppraisal.employee?.department || "General"}
+                        {passportAppraisal.employee?.position || "Employee"} •{" "}
+                        {passportAppraisal.employee?.department || "General"}
                       </DialogDescription>
                     </div>
                   </div>
@@ -981,7 +991,7 @@ function PerformanceAppraisalPage() {
                       className="bg-amber-500/10 text-amber-600 border border-amber-500/20 text-xs font-bold gap-1"
                     >
                       <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
-                      {Number(selectedAppraisal.ratingScore).toFixed(1)} / 5.0
+                      {Number(passportAppraisal.ratingScore).toFixed(1)} / 5.0
                     </Badge>
                   </div>
                 </div>
@@ -993,13 +1003,13 @@ function PerformanceAppraisalPage() {
                   <div>
                     <span className="text-muted-foreground block text-[11px]">Employee ID</span>
                     <span className="font-semibold text-foreground">
-                      {selectedAppraisal.employee?.employeeNumber || "EMP-001"}
+                      {passportAppraisal.employee?.employeeNumber || "EMP-001"}
                     </span>
                   </div>
                   <div>
                     <span className="text-muted-foreground block text-[11px]">Appraisal Date</span>
                     <span className="font-semibold text-foreground">
-                      {new Date(selectedAppraisal.appraisalDate).toLocaleDateString()}
+                      {new Date(passportAppraisal.appraisalDate).toLocaleDateString()}
                     </span>
                   </div>
                   <div>
@@ -1007,21 +1017,21 @@ function PerformanceAppraisalPage() {
                     <Badge
                       variant="secondary"
                       className={
-                        selectedAppraisal.status === "active"
+                        passportAppraisal.status === "active"
                           ? "bg-emerald-500/10 text-emerald-600 text-[10px]"
                           : "bg-muted text-muted-foreground text-[10px]"
                       }
                     >
-                      {selectedAppraisal.status === "active" ? "Active" : "Inactive"}
+                      {passportAppraisal.status === "active" ? "Active" : "Inactive"}
                     </Badge>
                   </div>
                 </div>
 
                 {/* Remarks */}
-                {selectedAppraisal.remarks && (
+                {passportAppraisal.remarks && (
                   <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-xs">
                     <span className="font-semibold text-foreground block mb-1">Evaluator Remarks:</span>
-                    <p className="text-muted-foreground">{selectedAppraisal.remarks}</p>
+                    <p className="text-muted-foreground">{passportAppraisal.remarks}</p>
                   </div>
                 )}
 
@@ -1033,7 +1043,7 @@ function PerformanceAppraisalPage() {
                   </h4>
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     {TECHNICAL_COMPETENCIES.map((comp) => {
-                      const val = selectedAppraisal.technical?.[comp.key] || "Intermediate";
+                      const val = passportAppraisal.technical?.[comp.key] || "Intermediate";
                       return (
                         <div
                           key={comp.key}
@@ -1057,7 +1067,7 @@ function PerformanceAppraisalPage() {
                   </h4>
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     {ORGANIZATIONAL_COMPETENCIES.map((comp) => {
-                      const val = selectedAppraisal.organizational?.[comp.key] || "Intermediate";
+                      const val = passportAppraisal.organizational?.[comp.key] || "Intermediate";
                       return (
                         <div
                           key={comp.key}
@@ -1077,13 +1087,20 @@ function PerformanceAppraisalPage() {
               <DialogFooter className="flex items-center justify-between sm:justify-between">
                 <Link
                   to="/performance-review"
-                  search={{ id: selectedAppraisal.id }}
+                  search={{ id: passportAppraisal.id }}
                   className="inline-flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   Open Full Scorecard Sheet
                 </Link>
-                <Button size="sm" onClick={() => setIsPassportModalOpen(false)}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setIsPassportModalOpen(false);
+                    setSelectedAppraisal(null);
+                    if (searchParams.id) setDismissedDeepLinkId(searchParams.id);
+                  }}
+                >
                   Close
                 </Button>
               </DialogFooter>
