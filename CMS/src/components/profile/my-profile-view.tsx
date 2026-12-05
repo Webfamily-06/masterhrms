@@ -6,13 +6,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useCurrentProfile, useSession } from "@/lib/session";
 import { toast } from "sonner";
-import { PageHeader } from "@/components/ui/page-header";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
 import {
   Dialog,
@@ -30,18 +26,28 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  User,
+  HzPageHeader,
+  HzPageShell,
+  HzSectionCard,
+  HzStatusPill,
+  HzTabBar,
+} from "@/components/humanizen/hz-ui";
+import {
   Phone,
   Briefcase,
   ShieldCheck,
-  Building2,
-  Clock,
   Lock,
   Edit2,
   Send,
   Loader2,
   AlertCircle,
   RefreshCw,
+  KeyRound,
+  Info,
+  CheckCircle2,
+  Monitor,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 interface ChangeRequestItem {
@@ -55,9 +61,11 @@ interface ChangeRequestItem {
   reviewComments?: string;
 }
 
+type ProfileTab = "overview" | "personal" | "statutory" | "security";
+
 export function MyProfileView() {
   const qc = useQueryClient();
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState<ProfileTab>("overview");
 
   // Direct edit dialog
   const [isDirectEditOpen, setIsDirectEditOpen] = useState(false);
@@ -69,6 +77,43 @@ export function MyProfileView() {
   const [changeCategory, setChangeCategory] = useState("bank");
   const [changeKey, setChangeKey] = useState("bankAccount");
   const [changeValue, setChangeValue] = useState("");
+
+  // HumaniZen 17.3 – 17.4 Change Password State
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPwd, setShowPwd] = useState(false);
+  const [passwordUpdatedAt, setPasswordUpdatedAt] = useState<string | null>(null);
+
+  const pwdChecks = {
+    length: newPassword.length >= 8,
+    upper: /[A-Z]/.test(newPassword),
+    number: /[0-9]/.test(newPassword),
+    special: /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(newPassword),
+  };
+  const pwdValid =
+    Boolean(currentPassword.trim()) &&
+    pwdChecks.length &&
+    pwdChecks.upper &&
+    pwdChecks.number &&
+    pwdChecks.special &&
+    newPassword === confirmPassword;
+
+  const changePasswordMutation = useMutation({
+    mutationFn: async () =>
+      api.post("/auth/change-password", {
+        currentPassword,
+        newPassword,
+      }),
+    onSuccess: () => {
+      toast.success("Password updated successfully!");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordUpdatedAt(format(new Date(), "dd MMM yyyy, hh:mm a"));
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to change password"),
+  });
 
   const { user } = useSession();
   const { data: sessionProfile, isLoading: isSessionLoading } = useCurrentProfile(user);
@@ -88,47 +133,43 @@ export function MyProfileView() {
     retry: 1,
   });
 
-  // Construct consolidated profile with robust fallback to session profile
-  const profile = profileResponse || (sessionProfile ? {
-    id: sessionProfile.id,
-    fullName: sessionProfile.full_name || sessionProfile.email?.split("@")[0] || "Staff Member",
-    firstName: sessionProfile.full_name?.split(" ")[0] || "Staff",
-    lastName: sessionProfile.full_name?.split(" ").slice(1).join(" ") || "Member",
-    email: sessionProfile.email,
-    employeeCode: (sessionProfile as any)?.employeeCode || "EMP-ADMIN",
-    status: "active",
-    position: sessionProfile.workspaceRole?.name || sessionProfile.roles?.[0]?.toUpperCase() || "Administrator",
-    employmentType: "full_time",
-    joinedAt: new Date().toISOString(),
-    department: { name: "Operations / HR" },
-    designation: { name: sessionProfile.workspaceRole?.name || "Administrator" },
-    branch: { name: sessionProfile.tenant?.name || "Corporate Headquarters" },
-    taxRegime: "new",
-    statutory: {},
-    pendingChangeRequests: [],
-  } : null);
+  const profile =
+    profileResponse ||
+    (sessionProfile
+      ? {
+          id: sessionProfile.id,
+          fullName: sessionProfile.full_name || sessionProfile.email?.split("@")[0] || "Staff Member",
+          firstName: sessionProfile.full_name?.split(" ")[0] || "Staff",
+          lastName: sessionProfile.full_name?.split(" ").slice(1).join(" ") || "Member",
+          email: sessionProfile.email,
+          employeeCode: (sessionProfile as any)?.employeeCode || "EMP-ADMIN",
+          status: "active",
+          position: sessionProfile.workspaceRole?.name || sessionProfile.roles?.[0]?.toUpperCase() || "Administrator",
+          employmentType: "full_time",
+          joinedAt: new Date().toISOString(),
+          department: { name: "Operations / HR" },
+          designation: { name: sessionProfile.workspaceRole?.name || "Administrator" },
+          branch: { name: sessionProfile.tenant?.name || "Corporate Headquarters" },
+          taxRegime: "new",
+          statutory: {},
+          pendingChangeRequests: [],
+        }
+      : null);
 
-  // Direct edit mutation
   const directEditMutation = useMutation({
-    mutationFn: async (payload: { phone?: string; gender?: string }) => {
-      return await api.put("/me/profile", payload);
-    },
+    mutationFn: async (payload: { phone?: string; gender?: string }) => api.put("/me/profile", payload),
     onSuccess: () => {
       toast.success("Profile updated successfully!");
       setIsDirectEditOpen(false);
       qc.invalidateQueries({ queryKey: ["my-self-profile"] });
       refetch();
     },
-    onError: (err: any) => {
-      toast.error(err.message || "Failed to update profile");
-    },
+    onError: (err: any) => toast.error(err.message || "Failed to update profile"),
   });
 
-  // Change request mutation
   const changeRequestMutation = useMutation({
-    mutationFn: async (payload: { fieldCategory: string; fieldKey: string; newValue: any }) => {
-      return await api.post("/me/profile/change-requests", payload);
-    },
+    mutationFn: async (payload: { fieldCategory: string; fieldKey: string; newValue: any }) =>
+      api.post("/me/profile/change-requests", payload),
     onSuccess: () => {
       toast.success("Change request submitted to HR for approval.");
       setIsChangeRequestOpen(false);
@@ -136,9 +177,7 @@ export function MyProfileView() {
       qc.invalidateQueries({ queryKey: ["my-self-profile"] });
       refetch();
     },
-    onError: (err: any) => {
-      toast.error(err.message || "Failed to submit change request");
-    },
+    onError: (err: any) => toast.error(err.message || "Failed to submit change request"),
   });
 
   const handleOpenDirectEdit = () => {
@@ -161,8 +200,8 @@ export function MyProfileView() {
   if (isEssLoading && isSessionLoading && !profile) {
     return (
       <div className="py-24 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-3">
-        <Loader2 className="size-6 animate-spin text-primary" />
-        <span>Loading employee profile...</span>
+        <Loader2 className="size-6 animate-spin text-[#8559CF]" />
+        <span>Loading employee account...</span>
       </div>
     );
   }
@@ -181,50 +220,51 @@ export function MyProfileView() {
   }
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto pb-12">
-      <PageHeader
-        title="My Profile"
-        description="View personal employment records, contact channels, and submit official change requests."
-        icon={<User className="h-5 w-5" />}
+    <HzPageShell className="max-w-5xl pb-12">
+      <HzPageHeader
+        title="My Account"
+        description="Manage your personal employment record, contact channels, masked statutory & banking credentials, and linked sign-in accounts."
+        badge={<HzStatusPill label={String(profile.status || "active")} tone="success" />}
         actions={
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={handleOpenDirectEdit} className="gap-1.5">
-              <Edit2 className="h-3.5 w-3.5" />
+          <>
+            <Button variant="outline" size="sm" onClick={handleOpenDirectEdit} className="h-9 rounded-lg text-xs">
+              <Edit2 className="size-3.5 mr-1.5" />
               Edit Contact
             </Button>
             <Button
               size="sm"
               onClick={() => handleOpenChangeRequest("bank", "bankAccount")}
-              className="gap-1.5"
+              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
             >
-              <Lock className="h-3.5 w-3.5" />
+              <Lock className="size-3.5 mr-1.5" />
               Request Profile Change
             </Button>
-          </div>
+          </>
         }
       />
 
-      {/* Header Profile Summary */}
-      <div className="rounded-xl border bg-card p-6 shadow-sm">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary text-xl font-bold">
+      {/* HumaniZen Module 17 Identity Banner */}
+      <div className="rounded-2xl border border-[#8559CF]/25 bg-gradient-to-r from-[#F6F3FC] via-card to-card dark:from-[#8559CF]/15 dark:via-card dark:to-card p-5 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-[#8559CF] text-white text-xl font-bold shadow-xs">
               {profile.firstName?.slice(0, 1)}
               {profile.lastName?.slice(0, 1)}
             </div>
-            <div>
-              <div className="flex items-center gap-3">
-                <h2 className="text-2xl font-bold text-foreground">
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-xl font-bold tracking-tight text-foreground truncate">
                   {profile.fullName}
                 </h2>
-                <Badge variant="default">{profile.status}</Badge>
-                <Badge variant="outline" className="font-mono text-xs">
-                  {profile.employeeCode}
-                </Badge>
+                <HzStatusPill label={profile.employeeCode || "EMP"} tone="brand" showDot={false} />
               </div>
-              <p className="text-sm text-muted-foreground mt-0.5">
-                {profile.position || profile.designation?.name || "Team Member"} •{" "}
-                {profile.department?.name || "General"} • {profile.branch?.name || "HQ Office"}
+              <p className="text-xs text-muted-foreground">
+                {profile.position || profile.designation?.name || "Team Member"} ·{" "}
+                {profile.department?.name || "General"} · {profile.branch?.name || "HQ Office"}
+              </p>
+              <p className="text-[11px] text-muted-foreground flex items-center gap-1.5 pt-0.5">
+                <Info className="size-3.5 text-[#8559CF] shrink-0" />
+                Job title, department, and reporting manager come from your authoritative HR record.
               </p>
             </div>
           </div>
@@ -233,241 +273,340 @@ export function MyProfileView() {
 
       {/* Pending Change Requests Banner */}
       {pendingRequests.length > 0 && (
-        <Card className="border-amber-500/40 bg-amber-500/5">
-          <CardHeader className="py-3">
-            <CardTitle className="text-xs font-semibold text-amber-600 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4" />
-              Pending Profile Change Requests ({pendingRequests.length})
-            </CardTitle>
-            <CardDescription className="text-xs">
-              These changes require HR review and approval before authoritative records update.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="py-2">
-            <div className="divide-y text-xs">
-              {pendingRequests.map((req) => (
-                <div key={req.id} className="py-2 flex items-center justify-between">
-                  <div>
-                    <span className="font-semibold uppercase">{req.fieldCategory}: {req.fieldKey}</span>
-                    <span className="text-muted-foreground ml-2">
-                      (Requested: {req.newValueJson?.replace(/"/g, "")})
-                    </span>
-                  </div>
-                  <Badge variant="outline" className="text-amber-600 border-amber-500">
-                    PENDING APPROVAL
-                  </Badge>
+        <div className="rounded-xl border border-amber-500/35 bg-[#FFFBEB] dark:bg-amber-500/10 p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-200">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>Pending Profile Change Requests ({pendingRequests.length})</span>
+          </div>
+          <div className="divide-y divide-amber-500/20 text-xs">
+            {pendingRequests.map((req) => (
+              <div key={req.id} className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold uppercase text-foreground">
+                    {req.fieldCategory}: {req.fieldKey}
+                  </span>
+                  <span className="text-muted-foreground ml-2">
+                    (Requested: {req.newValueJson?.replace(/"/g, "")})
+                  </span>
                 </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+                <HzStatusPill label="Pending HR Approval" tone="warning" />
+              </div>
+            ))}
+          </div>
+        </div>
       )}
 
-      {/* Profile Details Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="grid grid-cols-3 w-full">
-          <TabsTrigger value="overview" className="gap-1.5 text-xs">
-            <Briefcase className="h-3.5 w-3.5" />
-            Job & Team
-          </TabsTrigger>
-          <TabsTrigger value="personal" className="gap-1.5 text-xs">
-            <Phone className="h-3.5 w-3.5" />
-            Personal & Contact
-          </TabsTrigger>
-          <TabsTrigger value="statutory" className="gap-1.5 text-xs">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Statutory & Bank (Masked)
-          </TabsTrigger>
-        </TabsList>
+      {/* HumaniZen Module 17 Tabs */}
+      <HzTabBar
+        activeTab={activeTab}
+        onChange={(id) => setActiveTab(id as ProfileTab)}
+        tabs={[
+          { id: "overview", label: "Job & Organization", icon: <Briefcase className="size-3.5" /> },
+          { id: "personal", label: "Personal & Contact", icon: <Phone className="size-3.5" /> },
+          { id: "statutory", label: "Statutory & Bank", icon: <ShieldCheck className="size-3.5" /> },
+          { id: "security", label: "Security & Connected Accounts", icon: <KeyRound className="size-3.5" /> },
+        ]}
+      />
 
-        {/* TAB 1: JOB & TEAM */}
-        <TabsContent value="overview" className="space-y-4">
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                <Briefcase className="h-4 w-4 text-primary" />
-                Employment Information
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="space-y-2">
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Department:</span>
-                  <span className="font-medium">{profile.department?.name || "—"}</span>
+      {activeTab === "overview" && (
+        <HzSectionCard
+          title="Employment Information"
+          description="Your active organizational assignment and reporting line"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-2">
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Department</span>
+                <span className="font-semibold text-foreground">{profile.department?.name || "—"}</span>
+              </div>
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Designation</span>
+                <span className="font-semibold text-foreground">{profile.designation?.name || profile.position || "—"}</span>
+              </div>
+              <div className="flex justify-between py-2">
+                <span className="text-muted-foreground">Workplace Branch</span>
+                <span className="font-semibold text-foreground">{profile.branch?.name || "—"}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Reporting Manager</span>
+                <span className="font-semibold text-foreground">
+                  {profile.manager ? `${profile.manager.firstName} ${profile.manager.lastName}` : "Executive"}
+                </span>
+              </div>
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Employment Type</span>
+                <span className="font-semibold text-foreground capitalize">
+                  {profile.employmentType?.replace("_", " ") || "Full Time"}
+                </span>
+              </div>
+              <div className="flex justify-between py-2">
+                <span className="text-muted-foreground">Date of Joining</span>
+                <span className="font-semibold text-foreground">
+                  {profile.joinedAt ? format(new Date(profile.joinedAt), "dd MMMM yyyy") : "—"}
+                </span>
+              </div>
+            </div>
+          </div>
+        </HzSectionCard>
+      )}
+
+      {activeTab === "personal" && (
+        <HzSectionCard
+          title="Personal & Contact Information"
+          description="Direct self-service contact channels and demographic profile"
+          actions={
+            <Button variant="outline" size="xs" onClick={handleOpenDirectEdit} className="text-xs">
+              <Edit2 className="size-3 mr-1" /> Edit Contact
+            </Button>
+          }
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-2">
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Official Email</span>
+                <span className="font-semibold text-foreground">{profile.email}</span>
+              </div>
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Primary Phone</span>
+                <span className="font-semibold text-foreground">{profile.phone || "—"}</span>
+              </div>
+              <div className="flex justify-between py-2">
+                <span className="text-muted-foreground">Gender</span>
+                <span className="font-semibold text-foreground capitalize">{profile.gender || "—"}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Date of Birth</span>
+                <span className="font-semibold text-foreground">
+                  {profile.dateOfBirth ? format(new Date(profile.dateOfBirth), "dd MMM yyyy") : "—"}
+                </span>
+              </div>
+              <div className="flex justify-between py-2">
+                <span className="text-muted-foreground">Tax Regime</span>
+                <span className="font-semibold text-foreground uppercase">{profile.taxRegime || "new"} Regime</span>
+              </div>
+            </div>
+          </div>
+        </HzSectionCard>
+      )}
+
+      {activeTab === "statutory" && (
+        <HzSectionCard
+          title="Statutory Identifiers & Banking Credentials (Masked)"
+          description="Modifying statutory IDs or salary payout bank details requires HR verification and approval."
+          actions={
+            <Button
+              size="xs"
+              onClick={() => handleOpenChangeRequest("bank", "bankAccount")}
+              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs"
+            >
+              <Send className="size-3 mr-1" /> Request Update
+            </Button>
+          }
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-2">
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">PAN</span>
+                <span className="font-mono font-semibold text-foreground">{profile.statutory?.panMasked || "—"}</span>
+              </div>
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Aadhaar</span>
+                <span className="font-mono font-semibold text-foreground">{profile.statutory?.aadhaarMasked || "—"}</span>
+              </div>
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">UAN</span>
+                <span className="font-mono font-semibold text-foreground">{profile.statutory?.uanMasked || "—"}</span>
+              </div>
+              <div className="flex justify-between py-2">
+                <span className="text-muted-foreground">PF Number</span>
+                <span className="font-mono font-semibold text-foreground">{profile.statutory?.pfNumberMasked || "—"}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Bank Name</span>
+                <span className="font-semibold text-foreground">{profile.statutory?.bankName || "—"}</span>
+              </div>
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">Account Number</span>
+                <span className="font-mono font-semibold text-foreground">{profile.statutory?.bankAccountMasked || "—"}</span>
+              </div>
+              <div className="flex justify-between py-2 border-b border-border/60">
+                <span className="text-muted-foreground">IFSC Code</span>
+                <span className="font-mono font-semibold text-foreground">{profile.statutory?.bankIfsc || "—"}</span>
+              </div>
+              <div className="flex justify-between py-2">
+                <span className="text-muted-foreground">Bank Branch</span>
+                <span className="font-semibold text-foreground">{profile.statutory?.bankBranch || "—"}</span>
+              </div>
+            </div>
+          </div>
+        </HzSectionCard>
+      )}
+
+      {activeTab === "security" && (
+        <div className="space-y-6">
+          {passwordUpdatedAt && (
+            <div className="rounded-xl border border-emerald-500/35 bg-[#ECFDF5] dark:bg-emerald-500/10 p-4 flex items-start gap-3">
+              <CheckCircle2 className="size-5 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="text-xs space-y-0.5">
+                <p className="font-semibold text-emerald-800 dark:text-emerald-200">Password updated</p>
+                <p className="text-emerald-700/90 dark:text-emerald-300/90">
+                  Your new password is active ({passwordUpdatedAt}). You remain signed in on this device.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <HzSectionCard
+              className="lg:col-span-7"
+              title="Change Password"
+              description="Use at least 8 characters with uppercase, number, and special symbol."
+            >
+              <div className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Current Password</Label>
+                  <div className="relative">
+                    <Input
+                      type={showPwd ? "text" : "password"}
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Enter current password"
+                      className="h-9 pr-9 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPwd((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                      aria-label="Toggle password visibility"
+                    >
+                      {showPwd ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Designation:</span>
-                  <span className="font-medium">{profile.designation?.name || profile.position || "—"}</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">New Password</Label>
+                    <Input
+                      type={showPwd ? "text" : "password"}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Create strong password"
+                      className="h-9 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Confirm New Password</Label>
+                    <Input
+                      type={showPwd ? "text" : "password"}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className="h-9 text-xs"
+                    />
+                  </div>
                 </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="text-muted-foreground">Workplace Facility:</span>
-                  <span className="font-medium">{profile.branch?.name || "—"}</span>
+
+                <div className="grid grid-cols-2 gap-2 rounded-xl border border-border/70 bg-muted/25 p-3 text-[11px]">
+                  {[
+                    { ok: pwdChecks.length, label: "At least 8 characters" },
+                    { ok: pwdChecks.upper, label: "One uppercase letter" },
+                    { ok: pwdChecks.number, label: "One number" },
+                    { ok: pwdChecks.special, label: "One special character (!@#$)" },
+                  ].map((rule) => (
+                    <div key={rule.label} className="flex items-center gap-1.5">
+                      <CheckCircle2
+                        className={`size-3.5 shrink-0 ${
+                          rule.ok ? "text-emerald-600" : "text-muted-foreground/40"
+                        }`}
+                      />
+                      <span className={rule.ok ? "text-foreground font-medium" : "text-muted-foreground"}>
+                        {rule.label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!pwdValid || changePasswordMutation.isPending}
+                    onClick={() => changePasswordMutation.mutate()}
+                    className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+                  >
+                    {changePasswordMutation.isPending && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
+                    Update Password
+                  </Button>
                 </div>
               </div>
+            </HzSectionCard>
 
-              <div className="space-y-2">
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Reporting Manager:</span>
-                  <span className="font-medium">
-                    {profile.manager
-                      ? `${profile.manager.firstName} ${profile.manager.lastName}`
-                      : "Executive"}
-                  </span>
+            <HzSectionCard
+              className="lg:col-span-5"
+              title="Active Session & Security"
+              description="Current authenticated web workspace session"
+            >
+              <div className="space-y-3 text-xs">
+                <div className="flex items-start gap-3 rounded-xl border border-[#8559CF]/25 bg-[#F6F3FC]/60 dark:bg-[#8559CF]/10 p-3.5">
+                  <Monitor className="size-5 text-[#8559CF] shrink-0 mt-0.5" />
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <p className="font-semibold text-foreground">Current Browser Session</p>
+                      <HzStatusPill label="Active" tone="success" />
+                    </div>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      Signed in as {profile.email}
+                    </p>
+                  </div>
                 </div>
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Employment Classification:</span>
-                  <span className="font-medium capitalize">{profile.employmentType?.replace("_", " ") || "Full Time"}</span>
-                </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="text-muted-foreground">Date of Joining:</span>
-                  <span className="font-medium">
-                    {profile.joinedAt ? format(new Date(profile.joinedAt), "dd MMMM yyyy") : "—"}
-                  </span>
+                <div className="rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Security Checks</span>
+                    <HzStatusPill label="Protected" tone="brand" showDot={false} />
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Password updates are audited automatically and linked social accounts below support one-click SSO.
+                  </p>
                 </div>
               </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
+            </HzSectionCard>
+          </div>
 
-        {/* TAB 2: PERSONAL & CONTACT */}
-        <TabsContent value="personal" className="space-y-4">
-          <Card>
-            <CardHeader className="pb-3 flex flex-row items-center justify-between">
-              <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                <Phone className="h-4 w-4 text-primary" />
-                Contact Information
-              </CardTitle>
-              <Button variant="ghost" size="sm" onClick={handleOpenDirectEdit} className="h-7 text-xs gap-1">
-                <Edit2 className="h-3 w-3" />
-                Edit
-              </Button>
-            </CardHeader>
-            <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="space-y-2">
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Official Email:</span>
-                  <span className="font-medium">{profile.email}</span>
-                </div>
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Contact Phone:</span>
-                  <span className="font-medium">{profile.phone || "—"}</span>
-                </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="text-muted-foreground">Gender:</span>
-                  <span className="font-medium capitalize">{profile.gender || "—"}</span>
-                </div>
-              </div>
+          <LinkedAccountsCard />
+        </div>
+      )}
 
-              <div className="space-y-2">
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Date of Birth:</span>
-                  <span className="font-medium">
-                    {profile.dateOfBirth ? format(new Date(profile.dateOfBirth), "dd MMM yyyy") : "—"}
-                  </span>
-                </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="text-muted-foreground">Tax Regime:</span>
-                  <span className="font-medium uppercase">{profile.taxRegime || "new"} Regime</span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* TAB 3: STATUTORY & BANK */}
-        <TabsContent value="statutory" className="space-y-4">
-          <Card>
-            <CardHeader className="pb-3 flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                  <Lock className="h-4 w-4 text-amber-500" />
-                  Statutory Identifiers & Banking Credentials (Masked)
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Modifying statutory or banking fields requires HR verification and approval.
-                </CardDescription>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => handleOpenChangeRequest("bank", "bankAccount")}
-                className="h-7 text-xs gap-1"
-              >
-                <Send className="h-3 w-3" />
-                Request Update
-              </Button>
-            </CardHeader>
-            <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="space-y-2">
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">PAN:</span>
-                  <span className="font-mono font-medium">{profile.statutory?.panMasked || "—"}</span>
-                </div>
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Aadhaar:</span>
-                  <span className="font-mono font-medium">{profile.statutory?.aadhaarMasked || "—"}</span>
-                </div>
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">UAN:</span>
-                  <span className="font-mono font-medium">{profile.statutory?.uanMasked || "—"}</span>
-                </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="text-muted-foreground">PF Number:</span>
-                  <span className="font-mono font-medium">{profile.statutory?.pfNumberMasked || "—"}</span>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Bank Name:</span>
-                  <span className="font-medium">{profile.statutory?.bankName || "—"}</span>
-                </div>
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">Account Number:</span>
-                  <span className="font-mono font-medium">{profile.statutory?.bankAccountMasked || "—"}</span>
-                </div>
-                <div className="flex justify-between py-1.5 border-b">
-                  <span className="text-muted-foreground">IFSC Code:</span>
-                  <span className="font-mono font-medium">{profile.statutory?.bankIfsc || "—"}</span>
-                </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="text-muted-foreground">Bank Branch:</span>
-                  <span className="font-medium">{profile.statutory?.bankBranch || "—"}</span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
-
-      {/* Linked Social Accounts (Google, Facebook, LinkedIn, Apple Direct Sign-In) */}
-      <LinkedAccountsCard />
-
-      {/* DIRECT EDIT DIALOG (Phone / Gender) */}
+      {/* DIRECT EDIT DIALOG */}
       <Dialog open={isDirectEditOpen} onOpenChange={setIsDirectEditOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md rounded-xl">
           <DialogHeader>
             <DialogTitle>Edit Contact Profile</DialogTitle>
-            <DialogDescription>
-              Directly updates your primary phone number and demographic settings.
-            </DialogDescription>
+            <DialogDescription>Directly updates your primary phone number and demographic settings.</DialogDescription>
           </DialogHeader>
-
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
-              <Label htmlFor="edit-phone">Primary Phone</Label>
+              <Label htmlFor="edit-phone" className="text-xs font-semibold">Primary Phone</Label>
               <Input
                 id="edit-phone"
                 value={phoneInput}
                 onChange={(e) => setPhoneInput(e.target.value)}
                 placeholder="+91 98765 43210"
+                className="h-9 text-xs"
               />
             </div>
-
             <div className="space-y-1.5">
-              <Label htmlFor="edit-gender">Gender</Label>
+              <Label htmlFor="edit-gender" className="text-xs font-semibold">Gender</Label>
               <Select value={genderInput} onValueChange={setGenderInput}>
-                <SelectTrigger id="edit-gender"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="edit-gender" className="h-9 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="male">Male</SelectItem>
                   <SelectItem value="female">Female</SelectItem>
@@ -476,16 +615,15 @@ export function MyProfileView() {
               </Select>
             </div>
           </div>
-
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsDirectEditOpen(false)}>
-              Cancel
-            </Button>
+            <Button variant="outline" size="sm" onClick={() => setIsDirectEditOpen(false)}>Cancel</Button>
             <Button
+              size="sm"
               onClick={() => directEditMutation.mutate({ phone: phoneInput, gender: genderInput })}
               disabled={directEditMutation.isPending}
+              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
             >
-              {directEditMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
+              {directEditMutation.isPending && <Loader2 className="size-3.5 animate-spin mr-1.5" />}
               Save Changes
             </Button>
           </DialogFooter>
@@ -494,17 +632,14 @@ export function MyProfileView() {
 
       {/* CHANGE REQUEST WORKFLOW DIALOG */}
       <Dialog open={isChangeRequestOpen} onOpenChange={setIsChangeRequestOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md rounded-xl">
           <DialogHeader>
             <DialogTitle>Submit Profile Change Request</DialogTitle>
-            <DialogDescription>
-              Official request will be queued for review and approved by HR administration.
-            </DialogDescription>
+            <DialogDescription>Official request will be queued for review and approval by HR administration.</DialogDescription>
           </DialogHeader>
-
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
-              <Label>Field Category</Label>
+              <Label className="text-xs font-semibold">Field Category</Label>
               <Select
                 value={changeCategory}
                 onValueChange={(val) => {
@@ -512,7 +647,7 @@ export function MyProfileView() {
                   setChangeKey(val === "bank" ? "bankAccount" : val === "statutory" ? "pan" : "legalName");
                 }}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="bank">Banking Details</SelectItem>
                   <SelectItem value="statutory">Statutory ID (PAN / Aadhaar)</SelectItem>
@@ -522,9 +657,9 @@ export function MyProfileView() {
             </div>
 
             <div className="space-y-1.5">
-              <Label>Target Field</Label>
+              <Label className="text-xs font-semibold">Target Field</Label>
               <Select value={changeKey} onValueChange={setChangeKey}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {changeCategory === "bank" && (
                     <>
@@ -549,21 +684,20 @@ export function MyProfileView() {
             </div>
 
             <div className="space-y-1.5">
-              <Label>Proposed New Value *</Label>
+              <Label className="text-xs font-semibold">Proposed New Value *</Label>
               <Input
                 value={changeValue}
                 onChange={(e) => setChangeValue(e.target.value)}
                 placeholder="Enter verified new value"
+                className="h-9 text-xs"
                 required
               />
             </div>
           </div>
-
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsChangeRequestOpen(false)}>
-              Cancel
-            </Button>
+            <Button variant="outline" size="sm" onClick={() => setIsChangeRequestOpen(false)}>Cancel</Button>
             <Button
+              size="sm"
               onClick={() => {
                 if (!changeValue.trim()) {
                   toast.error("Please provide a new value");
@@ -576,14 +710,15 @@ export function MyProfileView() {
                 });
               }}
               disabled={changeRequestMutation.isPending}
+              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
             >
-              {changeRequestMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
+              {changeRequestMutation.isPending && <Loader2 className="size-3.5 animate-spin mr-1.5" />}
               Submit to HR
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </HzPageShell>
   );
 }
 

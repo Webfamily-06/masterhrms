@@ -571,8 +571,13 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
   }
 
   return (
-    <main id="main-content" className="bg-light dark:bg-slate-950 min-h-screen flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-slate-900 border border-border-color rounded-xl shadow-lg w-full max-w-md sm:p-8 p-6 relative">
+    <main
+      id="main-content"
+      className="min-h-screen w-full bg-[#F8FAFC] dark:bg-slate-950 grid grid-cols-1 lg:grid-cols-12"
+    >
+      {/* Left Form Column (HumaniZen 01.1 Split Auth) */}
+      <div className="lg:col-span-6 xl:col-span-5 flex flex-col items-center justify-center p-4 sm:p-8 lg:p-10 relative">
+        <div className="bg-white dark:bg-slate-900 border border-border/80 rounded-2xl shadow-sm w-full max-w-md sm:p-8 p-6 relative">
         {/* Floating Theme Switcher */}
         <div className="absolute top-4 right-4">
           <ThemeToggle />
@@ -1205,7 +1210,96 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
         <div className="text-center text-xs text-muted-foreground pt-3" data-testid="auth-footer-text">
           {footerText}
         </div>
+        </div>
       </div>
+
+      {/* Right Brand Showcase Panel (HumaniZen Module 01 Desktop Split) */}
+      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-gradient-to-br from-[#0F172A] via-[#141B34] to-[#261B47] text-white p-8 xl:p-12 flex-col justify-between gap-6">
+        {/* Subtle Purple & Cyan Ambient Glow */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -right-24 size-96 rounded-full bg-[#8559CF]/25 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-24 -left-24 size-80 rounded-full bg-cyan-500/15 blur-3xl"
+        />
+
+        {/* Top Highlight Pill */}
+        <div className="relative z-10 flex items-center justify-between">
+          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-slate-200 backdrop-blur-sm">
+            <span className="rounded-full bg-[#8559CF] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+              Enterprise
+            </span>
+            <span>Payroll, attendance &amp; people operations in one platform</span>
+          </span>
+        </div>
+
+        {/* Center Preview Card + Value Statement */}
+        <div className="relative z-10 my-auto max-w-xl space-y-8">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-5 backdrop-blur-md shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#C3ABEC]">
+                {resolvedTenantName ? `${resolvedTenantName} Workspace` : `${appName} Command Suite`}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                <span className="size-1.5 rounded-full bg-emerald-400" />
+                Live Sync
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3.5">
+                <p className="text-[11px] text-slate-400">Workforce</p>
+                <p className="text-lg font-bold text-white mt-1">Unified HRIS</p>
+                <p className="text-[11px] text-emerald-300 mt-0.5">Directory &amp; Org</p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3.5">
+                <p className="text-[11px] text-slate-400">Attendance</p>
+                <p className="text-lg font-bold text-white mt-1">GPS &amp; Shifts</p>
+                <p className="text-[11px] text-[#C3ABEC] mt-0.5">Biometric Ready</p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3.5">
+                <p className="text-[11px] text-slate-400">Payroll</p>
+                <p className="text-lg font-bold text-white mt-1">Statutory</p>
+                <p className="text-[11px] text-cyan-300 mt-0.5">PF · ESI · TDS</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <h2 className="text-2xl xl:text-3xl font-bold tracking-tight text-white leading-tight">
+              Everything your people team needs, in one place.
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Directory, attendance, shifts, payroll, leave, documents, and performance — connected in real time so HR can focus on people instead of spreadsheets.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+            {[
+              { num: "1", label: "Onboard new hires in minutes" },
+              { num: "2", label: "Attendance & payroll in sync" },
+              { num: "3", label: "Enterprise-grade RBAC & 2FA" },
+            ].map((item) => (
+              <div
+                key={item.num}
+                className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-200"
+              >
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#8559CF] text-[11px] font-bold text-white">
+                  {item.num}
+                </span>
+                <span className="leading-snug">{item.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Bottom Attribution */}
+        <div className="relative z-10 flex items-center justify-between text-xs text-slate-400 border-t border-white/10 pt-5">
+          <span>Multi-Tenant Enterprise Security</span>
+          <span>ISO-aligned Audit Logging &amp; SSO</span>
+        </div>
+      </aside>
     </main>
   );
 }

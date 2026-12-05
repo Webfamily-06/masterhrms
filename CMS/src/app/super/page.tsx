@@ -144,7 +144,7 @@ interface InsightsOverview {
   measuredAt: string;
 }
 
-const PLAN_COLORS = ["#0d6efd", "#16a34a", "#f59e0b", "#7c3aed", "#0284c7", "#e11d48"];
+const PLAN_COLORS = ["#8559CF", "#06B6D4", "#10B981", "#F5A524", "#0369A1", "#E11D48"];
 
 function formatINR(amount: number, decimals = 0): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -355,7 +355,7 @@ export default function SuperDashboard() {
         toolbar: { show: false },
         fontFamily: "inherit",
       },
-      colors: ["#0d6efd"],
+      colors: ["#8559CF"],
       plotOptions: {
         bar: {
           borderRadius: 6,
@@ -409,7 +409,7 @@ export default function SuperDashboard() {
         toolbar: { show: false },
         fontFamily: "inherit",
       },
-      colors: ["#0d6efd"],
+      colors: ["#8559CF"],
       plotOptions: {
         bar: {
           borderRadius: 6,
@@ -509,13 +509,13 @@ export default function SuperDashboard() {
       : 0;
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full min-w-0 space-y-6">
       <PageHeader
         title="Super Admin Dashboard"
         description={`Welcome back, ${adminGreetingName}. Platform overview across tenants, subscriptions, billing, and support requests.`}
-        icon={<i className="ph-duotone ph-squares-four text-2xl" />}
+        icon={<i className="ph-duotone ph-squares-four text-2xl text-[#8559CF]" />}
         badge={
-          <Badge variant="soft" className="text-[11px]">
+          <Badge variant="soft" className="text-[11px] bg-[#F6F3FC] text-[#6B3BBA] border border-[#8559CF]/25 dark:bg-[#8559CF]/15 dark:text-[#C3ABEC]">
             <i className="ph ph-pulse mr-1" />
             Live Telemetry
           </Badge>
@@ -527,18 +527,18 @@ export default function SuperDashboard() {
               size="sm"
               onClick={() => refetch()}
               disabled={isFetching}
-              className="gap-1.5"
+              className="gap-1.5 h-9 rounded-lg text-xs"
             >
               <RefreshCw className={`size-3.5 ${isFetching ? "animate-spin" : ""}`} />
               Refresh
             </Button>
-            <Button asChild variant="outline" size="sm" className="gap-1.5">
+            <Button asChild variant="outline" size="sm" className="gap-1.5 h-9 rounded-lg text-xs">
               <Link to="/super/notifications">
-                <i className="ph ph-megaphone text-sm" />
+                <i className="ph ph-megaphone text-sm text-[#8559CF]" />
                 Broadcast Alert
               </Link>
             </Button>
-            <Button asChild variant="primary" size="sm" className="gap-1.5">
+            <Button asChild size="sm" className="gap-1.5 h-9 rounded-lg text-xs font-semibold bg-[#8559CF] hover:bg-[#6B3BBA] text-white shadow-xs">
               <Link to="/super/tenants">
                 <i className="ph ph-plus text-sm" />
                 Create Tenant
@@ -560,8 +560,8 @@ export default function SuperDashboard() {
         </Card>
       )}
 
-      {/* ─── Welcome Summary Strip ─────────────────────────────────────────── */}
-      <Card className="border border-border/80 rounded-xl bg-slate-900 text-white p-5 sm:p-6 shadow-xs overflow-hidden relative">
+      {/* ─── Welcome Summary Strip (HumaniZen Dark Navy-Purple Gradient) ─── */}
+      <Card className="border border-[#8559CF]/25 rounded-2xl bg-gradient-to-r from-[#0F172A] via-[#141B34] to-[#261B47] text-white p-5 sm:p-6 shadow-xs overflow-hidden relative">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
           <div className="space-y-1">
             <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white">
@@ -583,21 +583,21 @@ export default function SuperDashboard() {
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <Button asChild variant="secondary" size="sm">
+            <Button asChild size="sm" className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold">
               <Link to="/super/tenants">
-                <i className="ph ph-buildings text-sm" />
+                <i className="ph ph-buildings text-sm mr-1" />
                 Companies
               </Link>
             </Button>
-            <Button asChild variant="outline" size="sm" className="bg-transparent border-slate-700 text-white hover:bg-slate-800 hover:text-white">
+            <Button asChild variant="outline" size="sm" className="h-9 rounded-lg bg-white/5 border-white/20 text-white hover:bg-white/15 hover:text-white text-xs">
               <Link to="/super/plans">
-                <i className="ph ph-package text-sm" />
+                <i className="ph ph-package text-sm mr-1 text-[#C3ABEC]" />
                 All Packages
               </Link>
             </Button>
-            <Button asChild variant="outline" size="sm" className="bg-transparent border-slate-700 text-white hover:bg-slate-800 hover:text-white">
+            <Button asChild variant="outline" size="sm" className="h-9 rounded-lg bg-white/5 border-white/20 text-white hover:bg-white/15 hover:text-white text-xs">
               <Link to="/super/referrals">
-                <i className="ph ph-gift text-sm" />
+                <i className="ph ph-gift text-sm mr-1 text-amber-300" />
                 Referrals
               </Link>
             </Button>

@@ -5,6 +5,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
 import { api, unwrapArray } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
+import { HzKpiCard, HzKpiStrip, HzPageHeader, HzStatusPill } from "@/components/humanizen/hz-ui";
+import { HzDocumentReviewDrawer } from "@/components/humanizen/hz-document-review-drawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -171,6 +173,7 @@ export default function HrDocumentsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<HrDocumentItem | null>(null);
   const [viewTarget, setViewTarget] = useState<HrDocumentItem | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<HrDocumentItem | null>(null);
   const [statusTarget, setStatusTarget] = useState<HrDocumentItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<HrDocumentItem | null>(null);
 
@@ -499,15 +502,17 @@ export default function HrDocumentsPage() {
   ];
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
-      <PageHeader
-        title="HR Documents"
-        description="Store and manage official HR documents for employees."
+    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full space-y-6">
+      <HzPageHeader
+        title="Document Center"
+        description="Store, publish, organize, and track employee acknowledgments for official HR policies and documents."
+        badge={<HzStatusPill label={`${kpis.total} Files`} tone="brand" />}
         actions={
           !isEmployeePortal ? (
             <Button
               onClick={openUpload}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
+              size="sm"
+              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold shadow-xs"
             >
               <Plus className="h-4 w-4 mr-1.5" />
               Upload Document
@@ -516,52 +521,45 @@ export default function HrDocumentsPage() {
         }
       />
 
-      {/* Top 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="relative overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs p-5 flex items-center justify-between">
-          <div className="space-y-1 z-10">
-            <div className="text-xs font-medium text-muted-foreground">Total Documents</div>
-            <div className="text-2xl font-bold text-foreground">{kpis.total}</div>
-            <div className="text-xs text-muted-foreground">All time</div>
-          </div>
-          <div className="h-11 w-11 rounded-xl bg-slate-500/10 border border-slate-500/15 text-slate-600 flex items-center justify-center z-10">
-            <Box className="h-5 w-5" />
-          </div>
-        </div>
-
-        <div className="relative overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs p-5 flex items-center justify-between">
-          <div className="space-y-1 z-10">
-            <div className="text-xs font-medium text-muted-foreground">Published</div>
-            <div className="text-2xl font-bold text-foreground">{kpis.published}</div>
-            <div className="text-xs font-medium text-blue-600">{kpis.publishedPct}% of total</div>
-          </div>
-          <div className="h-11 w-11 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-600 flex items-center justify-center z-10">
-            <Globe className="h-5 w-5" />
-          </div>
-        </div>
-
-        <div className="relative overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs p-5 flex items-center justify-between">
-          <div className="space-y-1 z-10">
-            <div className="text-xs font-medium text-muted-foreground">Expiring Soon</div>
-            <div className="text-2xl font-bold text-foreground">{kpis.expiringSoon}</div>
-            <div className="text-xs font-medium text-amber-600">Within 30 days</div>
-          </div>
-          <div className="h-11 w-11 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 flex items-center justify-center z-10">
-            <Clock className="h-5 w-5" />
-          </div>
-        </div>
-
-        <div className="relative overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs p-5 flex items-center justify-between">
-          <div className="space-y-1 z-10">
-            <div className="text-xs font-medium text-muted-foreground">Needs Acknowledgment</div>
-            <div className="text-2xl font-bold text-foreground">{kpis.needsAck}</div>
-            <div className="text-xs font-medium text-rose-600">{kpis.ackPct}% of total</div>
-          </div>
-          <div className="h-11 w-11 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 flex items-center justify-center z-10">
-            <Bell className="h-5 w-5" />
-          </div>
-        </div>
-      </div>
+      {/* HumaniZen Module 06 KPI Strip */}
+      <HzKpiStrip>
+        <HzKpiCard
+          label="Total Documents"
+          value={kpis.total}
+          delta={`${categories.length} Folders`}
+          deltaTone="brand"
+          subtitle="All uploaded files"
+          tone="brand"
+          icon={<Box className="size-5" />}
+        />
+        <HzKpiCard
+          label="Published"
+          value={kpis.published}
+          delta={`${kpis.publishedPct}%`}
+          deltaTone="success"
+          subtitle="Live in employee portal"
+          tone="success"
+          icon={<Globe className="size-5" />}
+        />
+        <HzKpiCard
+          label="Expiring Soon"
+          value={kpis.expiringSoon}
+          delta="30-Day Window"
+          deltaTone="warning"
+          subtitle="Requires renewal review"
+          tone="warning"
+          icon={<Clock className="size-5" />}
+        />
+        <HzKpiCard
+          label="Needs Acknowledgment"
+          value={kpis.needsAck}
+          delta={`${kpis.ackPct}%`}
+          deltaTone={kpis.needsAck > 0 ? "danger" : "success"}
+          subtitle="Pending employee sign-off"
+          tone="danger"
+          icon={<Bell className="size-5" />}
+        />
+      </HzKpiStrip>
 
       {/* Filter Bar + Status Tabs */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
@@ -644,9 +642,9 @@ export default function HrDocumentsPage() {
                   setActiveTab(t.key);
                   setPage(1);
                 }}
-                className={`inline-flex items-center gap-2 px-3 py-3 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-2 px-3 py-3 text-xs font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? "border-emerald-600 text-emerald-600"
+                    ? "border-[#8559CF] text-[#6B3BBA] dark:text-[#C3ABEC] font-semibold"
                     : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -655,7 +653,7 @@ export default function HrDocumentsPage() {
                 <span
                   className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
                     active
-                      ? "bg-emerald-600 text-white"
+                      ? "bg-[#8559CF] text-white"
                       : "bg-muted text-muted-foreground"
                   }`}
                 >
@@ -713,14 +711,24 @@ export default function HrDocumentsPage() {
                       <h3 className="font-bold text-sm text-foreground leading-snug line-clamp-2">
                         {doc.title}
                       </h3>
-                      <button
-                        type="button"
-                        title="View Document Details"
-                        onClick={() => setViewTarget(doc)}
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                      >
-                        <Eye className="h-4 w-4" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          title="Review, Compare & Share"
+                          onClick={() => setReviewTarget(doc)}
+                          className="inline-flex h-7 px-2 shrink-0 items-center justify-center rounded-md bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/20 dark:text-[#C3ABEC] text-[10px] font-semibold hover:bg-[#EEE7FA] transition-colors cursor-pointer"
+                        >
+                          Review
+                        </button>
+                        <button
+                          type="button"
+                          title="View Document Details"
+                          onClick={() => setViewTarget(doc)}
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                        >
+                          <Eye className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
 
                     {/* Last Update */}
@@ -1274,6 +1282,13 @@ export default function HrDocumentsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* HumaniZen Module 06 Document Review, Compare, Approve & Share Drawer */}
+      <HzDocumentReviewDrawer
+        doc={reviewTarget}
+        open={Boolean(reviewTarget)}
+        onOpenChange={(o) => !o && setReviewTarget(null)}
+        canApprove={!isEmployeePortal}
+      />
     </div>
   );
 }

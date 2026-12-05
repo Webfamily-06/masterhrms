@@ -1,21 +1,64 @@
 'use client';
 
-import { useState, useEffect, lazy, Suspense, useMemo } from "react";
+import { useState, useEffect, Suspense, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useCurrentProfile } from "@/lib/session";
 import { toast } from "sonner";
 import { Link } from "@/src/lib/router-compat";
 import { OrganizationAnnouncementsWidget } from "@/components/dashboard/organization-announcements-widget";
+import { format, formatDistanceToNow } from "date-fns";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { format, formatDistanceToNow } from "date-fns";
+import {
+  HZ_COLORS,
+  HzEmptyState,
+  HzKpiCard,
+  HzKpiStrip,
+  HzPageHeader,
+  HzPageShell,
+  HzProgressBar,
+  HzSectionCard,
+  HzStatusPill,
+  HzTabBar,
+  type HzTone,
+} from "@/components/humanizen/hz-ui";
+import {
+  Clock,
+  CalendarPlus,
+  RefreshCw,
+  LogIn,
+  LogOut,
+  CheckCircle2,
+  Briefcase,
+  Users,
+  Bell,
+  Calendar,
+  Sparkles,
+  Award,
+  MapPin,
+  Loader2,
+  ExternalLink,
+  Cake,
+  Edit3,
+  FolderKanban,
+  ListTodo,
+} from "lucide-react";
 
-const Chart = lazy(() => import("react-apexcharts"));
+const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
+
+type MeDashTab = "overview" | "work" | "team";
 
 function getInitials(name?: string | null) {
   if (!name) return "U";
@@ -36,7 +79,7 @@ function formatDurationMinutes(totalMinutes: number | string | null | undefined)
   const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
   const h = String(Math.floor(mins / 60)).padStart(2, "0");
   const m = String(mins % 60).padStart(2, "0");
-  return `${h}h : ${m}m`;
+  return `${h}h ${m}m`;
 }
 
 function captureBrowserLocation(): Promise<{ latitude: number; longitude: number } | null> {
@@ -60,6 +103,7 @@ export default function EmployeeDashboardPage() {
   const queryClient = useQueryClient();
   const { data: profile } = useCurrentProfile();
   const [isMounted, setIsMounted] = useState(false);
+  const [activeTab, setActiveTab] = useState<MeDashTab>("overview");
   const [applyLeaveOpen, setApplyLeaveOpen] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -75,7 +119,7 @@ export default function EmployeeDashboardPage() {
     return () => clearInterval(id);
   }, []);
 
-  const { data: dashData, isLoading, refetch } = useQuery<any>({
+  const { data: dashData, isLoading, isFetching, refetch } = useQuery<any>({
     queryKey: ["me-dashboard-realtime"],
     queryFn: async () => {
       const res = await api.get<any>("/me/dashboard");
@@ -89,15 +133,20 @@ export default function EmployeeDashboardPage() {
   const attendanceSummary = dashData?.attendanceSummary || {};
   const leaveSummary = dashData?.leaveSummary || {};
   const shiftToday = dashData?.shiftToday || null;
-  const projects: any[] = dashData?.projects || [];
-  const tasks: any[] = dashData?.tasks || [];
-  const performanceTrend = dashData?.performanceTrend || { labels: [], values: [], totalHours: 0, deltaPct: 0 };
-  const skills: any[] = dashData?.skills || [];
+  const projects: any[] = Array.isArray(dashData?.projects) ? dashData.projects : [];
+  const tasks: any[] = Array.isArray(dashData?.tasks) ? dashData.tasks : [];
+  const performanceTrend = dashData?.performanceTrend || {
+    labels: [],
+    values: [],
+    totalHours: 0,
+    deltaPct: 0,
+  };
+  const skills: any[] = Array.isArray(dashData?.skills) ? dashData.skills : [];
   const teamBirthday = dashData?.teamBirthday || null;
   const nextHoliday = dashData?.nextHoliday || null;
-  const teamMembers: any[] = dashData?.teamMembers || [];
-  const notifications: any[] = dashData?.notifications || [];
-  const meetings: any[] = dashData?.meetings || [];
+  const teamMembers: any[] = Array.isArray(dashData?.teamMembers) ? dashData.teamMembers : [];
+  const notifications: any[] = Array.isArray(dashData?.notifications) ? dashData.notifications : [];
+  const meetings: any[] = Array.isArray(dashData?.meetings) ? dashData.meetings : [];
 
   const isClockedIn = Boolean(attendanceToday?.checkIn && !attendanceToday?.checkOut);
   const isClockedOut = Boolean(attendanceToday?.checkIn && attendanceToday?.checkOut);
@@ -193,34 +242,63 @@ export default function EmployeeDashboardPage() {
 
   const leavesChartOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
-      chart: { height: 185, type: "donut", toolbar: { show: false } },
+      chart: { height: 220, type: "donut", background: "transparent", toolbar: { show: false }, fontFamily: "Inter, system-ui, sans-serif" },
       dataLabels: { enabled: false },
-      colors: ["#0C4B5E", "#03C95A", "#F26522", "#E70D0D", "#FFC107"],
+      colors: [HZ_COLORS.brand, HZ_COLORS.amber, HZ_COLORS.cyan, HZ_COLORS.roseBright, HZ_COLORS.emeraldBright],
       labels: ["On Time", "Late", "Work From Home", "Absent", "On Leave"],
-      legend: { show: false },
-      responsive: [
-        { breakpoint: 480, options: { chart: { width: 180 }, legend: { show: false } } },
-      ],
+      legend: { position: "bottom", fontSize: "11px" },
+      plotOptions: {
+        pie: {
+          donut: {
+            size: "68%",
+            labels: {
+              show: true,
+              total: {
+                show: true,
+                label: "On Time",
+                formatter: () => String(dist.onTime || 0),
+              },
+            },
+          },
+        },
+      },
     }),
-    []
+    [dist.onTime]
   );
 
   const performanceChartOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
-      chart: { height: 273, type: "area", toolbar: { show: false }, zoom: { enabled: false } },
-      colors: ["#03C95A"],
+      chart: {
+        height: 250,
+        type: "area",
+        background: "transparent",
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        fontFamily: "Inter, system-ui, sans-serif",
+      },
+      colors: [HZ_COLORS.brand],
       dataLabels: { enabled: false },
-      stroke: { curve: "smooth", width: 2 },
+      stroke: { curve: "smooth", width: 2.5 },
+      fill: {
+        type: "gradient",
+        gradient: { shadeIntensity: 1, opacityFrom: 0.32, opacityTo: 0.02, stops: [0, 100] },
+      },
       xaxis: {
         categories:
           performanceTrend?.labels?.length > 0
             ? performanceTrend.labels
             : ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"],
+        axisBorder: { show: false },
+        axisTicks: { show: false },
+        labels: { style: { colors: HZ_COLORS.slate500, fontSize: "11px" } },
       },
       yaxis: {
-        labels: { formatter: (val: number) => `${Math.round(val)}h` },
+        labels: {
+          style: { colors: HZ_COLORS.slate500, fontSize: "11px" },
+          formatter: (val: number) => `${Math.round(val)}h`,
+        },
       },
-      grid: { padding: { left: -8, right: -4 } },
+      grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4 },
       legend: { show: false },
     }),
     [performanceTrend?.labels]
@@ -259,909 +337,538 @@ export default function EmployeeDashboardPage() {
         : "green"
       : "neutral");
 
-  const timerMeta =
+  const timerTone: HzTone =
     timerColorKey === "green"
-      ? {
-          hex: "#16a34a",
-          borderClass: "border-success",
-          badgeClass: "bg-success text-white",
-          label: attendanceToday?.approvedLeaveToday?.halfDay
-            ? "On Time (Approved Half-Day)"
-            : "On Time",
-        }
+      ? "success"
       : timerColorKey === "yellow"
-        ? {
-            hex: "#eab308",
-            borderClass: "border-warning",
-            badgeClass: "bg-warning text-dark",
-            label: `Grace Period (${formatDurationMinutes(attendanceToday?.graceUsedMinutes || 0)} / ${formatDurationMinutes(attendanceToday?.graceMinutes || 15)})`,
-          }
+        ? "warning"
         : timerColorKey === "red"
-          ? {
-              hex: "#e11d48",
-              borderClass: "border-danger",
-              badgeClass: "bg-danger text-white",
-              label: `Late (${formatDurationMinutes(attendanceToday?.lateMinutes || 0)})`,
-            }
-          : {
-              hex: "#0d6efd",
-              borderClass: "border-primary",
-              badgeClass: "bg-dark text-white",
-              label: "Ready to Punch In",
-            };
+          ? "danger"
+          : "brand";
 
-  const checkInLoc = attendanceToday?.checkInLocation || null;
-  const checkOutLoc = attendanceToday?.checkOutLocation || null;
-  const approvedLeaveToday = attendanceToday?.approvedLeaveToday || null;
+  const timerLabel =
+    timerColorKey === "green"
+      ? attendanceToday?.approvedLeaveToday?.halfDay
+        ? "On Time (Approved Half-Day)"
+        : "On Time"
+      : timerColorKey === "yellow"
+        ? `Grace Period (${formatDurationMinutes(attendanceToday?.graceUsedMinutes || 0)})`
+        : timerColorKey === "red"
+          ? `Late (${formatDurationMinutes(attendanceToday?.lateMinutes || 0)})`
+          : "Ready to Punch In";
+
+  const pendingLeaves = Number(dashData?.metrics?.pendingLeavesCount || 0);
+  const remainingLeaves = Number(leaveSummary?.remainingDays ?? leaveSummary?.availableDays ?? 0);
+  const totalTakenLeaves = Number(leaveSummary?.takenDays ?? leaveSummary?.usedDays ?? 0);
 
   return (
-    <div className="dashboard-scope w-full">
-      {/* Breadcrumb */}
-      <div className="d-md-flex d-block align-items-center justify-content-between page-breadcrumb mb-3">
-        <div className="my-auto mb-2">
-          <h2 className="mb-1">Employee Dashboard</h2>
-          <nav>
-            <ol className="breadcrumb mb-0">
-              <li className="breadcrumb-item">
-                <Link to="/me/dashboard"><i className="ti ti-smart-home"></i></Link>
-              </li>
-              <li className="breadcrumb-item">Dashboard</li>
-              <li className="breadcrumb-item active" aria-current="page">Employee Dashboard</li>
-            </ol>
-          </nav>
-        </div>
-        <div className="d-flex my-xl-auto right-content align-items-center flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => refetch()}
-            className="btn btn-white d-inline-flex align-items-center"
-          >
-            <i className="ti ti-refresh me-1"></i>Refresh Live
-          </button>
-          <button
-            type="button"
-            onClick={() => setApplyLeaveOpen(true)}
-            className="btn btn-primary d-inline-flex align-items-center"
-          >
-            <i className="ti ti-circle-plus me-1"></i>Apply Leave
-          </button>
-        </div>
-      </div>
+    <HzPageShell>
+      {/* Page Header */}
+      <HzPageHeader
+        title={`Good ${new Date().getHours() < 12 ? "Morning" : new Date().getHours() < 17 ? "Afternoon" : "Evening"}, ${fullName.split(" ")[0]}`}
+        description={`${designation} · ${department}${employee?.employeeCode ? ` · ID ${employee.employeeCode}` : ""}`}
+        badge={<HzStatusPill label={timerLabel} tone={timerTone} />}
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="h-9 rounded-lg border-border/80 text-xs"
+            >
+              <RefreshCw className={`size-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setApplyLeaveOpen(true)}
+              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+            >
+              <CalendarPlus className="size-3.5 mr-1.5" />
+              Apply Leave
+            </Button>
+          </>
+        }
+      />
 
-      {/* Live Status Alert */}
-      {dashData?.metrics?.pendingLeavesCount > 0 && (
-        <div className="alert bg-secondary-transparent alert-dismissible fade show mb-4">
-          You have <strong>{dashData.metrics.pendingLeavesCount}</strong> pending leave request(s) awaiting approval.
-          <Link to="/me/leave/applications" className="ms-2 text-primary fw-semibold">View Requests</Link>
+      {/* Pending Leaves Banner */}
+      {pendingLeaves > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-[#FFFBEB] dark:bg-amber-500/10 px-4 py-3 text-xs">
+          <span className="text-amber-900 dark:text-amber-200">
+            You have <strong>{pendingLeaves}</strong> pending leave request(s) awaiting manager approval.
+          </span>
+          <Link to="/me/leave/applications" className="font-semibold text-[#6B3BBA] dark:text-[#C3ABEC] hover:underline">
+            View Leave Requests →
+          </Link>
         </div>
       )}
 
-      {/* Row 1: Profile Card + Leave Distribution Donut + Leave Stats */}
-      <div className="row">
-        {/* Employee Profile Card */}
-        <div className="col-xl-4 d-flex">
-          <div className="card position-relative flex-fill">
-            <div className="card-header bg-dark">
-              <div className="d-flex align-items-center">
-                <span className="avatar avatar-lg avatar-rounded border border-white border-2 flex-shrink-0 me-2 bg-primary text-white fw-bold d-inline-flex align-items-center justify-content-center">
-                  {employee?.avatarUrl ? (
-                    <img src={employee.avatarUrl} alt={fullName} className="w-100 h-100 rounded-circle object-fit-cover" />
-                  ) : (
-                    getInitials(fullName)
-                  )}
+      {/* Hero Punch-In & Profile Strip */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Live Shift & Clock-In Card */}
+        <div className="lg:col-span-8 rounded-2xl border border-[#8559CF]/25 bg-gradient-to-r from-[#F6F3FC] via-card to-card dark:from-[#8559CF]/15 dark:via-card dark:to-card p-5 shadow-xs flex flex-col justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#6B3BBA] dark:text-[#C3ABEC]">
+                  {format(new Date(), "EEEE, dd MMMM yyyy")}
                 </span>
-                <div>
-                  <h5 className="text-white mb-1">{isLoading ? "Loading..." : fullName}</h5>
-                  <div className="d-flex align-items-center">
-                    <p className="text-white fs-12 mb-0">{designation}</p>
-                    <span className="mx-1"><i className="ti ti-point-filled text-primary"></i></span>
-                    <p className="fs-12 text-white-50 mb-0">{department}</p>
-                  </div>
-                </div>
+                {shiftToday?.name && (
+                  <HzStatusPill
+                    label={`${shiftToday.name}${shiftToday.startTime ? ` (${shiftToday.startTime}–${shiftToday.endTime})` : ""}`}
+                    tone="neutral"
+                    showDot={false}
+                  />
+                )}
               </div>
-              <Link
-                to="/profile"
-                className="btn btn-icon btn-sm text-white rounded-circle edit-top"
-                title="Edit Profile"
-              >
-                <i className="ti ti-edit"></i>
+              <div className="flex items-baseline gap-3 flex-wrap pt-1">
+                <span className="text-3xl sm:text-4xl font-black tracking-tight text-foreground tabular-nums">
+                  {liveTimer}
+                </span>
+                <HzStatusPill label={timerLabel} tone={timerTone} />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {attendanceToday?.checkIn
+                  ? `Punched in at ${safeFormatDate(attendanceToday.checkIn, "hh:mm a")}${
+                      attendanceToday?.checkOut ? ` · Punched out at ${safeFormatDate(attendanceToday.checkOut, "hh:mm a")}` : " · Live shift in progress"
+                    }`
+                  : "Clock in to start logging today's attendance and shift hours."}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              {!isClockedIn && !isClockedOut && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={checkInMutation.isPending}
+                  onClick={() => checkInMutation.mutate()}
+                  className="h-10 px-4 rounded-xl bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold shadow-xs"
+                >
+                  {checkInMutation.isPending ? (
+                    <Loader2 className="size-4 mr-1.5 animate-spin" />
+                  ) : (
+                    <LogIn className="size-4 mr-1.5" />
+                  )}
+                  Punch In
+                </Button>
+              )}
+              {isClockedIn && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={checkOutMutation.isPending}
+                  onClick={() => checkOutMutation.mutate()}
+                  className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-xs"
+                >
+                  {checkOutMutation.isPending ? (
+                    <Loader2 className="size-4 mr-1.5 animate-spin" />
+                  ) : (
+                    <LogOut className="size-4 mr-1.5" />
+                  )}
+                  Punch Out
+                </Button>
+              )}
+              {isClockedOut && <HzStatusPill label="Shift Completed" tone="success" />}
+              <Button asChild variant="outline" size="sm" className="h-10 rounded-xl text-xs">
+                <Link to="/me/attendance">
+                  <MapPin className="size-3.5 mr-1.5 text-[#8559CF]" /> Attendance Hub
+                </Link>
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-border/60">
+            <HzProgressBar label="Today" valueLabel={`${todayHours.toFixed(1)}h / 9h`} percentage={todayPct} color={HZ_COLORS.brand} />
+            <HzProgressBar label="This Week" valueLabel={`${weekHours.toFixed(1)}h / 40h`} percentage={weekPct} color={HZ_COLORS.cyan} />
+            <HzProgressBar label="This Month" valueLabel={`${monthHours.toFixed(1)}h / 160h`} percentage={monthPct} color={HZ_COLORS.emeraldBright} />
+            <HzProgressBar label="Overtime" valueLabel={`${overtimeHours.toFixed(1)}h`} percentage={overtimePct} color={HZ_COLORS.amber} />
+          </div>
+        </div>
+
+        {/* Employee Identity Card */}
+        <div className="lg:col-span-4 rounded-2xl border border-border/80 bg-card p-5 shadow-xs flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="size-12 rounded-xl bg-[#8559CF] text-white font-bold text-sm flex items-center justify-center shrink-0 overflow-hidden">
+                {employee?.avatarUrl ? (
+                  <img src={employee.avatarUrl} alt={fullName} className="size-full object-cover" />
+                ) : (
+                  getInitials(fullName)
+                )}
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-foreground truncate">{isLoading ? "Loading..." : fullName}</h3>
+                <p className="text-xs text-muted-foreground truncate">{designation}</p>
+                <p className="text-[11px] text-[#6B3BBA] dark:text-[#C3ABEC] font-medium truncate">{department}</p>
+              </div>
+            </div>
+            <Button asChild variant="ghost" size="icon" className="size-8" title="Edit Profile">
+              <Link to="/me/profile">
+                <Edit3 className="size-3.5" />
               </Link>
-            </div>
-            <div className="card-body">
-              <div className="mb-3">
-                <span className="d-block mb-1 fs-13">Employee ID</span>
-                <p className="text-gray-9 fw-medium">{employee?.employeeCode || "—"}</p>
-              </div>
-              <div className="mb-3">
-                <span className="d-block mb-1 fs-13">Phone Number</span>
-                <p className="text-gray-9">{employee?.phone || "Not provided"}</p>
-              </div>
-              <div className="mb-3">
-                <span className="d-block mb-1 fs-13">Email Address</span>
-                <p className="text-gray-9">{employee?.email || profile?.email || "—"}</p>
-              </div>
-              <div className="mb-3">
-                <span className="d-block mb-1 fs-13">Report Office / Manager</span>
-                <p className="text-gray-9">{employee?.managerName || "—"}</p>
-              </div>
-              <div>
-                <span className="d-block mb-1 fs-13">Joined on</span>
-                <p className="text-gray-9">{safeFormatDate(employee?.joinedAt)}</p>
-              </div>
-            </div>
+            </Button>
           </div>
-        </div>
 
-        {/* Attendance & Leave Distribution Donut */}
-        <div className="col-xl-5 d-flex">
-          <div className="card flex-fill">
-            <div className="card-header">
-              <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                <h5>Attendance &amp; Leave Details</h5>
-                <span className="badge bg-light text-dark border">
-                  <i className="ti ti-calendar me-1"></i>{new Date().getFullYear()}
-                </span>
-              </div>
+          <div className="mt-4 space-y-2 border-t border-border/60 pt-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Employee ID</span>
+              <span className="font-semibold text-foreground">{employee?.employeeCode || "—"}</span>
             </div>
-            <div className="card-body">
-              <div className="row align-items-center">
-                <div className="col-md-6">
-                  <div className="mb-3">
-                    <div className="mb-3">
-                      <p className="d-flex align-items-center">
-                        <i className="ti ti-circle-filled fs-8 text-dark me-1"></i>
-                        <span className="text-gray-9 fw-semibold me-1">{dist.onTime}</span> On time
-                      </p>
-                    </div>
-                    <div className="mb-3">
-                      <p className="d-flex align-items-center">
-                        <i className="ti ti-circle-filled fs-8 text-success me-1"></i>
-                        <span className="text-gray-9 fw-semibold me-1">{dist.late}</span> Late Attendance
-                      </p>
-                    </div>
-                    <div className="mb-3">
-                      <p className="d-flex align-items-center">
-                        <i className="ti ti-circle-filled fs-8 text-primary me-1"></i>
-                        <span className="text-gray-9 fw-semibold me-1">{dist.wfh}</span> Work From Home
-                      </p>
-                    </div>
-                    <div className="mb-3">
-                      <p className="d-flex align-items-center">
-                        <i className="ti ti-circle-filled fs-8 text-danger me-1"></i>
-                        <span className="text-gray-9 fw-semibold me-1">{dist.absent}</span> Absent
-                      </p>
-                    </div>
-                    <div>
-                      <p className="d-flex align-items-center">
-                        <i className="ti ti-circle-filled fs-8 text-warning me-1"></i>
-                        <span className="text-gray-9 fw-semibold me-1">{dist.onLeave}</span> On Leave
-                      </p>
-                    </div>
-                  </div>
-                </div>
-                <div className="col-md-6">
-                  <div className="mb-3 d-flex justify-content-md-end">
-                    <div id="leaves_chart" className="w-full" style={{ minHeight: 185 }}>
-                      {isMounted && (
-                        <Suspense fallback={<div className="p-4 text-center text-muted">Loading chart...</div>}>
-                          <Chart options={leavesChartOptions} series={leavesChartSeries} type="donut" height={185} width="100%" />
-                        </Suspense>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="col-md-12">
-                  <div className="d-flex align-items-center justify-content-between pt-2 border-top">
-                    <span className="fs-13 text-muted">
-                      Active Shift: <strong className="text-dark">{shiftToday ? `${shiftToday.name} (${shiftToday.startTime} - ${shiftToday.endTime})` : "Default Shift"}</strong>
-                    </span>
-                    <Link to="/me/attendance/records" className="fs-12 text-primary fw-semibold">
-                      Full Log
-                    </Link>
-                  </div>
-                </div>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Manager</span>
+              <span className="font-medium text-foreground truncate">{employee?.managerName || "—"}</span>
             </div>
-          </div>
-        </div>
-
-        {/* Leave Summary Stats Card */}
-        <div className="col-xl-3 d-flex">
-          <div className="card flex-fill">
-            <div className="card-header">
-              <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                <h5>Leave Summary</h5>
-                <span className="badge bg-light text-dark border">{new Date().getFullYear()}</span>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Email</span>
+              <span className="font-medium text-foreground truncate">{employee?.email || profile?.email || "—"}</span>
             </div>
-            <div className="card-body">
-              <div className="row align-items-center">
-                <div className="col-sm-6">
-                  <div className="mb-4">
-                    <span className="d-block mb-1">Total Leaves</span>
-                    <h4>{leaveSummary.totalLeaves ?? 0}</h4>
-                  </div>
-                </div>
-                <div className="col-sm-6">
-                  <div className="mb-4">
-                    <span className="d-block mb-1">Taken</span>
-                    <h4>{leaveSummary.taken ?? 0}</h4>
-                  </div>
-                </div>
-                <div className="col-sm-6">
-                  <div className="mb-4">
-                    <span className="d-block mb-1">Absent</span>
-                    <h4>{leaveSummary.absent ?? 0}</h4>
-                  </div>
-                </div>
-                <div className="col-sm-6">
-                  <div className="mb-4">
-                    <span className="d-block mb-1">Pending Req</span>
-                    <h4>{leaveSummary.pendingRequests ?? 0}</h4>
-                  </div>
-                </div>
-                <div className="col-sm-6">
-                  <div className="mb-4">
-                    <span className="d-block mb-1">Worked Days</span>
-                    <h4>{leaveSummary.workedDays ?? 0}</h4>
-                  </div>
-                </div>
-                <div className="col-sm-6">
-                  <div className="mb-4">
-                    <span className="d-block mb-1">Loss of Pay</span>
-                    <h4>{leaveSummary.lossOfPay ?? 0}</h4>
-                  </div>
-                </div>
-                <div className="col-sm-12">
-                  <button
-                    type="button"
-                    className="btn btn-dark w-100"
-                    onClick={() => setApplyLeaveOpen(true)}
-                  >
-                    Apply New Leave
-                  </button>
-                </div>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Joined</span>
+              <span className="font-medium text-foreground">{safeFormatDate(employee?.joinedAt)}</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Row 2: Live Attendance Punch Card + Total Hours Cards + Work Timeline */}
-      <div className="row">
-        <div className="col-xl-4 d-flex">
-          <div className="card flex-fill border-primary attendance-bg">
-            <div className="card-body">
-              <div className="mb-4 text-center">
-                <h6 className="fw-medium text-gray-5 mb-1">Attendance</h6>
-                <h4>{isMounted ? format(new Date(nowTick), "hh:mm a, dd MMM yyyy") : "—"}</h4>
-              </div>
-              <div className="attendance-circle-progress attendance-progress mx-auto mb-3" data-value={todayPct}>
-                <span className="progress-left">
-                  <span className={`progress-bar ${timerMeta.borderClass}`} style={{ borderColor: timerMeta.hex }}></span>
-                </span>
-                <span className="progress-right">
-                  <span className={`progress-bar ${timerMeta.borderClass}`} style={{ borderColor: timerMeta.hex }}></span>
-                </span>
-                <div className="total-work-hours text-center w-100">
-                  <span className="fs-13 d-block mb-1">Total Hours</span>
-                  <h6 className="tabular-nums fw-bold" style={{ color: timerMeta.hex }}>{liveTimer}</h6>
-                </div>
-              </div>
-              <div className="text-center">
-                <div className="d-flex align-items-center justify-content-center flex-wrap gap-2 mb-3">
-                  <span className={`badge badge-md ${timerMeta.badgeClass}`}>
-                    {timerMeta.label}
-                  </span>
-                  <span className="badge badge-dark badge-md">
-                    Logged Today : {todayHours.toFixed(2)} hrs
-                  </span>
-                </div>
-                {approvedLeaveToday?.halfDay ? (
-                  <div className="alert bg-success-transparent py-1 px-2 fs-12 mb-3">
-                    <i className="ti ti-calendar-check me-1"></i>
-                    Approved Half-Day Leave
-                    {approvedLeaveToday.halfDaySession ? ` (${approvedLeaveToday.halfDaySession.replace("_", " ")})` : ""}
-                    {attendanceToday?.effectiveShiftStartTime ? ` · Expected ${attendanceToday.effectiveShiftStartTime}` : ""}
-                  </div>
-                ) : null}
-                <h6 className="fw-medium d-flex align-items-center justify-content-center mb-2">
-                  <i className="ti ti-fingerprint text-primary me-1"></i>
-                  {attendanceToday?.checkIn
-                    ? `Punched In at ${format(new Date(attendanceToday.checkIn), "hh:mm a")}`
-                    : "Not punched in yet today"}
-                </h6>
-                {(checkInLoc || checkOutLoc) ? (
-                  <div className="d-flex flex-column align-items-center gap-1 mb-3 fs-12">
-                    {checkInLoc?.googleMapsUrl ? (
-                      <a
-                        href={checkInLoc.googleMapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-primary fw-medium d-inline-flex align-items-center gap-1"
-                      >
-                        <i className="ti ti-map-pin"></i>
-                        Check-In Location ({checkInLoc.latitude.toFixed(4)}, {checkInLoc.longitude.toFixed(4)})
-                      </a>
-                    ) : null}
-                    {checkOutLoc?.googleMapsUrl ? (
-                      <a
-                        href={checkOutLoc.googleMapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-success fw-medium d-inline-flex align-items-center gap-1"
-                      >
-                        <i className="ti ti-map-pin-check"></i>
-                        Check-Out Location ({checkOutLoc.latitude.toFixed(4)}, {checkOutLoc.longitude.toFixed(4)})
-                      </a>
-                    ) : null}
-                  </div>
-                ) : (
-                  <p className="fs-12 text-muted mb-3">
-                    <i className="ti ti-map-pin me-1"></i>
-                    GPS location link captured on punch
-                  </p>
-                )}
-                {isClockedIn ? (
-                  <button
-                    type="button"
-                    onClick={() => checkOutMutation.mutate()}
-                    disabled={checkOutMutation.isPending}
-                    className="btn btn-danger w-100"
-                  >
-                    {checkOutMutation.isPending ? "Punching Out..." : "Punch Out"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => checkInMutation.mutate()}
-                    disabled={checkInMutation.isPending || isClockedOut}
-                    className="btn btn-primary w-100"
-                  >
-                    {isClockedOut
-                      ? "Shift Completed Today"
-                      : checkInMutation.isPending
-                      ? "Punching In..."
-                      : "Punch In"}
-                  </button>
-                )}
-              </div>
-            </div>
+      {/* KPI Strip */}
+      <HzKpiStrip>
+        <HzKpiCard
+          label="Remaining Leave"
+          value={`${remainingLeaves}d`}
+          delta={`${totalTakenLeaves}d Used`}
+          deltaTone="brand"
+          subtitle="Available paid balance"
+          tone="brand"
+          icon={<Calendar className="size-5" />}
+          href="/me/leave"
+          isLoading={isLoading}
+        />
+        <HzKpiCard
+          label="Month Logged Hours"
+          value={`${monthHours.toFixed(1)}h`}
+          delta={`${monthPct}% Target`}
+          deltaTone="success"
+          subtitle={`${overtimeHours.toFixed(1)}h overtime logged`}
+          tone="success"
+          icon={<Clock className="size-5" />}
+          href="/me/attendance/timesheet"
+          isLoading={isLoading}
+        />
+        <HzKpiCard
+          label="Active Projects & Tasks"
+          value={`${projects.length} / ${tasks.length}`}
+          delta="Assigned"
+          deltaTone="info"
+          subtitle="Active deliverables"
+          tone="info"
+          icon={<Briefcase className="size-5" />}
+          href="/me/todo"
+          isLoading={isLoading}
+        />
+        <HzKpiCard
+          label="Upcoming Meetings"
+          value={meetings.length}
+          delta={nextHoliday?.name ? nextHoliday.name : "Schedule"}
+          deltaTone="warning"
+          subtitle={nextHoliday?.date ? `Next holiday ${safeFormatDate(nextHoliday.date, "dd MMM")}` : "Calendar synced"}
+          tone="warning"
+          icon={<Bell className="size-5" />}
+          href="/me/meetings"
+          isLoading={isLoading}
+        />
+      </HzKpiStrip>
+
+      {/* HumaniZen ESS Segmented Tabs */}
+      <HzTabBar
+        activeTab={activeTab}
+        onChange={(id) => setActiveTab(id as MeDashTab)}
+        tabs={[
+          { id: "overview", label: "Overview & Attendance" },
+          { id: "work", label: "Projects, Tasks & Skills", count: projects.length + tasks.length },
+          { id: "team", label: "Team, Meetings & News", count: teamMembers.length },
+        ]}
+      />
+
+      {/* TAB 1: OVERVIEW */}
+      {activeTab === "overview" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <HzSectionCard
+              className="lg:col-span-7"
+              title="Logged Hours Velocity"
+              description={`Total ${Number(performanceTrend?.totalHours || 0).toFixed(0)}h logged across recent periods`}
+              badge={
+                <HzStatusPill
+                  label={`${Number(performanceTrend?.deltaPct || 0) >= 0 ? "+" : ""}${performanceTrend?.deltaPct || 0}%`}
+                  tone={Number(performanceTrend?.deltaPct || 0) >= 0 ? "success" : "warning"}
+                  showDot={false}
+                />
+              }
+            >
+              {isMounted && (
+                <Suspense fallback={<div className="h-[250px] animate-pulse rounded-lg bg-muted/40" />}>
+                  <Chart options={performanceChartOptions} series={performanceChartSeries} type="area" height={250} width="100%" />
+                </Suspense>
+              )}
+            </HzSectionCard>
+
+            <HzSectionCard
+              className="lg:col-span-5"
+              title="Attendance & Leave Mix"
+              description={`Year ${new Date().getFullYear()} punctuality summary`}
+              actions={
+                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                  <Link to="/me/attendance/records">Details</Link>
+                </Button>
+              }
+            >
+              {isMounted && (
+                <Suspense fallback={<div className="h-[220px] animate-pulse rounded-lg bg-muted/40" />}>
+                  <Chart options={leavesChartOptions} series={leavesChartSeries} type="donut" height={220} width="100%" />
+                </Suspense>
+              )}
+            </HzSectionCard>
           </div>
-        </div>
 
-        <div className="col-xl-8 d-flex">
-          <div className="row flex-fill">
-            <div className="col-xl-3 col-md-6">
-              <div className="card">
-                <div className="card-body">
-                  <div className="border-bottom mb-3 pb-2">
-                    <span className="avatar avatar-sm bg-primary mb-2"><i className="ti ti-clock-stop"></i></span>
-                    <h2 className="mb-2 tabular-nums">{todayHours.toFixed(1)} / <span className="fs-20 text-gray-5">9</span></h2>
-                    <p className="fw-medium text-truncate">Total Hours Today</p>
-                  </div>
-                  <div>
-                    <p className="d-flex align-items-center fs-13">
-                      <span className="avatar avatar-xs rounded-circle bg-success flex-shrink-0 me-2">
-                        <i className="ti ti-arrow-up fs-12"></i>
-                      </span>
-                      <span>{todayPct}% of daily target</span>
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="col-xl-3 col-md-6">
-              <div className="card">
-                <div className="card-body">
-                  <div className="border-bottom mb-3 pb-2">
-                    <span className="avatar avatar-sm bg-dark mb-2"><i className="ti ti-clock-up"></i></span>
-                    <h2 className="mb-2 tabular-nums">{weekHours.toFixed(1)} / <span className="fs-20 text-gray-5">40</span></h2>
-                    <p className="fw-medium text-truncate">Total Hours Week</p>
-                  </div>
-                  <div>
-                    <p className="d-flex align-items-center fs-13">
-                      <span className="avatar avatar-xs rounded-circle bg-success flex-shrink-0 me-2">
-                        <i className="ti ti-arrow-up fs-12"></i>
-                      </span>
-                      <span>{weekPct}% of weekly target</span>
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="col-xl-3 col-md-6">
-              <div className="card">
-                <div className="card-body">
-                  <div className="border-bottom mb-3 pb-2">
-                    <span className="avatar avatar-sm bg-info mb-2"><i className="ti ti-calendar-up"></i></span>
-                    <h2 className="mb-2 tabular-nums">{monthHours.toFixed(1)} / <span className="fs-20 text-gray-5">160</span></h2>
-                    <p className="fw-medium text-truncate">Total Hours Month</p>
-                  </div>
-                  <div>
-                    <p className="d-flex align-items-center fs-13 text-truncate">
-                      <span className="avatar avatar-xs rounded-circle bg-info flex-shrink-0 me-2">
-                        <i className="ti ti-clock fs-12"></i>
-                      </span>
-                      <span>{monthPct}% of monthly target</span>
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="col-xl-3 col-md-6">
-              <div className="card">
-                <div className="card-body">
-                  <div className="border-bottom mb-3 pb-2">
-                    <span className="avatar avatar-sm bg-pink mb-2"><i className="ti ti-calendar-star"></i></span>
-                    <h2 className="mb-2 tabular-nums">{overtimeHours.toFixed(1)} / <span className="fs-20 text-gray-5">20</span></h2>
-                    <p className="fw-medium text-truncate">Overtime this Month</p>
-                  </div>
-                  <div>
-                    <p className="d-flex align-items-center fs-13 text-truncate">
-                      <span className="avatar avatar-xs rounded-circle bg-warning flex-shrink-0 me-2">
-                        <i className="ti ti-bolt fs-12"></i>
-                      </span>
-                      <span>{overtimePct}% of overtime cap</span>
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Live Daily Hours Breakdown Bar */}
-            <div className="col-md-12">
-              <div className="card">
-                <div className="card-body">
-                  <div className="row">
-                    <div className="col-xl-3">
-                      <div className="mb-4">
-                        <p className="d-flex align-items-center mb-1">
-                          <i className="ti ti-point-filled text-dark-transparent me-1"></i>Total Working Hours
-                        </p>
-                        <h3>{todayHours.toFixed(1)}h</h3>
-                      </div>
-                    </div>
-                    <div className="col-xl-3">
-                      <div className="mb-4">
-                        <p className="d-flex align-items-center mb-1">
-                          <i className="ti ti-point-filled text-success me-1"></i>Productive Hours
-                        </p>
-                        <h3>{Math.max(0, todayHours - overtimeHours).toFixed(1)}h</h3>
-                      </div>
-                    </div>
-                    <div className="col-xl-3">
-                      <div className="mb-4">
-                        <p className="d-flex align-items-center mb-1">
-                          <i className="ti ti-point-filled text-warning me-1"></i>Late Arrival
-                        </p>
-                        <h3>{formatDurationMinutes(attendanceToday?.lateMinutes || 0)}</h3>
-                      </div>
-                    </div>
-                    <div className="col-xl-3">
-                      <div className="mb-4">
-                        <p className="d-flex align-items-center mb-1">
-                          <i className="ti ti-point-filled text-info me-1"></i>Overtime Today
-                        </p>
-                        <h3>{formatDurationMinutes(Math.round(Number(attendanceToday?.overtimeMinutes || 0)))}</h3>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="row">
-                    <div className="col-md-12">
-                      <div className="progress bg-transparent-dark mb-3" style={{ height: "24px" }}>
-                        <div className="progress-bar bg-success rounded me-1" role="progressbar" style={{ width: `${Math.max(5, todayPct)}%` }}></div>
-                        <div className="progress-bar bg-info rounded" role="progressbar" style={{ width: `${Math.min(20, overtimePct)}%` }}></div>
-                      </div>
-                    </div>
-                    <div className="col-md-12">
-                      <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                        <span className="fs-10">09:00</span>
-                        <span className="fs-10">11:00</span>
-                        <span className="fs-10">01:00</span>
-                        <span className="fs-10">03:00</span>
-                        <span className="fs-10">05:00</span>
-                        <span className="fs-10">07:00</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Row 3: Projects + Tasks */}
-      <div className="row">
-        <div className="col-xl-6 d-flex">
-          <div className="card flex-fill">
-            <div className="card-header">
-              <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                <h5>Projects</h5>
-                <Link to="/me/todo/gantt" className="btn btn-sm btn-outline-light text-dark border">
-                  Timeline View
-                </Link>
-              </div>
-            </div>
-            <div className="card-body">
-              {projects.length === 0 ? (
-                <div className="py-5 text-center text-muted fs-13">No active projects assigned yet.</div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <HzSectionCard
+              className="lg:col-span-4"
+              title="Recent Notifications"
+              badge={<HzStatusPill label={`${notifications.length}`} tone="brand" showDot={false} />}
+              actions={
+                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                  <Link to="/me/notifications">View all</Link>
+                </Button>
+              }
+            >
+              {notifications.length === 0 ? (
+                <HzEmptyState icon={<Bell className="size-5" />} title="All caught up" description="No recent notifications." />
               ) : (
-                <div className="row">
-                  {projects.slice(0, 2).map((proj: any) => (
-                    <div className="col-md-6" key={proj.id}>
-                      <div className="card mb-4 shadow-none mb-md-0">
-                        <div className="card-body">
-                          <div className="d-flex align-items-center justify-content-between mb-3">
-                            <h6 className="text-truncate">{proj.name}</h6>
-                            <span className="badge bg-primary-transparent text-primary text-capitalize">
-                              {String(proj.status || "active").replace(/_/g, " ")}
-                            </span>
-                          </div>
-                          <div className="mb-3">
-                            <div className="d-flex align-items-center mb-2">
-                              <span className="avatar avatar-sm bg-dark rounded-circle me-2 text-white fs-12 d-inline-flex align-items-center justify-content-center">
-                                {getInitials(proj.clientName)}
-                              </span>
-                              <div>
-                                <h6 className="fw-medium mb-0 fs-13">{proj.clientName || "Internal"}</h6>
-                                <span className="fs-12 text-muted">Client / Sponsor</span>
-                              </div>
-                            </div>
-                            <div className="d-flex align-items-center">
-                              <span className="avatar avatar-sm bg-soft-danger rounded-circle me-2 d-inline-flex align-items-center justify-content-center">
-                                <i className="ti ti-calendar text-danger fs-14"></i>
-                              </span>
-                              <div>
-                                <h6 className="fw-medium mb-0 fs-13">{safeFormatDate(proj.dueDate)}</h6>
-                                <span className="fs-12 text-muted">Deadline</span>
-                              </div>
-                            </div>
-                          </div>
-                          <div className="d-flex align-items-center justify-content-between bg-transparent-light border border-dashed rounded p-2 mb-3">
-                            <div className="d-flex align-items-center">
-                              <span className="avatar avatar-sm bg-success-transparent rounded-circle me-2 d-inline-flex align-items-center justify-content-center">
-                                <i className="ti ti-list-check fs-16"></i>
-                              </span>
-                              <p className="mb-0 fs-13">
-                                Tasks : <span className="text-gray-9 fw-semibold">{proj.completedTasks}</span> / {proj.totalTasks}
-                              </p>
-                            </div>
-                            <span className="badge bg-light text-dark">{proj.progress}%</span>
-                          </div>
-                        </div>
-                      </div>
+                <div className="divide-y divide-border/60">
+                  {notifications.slice(0, 5).map((n: any) => (
+                    <div key={n.id} className="py-2.5 first:pt-0 last:pb-0 space-y-0.5">
+                      <p className="text-xs font-semibold text-foreground truncate">{n.title}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">{n.body}</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {n.createdAt ? formatDistanceToNow(new Date(n.createdAt), { addSuffix: true }) : "Just now"}
+                      </p>
                     </div>
                   ))}
                 </div>
               )}
-            </div>
-          </div>
-        </div>
+            </HzSectionCard>
 
-        {/* Tasks Widget */}
-        <div className="col-xl-6 d-flex">
-          <div className="card flex-fill">
-            <div className="card-header">
-              <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                <h5>My Tasks</h5>
-                <Link to="/me/todo" className="btn btn-sm btn-outline-light text-dark border">
-                  View All Tasks
-                </Link>
-              </div>
-            </div>
-            <div className="card-body">
-              {tasks.length === 0 ? (
-                <div className="py-5 text-center text-muted fs-13">
-                  No tasks yet. <Link to="/me/todo" className="text-primary fw-semibold">Create a task</Link>
-                </div>
+            <HzSectionCard
+              className="lg:col-span-4"
+              title="Upcoming Meetings"
+              actions={
+                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                  <Link to="/me/meetings">Schedule</Link>
+                </Button>
+              }
+            >
+              {meetings.length === 0 ? (
+                <HzEmptyState icon={<Calendar className="size-5" />} title="Clear calendar" description="No upcoming meetings scheduled." />
               ) : (
-                <div className="list-group list-group-flush">
-                  {tasks.map((t: any) => (
-                    <div key={t.id} className="list-group-item border rounded mb-2 p-2">
-                      <div className="row align-items-center row-gap-2">
-                        <div className="col-md-8">
-                          <div className="d-flex align-items-center">
-                            <i className={`ti ${t.completed ? "ti-circle-check text-success" : "ti-circle text-muted"} me-2`}></i>
-                            <h6 className={`fs-14 mb-0 text-truncate ${t.completed ? "text-decoration-line-through text-muted" : ""}`}>
-                              {t.title}
-                            </h6>
-                          </div>
-                        </div>
-                        <div className="col-md-4 text-md-end">
-                          <span className={`badge ${t.completed ? "badge-soft-success" : "badge-soft-warning"} text-capitalize`}>
-                            {t.completed ? "Completed" : t.priority || "Pending"}
-                          </span>
-                        </div>
+                <div className="space-y-2.5">
+                  {meetings.slice(0, 4).map((m: any) => (
+                    <div key={m.id} className="rounded-xl border border-border/70 bg-muted/20 p-3 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-foreground truncate">{m.title}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {safeFormatDate(m.startTime, "dd MMM")} · {m.timeLabel || safeFormatDate(m.startTime, "hh:mm a")}
+                        </p>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Row 4: Performance Chart + My Skills + Team Birthday / Leave Policy / Next Holiday */}
-      <div className="row">
-        <div className="col-xl-5 d-flex">
-          <div className="card flex-fill">
-            <div className="card-header">
-              <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                <h5>Performance &amp; Hours Trend</h5>
-                <span className="badge bg-light text-dark border">{new Date().getFullYear()}</span>
-              </div>
-            </div>
-            <div className="card-body">
-              <div>
-                <div className="bg-light d-flex align-items-center rounded p-2 mb-3">
-                  <h3 className="me-2 mb-0">{performanceTrend.totalHours ?? 0}h</h3>
-                  <span className={`badge ${performanceTrend.deltaPct >= 0 ? "badge-outline-success bg-success-transparent" : "badge-outline-danger bg-danger-transparent"} rounded-pill me-1`}>
-                    {performanceTrend.deltaPct >= 0 ? `+${performanceTrend.deltaPct}%` : `${performanceTrend.deltaPct}%`}
-                  </span>
-                  <span className="fs-12 text-muted">vs last month</span>
-                </div>
-                <div id="performance_chart2" style={{ minHeight: 273 }}>
-                  {isMounted && (
-                    <Suspense fallback={<div className="p-4 text-center text-muted">Loading chart...</div>}>
-                      <Chart options={performanceChartOptions} series={performanceChartSeries} type="area" height={273} width="100%" />
-                    </Suspense>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* My Skills / Trainings */}
-        <div className="col-xl-4 d-flex">
-          <div className="card flex-fill">
-            <div className="card-header">
-              <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                <h5>My Skills &amp; Training</h5>
-                <Link to="/me/training/trainings" className="btn btn-sm btn-outline-light text-dark border">
-                  Explore
-                </Link>
-              </div>
-            </div>
-            <div className="card-body">
-              {skills.length === 0 ? (
-                <div className="py-5 text-center text-muted fs-13">No active training courses enrolled yet.</div>
-              ) : (
-                <div>
-                  {skills.map((sk: any) => (
-                    <div key={sk.id} className="border border-dashed bg-transparent-light rounded p-2 mb-2">
-                      <div className="d-flex align-items-center justify-content-between">
-                        <div className="d-flex align-items-center">
-                          <span className="d-block border border-2 h-12 border-primary rounded-5 me-2"></span>
-                          <div>
-                            <h6 className="fw-medium mb-1 fs-14">{sk.name}</h6>
-                            <p className="fs-12 text-muted mb-0">Updated : {safeFormatDate(sk.updatedAt)}</p>
-                          </div>
-                        </div>
-                        <span className="badge bg-primary-transparent text-primary fw-semibold">
-                          {sk.progress}%
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Team Birthday + Leave Policy + Next Holiday */}
-        <div className="col-xl-3 d-flex">
-          <div className="flex-fill">
-            <div className="card card-bg-5 bg-dark mb-3">
-              <div className="card-body">
-                <div className="text-center">
-                  <h5 className="text-white mb-3">Team Birthday</h5>
-                  {teamBirthday ? (
-                    <>
-                      <span className="avatar avatar-xl avatar-rounded mb-2 bg-primary text-white fw-bold d-inline-flex align-items-center justify-content-center">
-                        {teamBirthday.avatarUrl ? (
-                          <img src={teamBirthday.avatarUrl} alt={teamBirthday.fullName} className="w-100 h-100 rounded-circle object-fit-cover" />
-                        ) : (
-                          getInitials(teamBirthday.fullName)
-                        )}
-                      </span>
-                      <div className="mb-3">
-                        <h6 className="text-white fw-medium mb-1">{teamBirthday.fullName}</h6>
-                        <p className="text-white-50 fs-12 mb-1">{teamBirthday.designation}</p>
-                        <span className="badge bg-primary">
-                          {teamBirthday.isToday ? "Birthday Today!" : `In ${teamBirthday.daysAhead} day(s)`}
-                        </span>
-                      </div>
-                      <Link to="/me/chat" className="btn btn-sm btn-primary">Send Wishes</Link>
-                    </>
-                  ) : (
-                    <p className="text-white-50 fs-12 mb-0">No upcoming birthdays recorded.</p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="card bg-secondary mb-3">
-              <div className="card-body d-flex align-items-center justify-content-between p-3">
-                <div>
-                  <h5 className="text-white mb-1">Leave Policy</h5>
-                  <p className="text-white fs-12 mb-0">View active company rules</p>
-                </div>
-                <Link to="/me/leave/policies" className="btn btn-white btn-sm px-3">View All</Link>
-              </div>
-            </div>
-
-            <div className="card bg-warning">
-              <div className="card-body d-flex align-items-center justify-content-between p-3">
-                <div>
-                  <h5 className="mb-1">Next Holiday</h5>
-                  <p className="text-gray-9 fs-12 mb-0">
-                    {nextHoliday
-                      ? `${nextHoliday.name}, ${safeFormatDate(nextHoliday.date)}`
-                      : "No upcoming holidays"}
-                  </p>
-                </div>
-                <Link to="/me/organization/holidays" className="btn btn-white btn-sm px-3">View All</Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Row 5: Team Members + Notifications + Meetings Schedule + Company Announcements (1/4 each) */}
-      <div className="row">
-        {/* Team Members */}
-        <div className="col-xl-3 col-md-6 d-flex">
-          <div className="card flex-fill">
-            <div className="card-header">
-              <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                <h5>Team Members</h5>
-                <Link to="/me/employees" className="btn btn-light btn-sm">View All</Link>
-              </div>
-            </div>
-            <div className="card-body">
-              {teamMembers.length === 0 ? (
-                <div className="py-4 text-center text-muted fs-13">No team members found in your department.</div>
-              ) : (
-                teamMembers.map((tm: any) => (
-                  <div key={tm.id} className="d-flex align-items-center justify-content-between mb-3">
-                    <div className="d-flex align-items-center">
-                      <span className="avatar flex-shrink-0 bg-primary-transparent text-primary fw-bold rounded-circle d-inline-flex align-items-center justify-content-center">
-                        {tm.avatarUrl ? (
-                          <img src={tm.avatarUrl} className="rounded-circle w-100 h-100 object-fit-cover" alt={tm.fullName} />
-                        ) : (
-                          getInitials(tm.fullName)
-                        )}
-                      </span>
-                      <div className="ms-2">
-                        <h6 className="fs-14 fw-medium text-truncate mb-0">{tm.fullName}</h6>
-                        <p className="fs-12 text-muted mb-0">{tm.designation}</p>
-                      </div>
-                    </div>
-                    <div className="d-flex align-items-center gap-1">
-                      {tm.email && (
-                        <a href={`mailto:${tm.email}`} className="btn btn-light btn-icon btn-sm" title={tm.email}>
-                          <i className="ti ti-mail-bolt fs-16"></i>
+                      {m.meetingUrl && (
+                        <a
+                          href={m.meetingUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#8559CF] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#6B3BBA] shrink-0"
+                        >
+                          Join <ExternalLink className="size-3" />
                         </a>
                       )}
-                      <Link to="/me/chat" className="btn btn-light btn-icon btn-sm" title="Message">
-                        <i className="ti ti-brand-hipchat fs-16"></i>
-                      </Link>
                     </div>
-                  </div>
-                ))
+                  ))}
+                </div>
               )}
-            </div>
-          </div>
-        </div>
+            </HzSectionCard>
 
-        {/* Notifications */}
-        <div className="col-xl-3 col-md-6 d-flex">
-          <div className="card flex-fill">
-            <div className="card-header">
-              <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                <h5>Notifications</h5>
-                <Link to="/me/notifications" className="btn btn-light btn-sm">View All</Link>
-              </div>
-            </div>
-            <div className="card-body">
-              {notifications.length === 0 ? (
-                <div className="py-4 text-center text-muted fs-13">You&apos;re all caught up! No new notifications.</div>
-              ) : (
-                notifications.map((n: any) => (
-                  <div key={n.id} className="d-flex align-items-start mb-3">
-                    <span className="avatar avatar-sm rounded-circle bg-primary-transparent text-primary flex-shrink-0 me-2 d-inline-flex align-items-center justify-content-center">
-                      <i className="ti ti-bell fs-14"></i>
-                    </span>
-                    <div className="flex-fill min-w-0">
-                      <h6 className="fs-14 fw-medium text-truncate mb-1">{n.title}</h6>
-                      <p className="fs-12 text-muted mb-1 text-truncate">{n.body}</p>
-                      <span className="fs-11 text-muted">
-                        {n.createdAt ? formatDistanceToNow(new Date(n.createdAt), { addSuffix: true }) : "Just now"}
-                      </span>
-                    </div>
-                  </div>
-                ))
-              )}
+            <div className="lg:col-span-4">
+              <OrganizationAnnouncementsWidget compact className="h-full mb-0" />
             </div>
           </div>
         </div>
+      )}
 
-        {/* Meetings Schedule */}
-        <div className="col-xl-3 col-md-6 d-flex">
-          <div className="card flex-fill">
-            <div className="card-header">
-              <div className="d-flex align-items-center justify-content-between flex-wrap row-gap-2">
-                <h5>Meetings Schedule</h5>
-                <Link to="/me/meetings" className="btn btn-light btn-sm">View All</Link>
+      {/* TAB 2: PROJECTS, TASKS & SKILLS */}
+      {activeTab === "work" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <HzSectionCard
+            className="lg:col-span-5"
+            title="My Projects"
+            badge={<HzStatusPill label={`${projects.length}`} tone="brand" showDot={false} />}
+            actions={
+              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Link to="/me/projects">All Projects</Link>
+              </Button>
+            }
+          >
+            {projects.length === 0 ? (
+              <HzEmptyState icon={<FolderKanban className="size-5" />} title="No assigned projects" description="Assigned projects and milestones will show here." />
+            ) : (
+              <div className="space-y-3">
+                {projects.slice(0, 5).map((p: any) => (
+                  <div key={p.id} className="rounded-xl border border-border/70 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-foreground truncate">{p.name || p.title}</p>
+                      <HzStatusPill label={String(p.status || "active")} tone="brand" />
+                    </div>
+                    <HzProgressBar
+                      label="Progress"
+                      valueLabel={`${Number(p.progress || 0)}%`}
+                      percentage={Number(p.progress || 0)}
+                      color={HZ_COLORS.brand}
+                    />
+                  </div>
+                ))}
               </div>
-            </div>
-            <div className="card-body schedule-timeline">
-              {meetings.length === 0 ? (
-                <div className="py-4 text-center text-muted fs-13">No upcoming meetings scheduled.</div>
-              ) : (
-                meetings.map((m: any) => (
-                  <div key={m.id} className="d-flex align-items-start schedule-item mb-3">
-                    <div className="d-flex align-items-center flex-fill timeline-hr">
-                      <div className="me-3 flex-shrink-0">
-                        <span className="fs-12 fw-medium text-dark d-block">
-                          {m.timeLabel || safeFormatDate(m.startTime, "hh:mm a")}
-                        </span>
-                        <span className="fs-11 text-muted">{safeFormatDate(m.startTime, "dd MMM")}</span>
-                      </div>
-                      <div className="flex-fill bg-light rounded p-2">
-                        <h6 className="fs-13 fw-semibold mb-1">{m.title}</h6>
-                        <div className="d-flex align-items-center justify-content-between">
-                          <span className="fs-12 text-muted">{m.category}</span>
-                          {m.meetingUrl && (
-                            <a href={m.meetingUrl} target="_blank" rel="noreferrer" className="fs-11 text-primary fw-semibold">
-                              Join
-                            </a>
-                          )}
-                        </div>
-                      </div>
+            )}
+          </HzSectionCard>
+
+          <HzSectionCard
+            className="lg:col-span-4"
+            title="My Tasks"
+            badge={<HzStatusPill label={`${tasks.length}`} tone="info" showDot={false} />}
+            actions={
+              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Link to="/me/todo">Open Todo</Link>
+              </Button>
+            }
+          >
+            {tasks.length === 0 ? (
+              <HzEmptyState icon={<ListTodo className="size-5" />} title="No open tasks" description="Your assigned tasks and check-ins will appear here." />
+            ) : (
+              <div className="divide-y divide-border/60">
+                {tasks.slice(0, 6).map((t: any) => (
+                  <div key={t.id} className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-foreground truncate">{t.title || t.name}</p>
+                      <p className="text-[11px] text-muted-foreground">{t.dueDate ? `Due ${safeFormatDate(t.dueDate, "dd MMM")}` : "Active task"}</p>
+                    </div>
+                    <HzStatusPill label={String(t.priority || t.status || "open")} tone="neutral" showDot={false} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </HzSectionCard>
+
+          <HzSectionCard
+            className="lg:col-span-3"
+            title="My Skills"
+            actions={
+              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Link to="/me/career-skills">Career</Link>
+              </Button>
+            }
+          >
+            {skills.length === 0 ? (
+              <HzEmptyState icon={<Award className="size-5" />} title="No skills tracked" description="Add skills in your Career & Skills hub." />
+            ) : (
+              <div className="space-y-3">
+                {skills.slice(0, 6).map((sk: any, idx: number) => (
+                  <HzProgressBar
+                    key={sk.id || idx}
+                    label={sk.name || sk.skill}
+                    valueLabel={`${Number(sk.proficiency || sk.level || 0)}%`}
+                    percentage={Number(sk.proficiency || sk.level || 0)}
+                    color={HZ_COLORS.cyan}
+                  />
+                ))}
+              </div>
+            )}
+          </HzSectionCard>
+        </div>
+      )}
+
+      {/* TAB 3: TEAM & CELEBRATIONS */}
+      {activeTab === "team" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <HzSectionCard
+            className="lg:col-span-8"
+            title="My Team Directory"
+            description={`Colleagues in ${department}`}
+            badge={<HzStatusPill label={`${teamMembers.length} Members`} tone="brand" showDot={false} />}
+          >
+            {teamMembers.length === 0 ? (
+              <HzEmptyState icon={<Users className="size-5" />} title="No team members listed" description="Colleagues in your department will appear here." />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {teamMembers.slice(0, 8).map((tm: any) => (
+                  <div key={tm.id} className="flex items-center gap-3 rounded-xl border border-border/70 bg-muted/20 p-3">
+                    <div className="size-9 rounded-lg bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/20 dark:text-[#C3ABEC] font-bold text-xs flex items-center justify-center shrink-0">
+                      {getInitials(tm.name || tm.fullName)}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-foreground truncate">{tm.name || tm.fullName}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">{tm.designation || tm.role || "Team Member"}</p>
                     </div>
                   </div>
-                ))
+                ))}
+              </div>
+            )}
+          </HzSectionCard>
+
+          <div className="lg:col-span-4 space-y-6">
+            {teamBirthday && (
+              <HzSectionCard title="Team Celebration" badge={<Cake className="size-4 text-[#8559CF]" />}>
+                <div className="rounded-xl bg-[#F6F3FC] dark:bg-[#8559CF]/15 border border-[#8559CF]/25 p-4 text-center space-y-1">
+                  <Sparkles className="size-5 text-[#8559CF] mx-auto" />
+                  <p className="text-sm font-bold text-foreground">{teamBirthday.name || teamBirthday.fullName}</p>
+                  <p className="text-xs text-muted-foreground">{teamBirthday.designation || "Birthday celebration"}</p>
+                </div>
+              </HzSectionCard>
+            )}
+            <HzSectionCard title="Next Company Holiday">
+              {nextHoliday ? (
+                <div className="rounded-xl border border-border/80 bg-muted/30 p-4 space-y-1">
+                  <p className="text-sm font-bold text-foreground">{nextHoliday.name}</p>
+                  <p className="text-xs text-muted-foreground">{safeFormatDate(nextHoliday.date, "EEEE, dd MMM yyyy")}</p>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No upcoming public holidays scheduled.</p>
               )}
-            </div>
+            </HzSectionCard>
           </div>
         </div>
-        {/* Company Announcements (1/4 Container Widget) */}
-        <div className="col-xl-3 col-md-6 d-flex">
-          <div className="card flex-fill border-0 bg-transparent shadow-none">
-            <OrganizationAnnouncementsWidget compact className="flex-fill mb-0" />
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Apply Leave Modal */}
       <Dialog open={applyLeaveOpen} onOpenChange={setApplyLeaveOpen}>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent className="sm:max-w-md rounded-xl">
           <DialogHeader>
             <DialogTitle>Apply for Leave</DialogTitle>
+            <DialogDescription>Submit a time-off request directly to your reporting manager.</DialogDescription>
           </DialogHeader>
           <form
             onSubmit={(e) => {
               e.preventDefault();
               applyLeaveMutation.mutate();
             }}
-            className="space-y-4 py-2"
+            className="space-y-3 py-1"
           >
-            <div>
-              <label className="block text-sm font-medium mb-1">Leave Type</label>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Leave Type</Label>
               <select
                 value={leaveTypeId}
                 onChange={(e) => setLeaveTypeId(e.target.value)}
                 required
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                className="w-full h-9 rounded-lg border border-input bg-background px-3 text-xs"
               >
                 <option value="">Select Leave Type</option>
                 {(leaveSummary.leaveTypes || []).map((lt: any) => (
@@ -1172,56 +879,41 @@ export default function EmployeeDashboardPage() {
               </select>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium mb-1">From Date</label>
-                <input
-                  type="date"
-                  value={leaveFrom}
-                  onChange={(e) => setLeaveFrom(e.target.value)}
-                  required
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                />
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">From Date</Label>
+                <Input type="date" value={leaveFrom} onChange={(e) => setLeaveFrom(e.target.value)} required className="h-9 text-xs" />
               </div>
-              <div>
-                <label className="block text-sm font-medium mb-1">To Date</label>
-                <input
-                  type="date"
-                  value={leaveTo}
-                  onChange={(e) => setLeaveTo(e.target.value)}
-                  required
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                />
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">To Date</Label>
+                <Input type="date" value={leaveTo} onChange={(e) => setLeaveTo(e.target.value)} required className="h-9 text-xs" />
               </div>
             </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Reason</label>
-              <textarea
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Reason</Label>
+              <Textarea
                 rows={3}
                 value={leaveReason}
                 onChange={(e) => setLeaveReason(e.target.value)}
                 placeholder="Enter reason for leave..."
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                className="text-xs"
               />
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setApplyLeaveOpen(false)}
-                className="btn btn-light"
-              >
+            <DialogFooter className="pt-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setApplyLeaveOpen(false)}>
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
+                size="sm"
                 disabled={applyLeaveMutation.isPending}
-                className="btn btn-primary"
+                className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
               >
                 {applyLeaveMutation.isPending ? "Submitting..." : "Submit Application"}
-              </button>
-            </div>
+              </Button>
+            </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
-    </div>
+    </HzPageShell>
   );
 }

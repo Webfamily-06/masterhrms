@@ -1,35 +1,83 @@
 'use client';
+
+import { useState, useMemo } from "react";
 import { Link } from "@/src/lib/router-compat";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
 import { formatLeaveDays } from "@/lib/leave-helpers";
-import { PageHeader } from "@/components/ui/page-header";
-import { StatCard, StatsOverviewGrid } from "@/components/ui/stat-card";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { format } from "date-fns";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  HZ_COLORS,
+  HzEmptyState,
+  HzKpiCard,
+  HzKpiStrip,
+  HzPageHeader,
+  HzPageShell,
+  HzProgressBar,
+  HzQuickModuleCard,
+  HzSectionCard,
+  HzStatusPill,
+  HzTabBar,
+  type HzTone,
+} from "@/components/humanizen/hz-ui";
 import {
   Calendar,
   CalendarCheck,
   PieChart,
   ShieldCheck,
   Coins,
-  ArrowRight,
   Clock,
   CheckCircle2,
   Plus,
   Users,
+  Loader2,
 } from "lucide-react";
 
-export default function MeLeaveOverviewPage() {
-  const currentYear = new Date().getUTCFullYear();
+type MeLeaveTab = "requests" | "balances" | "modules";
 
-  const { data: applications = [] } = useQuery({
+function leaveTone(status?: string): HzTone {
+  const s = String(status || "").toLowerCase();
+  if (s === "approved") return "success";
+  if (s === "pending") return "warning";
+  if (s === "rejected" || s === "cancelled") return "danger";
+  return "neutral";
+}
+
+function safeDate(val?: string | null) {
+  if (!val) return "—";
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? "—" : format(d, "dd MMM yyyy");
+}
+
+export default function MeLeaveOverviewPage() {
+  const queryClient = useQueryClient();
+  const currentYear = new Date().getUTCFullYear();
+  const [activeTab, setActiveTab] = useState<MeLeaveTab>("requests");
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
+  const [applyOpen, setApplyOpen] = useState(false);
+  const [leaveTypeId, setLeaveTypeId] = useState("");
+  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [reason, setReason] = useState("");
+
+  const { data: applications = [], isLoading: loadingApps } = useQuery({
     queryKey: ["me-leave-overview", "applications", currentYear],
     queryFn: async () => {
       try {
-        const res = await api.get("/api/v1/me/leave/applications", {
-          params: { year: currentYear },
-        });
+        const res = await api.get("/api/v1/me/leave/applications", { params: { year: currentYear } });
         return unwrapArray<any>(res);
       } catch {
         return [];
@@ -37,13 +85,11 @@ export default function MeLeaveOverviewPage() {
     },
   });
 
-  const { data: balances = [] } = useQuery({
+  const { data: balances = [], isLoading: loadingBal } = useQuery({
     queryKey: ["me-leave-overview", "balances", currentYear],
     queryFn: async () => {
       try {
-        const res = await api.get("/api/v1/me/leave/balance", {
-          params: { year: currentYear },
-        });
+        const res = await api.get("/api/v1/me/leave/balance", { params: { year: currentYear } });
         return unwrapArray<any>(res);
       } catch {
         return [];
@@ -51,127 +97,326 @@ export default function MeLeaveOverviewPage() {
     },
   });
 
-  const pendingCount = applications.filter((r: any) => r.status === "pending").length;
+  const applyMutation = useMutation({
+    mutationFn: async () => {
+      if (!leaveTypeId) throw new Error("Please select a leave type.");
+      return api.post("/me/leave/applications", {
+        leaveTypeId,
+        startDate,
+        endDate,
+        reason: reason.trim() || "Personal time-off request",
+      });
+    },
+    onSuccess: () => {
+      toast.success("Time-off request submitted for approval");
+      setApplyOpen(false);
+      setReason("");
+      queryClient.invalidateQueries({ queryKey: ["me-leave-overview"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to submit leave request"),
+  });
+
+  const pendingCount = applications.filter((r: any) => String(r.status).toLowerCase() === "pending").length;
   const approvedDays = balances.reduce((sum: number, b: any) => sum + Number(b.used || 0), 0);
   const availablePaidDays = balances
     .filter((b: any) => b.isPaid !== false)
     .reduce((sum: number, b: any) => sum + Number(b.available || 0), 0);
   const activeTypesCount = balances.filter((b: any) => b.status !== "inactive").length;
 
+  const filteredApps = useMemo(() => {
+    if (statusFilter === "all") return applications;
+    return applications.filter((a: any) => String(a.status || "").toLowerCase() === statusFilter);
+  }, [applications, statusFilter]);
+
   const modules = [
     {
       title: "Leave Applications",
-      description: "Apply for leaves, view status of submitted requests, and track supervisor approvals.",
+      description: "Apply for leaves, attach medical documents, cancel pending requests, and track approvals.",
       href: "/me/leave/applications",
-      icon: CalendarCheck,
-      color: "text-blue-500",
+      icon: <CalendarCheck className="size-4" />,
+      tone: "brand" as HzTone,
+      badge: `${pendingCount} Pending`,
     },
     {
-      title: "Leave Balance",
-      description: "Detailed breakdown of active leave entitlements, used days, and ledger history.",
+      title: "Leave Balance Ledger",
+      description: "Detailed breakdown of active leave entitlements, accruals, carry-forward, and history.",
       href: "/me/leave/balance",
-      icon: PieChart,
-      color: "text-emerald-500",
+      icon: <PieChart className="size-4" />,
+      tone: "success" as HzTone,
     },
     {
       title: "Leave Policies",
-      description: "Understand accrual schedules, carry-forward limits, notice rules, and eligibility.",
+      description: "Understand accrual schedules, carry-forward caps, notice rules, and eligibility.",
       href: "/me/leave/policies",
-      icon: ShieldCheck,
-      color: "text-purple-500",
+      icon: <ShieldCheck className="size-4" />,
+      tone: "info" as HzTone,
     },
     {
       title: "Team Calendar",
-      description: "View department absence schedule, public holidays, and team time-off.",
+      description: "View department absence schedules, company holidays, and upcoming team time-off.",
       href: "/me/leave/team-calendar",
-      icon: Users,
-      color: "text-amber-500",
+      icon: <Users className="size-4" />,
+      tone: "warning" as HzTone,
     },
     {
-      title: "Leave Encashment & Comp-Off",
-      description: "Submit leave encashment and Comp-Off earn requests, track payroll status, and monitor expiry alerts.",
+      title: "Encashment & Comp-Off",
+      description: "Submit leave encashment and Comp-Off earn requests, and track payroll payouts.",
       href: "/me/leave/encashment-compoff",
-      icon: Coins,
-      color: "text-teal-600",
+      icon: <Coins className="size-4" />,
+      tone: "brand" as HzTone,
     },
   ];
 
   return (
-    <div className="space-y-6 max-w-full overflow-x-hidden">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <PageHeader
-          title="Leave & Time-Off Overview"
-          description="Track your live leave balances, submit new applications, and review company leave policies."
-        />
-        <Button asChild className="gap-2 self-start sm:self-auto">
-          <Link to={"/me/leave/applications" as any}>
-            <Plus className="h-4 w-4" />
-            <span>Apply For Leave</span>
-          </Link>
-        </Button>
-      </div>
+    <HzPageShell>
+      <HzPageHeader
+        title="My Time Off & Leave"
+        description="Check live paid balances, submit new time-off requests, and track manager approvals."
+        badge={<HzStatusPill label={`FY ${currentYear}`} tone="brand" />}
+        actions={
+          <>
+            <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
+              <Link to="/me/leave/team-calendar">Team Calendar</Link>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setApplyOpen(true)}
+              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+            >
+              <Plus className="size-3.5 mr-1.5" /> Request Time Off
+            </Button>
+          </>
+        }
+      />
 
-      <StatsOverviewGrid>
-        <StatCard
-          title="Available Paid Balance"
-          value={`${formatLeaveDays(availablePaidDays)} Days`}
-          icon={<Calendar className="h-5 w-5" />}
-          description="Paid time-off remaining"
+      <HzTabBar
+        activeTab={activeTab}
+        onChange={(id) => setActiveTab(id as MeLeaveTab)}
+        tabs={[
+          { id: "requests", label: "My Requests", count: applications.length },
+          { id: "balances", label: "Leave Balances", count: balances.length },
+          { id: "modules", label: "All Leave Tools", count: modules.length },
+        ]}
+      />
+
+      <HzKpiStrip>
+        <HzKpiCard
+          label="Available Paid Balance"
+          value={`${formatLeaveDays(availablePaidDays)}d`}
+          delta="Ready to Use"
+          deltaTone="success"
+          subtitle="Remaining paid time-off"
+          tone="brand"
+          icon={<Calendar className="size-5" />}
+          isLoading={loadingBal}
         />
-        <StatCard
-          title="Pending Requests"
+        <HzKpiCard
+          label="Pending Requests"
           value={pendingCount}
-          icon={<Clock className="h-5 w-5" />}
-          description="Awaiting manager / HR review"
+          delta={pendingCount > 0 ? "In Review" : "All Clear"}
+          deltaTone={pendingCount > 0 ? "warning" : "success"}
+          subtitle="Awaiting manager / HR approval"
+          tone="warning"
+          icon={<Clock className="size-5" />}
+          isLoading={loadingApps}
         />
-        <StatCard
-          title="Used This Year"
-          value={`${formatLeaveDays(approvedDays)} Days`}
-          icon={<CheckCircle2 className="h-5 w-5" />}
-          description={`Approved in ${currentYear}`}
+        <HzKpiCard
+          label="Used This Year"
+          value={`${formatLeaveDays(approvedDays)}d`}
+          delta={`${currentYear}`}
+          deltaTone="info"
+          subtitle="Approved leave days taken"
+          tone="success"
+          icon={<CheckCircle2 className="size-5" />}
+          isLoading={loadingBal}
         />
-        <StatCard
-          title="Active Categories"
+        <HzKpiCard
+          label="Active Categories"
           value={activeTypesCount}
-          icon={<PieChart className="h-5 w-5" />}
-          description="Configured leave entitlements"
+          delta="Entitlements"
+          deltaTone="brand"
+          subtitle="Available in self-service"
+          tone="info"
+          icon={<PieChart className="size-5" />}
+          href="/me/leave/policies"
+          isLoading={loadingBal}
         />
-      </StatsOverviewGrid>
+      </HzKpiStrip>
 
-      <div>
-        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-4">
-          Leave Management Modules
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {modules.map((m) => {
-            const Icon = m.icon;
-            return (
-              <Card
-                key={m.href}
-                className="hover:border-primary/50 transition-colors flex flex-col justify-between"
-              >
-                <CardHeader className="pb-3">
-                  <div className="flex items-center gap-2.5 mb-1.5">
-                    <div className="p-2 rounded-lg bg-muted">
-                      <Icon className={`h-5 w-5 ${m.color}`} />
+      {activeTab === "requests" && (
+        <HzSectionCard
+          title="My Leave Requests"
+          description="Submitted time-off applications for the current year"
+          actions={
+            <div className="flex items-center gap-1.5">
+              {(["all", "pending", "approved", "rejected"] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
+                    statusFilter === st
+                      ? "bg-[#8559CF] text-white"
+                      : "bg-muted/60 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          }
+        >
+          {filteredApps.length === 0 ? (
+            <HzEmptyState
+              icon={<CalendarCheck className="size-5" />}
+              title="No leave requests yet"
+              description="Submit a time-off request to see its live approval status here."
+              action={
+                <Button type="button" size="sm" onClick={() => setApplyOpen(true)} className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                  Request Time Off
+                </Button>
+              }
+            />
+          ) : (
+            <div className="overflow-x-auto border border-border/80 rounded-xl">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-border/80">
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">Leave Type</th>
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">Dates</th>
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-center">Days</th>
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">Reason</th>
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {filteredApps.slice(0, 15).map((app: any) => (
+                    <tr key={app.id} className="hover:bg-muted/40 transition-colors">
+                      <td className="p-3 font-semibold text-foreground">{app.leaveType?.name || app.leaveTypeName || "Leave"}</td>
+                      <td className="p-3 text-muted-foreground">
+                        {safeDate(app.startDate)} – {safeDate(app.endDate)}
+                      </td>
+                      <td className="p-3 text-center font-semibold text-foreground">{app.days ?? app.totalDays ?? 1}d</td>
+                      <td className="p-3 text-muted-foreground max-w-xs truncate">{app.reason || "—"}</td>
+                      <td className="p-3">
+                        <HzStatusPill label={String(app.status || "pending")} tone={leaveTone(app.status)} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </HzSectionCard>
+      )}
+
+      {activeTab === "balances" && (
+        <HzSectionCard
+          title="Leave Quota Balances"
+          description="Available vs consumed days across each leave entitlement"
+          actions={
+            <Button asChild variant="outline" size="xs" className="text-xs">
+              <Link to="/me/leave/balance">Full Ledger</Link>
+            </Button>
+          }
+        >
+          {balances.length === 0 ? (
+            <HzEmptyState icon={<PieChart className="size-5" />} title="No leave balances assigned" description="HR will allocate annual leave quotas to your profile." />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {balances.map((b: any, idx: number) => {
+                const avail = Number(b.available || 0);
+                const used = Number(b.used || 0);
+                const total = Number(b.allocated || b.entitled || avail + used || 1);
+                const pct = Math.min(100, Math.round((avail / Math.max(1, total)) * 100));
+                return (
+                  <div key={b.id || b.leaveTypeId || idx} className="rounded-xl border border-border/80 bg-muted/20 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-sm font-semibold text-foreground">{b.leaveTypeName || b.name || "Leave"}</h4>
+                      <HzStatusPill label={b.isPaid === false ? "Unpaid" : "Paid"} tone={b.isPaid === false ? "neutral" : "success"} showDot={false} />
                     </div>
-                    <CardTitle className="text-base">{m.title}</CardTitle>
+                    <HzProgressBar
+                      label={`${formatLeaveDays(used)}d used`}
+                      valueLabel={`${formatLeaveDays(avail)}d left of ${formatLeaveDays(total)}d`}
+                      percentage={pct}
+                      color={b.color || HZ_COLORS.brand}
+                    />
                   </div>
-                  <CardDescription className="text-xs">{m.description}</CardDescription>
-                </CardHeader>
-                <CardContent className="pt-0">
-                  <Button variant="ghost" size="sm" asChild className="w-full justify-between text-xs">
-                    <Link to={m.href as any}>
-                      <span>Go to {m.title}</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  </Button>
-                </CardContent>
-              </Card>
-            );
-          })}
+                );
+              })}
+            </div>
+          )}
+        </HzSectionCard>
+      )}
+
+      {activeTab === "modules" && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {modules.map((m) => (
+            <HzQuickModuleCard key={m.href} {...m} />
+          ))}
         </div>
-      </div>
-    </div>
+      )}
+
+      {/* Request Time Off Modal */}
+      <Dialog open={applyOpen} onOpenChange={setApplyOpen}>
+        <DialogContent className="sm:max-w-md rounded-xl">
+          <DialogHeader>
+            <DialogTitle>Request Time Off</DialogTitle>
+            <DialogDescription>Choose a leave type and date range to submit for supervisor approval.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Leave Type</Label>
+              <select
+                value={leaveTypeId}
+                onChange={(e) => setLeaveTypeId(e.target.value)}
+                className="w-full h-9 rounded-lg border border-input bg-background px-3 text-xs"
+              >
+                <option value="">Select Leave Type</option>
+                {balances.map((b: any, idx: number) => (
+                  <option key={b.leaveTypeId || b.id || idx} value={b.leaveTypeId || b.id}>
+                    {b.leaveTypeName || b.name} ({formatLeaveDays(Number(b.available || 0))}d available)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">From Date</Label>
+                <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="h-9 text-xs" />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">To Date</Label>
+                <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="h-9 text-xs" />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Reason</Label>
+              <Textarea
+                rows={3}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Brief note for your reporting manager..."
+                className="text-xs"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setApplyOpen(false)}>Cancel</Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!leaveTypeId || applyMutation.isPending}
+              onClick={() => applyMutation.mutate()}
+              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+            >
+              {applyMutation.isPending && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
+              Submit Request
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </HzPageShell>
   );
 }

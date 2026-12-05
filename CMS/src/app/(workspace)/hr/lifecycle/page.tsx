@@ -1,14 +1,21 @@
 'use client';
-import {  createFileRoute, Link  } from "@/src/lib/router-compat";
+
+import { useState } from "react";
+import { Link } from "@/src/lib/router-compat";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { PageHeader } from "@/components/ui/page-header";
-import { StatCard } from "@/components/ui/stat-card";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import {
-  Sparkles,
+  HzKpiCard,
+  HzKpiStrip,
+  HzPageHeader,
+  HzPageShell,
+  HzQuickModuleCard,
+  HzStatusPill,
+  HzTabBar,
+  type HzTone,
+} from "@/components/humanizen/hz-ui";
+import {
   Award,
   TrendingUp,
   ArrowRightLeft,
@@ -18,170 +25,198 @@ import {
   Plane,
   ShieldAlert,
   Clock,
-  CheckCircle2,
-  ChevronRight,
+  Sparkles,
+  ArrowUpRight,
 } from "lucide-react";
 
-
+type LifecycleTab = "all" | "growth" | "compliance";
 
 export default function HrLifecycleDashboardPage() {
+  const [activeTab, setActiveTab] = useState<LifecycleTab>("all");
+
   const { data: metrics, isLoading } = useQuery({
     queryKey: ["hr-lifecycle-overview"],
     queryFn: async () => {
-      const res = await api.get("/hr/lifecycle/overview");
-      return (res as any)?.data ?? res;
+      try {
+        const res = await api.get("/hr/lifecycle/overview");
+        return (res as any)?.data ?? res ?? {};
+      } catch {
+        return {};
+      }
     },
   });
 
-  const cards = [
+  const growthModules = [
     {
       title: "Probation Tracking",
-      desc: "Monitor trial period progress & review confirmation eligibility.",
-      route: "/hr/lifecycle/probation",
-      icon: Clock,
-      stat: metrics?.activeProbations ?? "0",
-      label: "Active Probations",
-      color: "text-amber-500",
+      description: "Monitor trial period progress, 90-day evaluations, and confirmation eligibility.",
+      href: "/hr/lifecycle/probation",
+      icon: <Clock className="size-4" />,
+      tone: "warning" as HzTone,
+      badge: `${metrics?.activeProbations ?? 0} Active`,
     },
     {
       title: "Promotions & Growth",
-      desc: "Process role elevations, grade increases & compensation revisions.",
-      route: "/hr/lifecycle/promotions",
-      icon: TrendingUp,
-      stat: metrics?.promotionsCount ?? "0",
-      label: "Promotions Recorded",
-      color: "text-emerald-500",
+      description: "Process role elevations, grade increases, and synchronized compensation revisions.",
+      href: "/hr/lifecycle/promotions",
+      icon: <TrendingUp className="size-4" />,
+      tone: "success" as HzTone,
+      badge: `${metrics?.promotionsCount ?? 0} Recorded`,
     },
     {
       title: "Transfers & Relocation",
-      desc: "Manage branch, department, and reporting manager transitions.",
-      route: "/hr/lifecycle/transfers",
-      icon: ArrowRightLeft,
-      stat: "Active",
-      label: "Org Movements",
-      color: "text-blue-500",
-    },
-    {
-      title: "Disciplinary Warnings",
-      desc: "Track incident logs, formal reprimands, and employee responses.",
-      route: "/hr/lifecycle/warnings",
-      icon: AlertTriangle,
-      stat: metrics?.warningsCount ?? "0",
-      label: "Active Warnings",
-      color: "text-rose-500",
-    },
-    {
-      title: "Resignations & Notices",
-      desc: "Manage notice period calculations, retention talks & counter-offers.",
-      route: "/hr/lifecycle/resignations",
-      icon: LogOut,
-      stat: metrics?.pendingExits ?? "0",
-      label: "Serving Notice",
-      color: "text-purple-500",
-    },
-    {
-      title: "Exit Management & Clearance",
-      desc: "Oversee multi-dept clearance, asset returns, and F&F handoff.",
-      route: "/hr/lifecycle/exits",
-      icon: UserX,
-      stat: metrics?.pendingExits ?? "0",
-      label: "Clearances In Progress",
-      color: "text-orange-500",
+      description: "Manage branch, department, cost-center, and reporting manager transitions.",
+      href: "/hr/lifecycle/transfers",
+      icon: <ArrowRightLeft className="size-4" />,
+      tone: "info" as HzTone,
     },
     {
       title: "Honors & Awards",
-      desc: "Recognize exemplary milestones with digital certificates.",
-      route: "/hr/lifecycle/awards",
-      icon: Award,
-      stat: "Directory",
-      label: "Rewards Program",
-      color: "text-yellow-500",
+      description: "Recognize exemplary milestones with branded digital certificates and rewards.",
+      href: "/hr/lifecycle/awards",
+      icon: <Award className="size-4" />,
+      tone: "brand" as HzTone,
     },
     {
       title: "Business Travel & Advances",
-      desc: "Process official trip authorizations and expense settlements.",
-      route: "/hr/lifecycle/trips",
-      icon: Plane,
-      stat: metrics?.pendingTrips ?? "0",
-      label: "Pending Trips",
-      color: "text-indigo-500",
-    },
-    {
-      title: "Grievances & Confidential Cases",
-      desc: "Investigate workplace reports with whistleblower protection.",
-      route: "/hr/lifecycle/complaints",
-      icon: ShieldAlert,
-      stat: metrics?.openComplaints ?? "0",
-      label: "Open Cases",
-      color: "text-red-500",
+      description: "Process official trip authorizations, per-diem advances, and expense settlements.",
+      href: "/hr/lifecycle/trips",
+      icon: <Plane className="size-4" />,
+      tone: "info" as HzTone,
+      badge: `${metrics?.pendingTrips ?? 0} Pending`,
     },
   ];
 
+  const complianceModules = [
+    {
+      title: "Disciplinary Warnings",
+      description: "Track incident logs, formal reprimands, and signed employee acknowledgements.",
+      href: "/hr/lifecycle/warnings",
+      icon: <AlertTriangle className="size-4" />,
+      tone: "danger" as HzTone,
+      badge: `${metrics?.warningsCount ?? 0} Active`,
+    },
+    {
+      title: "Resignations & Notice Period",
+      description: "Manage resignation notices, notice period calculations, and retention discussions.",
+      href: "/hr/lifecycle/resignations",
+      icon: <LogOut className="size-4" />,
+      tone: "brand" as HzTone,
+      badge: `${metrics?.pendingExits ?? 0} Serving`,
+    },
+    {
+      title: "Exit Clearance & F&F",
+      description: "Oversee multi-department clearance checklists, asset returns, and full & final settlement.",
+      href: "/hr/lifecycle/exits",
+      icon: <UserX className="size-4" />,
+      tone: "warning" as HzTone,
+    },
+    {
+      title: "Exit 2.0 & Alumni Intelligence",
+      description: "Run structured exit interviews, analyze attrition root causes, and engage alumni.",
+      href: "/hr/lifecycle/exit-intelligence",
+      icon: <Sparkles className="size-4" />,
+      tone: "brand" as HzTone,
+    },
+    {
+      title: "Grievances & Confidential Cases",
+      description: "Investigate workplace complaints with strict audit logs and whistleblower protection.",
+      href: "/hr/lifecycle/complaints",
+      icon: <ShieldAlert className="size-4" />,
+      tone: "danger" as HzTone,
+      badge: `${metrics?.openComplaints ?? 0} Open`,
+    },
+  ];
+
+  const visibleModules =
+    activeTab === "growth"
+      ? growthModules
+      : activeTab === "compliance"
+        ? complianceModules
+        : [...growthModules, ...complianceModules];
+
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Employee Lifecycle Command Center"
-        description="Comprehensive management of employment milestones, career transitions, disciplinary compliance, and offboarding."
+    <HzPageShell>
+      <HzPageHeader
+        title="Employee Lifecycle Management"
+        description="Orchestrate probation reviews, promotions, transfers, recognition awards, disciplinary cases, and offboarding."
+        badge={<HzStatusPill label={`${metrics?.pendingExits ?? 0} Active Exits`} tone="brand" />}
+        actions={
+          <>
+            <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
+              <Link to="/hr/lifecycle/promotions">Promotions</Link>
+            </Button>
+            <Button asChild size="sm" className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold">
+              <Link to="/hr/lifecycle/exits">
+                Exit Clearance <ArrowUpRight className="size-3.5 ml-1" />
+              </Link>
+            </Button>
+          </>
+        }
       />
 
-      {/* Top Metrics Overview */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          title="Active Probations"
-          value={isLoading ? "..." : String(metrics?.activeProbations || 0)}
-          description="Awaiting 90-day review"
-          icon={Clock}
-        />
-        <StatCard
-          title="Promotions Executed"
-          value={isLoading ? "..." : String(metrics?.promotionsCount || 0)}
-          description="Career progressions"
-          icon={TrendingUp}
-        />
-        <StatCard
-          title="Exits In Progress"
-          value={isLoading ? "..." : String(metrics?.pendingExits || 0)}
-          description="Notice & clearance tasks"
-          icon={LogOut}
-        />
-        <StatCard
-          title="Open Grievances"
-          value={isLoading ? "..." : String(metrics?.openComplaints || 0)}
-          description="Confidential investigations"
-          icon={ShieldAlert}
-        />
-      </div>
+      <HzTabBar
+        activeTab={activeTab}
+        onChange={(id) => setActiveTab(id as LifecycleTab)}
+        tabs={[
+          { id: "all", label: "All Lifecycle Modules", count: growthModules.length + complianceModules.length },
+          { id: "growth", label: "Growth & Mobility", count: growthModules.length },
+          { id: "compliance", label: "Compliance & Offboarding", count: complianceModules.length },
+        ]}
+      />
 
-      {/* Operational Modules Navigation Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {cards.map((c) => {
-          const Icon = c.icon;
-          return (
-            <Card key={c.title} className="hover:border-primary/50 transition-all flex flex-col justify-between">
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between">
-                  <div className={`p-2 rounded-lg bg-muted ${c.color}`}>
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <Badge variant="outline" className="tabular-nums text-xs">
-                    {c.stat}
-                  </Badge>
-                </div>
-                <CardTitle className="text-lg mt-3">{c.title}</CardTitle>
-                <CardDescription className="text-xs leading-relaxed">{c.desc}</CardDescription>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <Link to={c.route}>
-                  <Button variant="outline" size="sm" className="w-full justify-between group">
-                    <span>Manage Module</span>
-                    <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
-                  </Button>
-                </Link>
-              </CardContent>
-            </Card>
-          );
-        })}
+      <HzKpiStrip>
+        <HzKpiCard
+          label="Active Probations"
+          value={metrics?.activeProbations ?? 0}
+          delta="Review Window"
+          deltaTone="warning"
+          subtitle="Awaiting confirmation review"
+          tone="warning"
+          icon={<Clock className="size-5" />}
+          href="/hr/lifecycle/probation"
+          isLoading={isLoading}
+        />
+        <HzKpiCard
+          label="Promotions Executed"
+          value={metrics?.promotionsCount ?? 0}
+          delta="Career Growth"
+          deltaTone="success"
+          subtitle="Recorded role advancements"
+          tone="success"
+          icon={<TrendingUp className="size-5" />}
+          href="/hr/lifecycle/promotions"
+          isLoading={isLoading}
+        />
+        <HzKpiCard
+          label="Exits In Progress"
+          value={metrics?.pendingExits ?? 0}
+          delta="Clearance"
+          deltaTone="brand"
+          subtitle="Notice period & F&F pipeline"
+          tone="brand"
+          icon={<LogOut className="size-5" />}
+          href="/hr/lifecycle/exits"
+          isLoading={isLoading}
+        />
+        <HzKpiCard
+          label="Open Grievances"
+          value={metrics?.openComplaints ?? 0}
+          delta={(metrics?.openComplaints ?? 0) > 0 ? "Confidential" : "All Resolved"}
+          deltaTone={(metrics?.openComplaints ?? 0) > 0 ? "danger" : "success"}
+          subtitle="Active workplace cases"
+          tone="danger"
+          icon={<ShieldAlert className="size-5" />}
+          href="/hr/lifecycle/complaints"
+          isLoading={isLoading}
+        />
+      </HzKpiStrip>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {visibleModules.map((m) => (
+          <HzQuickModuleCard key={m.href} {...m} />
+        ))}
       </div>
-    </div>
+    </HzPageShell>
   );
 }

@@ -3,6 +3,9 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
+import { Link } from "@/src/lib/router-compat";
+import { HzKpiCard, HzKpiStrip, HzPageHeader, HzStatusPill, HzTabBar } from "@/components/humanizen/hz-ui";
+import { HzShiftRosterPlanner } from "@/components/humanizen/hz-shift-planner";
 import { api, unwrapArray } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,6 +70,7 @@ export default function HrAttendanceShiftsPage() {
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const isEmployeePortal = currentPath.startsWith("/me");
   const queryClient = useQueryClient();
+  const [workspaceTab, setWorkspaceTab] = useState<"templates" | "planner" | "open_shifts">("templates");
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | "day" | "night">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
@@ -232,73 +236,95 @@ export default function HrAttendanceShiftsPage() {
   };
 
   return (
-    <div className="w-full space-y-5 font-sans">
-      {/* ── Page Header (Matches Screenshot 1) ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Shifts</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Manage work shifts and schedules.
-          </p>
-        </div>
-        {!isEmployeePortal && (
-          <Button
-            onClick={openCreate}
-            className="h-9 px-4 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
-          >
-            <Plus className="h-4 w-4" />
-            Add Shift
-          </Button>
-        )}
-      </div>
+    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full space-y-6 font-sans">
+      {/* HumaniZen Module 09 Page Header */}
+      <HzPageHeader
+        title="Shift Schedule & Templates"
+        description="Define shift timings, break windows, grace periods, night schedules, and manage swap requests."
+        badge={<HzStatusPill label={`${activeShifts} Active Shifts`} tone="brand" />}
+        actions={
+          <div className="flex items-center gap-2 flex-wrap">
+            {!isEmployeePortal && (
+              <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
+                <Link to="/hr/attendance/shift-swaps">
+                  <Calendar className="h-3.5 w-3.5 mr-1.5 text-[#8559CF]" />
+                  Swap Requests
+                </Link>
+              </Button>
+            )}
+            {!isEmployeePortal && (
+              <Button
+                onClick={openCreate}
+                size="sm"
+                className="h-9 px-4 gap-1.5 rounded-lg text-xs font-semibold bg-[#8559CF] hover:bg-[#6B3BBA] text-white shadow-xs"
+              >
+                <Plus className="h-4 w-4" />
+                Add Shift
+              </Button>
+            )}
+          </div>
+        }
+      />
 
-      {/* ── 4 KPI Cards Row ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">Total Shifts</p>
-            <p className="text-2xl font-bold text-foreground mt-1">{totalShifts}</p>
-            <p className="text-[11px] text-muted-foreground mt-1">All shifts</p>
-          </div>
-          <div className="h-11 w-11 rounded-xl bg-muted/60 text-muted-foreground flex items-center justify-center">
-            <Users className="h-5 w-5" />
-          </div>
-        </div>
+      {/* HumaniZen Module 09 KPI Strip */}
+      <HzKpiStrip>
+        <HzKpiCard
+          label="Total Shifts"
+          value={totalShifts}
+          delta="Templates"
+          deltaTone="brand"
+          subtitle="All configured schedules"
+          tone="brand"
+          icon={<Users className="size-5" />}
+        />
+        <HzKpiCard
+          label="Active Shifts"
+          value={activeShifts}
+          delta="Live Roster"
+          deltaTone="success"
+          subtitle="Assignable to employees"
+          tone="success"
+          icon={<Sun className="size-5" />}
+        />
+        <HzKpiCard
+          label="Day Shifts"
+          value={dayShifts}
+          delta="Daytime"
+          deltaTone="info"
+          subtitle="Standard business hours"
+          tone="info"
+          icon={<Clock className="size-5" />}
+        />
+        <HzKpiCard
+          label="Night Shifts"
+          value={nightShifts}
+          delta="Overnight"
+          deltaTone="warning"
+          subtitle="Overnight & rotational coverage"
+          tone="warning"
+          icon={<Moon className="size-5" />}
+        />
+      </HzKpiStrip>
 
-        <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">Active Shifts</p>
-            <p className="text-2xl font-bold text-foreground mt-1">{activeShifts}</p>
-            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-1">Currently active</p>
-          </div>
-          <div className="h-11 w-11 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-            <Sun className="h-5 w-5" />
-          </div>
-        </div>
+      {/* HumaniZen Module 09 Workspace Tabs */}
+      {!isEmployeePortal && (
+        <HzTabBar
+          activeTab={workspaceTab}
+          onChange={(id) => setWorkspaceTab(id as "templates" | "planner" | "open_shifts")}
+          tabs={[
+            { id: "templates", label: "Shift Templates", count: totalShifts },
+            { id: "planner", label: "Weekly Roster Planner" },
+            { id: "open_shifts", label: "Open Shifts" },
+          ]}
+        />
+      )}
 
-        <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">Night Shifts</p>
-            <p className="text-2xl font-bold text-foreground mt-1">{nightShifts}</p>
-            <p className="text-[11px] text-muted-foreground mt-1">Night schedule</p>
-          </div>
-          <div className="h-11 w-11 rounded-xl bg-muted/60 text-muted-foreground flex items-center justify-center">
-            <Moon className="h-5 w-5" />
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">Day Shifts</p>
-            <p className="text-2xl font-bold text-foreground mt-1">{dayShifts}</p>
-            <p className="text-[11px] text-sky-600 dark:text-sky-400 font-medium mt-1">Day schedule</p>
-          </div>
-          <div className="h-11 w-11 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center">
-            <Sun className="h-5 w-5" />
-          </div>
-        </div>
-      </div>
-
+      {workspaceTab === "planner" && !isEmployeePortal ? (
+        <HzShiftRosterPlanner shifts={shifts} mode="planner" />
+      ) : workspaceTab === "open_shifts" && !isEmployeePortal ? (
+        <HzShiftRosterPlanner shifts={shifts} mode="open_shifts" />
+      ) : (
+        <>
       {/* ── Filter Toolbar & Status Tabs ── */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
         <div className="p-3.5 flex flex-wrap items-center justify-between gap-2.5">
@@ -365,7 +391,7 @@ export default function HrAttendanceShiftsPage() {
                 className={cn(
                   "inline-flex items-center gap-1.5 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer",
                   active
-                    ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 font-semibold"
+                    ? "border-[#8559CF] text-[#6B3BBA] dark:text-[#C3ABEC] font-semibold"
                     : "border-transparent text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -374,7 +400,7 @@ export default function HrAttendanceShiftsPage() {
                 <span
                   className={cn(
                     "px-1.5 py-0.5 rounded-full text-[10px] font-semibold",
-                    active ? "bg-emerald-500 text-white" : "bg-muted text-muted-foreground"
+                    active ? "bg-[#8559CF] text-white" : "bg-muted text-muted-foreground"
                   )}
                 >
                   {tab.count}
@@ -592,6 +618,8 @@ export default function HrAttendanceShiftsPage() {
           </div>
         </div>
       </div>
+        </>
+      )}
 
       {/* ── Modal: Add / Edit Shift (Matches Screenshot 2) ── */}
       <Dialog open={formOpen} onOpenChange={(o) => !o && setFormOpen(false)}>

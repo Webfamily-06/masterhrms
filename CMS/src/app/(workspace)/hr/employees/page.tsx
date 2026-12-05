@@ -81,8 +81,15 @@ import {
   Search,
   ArrowUpDown,
   Trash2,
+  SlidersHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  HzKpiCard,
+  HzKpiStrip,
+  HzPageHeader,
+  HzStatusPill,
+} from "@/components/humanizen/hz-ui";
 
 
 export interface EmployeeItem {
@@ -198,6 +205,19 @@ export default function EmployeesDirectoryPage() {
   const isEmployeePortal = currentPath.startsWith("/me");
   const queryClient = useQueryClient();
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [compactRows, setCompactRows] = useState(false);
+  const [visibleCols, setVisibleCols] = useState({
+    employeeCode: true,
+    department: true,
+    designation: true,
+    type: true,
+    branch: true,
+    status: true,
+    joined: true,
+    login: true,
+  });
+  const toggleCol = (key: keyof typeof visibleCols) =>
+    setVisibleCols((prev) => ({ ...prev, [key]: !prev[key] }));
   const [selectedBranch, setSelectedBranch] = useState("all");
   const [selectedDept, setSelectedDept] = useState("all");
   const [selectedDesignation, setSelectedDesignation] = useState("all");
@@ -479,28 +499,81 @@ export default function EmployeesDirectoryPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Employees"
-        description="Manage employees and their information."
+    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full space-y-6">
+      <HzPageHeader
+        title="Employees Directory"
+        description="Search, filter, import, export, and manage employee records across all branches and departments."
+        badge={<HzStatusPill label={`${allCount} Total`} tone="brand" />}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {!isEmployeePortal && (
+              <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs gap-1.5">
+                <Link to="/hr/employees/import">
+                  <UploadCloud className="h-3.5 w-3.5 text-[#8559CF]" />
+                  Bulk Import
+                </Link>
+              </Button>
+            )}
             <GlobalExportDropdown
               onExportExcel={handleExportExcel}
               onExportPdf={handleExportPdf}
               disabled={employees.length === 0}
             />
             {!isEmployeePortal && (
-              <Link to="/hr/employees/new">
-                <Button className="gap-2 h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs">
-                  <UserPlus className="h-4 w-4" />
+              <Button
+                asChild
+                size="sm"
+                className="gap-1.5 h-9 rounded-lg text-xs font-semibold bg-[#8559CF] hover:bg-[#6B3BBA] text-white shadow-xs"
+              >
+                <Link to="/hr/employees/new">
+                  <UserPlus className="h-3.5 w-3.5" />
                   Add Employee
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             )}
           </div>
         }
       />
+
+      {/* HumaniZen Module 04 Live Workforce KPI Strip */}
+      <HzKpiStrip>
+        <HzKpiCard
+          label="Total Workforce"
+          value={allCount}
+          delta={`${departments.length} Depts`}
+          deltaTone="brand"
+          subtitle={`${branches.length} branch(es) configured`}
+          tone="brand"
+          icon={<Users className="size-5" />}
+        />
+        <HzKpiCard
+          label="Active Employees"
+          value={activeCount}
+          delta={allCount > 0 ? `${Math.round((activeCount / allCount) * 100)}%` : "0%"}
+          deltaTone="success"
+          subtitle="Currently active in directory"
+          tone="success"
+          icon={<CheckCircle2 className="size-5" />}
+        />
+        <HzKpiCard
+          label="On Probation"
+          value={probationCount}
+          delta="Review Track"
+          deltaTone="warning"
+          subtitle="Trial evaluation period"
+          tone="warning"
+          icon={<Clock className="size-5" />}
+        />
+        <HzKpiCard
+          label="Inactive / Exited"
+          value={inactiveCount + termCount}
+          delta={`${termCount} Exited`}
+          deltaTone="neutral"
+          subtitle={`${inactiveCount} inactive accounts`}
+          tone="neutral"
+          icon={<UserX className="size-5" />}
+        />
+      </HzKpiStrip>
 
       {/* ── Filter & Search Toolbar Container ── */}
       <div className="rounded-xl border bg-card p-4 shadow-xs space-y-4">
@@ -656,6 +729,70 @@ export default function EmployeesDirectoryPage() {
               </PopoverContent>
             </Popover>
 
+            {/* HumaniZen 04.3 View Settings Popover (Columns & Density) */}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" className="h-10 text-xs gap-1.5 px-3 bg-background">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[#8559CF]" />
+                  <span>View</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-64 p-4 space-y-3 rounded-xl">
+                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                  <h4 className="font-semibold text-xs text-foreground">View Settings</h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompactRows(false);
+                      setVisibleCols({
+                        employeeCode: true,
+                        department: true,
+                        designation: true,
+                        type: true,
+                        branch: true,
+                        status: true,
+                        joined: true,
+                        login: true,
+                      });
+                    }}
+                    className="text-[11px] font-medium text-[#6B3BBA] dark:text-[#C3ABEC] hover:underline cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
+                <div className="space-y-2 text-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Visible Columns
+                  </p>
+                  {[
+                    { key: "employeeCode" as const, label: "Employee ID" },
+                    { key: "department" as const, label: "Department" },
+                    { key: "designation" as const, label: "Designation" },
+                    { key: "type" as const, label: "Employment Type" },
+                    { key: "branch" as const, label: "Branch" },
+                    { key: "status" as const, label: "Status" },
+                    { key: "joined" as const, label: "Joined Date" },
+                    { key: "login" as const, label: "Login Status" },
+                  ].map((col) => (
+                    <label key={col.key} className="flex items-center gap-2 cursor-pointer py-0.5">
+                      <Checkbox
+                        checked={visibleCols[col.key]}
+                        onCheckedChange={() => toggleCol(col.key)}
+                      />
+                      <span className="text-foreground">{col.label}</span>
+                    </label>
+                  ))}
+                </div>
+                <div className="border-t border-border/60 pt-2.5 flex items-center justify-between text-xs">
+                  <span className="font-medium text-foreground">Compact Row Density</span>
+                  <Checkbox
+                    checked={compactRows}
+                    onCheckedChange={(v) => setCompactRows(Boolean(v))}
+                  />
+                </div>
+              </PopoverContent>
+            </Popover>
+
             {/* View Mode Toggle Button Group */}
             <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 gap-0.5">
               <button
@@ -666,7 +803,7 @@ export default function EmployeesDirectoryPage() {
                 className={cn(
                   "flex items-center justify-center h-9 w-9 rounded-md transition-colors",
                   viewMode === "list"
-                    ? "bg-primary text-primary-foreground shadow-xs"
+                    ? "bg-[#8559CF] text-white shadow-xs"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground"
                 )}
               >
@@ -680,7 +817,7 @@ export default function EmployeesDirectoryPage() {
                 className={cn(
                   "flex items-center justify-center h-9 w-9 rounded-md transition-colors",
                   viewMode === "grid"
-                    ? "bg-primary text-primary-foreground shadow-xs"
+                    ? "bg-[#8559CF] text-white shadow-xs"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground"
                 )}
               >
@@ -712,7 +849,7 @@ export default function EmployeesDirectoryPage() {
                 className={cn(
                   "flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg transition-all whitespace-nowrap",
                   isSelected
-                    ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold ring-1 ring-emerald-500/30"
+                    ? "bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/20 dark:text-[#C3ABEC] font-semibold ring-1 ring-[#8559CF]/30"
                     : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                 )}
               >
@@ -722,7 +859,7 @@ export default function EmployeesDirectoryPage() {
                   className={cn(
                     "px-2 py-0.5 rounded-full text-[11px] font-semibold transition-colors",
                     isSelected
-                      ? "bg-primary text-primary-foreground"
+                      ? "bg-[#8559CF] text-white"
                       : "bg-muted text-muted-foreground"
                   )}
                 >
@@ -838,14 +975,14 @@ export default function EmployeesDirectoryPage() {
                       <ArrowUpDown className="h-3 w-3 text-muted-foreground" />
                     </button>
                   </TableHead>
-                  <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Employee ID</TableHead>
-                  <TableHead className="text-xs font-semibold px-2.5">Department</TableHead>
-                  <TableHead className="text-xs font-semibold px-2.5">Designation</TableHead>
-                  <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Type</TableHead>
-                  <TableHead className="text-xs font-semibold px-2.5">Branch</TableHead>
-                  <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Status</TableHead>
-                  <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Joined</TableHead>
-                  <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Login</TableHead>
+                  {visibleCols.employeeCode && <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Employee ID</TableHead>}
+                  {visibleCols.department && <TableHead className="text-xs font-semibold px-2.5">Department</TableHead>}
+                  {visibleCols.designation && <TableHead className="text-xs font-semibold px-2.5">Designation</TableHead>}
+                  {visibleCols.type && <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Type</TableHead>}
+                  {visibleCols.branch && <TableHead className="text-xs font-semibold px-2.5">Branch</TableHead>}
+                  {visibleCols.status && <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Status</TableHead>}
+                  {visibleCols.joined && <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Joined</TableHead>}
+                  {visibleCols.login && <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Login</TableHead>}
                   <TableHead className="sticky right-0 z-10 bg-muted/95 backdrop-blur-xs text-right text-xs font-semibold px-3 shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.1)] whitespace-nowrap">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -876,7 +1013,10 @@ export default function EmployeesDirectoryPage() {
                       <TableRow
                         key={emp.id}
                         data-state={checked ? "selected" : undefined}
-                        className="hover:bg-muted/40 transition-colors cursor-pointer"
+                        className={cn(
+                          "hover:bg-muted/40 transition-colors cursor-pointer",
+                          compactRows && "[&>td]:py-1.5"
+                        )}
                         onClick={() => toggleRow(emp.id)}
                       >
                         <TableCell className="w-10 text-center" onClick={(e) => e.stopPropagation()}>
@@ -907,35 +1047,49 @@ export default function EmployeesDirectoryPage() {
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell>
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800">
-                            {emp.employeeCode}
-                          </span>
-                        </TableCell>
-                        <TableCell className="text-sm font-medium text-foreground">
-                          {emp.department?.name || "—"}
-                        </TableCell>
-                        <TableCell className="text-sm text-foreground">
-                          {emp.designation?.name || emp.position || "—"}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground capitalize">
-                          {formatEmploymentType(emp.employmentType)}
-                        </TableCell>
-                        <TableCell className="text-sm text-muted-foreground">
-                          {emp.branch?.name || "—"}
-                        </TableCell>
-                        <TableCell>{getStatusBadge(emp.status)}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                          {emp.joinedAt ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                              {format(new Date(emp.joinedAt), "yyyy-MM-dd")}
+                        {visibleCols.employeeCode && (
+                          <TableCell>
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800">
+                              {emp.employeeCode}
                             </span>
-                          ) : (
-                            "—"
-                          )}
-                        </TableCell>
-                        <TableCell className="px-2.5">{getLoginStatusBadge(emp.loginStatus, emp.userId)}</TableCell>
+                          </TableCell>
+                        )}
+                        {visibleCols.department && (
+                          <TableCell className="text-sm font-medium text-foreground">
+                            {emp.department?.name || "—"}
+                          </TableCell>
+                        )}
+                        {visibleCols.designation && (
+                          <TableCell className="text-sm text-foreground">
+                            {emp.designation?.name || emp.position || "—"}
+                          </TableCell>
+                        )}
+                        {visibleCols.type && (
+                          <TableCell className="text-xs text-muted-foreground capitalize">
+                            {formatEmploymentType(emp.employmentType)}
+                          </TableCell>
+                        )}
+                        {visibleCols.branch && (
+                          <TableCell className="text-sm text-muted-foreground">
+                            {emp.branch?.name || "—"}
+                          </TableCell>
+                        )}
+                        {visibleCols.status && <TableCell>{getStatusBadge(emp.status)}</TableCell>}
+                        {visibleCols.joined && (
+                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                            {emp.joinedAt ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
+                                {format(new Date(emp.joinedAt), "yyyy-MM-dd")}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
+                        )}
+                        {visibleCols.login && (
+                          <TableCell className="px-2.5">{getLoginStatusBadge(emp.loginStatus, emp.userId)}</TableCell>
+                        )}
                         <TableCell className="sticky right-0 z-10 bg-card/95 backdrop-blur-xs text-right px-2.5 shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.1)]" onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-0.5">
                             {!isEmployeePortal && (

@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { useCurrentProfile, useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
+import { HzKpiCard, HzKpiStrip, HzPageHeader, HzStatusPill } from "@/components/humanizen/hz-ui";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -326,23 +327,81 @@ export default function AnnouncementsPage() {
     setToDate("");
   };
 
+  const pinnedCount = announcements.filter((a) => a.isPinned).length;
+  const highPriorityCount = announcements.filter(
+    (a) => a.priority === "high" || a.priority === "urgent"
+  ).length;
+  const activeCount = announcements.filter(
+    (a) => getAnnouncementLifecycle(a) === "Active"
+  ).length;
+
   return (
-    <div className="w-full space-y-5">
-      <PageHeader
-        title="Announcements"
-        description="Create and manage announcements for your organization."
+    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full space-y-6">
+      <HzPageHeader
+        title="Events & Announcements"
+        description="Broadcast company news, policy updates, and targeted branch or department notices."
+        badge={<HzStatusPill label={`${announcements.length} Notices`} tone="brand" />}
         actions={
-          !isEmployeePortal ? (
-            <Button
-              onClick={openCreate}
-              className="h-9 px-4 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
-            >
-              <Plus className="h-4 w-4" />
-              Add Announcement
+          <div className="flex items-center gap-2">
+            <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
+              <Link to={isEmployeePortal ? "/me/calendar" : "/hr/calendar"}>
+                <Calendar className="h-3.5 w-3.5 mr-1.5 text-[#8559CF]" />
+                Events Calendar
+              </Link>
             </Button>
-          ) : undefined
+            {!isEmployeePortal && (
+              <Button
+                onClick={openCreate}
+                size="sm"
+                className="h-9 px-4 gap-1.5 rounded-lg text-xs font-semibold bg-[#8559CF] hover:bg-[#6B3BBA] text-white shadow-xs"
+              >
+                <Plus className="h-4 w-4" />
+                New Announcement
+              </Button>
+            )}
+          </div>
         }
       />
+
+      {/* HumaniZen Module 07 KPI Strip */}
+      <HzKpiStrip>
+        <HzKpiCard
+          label="Total Announcements"
+          value={announcements.length}
+          delta="Feed Live"
+          deltaTone="brand"
+          subtitle="Published organization notices"
+          tone="brand"
+          icon={<Megaphone className="size-5" />}
+        />
+        <HzKpiCard
+          label="Active Broadcasts"
+          value={activeCount}
+          delta="Visible Now"
+          deltaTone="success"
+          subtitle="Displayed on dashboards"
+          tone="success"
+          icon={<Send className="size-5" />}
+        />
+        <HzKpiCard
+          label="Pinned Notices"
+          value={pinnedCount}
+          delta="Highlighted"
+          deltaTone="info"
+          subtitle="Featured at top of feed"
+          tone="info"
+          icon={<Paperclip className="size-5" />}
+        />
+        <HzKpiCard
+          label="High Priority"
+          value={highPriorityCount}
+          delta={highPriorityCount > 0 ? "Urgent" : "Normal"}
+          deltaTone={highPriorityCount > 0 ? "warning" : "neutral"}
+          subtitle="Priority company alerts"
+          tone="warning"
+          icon={<BarChart2 className="size-5" />}
+        />
+      </HzKpiStrip>
 
       {/* ── Filter Toolbar Card ── */}
       <div className="rounded-xl border border-border/80 bg-card p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
