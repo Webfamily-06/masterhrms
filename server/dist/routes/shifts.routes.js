@@ -4,10 +4,12 @@ exports.shiftsRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const tenant_1 = require("../lib/tenant");
 const shift_schema_1 = require("../schemas/shift.schema");
 exports.shiftsRouter = (0, express_1.Router)();
+exports.shiftsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 const SHIFT_ADMIN_PERMS = ["hrm.shifts", "hrm.attendance", "shifts.manage"];
 const requireShiftAdmin = (0, hr_rbac_middleware_1.requireHrOrAdmin)({
     allowedPermissions: SHIFT_ADMIN_PERMS,
@@ -203,6 +205,16 @@ exports.shiftsRouter.post("/roster/assign", auth_1.requireAuth, requireShiftAdmi
             return res.status(400).json({ error: "Employee, shift, and roster date are required." });
         }
         const date = new Date(rosterDate);
+        if (String(shiftId).toLowerCase() === "off") {
+            await prisma_1.prisma.shiftRoster.deleteMany({
+                where: {
+                    tenantId,
+                    employeeId: String(employeeId),
+                    rosterDate: date,
+                },
+            });
+            return res.json({ success: true, unassigned: true, employeeId, rosterDate });
+        }
         const roster = await prisma_1.prisma.shiftRoster.upsert({
             where: {
                 tenantId_employeeId_rosterDate: {

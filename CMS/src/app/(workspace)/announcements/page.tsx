@@ -71,7 +71,7 @@ import { EmptyState } from "@/components/system-states/empty-state";
 
 const CATEGORY_CONFIG: Record<string, { label: string; bg: string; text: string; border: string }> = {
   company_news: { label: "Company News", bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30" },
-  policy_update: { label: "Policy Update", bg: "bg-purple-500/10", text: "text-purple-600 dark:text-purple-400", border: "border-purple-500/30" },
+  policy_update: { label: "Policy Update", bg: "bg-primary/10", text: "text-primary", border: "border-primary/30" },
   event: { label: "Event & Wellness", bg: "bg-emerald-500/10", text: "text-emerald-600 dark:text-emerald-400", border: "border-emerald-500/30" },
   celebration: { label: "Celebration", bg: "bg-pink-500/10", text: "text-pink-600 dark:text-pink-400", border: "border-pink-500/30" },
   urgent_alert: { label: "Urgent Alert", bg: "bg-rose-500/10", text: "text-rose-600 dark:text-rose-400", border: "border-rose-500/30" },
@@ -104,6 +104,29 @@ function AnnouncementsPage() {
   const [isAcknowledgementsOpen, setIsAcknowledgementsOpen] = useState(false);
   const [selectedForAckView, setSelectedForAckView] = useState<any>(null);
   const [ackComment, setAckComment] = useState("");
+  const [viewSection, setViewSection] = useState<"feed" | "events">("feed");
+
+  const { data: eventsTelemetry, refetch: refetchRsvps } = useQuery<any>({
+    queryKey: ["announcement-rsvps"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/api/v1/figma-suite/events/rsvps");
+        return res?.data || res || { rsvps: {}, deptBreakdown: [] };
+      } catch {
+        return { rsvps: {}, deptBreakdown: [] };
+      }
+    },
+  });
+
+  const rsvpMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: "going" | "maybe" | "declined" }) =>
+      api.post(`/api/v1/figma-suite/events/${id}/rsvp`, { status }),
+    onSuccess: (_, vars) => {
+      toast.success(`RSVP updated to ${vars.status}`);
+      refetchRsvps();
+    },
+    onError: (e: any) => toast.error(e?.message || "Failed to record RSVP"),
+  });
 
   // Forms
   const [form, setForm] = useState({
@@ -126,8 +149,9 @@ function AnnouncementsPage() {
     queryKey: ["departments"],
     queryFn: async () => {
       try {
-        const res = await api.get("/departments");
-        return Array.isArray(res) ? res : [];
+        const res: any = await api.get("/v1/hr/organization/departments");
+        const list = res?.data?.departments || res?.departments || res?.data || res || [];
+        return Array.isArray(list) ? list : [];
       } catch {
         return [];
       }
@@ -272,17 +296,35 @@ function AnnouncementsPage() {
         title="Company Announcements & Feeds"
         description="Organization-wide news, urgent alerts, policy compliance signatures, and targeted department broadcasts."
         actions={
-          <Button
-            size="sm"
-            onClick={() => {
-              resetForm();
-              setIsCreateOpen(true);
-            }}
-            className="text-xs font-bold h-8.5 shadow-2xs gap-1.5 bg-primary text-primary-foreground"
-          >
-            <Plus className="size-3.5" />
-            <span>New Announcement</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewSection("feed")}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold ${viewSection === "feed" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"}`}
+              >
+                Feed
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewSection("events")}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold ${viewSection === "events" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"}`}
+              >
+                Events & RSVP
+              </button>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => {
+                resetForm();
+                setIsCreateOpen(true);
+              }}
+              className="text-xs font-bold h-8.5 shadow-2xs gap-1.5 bg-primary text-primary-foreground"
+            >
+              <Plus className="size-3.5" />
+              <span>New Announcement</span>
+            </Button>
+          </div>
         }
       />
 
@@ -374,6 +416,85 @@ function AnnouncementsPage() {
           </>
         }
       />
+
+      {/* ─── EVENTS CALENDAR & RSVP + DEPT ACK SECTION (HumaniZen 07) ─── */}
+      {viewSection === "events" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <Card className="lg:col-span-2 border">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-bold flex items-center gap-2">
+                <Calendar className="size-4 text-primary" /> Upcoming Company Events & Offsites (RSVP)
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Confirm attendance for town halls, wellness sessions, and scheduled company events.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {announcements.filter((a: any) => a.category === "event" || a.category === "celebration" || a.category === "holiday").length === 0 ? (
+                <p className="text-xs text-muted-foreground py-6 text-center">
+                  No events published yet. Create an announcement with Category "Event & Wellness" to enable RSVPs.
+                </p>
+              ) : (
+                announcements
+                  .filter((a: any) => a.category === "event" || a.category === "celebration" || a.category === "holiday")
+                  .map((ev: any) => {
+                    const rsvpEntries: any[] = eventsTelemetry?.rsvps?.[ev.id] || [];
+                    const goingCount = rsvpEntries.filter((r) => r.status === "going").length;
+                    const maybeCount = rsvpEntries.filter((r) => r.status === "maybe").length;
+                    return (
+                      <div key={ev.id} className="p-3.5 rounded-xl border border-border/80 bg-muted/20 space-y-2.5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-bold text-foreground">{ev.title}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {new Date(ev.publishDate).toLocaleDateString()} · {goingCount} Going · {maybeCount} Maybe
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {(["going", "maybe", "declined"] as const).map((st) => (
+                              <Button
+                                key={st}
+                                size="xs"
+                                variant="outline"
+                                onClick={() => rsvpMutation.mutate({ id: ev.id, status: st })}
+                                className="capitalize"
+                              >
+                                {st === "declined" ? "Can't go" : st}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                        {ev.summary && <p className="text-xs text-muted-foreground">{ev.summary}</p>}
+                      </div>
+                    );
+                  })
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-bold">Policy Read-Acknowledgment by Dept</CardTitle>
+              <CardDescription className="text-xs">Live team compliance sign-off coverage.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {(eventsTelemetry?.deptBreakdown || []).length === 0 ? (
+                <p className="text-xs text-muted-foreground">No department acknowledgment records yet.</p>
+              ) : (
+                (eventsTelemetry?.deptBreakdown || []).slice(0, 8).map((d: any) => (
+                  <div key={d.departmentId} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-foreground">{d.name}</span>
+                      <span className="font-semibold text-primary">{d.pct}% ({d.ackCount}/{d.total})</span>
+                    </div>
+                    <Progress value={d.pct} className="h-1.5" />
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {/* ─── PINNED HERO SECTION ─── */}
       {pinnedAnnouncements.length > 0 && (

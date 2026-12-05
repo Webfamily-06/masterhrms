@@ -1004,6 +1004,26 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "section": "Reports & Analytics"
   },
   {
+    "id": "hr-ai-agents-governance",
+    "portal": "hr",
+    "module": "reports",
+    "label": "AI Agents & 7-Day Undo",
+    "route": "/hr/ai-agents",
+    "icon": "ShieldCheck",
+    "order": 399.82,
+    "section": "Reports & Analytics"
+  },
+  {
+    "id": "hr-ai-talent-sourcing",
+    "portal": "hr",
+    "module": "recruitment",
+    "label": "AI Talent Sourcing",
+    "route": "/sourcing-campaigns",
+    "icon": "Search",
+    "order": 399.84,
+    "section": "Talent & Growth"
+  },
+  {
     "id": "hr-enterprise-integrations",
     "portal": "hr",
     "module": "integrations",

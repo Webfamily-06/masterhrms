@@ -228,7 +228,7 @@ export default function HrPerformanceDashboard() {
               type="button"
               size="sm"
               onClick={() => setCycleWizardOpen(true)}
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <Sparkles className="size-3.5 mr-1.5" /> New Appraisal Cycle
             </Button>
@@ -302,7 +302,7 @@ export default function HrPerformanceDashboard() {
             title="Appraisal Cycles"
             description="Active and scheduled company performance cycles"
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/hr/performance/cycles">
                   Manage Cycles <ArrowUpRight className="size-3.5 ml-1" />
                 </Link>
@@ -315,7 +315,7 @@ export default function HrPerformanceDashboard() {
                 title="No appraisal cycles yet"
                 description="Launch your first quarterly or annual review cycle to kick off employee self-assessments and calibration."
                 action={
-                  <Button asChild size="sm" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                  <Button asChild size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                     <Link to="/hr/performance/cycles">Create Review Cycle</Link>
                   </Button>
                 }
@@ -373,7 +373,7 @@ export default function HrPerformanceDashboard() {
                   className="h-8 w-44 pl-8 text-xs rounded-lg"
                 />
               </div>
-              <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+              <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                 <Link to="/hr/performance/reviews">Open Reviews</Link>
               </Button>
             </div>
@@ -427,7 +427,7 @@ export default function HrPerformanceDashboard() {
           title="Active Goals & OKRs"
           description="Live progress across employee and departmental key results"
           actions={
-            <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+            <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
               <Link to="/hr/performance/goals">Manage Goals</Link>
             </Button>
           }

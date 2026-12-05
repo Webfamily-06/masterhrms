@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Link } from "@/src/lib/router-compat";
 import { PageHeader } from "@/components/ui/page-header";
+import { useRootPrimaryHex } from "@/components/humanizen/hz-ui";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -34,6 +35,7 @@ const NINE_BOX_LAYOUT = [
 
 export default function HrAppraisalCyclesPage() {
   const queryClient = useQueryClient();
+  const primaryHex = useRootPrimaryHex();
   const [isMounted, setIsMounted] = useState(false);
   const [selectedCycleId, setSelectedCycleId] = useState<string>("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -41,7 +43,18 @@ export default function HrAppraisalCyclesPage() {
   const [calRating, setCalRating] = useState("4");
   const [calPotential, setCalPotential] = useState("high");
   const [calReason, setCalReason] = useState("");
+  const [lintWarnings, setLintWarnings] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+
+  const checkFairnessLint = async (text: string) => {
+    setCalReason(text);
+    try {
+      const res: any = await api.post("/api/v1/figma-suite/performance/lint-text", { text });
+      setLintWarnings(res?.warnings || res?.data?.warnings || []);
+    } catch {
+      setLintWarnings([]);
+    }
+  };
 
   // New Cycle form state
   const [cycleName, setCycleName] = useState("");
@@ -199,15 +212,15 @@ export default function HrAppraisalCyclesPage() {
 
   const bellCurveOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
-      chart: { type: "bar", height: 240, toolbar: { show: false } },
+      chart: { type: "bar", height: 240, toolbar: { show: false }, fontFamily: "inherit" },
       plotOptions: { bar: { columnWidth: "52%", borderRadius: 4 } },
-      colors: ["#0d6efd", "#94a3b8"],
+      colors: [primaryHex, "#94a3b8"],
       xaxis: { categories: bellCurve.map((b) => `Rating ${b.rating}`) },
       yaxis: { labels: { formatter: (v: number) => `${v}%` } },
       dataLabels: { enabled: false },
       legend: { position: "top" },
     }),
-    [bellCurve]
+    [bellCurve, primaryHex]
   );
 
   const bellCurveSeries = useMemo(
@@ -220,7 +233,7 @@ export default function HrAppraisalCyclesPage() {
 
   if (addonLocked) {
     return (
-      <div className="w-full space-y-4">
+      <div className="w-full min-w-0 space-y-6">
         <PageHeader
           title="Enterprise Appraisal Cycle Engine"
           description="Multi-stage appraisals (Self, Manager, Skip-Level, 360°), Bell-Curve Calibration & 9-Box Talent Grid."
@@ -248,7 +261,7 @@ export default function HrAppraisalCyclesPage() {
   }
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="Enterprise Appraisal Cycles & 9-Box Calibration"
         description="Run weighted Self, 360° Peer, Manager, and Skip-Level appraisals with Bell-Curve target variance and 9-Box talent calibration."
@@ -603,8 +616,20 @@ export default function HrAppraisalCyclesPage() {
                 </div>
               </div>
               <div>
-                <label className="text-xs font-semibold block mb-1">Calibration Notes</label>
-                <textarea rows={3} maxLength={500} value={calReason} onChange={(e) => setCalReason(e.target.value)} placeholder="Bell-curve / peer calibration rationale..." className="w-full rounded-lg border border-input bg-background p-2.5 text-sm" />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold">Calibration Notes (Fairness Checked)</label>
+                  <span className="text-[11px] text-muted-foreground">{calReason.length} / 100+ chars recommended</span>
+                </div>
+                <textarea rows={3} maxLength={500} value={calReason} onChange={(e) => checkFairnessLint(e.target.value)} placeholder="Specific, evidence-based calibration rationale..." className="w-full rounded-lg border border-input bg-background p-2.5 text-sm" />
+                {lintWarnings.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    {lintWarnings.map((w, idx) => (
+                      <p key={idx} className="text-[11px] text-amber-600 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1">
+                        {w}
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setCalibrateTarget(null)}>Cancel</Button>

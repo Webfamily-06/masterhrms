@@ -52,6 +52,15 @@ export function PlanGuard({
     }
   }
 
+  // 0. Always invoke hooks unconditionally before any early returns
+  const tenantId = profile?.tenant_id;
+  const { data: subscription } = useQuery({
+    queryKey: ["workspace-subscription-shell", tenantId],
+    queryFn: () => api.get("/workspace/subscription"),
+    enabled: !!tenantId && !explicitCurrentPlan,
+    staleTime: 30000,
+  });
+
   // 1. Super Admin bypass (Super Admins are entitled to all modules)
   const isSuperAdmin = Boolean(
     profile?.roles?.includes("super_admin") ||
@@ -82,13 +91,6 @@ export function PlanGuard({
   }
 
   // 3. Resolve Current Subscription Plan Tier if not explicitly passed
-  const tenantId = profile?.tenant_id;
-  const { data: subscription } = useQuery({
-    queryKey: ["workspace-subscription-shell", tenantId],
-    queryFn: () => api.get("/workspace/subscription"),
-    enabled: !!tenantId && !explicitCurrentPlan,
-    staleTime: 30000,
-  });
 
   const rawPlan = explicitCurrentPlan || subscription?.planName || subscription?.planId || "starter";
   let normCurrent = "starter";

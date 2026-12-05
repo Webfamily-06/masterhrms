@@ -222,10 +222,10 @@ export function HzSettingsOverview({
     <div className="space-y-6">
       {/* HumaniZen 16.1 Workspace Profile & Go-Live Readiness Banner */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 rounded-2xl border border-[#8559CF]/25 bg-gradient-to-r from-[#0F172A] via-[#141B34] to-[#261B47] text-white p-6 shadow-xs flex flex-col justify-between gap-4">
+        <div className="lg:col-span-7 rounded-2xl border border-primary/25 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white p-6 shadow-xs flex flex-col justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-0.5 text-[11px] font-semibold text-[#C3ABEC]">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-0.5 text-[11px] font-semibold text-white/90">
                 <Globe className="size-3" /> {tenantName}
               </span>
               {subscription?.planName && (
@@ -243,7 +243,7 @@ export function HzSettingsOverview({
             <Button
               asChild
               size="sm"
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <Link to="/tenant/onboarding">
                 Launch Setup Wizard <ArrowRight className="size-3.5 ml-1.5" />

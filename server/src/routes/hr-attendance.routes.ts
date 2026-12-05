@@ -365,27 +365,32 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
       );
     };
 
-    // Check organization sandwich leave policy
+    // Check organization sandwich leave policy in bounded batches so we never exhaust the Prisma connection pool
     const sandwichSetting = await SandwichLeaveService.getSandwichPolicySetting(tenantId);
     const sandwichMap = new Map<string, Set<string>>();
     if (sandwichSetting.sandwichRuleEnabled) {
-      await Promise.all(
-        employees.map(async (emp) => {
-          try {
-            const sw = await SandwichLeaveService.evaluateEmployeeSandwichLeave(
-              tenantId,
-              emp.id,
-              startOfMonth,
-              endOfMonth
-            );
-            if (sw.sandwichDates.length > 0) {
-              sandwichMap.set(emp.id, new Set(sw.sandwichDates));
+      const BATCH_SIZE = 3;
+      for (let i = 0; i < employees.length; i += BATCH_SIZE) {
+        const batch = employees.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (emp) => {
+            try {
+              const sw = await SandwichLeaveService.evaluateEmployeeSandwichLeave(
+                tenantId,
+                emp.id,
+                startOfMonth,
+                endOfMonth,
+                { sandwichRuleOverride: true }
+              );
+              if (sw.sandwichDates.length > 0) {
+                sandwichMap.set(emp.id, new Set(sw.sandwichDates));
+              }
+            } catch {
+              // fallback gracefully
             }
-          } catch {
-            // fallback gracefully
-          }
-        })
-      );
+          })
+        );
+      }
     }
 
     const matrixRows = employees.map((emp) => {

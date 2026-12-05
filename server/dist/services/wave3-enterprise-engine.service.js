@@ -5,12 +5,10 @@
  * - A12 Succession Bench Strength & Skill Gap Analysis
  * - A13 Earned Wage Access (Accrued Daily Wages & Payroll Recovery)
  * - A14 People Analytics, Flight-Risk Scoring & Natural-Language HR Query Copilot
- * - A15 6-Language Indian Vernacular Dictionary (EN, HI, TA, TE, KN, MR)
  * - A16 Bank H2H CSV, TallyPrime XML, Zoho Books Journal & Slack/Teams Approval Cards
  * - A17 Plant Canteen Subsidy Aggregator & PPE Renewal Alerts
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.VERNACULAR_DICTIONARY = void 0;
 exports.computeBenchStrengthMetrics = computeBenchStrengthMetrics;
 exports.computeSkillGap = computeSkillGap;
 exports.calculateEarnedWageEligibility = calculateEarnedWageEligibility;
@@ -154,92 +152,6 @@ function answerNaturalLanguageHrQuery(query, metrics) {
         answer: `MasterHRMS Live Snapshot: ${metrics.activeHeadcount} active employees (${metrics.femalePct}% Female), INR ${Math.round(metrics.monthlyPayrollBurnInr).toLocaleString("en-IN")}/mo payroll burn, ${metrics.highFlightRiskCount} high flight-risk alert(s), and ${metrics.presentTodayCount} present today.`,
     };
 }
-exports.VERNACULAR_DICTIONARY = {
-    en: {
-        languageName: "English",
-        greeting: "Welcome, Worker Portal",
-        subtitle: "Simple icon-first access for attendance, leave, payslips & shifts",
-        attendance: "Smart Punch / Attendance",
-        applyLeave: "Apply Leave",
-        payslip: "My Payslips",
-        myShift: "My Shift & Roster",
-        helpdesk: "HR Helpdesk",
-        ewaAdvance: "Earned Wage Access",
-        clockInNow: "Punch In / Out",
-        presentDays: "Days Present (This Month)",
-        latestNetPay: "Latest Net Salary",
-    },
-    hi: {
-        languageName: "हिन्दी (Hindi)",
-        greeting: "स्वागत है — कर्मचारी पोर्टल",
-        subtitle: "हाज़िरी, छुट्टी, सैलरी स्लिप और शिफ्ट की आसान जानकारी",
-        attendance: "हाज़िरी / पंच करें",
-        applyLeave: "छुट्टी के लिए आवेदन",
-        payslip: "मेरी सैलरी स्लिप",
-        myShift: "मेरी शिफ्ट",
-        helpdesk: "सहायता केंद्र (HR)",
-        ewaAdvance: "अग्रिम वेतन (EWA)",
-        clockInNow: "इन / आउट पंच",
-        presentDays: "इस महीने उपस्थिति",
-        latestNetPay: "अंतिम शुद्ध वेतन",
-    },
-    ta: {
-        languageName: "தமிழ் (Tamil)",
-        greeting: "வணக்கம் — பணியாளர் தளம்",
-        subtitle: "வருகைப்பதிவு, விடுப்பு, சம்பள சீட்டு மற்றும் ஷிப்ட் விவரங்கள்",
-        attendance: "வருகைப்பதிவு (Punch)",
-        applyLeave: "விடுப்பு விண்ணப்பம்",
-        payslip: "என் சம்பள சீட்டு",
-        myShift: "என் ஷிப்ட் நேரம்",
-        helpdesk: "உதவி மையம் (HR)",
-        ewaAdvance: "முன்பண சம்பளம் (EWA)",
-        clockInNow: "உள் / வெளி பதிவு",
-        presentDays: "இந்த மாத வருகை நாட்கள்",
-        latestNetPay: "கடைசி நிகர சம்பளம்",
-    },
-    te: {
-        languageName: "తెలుగు (Telugu)",
-        greeting: "స్వాగతం — ఉద్యోగి పోర్టల్",
-        subtitle: "హాజరు, సెలవు, జీతం స్లిప్ మరియు షిఫ్ట్ వివరాలు",
-        attendance: "హాజరు / పంచ్",
-        applyLeave: "సెలవు దరఖాస్తు",
-        payslip: "నా పేస్లిప్స్",
-        myShift: "నా షిఫ్ట్",
-        helpdesk: "HR సహాయ కేంద్రం",
-        ewaAdvance: "ముందస్తు జీతం (EWA)",
-        clockInNow: "పంచ్ ఇన్ / అవుట్",
-        presentDays: "ఈ నెల హాజరు రోజులు",
-        latestNetPay: "చివరి నికర జీతం",
-    },
-    kn: {
-        languageName: "ಕನ್ನಡ (Kannada)",
-        greeting: "ಸ್ವಾಗತ — ಉದ್ಯೋಗಿ ಪೋರ್ಟಲ್",
-        subtitle: "ಹಾಜರಾತಿ, ರಜೆ, ವೇತನ ಚೀಟಿ ಮತ್ತು ಶಿಫ್ಟ್ ಮಾಹಿತಿ",
-        attendance: "ಹಾಜರಾತಿ / ಪಂಚ್",
-        applyLeave: "ರಜೆ ಅರ್ಜಿ",
-        payslip: "ನನ್ನ ವೇತನ ಚೀಟಿ",
-        myShift: "ನನ್ನ ಶಿಫ್ಟ್",
-        helpdesk: "HR ಸಹಾಯವಾಣಿ",
-        ewaAdvance: "ಮುಂಗಡ ವೇತನ (EWA)",
-        clockInNow: "ಪಂಚ್ ಇನ್ / ಔಟ್",
-        presentDays: "ಈ ತಿಂಗಳ ಹಾಜರಾತಿ",
-        latestNetPay: "ಕೊನೆಯ ನಿವ್ವಳ ವೇತನ",
-    },
-    mr: {
-        languageName: "मराठी (Marathi)",
-        greeting: "स्वागत आहे — कर्मचारी पोर्टल",
-        subtitle: "हजेरी, रजा, पगार स्लिप आणि शिफ्टची सोपी माहिती",
-        attendance: "हजेरी / पंच करा",
-        applyLeave: "रजेसाठी अर्ज",
-        payslip: "माझी पगार स्लिप",
-        myShift: "माझी शिफ्ट",
-        helpdesk: "HR मदत केंद्र",
-        ewaAdvance: "आगाऊ पगार (EWA)",
-        clockInNow: "इन / आउट पंच",
-        presentDays: "या महिन्याची हजेरी",
-        latestNetPay: "शेवटचा निव्वळ पगार",
-    },
-};
 // ---------------------------------------------------------------------------
 // A16: BANK H2H CSV, TALLYPRIME XML & ZOHO BOOKS PAYROLL JOURNAL GENERATORS
 // ---------------------------------------------------------------------------

@@ -88,6 +88,10 @@ export default function EssModuleScreen() {
 
   // Payroll state
   const [salaryVisible, setSalaryVisible] = useState(false);
+  const [askPayrollInput, setAskPayrollInput] = useState('');
+  const [askPayrollStatus, setAskPayrollStatus] = useState<string | null>(null);
+  const [policyInput, setPolicyInput] = useState('');
+  const [policyAnswer, setPolicyAnswer] = useState<string | null>(null);
 
   // Leave form state
   const [selectedLeaveTypeId, setSelectedLeaveTypeId] = useState<string>('');
@@ -497,6 +501,37 @@ export default function EssModuleScreen() {
                   icon={<Wallet size={16} color="#FFFFFF" />}
                 />
               </AppCard>
+
+              {latestPayslip?.id ? (
+                <AppCard padding={14} style={styles.card}>
+                  <AppText variant="cardTitle">Ask Payroll</AppText>
+                  <AppText variant="caption" color={theme.textSecondary}>
+                    Send a direct question on tax or deductions for this payslip.
+                  </AppText>
+                  <TextInput
+                    value={askPayrollInput}
+                    onChangeText={setAskPayrollInput}
+                    placeholder="Why did my tax deduction change?"
+                    placeholderTextColor={theme.textMuted}
+                    style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                  />
+                  {askPayrollStatus ? <AppBadge label={askPayrollStatus} tone="info" /> : null}
+                  <AppButton
+                    label="Send to Payroll"
+                    variant="outline"
+                    disabled={!askPayrollInput.trim()}
+                    onPress={async () => {
+                      try {
+                        await hrmsApi.askPayrollQuestion(String(latestPayslip.id), askPayrollInput.trim());
+                        setAskPayrollInput('');
+                        setAskPayrollStatus('Inquiry sent to Payroll team');
+                      } catch (e: unknown) {
+                        setAskPayrollStatus(e instanceof Error ? e.message : 'Unable to submit');
+                      }
+                    }}
+                  />
+                </AppCard>
+              ) : null}
 
               {payslips.map((ps, idx) => {
                 const net = asNum(ps.netPay ?? ps.netSalary, 0);

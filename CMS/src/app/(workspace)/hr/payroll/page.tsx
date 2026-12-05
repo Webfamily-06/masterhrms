@@ -204,7 +204,7 @@ export default function HrPayrollOverviewPage() {
             <Button
               asChild
               size="sm"
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <Link to="/hr/payroll/command-hub">
                 Open Command Hub <ArrowUpRight className="size-3.5 ml-1" />
@@ -286,7 +286,7 @@ export default function HrPayrollOverviewPage() {
                   className="h-8 w-44 pl-8 text-xs rounded-lg"
                 />
               </div>
-              <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+              <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                 <Link to="/hr/payroll/runs">New Pay Run</Link>
               </Button>
             </div>
@@ -298,7 +298,7 @@ export default function HrPayrollOverviewPage() {
               title="No payroll runs found"
               description="Start your first monthly payroll run to compute salaries, statutory deductions, and payslips."
               action={
-                <Button asChild size="sm" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                <Button asChild size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                   <Link to="/hr/payroll/runs">Launch Payroll Run</Link>
                 </Button>
               }
@@ -345,7 +345,7 @@ export default function HrPayrollOverviewPage() {
                           <HzStatusPill label={String(run.status || "draft")} tone={runTone(run.status)} />
                         </td>
                         <td className="p-3 text-right">
-                          <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                          <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                             <Link to="/hr/payroll/runs">Open</Link>
                           </Button>
                         </td>
@@ -376,7 +376,7 @@ export default function HrPayrollOverviewPage() {
             description="Jump directly into high-frequency payroll operations"
           >
             <div className="space-y-2.5">
-              <Button asChild className="w-full justify-between bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs h-10 rounded-lg">
+              <Button asChild className="w-full justify-between bg-primary hover:bg-primary/90 text-primary-foreground text-xs h-10 rounded-lg">
                 <Link to="/hr/payroll/command-hub">
                   <span>Open 16-Stage Command Hub</span>
                   <ArrowUpRight className="size-4" />

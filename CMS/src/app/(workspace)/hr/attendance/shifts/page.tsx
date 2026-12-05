@@ -236,7 +236,7 @@ export default function HrAttendanceShiftsPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full space-y-6 font-sans">
+    <div className="p-4 lg:p-6 w-full min-w-0 space-y-6 font-sans">
       {/* HumaniZen Module 09 Page Header */}
       <HzPageHeader
         title="Shift Schedule & Templates"
@@ -247,7 +247,7 @@ export default function HrAttendanceShiftsPage() {
             {!isEmployeePortal && (
               <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
                 <Link to="/hr/attendance/shift-swaps">
-                  <Calendar className="h-3.5 w-3.5 mr-1.5 text-[#8559CF]" />
+                  <Calendar className="h-3.5 w-3.5 mr-1.5 text-primary" />
                   Swap Requests
                 </Link>
               </Button>
@@ -256,7 +256,7 @@ export default function HrAttendanceShiftsPage() {
               <Button
                 onClick={openCreate}
                 size="sm"
-                className="h-9 px-4 gap-1.5 rounded-lg text-xs font-semibold bg-[#8559CF] hover:bg-[#6B3BBA] text-white shadow-xs"
+                className="h-9 px-4 gap-1.5 rounded-lg text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
               >
                 <Plus className="h-4 w-4" />
                 Add Shift
@@ -391,7 +391,7 @@ export default function HrAttendanceShiftsPage() {
                 className={cn(
                   "inline-flex items-center gap-1.5 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer",
                   active
-                    ? "border-[#8559CF] text-[#6B3BBA] dark:text-[#C3ABEC] font-semibold"
+                    ? "border-primary text-primary font-semibold"
                     : "border-transparent text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -400,7 +400,7 @@ export default function HrAttendanceShiftsPage() {
                 <span
                   className={cn(
                     "px-1.5 py-0.5 rounded-full text-[10px] font-semibold",
-                    active ? "bg-[#8559CF] text-white" : "bg-muted text-muted-foreground"
+                    active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
                   )}
                 >
                   {tab.count}

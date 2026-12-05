@@ -43,6 +43,31 @@ export default function AttendanceTabScreen() {
   const [gpsStatus, setGpsStatus] = useState('Tap Refresh GPS to acquire live device coordinates');
   const [loading, setLoading] = useState(false);
   const [punchError, setPunchError] = useState<string | null>(null);
+  const [breakBusy, setBreakBusy] = useState(false);
+
+  const { data: breakState, refetch: refetchBreak } = useQuery({
+    queryKey: ['me-break-state'],
+    queryFn: () => hrmsApi.getBreakState(),
+  });
+
+  const onBreak = Boolean(breakState?.breakStartedAt);
+  const breakMinutes = Math.floor(Number(breakState?.totalBreakSeconds || 0) / 60);
+
+  const handleToggleBreak = async () => {
+    setBreakBusy(true);
+    try {
+      if (onBreak) {
+        await hrmsApi.endBreak();
+      } else {
+        await hrmsApi.startBreak();
+      }
+      await refetchBreak();
+    } catch (err: unknown) {
+      setPunchError(err instanceof Error ? err.message : 'Unable to update break state.');
+    } finally {
+      setBreakBusy(false);
+    }
+  };
 
   const { data: records = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ['me-attendance-records'],
@@ -190,6 +215,15 @@ export default function AttendanceTabScreen() {
             loading={loading}
             onPunch={() => void handlePunch()}
           />
+
+          {shiftState.checkedIn ? (
+            <AppButton
+              label={onBreak ? `End Break (${breakMinutes}m logged)` : `Start Break (${breakMinutes}m today)`}
+              variant={onBreak ? 'info' : 'outline'}
+              loading={breakBusy}
+              onPress={() => void handleToggleBreak()}
+            />
+          ) : null}
 
           {mode === 'selfie_smart' ? (
             <AppButton

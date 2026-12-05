@@ -27,6 +27,20 @@ export interface WorkspaceHostRequest extends Request {
   workspaceNotFound?: boolean;
 }
 
+const ALLOWED_TENANT_CMS_READ_PATTERNS = [
+  "/api/cms/pages/system-platform-settings",
+  "/api/cms/pages/system-addons-catalog",
+  "/api/cms/pages/system-monetization-plans",
+];
+
+const TENANT_INTERNAL_CMS_STATE_RE =
+  /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-(purchased-addons-v2|ai-keys|employee-passports|performance-reviews|hardware-assets|approval-workflows|salary-settings|invoice-settings|custom-fields)$/;
+
+function isAllowedTenantCmsRead(method: string, rawPath: string): boolean {
+  if (method !== "GET" && method !== "HEAD") return false;
+  return ALLOWED_TENANT_CMS_READ_PATTERNS.includes(rawPath) || TENANT_INTERNAL_CMS_STATE_RE.test(rawPath);
+}
+
 /**
  * Middleware: Resolves incoming Host header to either:
  *  - Public / Root site
@@ -78,13 +92,7 @@ export async function workspaceHostMiddleware(
 
       // CMS TENANT-HOST ISOLATION:
       // Allow read-only workspace config/catalog reads consumed by tenant UI (DEFECT-012); block all other /api/cms/*
-      const isAllowedTenantCmsRead =
-        (req.method === "GET" || req.method === "HEAD") &&
-        (rawPath === "/api/cms/pages/system-platform-settings" ||
-          rawPath === "/api/cms/pages/system-addons-catalog" ||
-          rawPath === "/api/cms/pages/system-monetization-plans" ||
-          /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-purchased-addons-v2$/.test(rawPath));
-      if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead) {
+      if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead(req.method, rawPath)) {
         return res.status(404).json({
           error: "Not Found",
           code: "NOT_FOUND",
@@ -226,13 +234,7 @@ export async function workspaceHostMiddleware(
       }
 
       // CMS CUSTOM-DOMAIN ISOLATION:
-      const isAllowedCustomDomainCmsRead =
-        (req.method === "GET" || req.method === "HEAD") &&
-        (rawPath === "/api/cms/pages/system-platform-settings" ||
-          rawPath === "/api/cms/pages/system-addons-catalog" ||
-          rawPath === "/api/cms/pages/system-monetization-plans" ||
-          /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-purchased-addons-v2$/.test(rawPath));
-      if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedCustomDomainCmsRead) {
+      if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead(req.method, rawPath)) {
         return res.status(404).json({
           error: "Not Found",
           code: "NOT_FOUND",
@@ -280,13 +282,7 @@ export async function workspaceHostMiddleware(
           }
 
           // CMS CUSTOM-DOMAIN ISOLATION:
-          const isAllowedCustomCms1 =
-            (req.method === "GET" || req.method === "HEAD") &&
-            (rawPath === "/api/cms/pages/system-platform-settings" ||
-              rawPath === "/api/cms/pages/system-addons-catalog" ||
-              rawPath === "/api/cms/pages/system-monetization-plans" ||
-              /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-purchased-addons-v2$/.test(rawPath));
-          if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedCustomCms1) {
+          if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead(req.method, rawPath)) {
             return res.status(404).json({
               error: "Not Found",
               code: "NOT_FOUND",
@@ -364,13 +360,7 @@ export async function workspaceHostMiddleware(
           }
 
           // CMS CUSTOM-DOMAIN ISOLATION:
-          const isAllowedCustomCms1 =
-            (req.method === "GET" || req.method === "HEAD") &&
-            (rawPath === "/api/cms/pages/system-platform-settings" ||
-              rawPath === "/api/cms/pages/system-addons-catalog" ||
-              rawPath === "/api/cms/pages/system-monetization-plans" ||
-              /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-purchased-addons-v2$/.test(rawPath));
-          if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedCustomCms1) {
+          if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead(req.method, rawPath)) {
             return res.status(404).json({
               error: "Not Found",
               code: "NOT_FOUND",

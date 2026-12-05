@@ -189,7 +189,11 @@ exports.hrAttendanceRouter.get("/records", async (req, res) => {
                 take: pagination.limit,
             }),
         ]);
-        return res.json((0, pagination_1.formatPaginatedResponse)(records, total, pagination));
+        const enriched = records.map((r) => ({
+            ...r,
+            ...attendance_service_1.AttendanceService.extractPunchLocations(r.notes),
+        }));
+        return res.json((0, pagination_1.formatPaginatedResponse)(enriched, total, pagination));
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to list attendance records" });
@@ -328,21 +332,25 @@ exports.hrAttendanceRouter.get("/matrix", async (req, res) => {
                 isOvertimeAllowed: true,
             });
         };
-        // Check organization sandwich leave policy
+        // Check organization sandwich leave policy in bounded batches so we never exhaust the Prisma connection pool
         const sandwichSetting = await sandwich_leave_service_js_1.SandwichLeaveService.getSandwichPolicySetting(tenantId);
         const sandwichMap = new Map();
         if (sandwichSetting.sandwichRuleEnabled) {
-            await Promise.all(employees.map(async (emp) => {
-                try {
-                    const sw = await sandwich_leave_service_js_1.SandwichLeaveService.evaluateEmployeeSandwichLeave(tenantId, emp.id, startOfMonth, endOfMonth);
-                    if (sw.sandwichDates.length > 0) {
-                        sandwichMap.set(emp.id, new Set(sw.sandwichDates));
+            const BATCH_SIZE = 3;
+            for (let i = 0; i < employees.length; i += BATCH_SIZE) {
+                const batch = employees.slice(i, i + BATCH_SIZE);
+                await Promise.all(batch.map(async (emp) => {
+                    try {
+                        const sw = await sandwich_leave_service_js_1.SandwichLeaveService.evaluateEmployeeSandwichLeave(tenantId, emp.id, startOfMonth, endOfMonth, { sandwichRuleOverride: true });
+                        if (sw.sandwichDates.length > 0) {
+                            sandwichMap.set(emp.id, new Set(sw.sandwichDates));
+                        }
                     }
-                }
-                catch {
-                    // fallback gracefully
-                }
-            }));
+                    catch {
+                        // fallback gracefully
+                    }
+                }));
+            }
         }
         const matrixRows = employees.map((emp) => {
             const empPolicy = getEmployeePolicy(emp);
@@ -483,6 +491,7 @@ exports.hrAttendanceRouter.get("/matrix", async (req, res) => {
                     displayLabel = "A";
                     absentCount++;
                 }
+                const locations = attendance_service_1.AttendanceService.extractPunchLocations(notes);
                 days.push({
                     day,
                     date: curDate.toISOString().slice(0, 10),
@@ -499,6 +508,10 @@ exports.hrAttendanceRouter.get("/matrix", async (req, res) => {
                     overtimeMinutes: record?.overtimeMinutes || 0,
                     notes,
                     source: record?.source || (leave ? "LEAVE" : holiday ? "HOLIDAY" : undefined),
+                    checkInIp: record?.checkInIp || null,
+                    checkOutIp: record?.checkOutIp || null,
+                    checkInLocation: locations.checkInLocation,
+                    checkOutLocation: locations.checkOutLocation,
                 });
             }
             const totalActiveDays = presentCount + halfDayCount * 0.5;

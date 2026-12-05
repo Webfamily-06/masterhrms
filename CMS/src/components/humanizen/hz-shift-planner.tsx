@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
 import { startOfWeek, addDays, format } from "date-fns";
 import { toast } from "sonner";
@@ -68,6 +68,7 @@ export function HzShiftRosterPlanner({
   shifts: PlannerShift[];
   mode?: "planner" | "open_shifts";
 }) {
+  const queryClient = useQueryClient();
   const [weekOffset, setWeekOffset] = useState(0);
   const [assignments, setAssignments] = useState<Record<string, string>>({});
   const [openShifts, setOpenShifts] = useState<
@@ -115,6 +116,38 @@ export function HzShiftRosterPlanner({
     [weekStart]
   );
 
+  const weekStartStr = useMemo(() => format(weekStart, "yyyy-MM-dd"), [weekStart]);
+  const weekEndStr = useMemo(() => format(addDays(weekStart, 6), "yyyy-MM-dd"), [weekStart]);
+
+  const { data: rosterRows = [] } = useQuery<any[]>({
+    queryKey: ["hz-shift-roster", weekStartStr, weekEndStr],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/shifts/roster", {
+          params: { startDate: weekStartStr, endDate: weekEndStr },
+        });
+        return unwrapArray<any>(res);
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  const dbAssignmentMap = useMemo(() => {
+    const map = new Map<string, PlannerShift>();
+    for (const emp of rosterRows) {
+      for (const r of emp.shiftRosters || []) {
+        const dateKey = String(r.rosterDate || "").slice(0, 10);
+        if (!dateKey) continue;
+        const sh = r.shift || shiftById.get(r.shiftId);
+        if (sh) {
+          map.set(`${emp.id}:${dateKey}`, sh);
+        }
+      }
+    }
+    return map;
+  }, [rosterRows, shiftById]);
+
   const defaultDayShift = activeShifts.find((s) => !s.isNightShift) || activeShifts[0] || null;
 
   const getCellShift = (empId: string, dayIdx: number): PlannerShift | null => {
@@ -123,7 +156,10 @@ export function HzShiftRosterPlanner({
       const sid = assignments[key];
       return sid === "off" ? null : shiftById.get(sid) || null;
     }
-    // Sensible visual default: Mon–Fri assigned to primary shift if shift templates exist
+    const dayDate = format(weekDays[dayIdx], "yyyy-MM-dd");
+    if (dbAssignmentMap.has(`${empId}:${dayDate}`)) {
+      return dbAssignmentMap.get(`${empId}:${dayDate}`) || null;
+    }
     if (dayIdx < 5 && defaultDayShift) return defaultDayShift;
     return null;
   };
@@ -168,19 +204,75 @@ export function HzShiftRosterPlanner({
     return warnings.length > 0 ? warnings : null;
   }, [assignModal, selectedShiftId, shiftById, assignments, weekOffset]);
 
+  const assignMutation = useMutation({
+    mutationFn: async (payload: { employeeId: string; shiftId: string; rosterDate: string }) =>
+      api.post("/shifts/roster/assign", payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["hz-shift-roster"] });
+    },
+    onError: (err: any) => toast.error(err?.message || "Failed to save shift roster"),
+  });
+
+  const bulkAssignMutation = useMutation({
+    mutationFn: async (payload: {
+      employeeIds: string[];
+      shiftId: string;
+      startDate: string;
+      daysCount: number;
+      includeWeekendOff: boolean;
+    }) => api.post("/shifts/roster/bulk-assign", payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["hz-shift-roster"] });
+    },
+    onError: (err: any) => toast.error(err?.message || "Failed to bulk assign shifts"),
+  });
+
+  const handleSaveCustomTemplate = async () => {
+    try {
+      const payloadEntries = employees.map((emp) => ({
+        employeeId: emp.id,
+        days: Array.from({ length: 7 }).map((_, d) => getCellShift(emp.id, d)?.id || "off"),
+      }));
+      await api.post("/api/v1/figma-suite/shifts/templates", {
+        name: `Week ${format(weekDays[0], "dd MMM")} Pattern`,
+        sourceWeekStart: weekStartStr,
+        entries: payloadEntries,
+      });
+      toast.success(`Saved roster pattern (${employees.length} employees) as reusable template`);
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to save roster template");
+    }
+  };
+
   const handleApplyMonFriTemplate = () => {
     if (!defaultDayShift) {
       toast.error("Create at least one active shift template first.");
       return;
     }
     const next = { ...assignments };
+    const empIds: string[] = [];
     for (const emp of employees) {
+      empIds.push(emp.id);
       for (let d = 0; d < 7; d++) {
         next[`${weekOffset}:${emp.id}:${d}`] = d < 5 ? defaultDayShift.id : "off";
       }
     }
     setAssignments(next);
-    toast.success(`Applied "${defaultDayShift.name}" (Mon–Fri) across ${employees.length} employees`);
+    if (empIds.length > 0) {
+      bulkAssignMutation.mutate(
+        {
+          employeeIds: empIds,
+          shiftId: defaultDayShift.id,
+          startDate: weekStartStr,
+          daysCount: 7,
+          includeWeekendOff: true,
+        },
+        {
+          onSuccess: () =>
+            toast.success(`Saved "${defaultDayShift.name}" (Mon–Fri) for ${employees.length} employees`),
+        }
+      );
+    }
   };
 
   const handlePublishOpenShift = () => {
@@ -204,11 +296,20 @@ export function HzShiftRosterPlanner({
   const handleSaveAssignment = () => {
     if (!assignModal) return;
     const key = `${weekOffset}:${assignModal.empId}:${assignModal.dayIndex}`;
-    setAssignments((prev) => ({ ...prev, [key]: selectedShiftId }));
-    toast.success(
-      selectedShiftId === "off"
-        ? `Marked ${assignModal.empName} as Off`
-        : `Assigned ${shiftById.get(selectedShiftId)?.name} to ${assignModal.empName}`
+    const rosterDate = format(weekDays[assignModal.dayIndex], "yyyy-MM-dd");
+    const targetEmpName = assignModal.empName;
+    const chosenShiftId = selectedShiftId;
+    setAssignments((prev) => ({ ...prev, [key]: chosenShiftId }));
+    assignMutation.mutate(
+      { employeeId: assignModal.empId, shiftId: chosenShiftId, rosterDate },
+      {
+        onSuccess: () =>
+          toast.success(
+            chosenShiftId === "off"
+              ? `Marked ${targetEmpName} as Off (${rosterDate})`
+              : `Saved ${shiftById.get(chosenShiftId)?.name} for ${targetEmpName}`
+          ),
+      }
     );
     setAssignModal(null);
   };
@@ -224,7 +325,7 @@ export function HzShiftRosterPlanner({
             type="button"
             size="xs"
             onClick={handlePublishOpenShift}
-            className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs"
+            className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
           >
             <Plus className="size-3.5 mr-1" /> Publish Open Shift
           </Button>
@@ -240,7 +341,7 @@ export function HzShiftRosterPlanner({
                 type="button"
                 size="sm"
                 onClick={handlePublishOpenShift}
-                className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
               >
                 <Plus className="size-3.5 mr-1.5" /> Publish Open Shift
               </Button>
@@ -271,7 +372,7 @@ export function HzShiftRosterPlanner({
                         setClaimModal(os.id);
                         setClaimEmpId(employees[0]?.id || "");
                       }}
-                      className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-[11px]"
+                      className="bg-primary hover:bg-primary/90 text-primary-foreground text-[11px]"
                     >
                       <UserPlus className="size-3 mr-1" /> Assign Staff
                     </Button>
@@ -306,16 +407,20 @@ export function HzShiftRosterPlanner({
                 onClick={() => {
                   const target = openShifts.find((o) => o.id === claimModal);
                   if (target && claimEmpId) {
+                    const rosterDate = format(weekDays[target.dayIndex], "yyyy-MM-dd");
                     setAssignments((prev) => ({
                       ...prev,
                       [`${weekOffset}:${claimEmpId}:${target.dayIndex}`]: target.shiftId,
                     }));
                     setOpenShifts((prev) => prev.filter((o) => o.id !== claimModal));
-                    toast.success("Open shift assigned and added to weekly roster");
+                    assignMutation.mutate(
+                      { employeeId: claimEmpId, shiftId: target.shiftId, rosterDate },
+                      { onSuccess: () => toast.success("Open shift assigned and saved to weekly roster") }
+                    );
                   }
                   setClaimModal(null);
                 }}
-                className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground"
               >
                 Confirm Assignment
               </Button>
@@ -351,10 +456,19 @@ export function HzShiftRosterPlanner({
             type="button"
             variant="outline"
             size="xs"
+            onClick={handleSaveCustomTemplate}
+            className="h-8 text-xs"
+          >
+            Save Week as Template
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
             onClick={handleApplyMonFriTemplate}
             className="h-8 text-xs"
           >
-            <Sparkles className="size-3.5 mr-1.5 text-[#8559CF]" />
+            <Sparkles className="size-3.5 mr-1.5 text-primary" />
             Apply Mon–Fri Template
           </Button>
         </div>
@@ -411,8 +525,8 @@ export function HzShiftRosterPlanner({
                             className={`w-full rounded-lg border px-2 py-1.5 text-left transition-all cursor-pointer ${
                               sh
                                 ? sh.isNightShift
-                                  ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:border-indigo-500"
-                                  : "border-[#8559CF]/25 bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/15 dark:text-[#C3ABEC] hover:border-[#8559CF]"
+                                  ? "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:border-sky-500"
+                                  : "border-primary/25 bg-primary/10 text-primary dark:bg-primary/15 hover:border-primary"
                                 : "border-dashed border-border/80 bg-muted/20 text-muted-foreground hover:bg-muted/50"
                             }`}
                           >
@@ -505,7 +619,7 @@ export function HzShiftRosterPlanner({
             <Button
               size="sm"
               onClick={handleSaveAssignment}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               <Clock className="size-3.5 mr-1.5" />
               {conflictWarning ? "Override & Save Shift" : "Save Shift"}

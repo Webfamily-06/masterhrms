@@ -136,7 +136,7 @@ export default function MeRecruitmentOverviewPage() {
             <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
               <Link to="/me/recruitment/interviews">My Interviews</Link>
             </Button>
-            <Button asChild size="sm" className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold">
+            <Button asChild size="sm" className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold">
               <Link to="/me/recruitment/job-postings">
                 Browse Open Roles <ArrowUpRight className="size-3.5 ml-1" />
               </Link>
@@ -254,7 +254,7 @@ export default function MeRecruitmentOverviewPage() {
           title="My Assigned Interviews"
           description="Candidate panels where you are listed as an interviewer"
           actions={
-            <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+            <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
               <Link to="/me/recruitment/interviews">Open Interviews</Link>
             </Button>
           }

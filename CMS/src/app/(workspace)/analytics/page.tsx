@@ -70,9 +70,15 @@ export default function EnterpriseAnalyticsPage() {
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [dateRange, setDateRange] = useState("this-month");
 
+  const canViewAnalytics = !authLoading && canAccessModule("analytics");
+  const canViewPayroll = canViewAnalytics && canAccessModule("payroll");
+  const canViewProjects = canViewAnalytics && canAccessModule("projects");
+  const canViewFinance = canViewAnalytics && canAccessModule("finance");
+
   // Fetch Core Datasets
   const { data: employees = [], isLoading: employeesLoading, refetch: refetchEmployees } = useQuery<any[]>({
     queryKey: ["analytics-employees"],
+    enabled: canViewAnalytics,
     queryFn: async () => {
       const res = await api.get("/api/employees");
       return Array.isArray(res) ? res : res?.data || [];
@@ -81,6 +87,7 @@ export default function EnterpriseAnalyticsPage() {
 
   const { data: attendance = [], isLoading: attendanceLoading } = useQuery<any[]>({
     queryKey: ["analytics-attendance"],
+    enabled: canViewAnalytics,
     queryFn: async () => {
       const res = await api.get("/api/attendance");
       return Array.isArray(res) ? res : res?.data || [];
@@ -89,6 +96,7 @@ export default function EnterpriseAnalyticsPage() {
 
   const { data: leaves = [], isLoading: leavesLoading } = useQuery<any[]>({
     queryKey: ["analytics-leaves"],
+    enabled: canViewAnalytics,
     queryFn: async () => {
       const res = await api.get("/api/leaves");
       return Array.isArray(res) ? res : res?.data || [];
@@ -97,42 +105,47 @@ export default function EnterpriseAnalyticsPage() {
 
   const { data: payrollHistory = [], isLoading: payrollLoading } = useQuery<any[]>({
     queryKey: ["analytics-payroll"],
+    enabled: canViewPayroll,
     queryFn: async () => {
-      const res = await api.get("/api/payroll/history");
+      const res = await api.get("/api/payroll/runs").catch(() => []);
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
 
   const { data: projects = [], isLoading: projectsLoading } = useQuery<any[]>({
     queryKey: ["analytics-projects"],
+    enabled: canViewProjects,
     queryFn: async () => {
-      const res = await api.get("/api/projects");
+      const res = await api.get("/api/projects").catch(() => []);
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
 
   const { data: invoices = [], isLoading: invoicesLoading } = useQuery<any[]>({
     queryKey: ["analytics-invoices"],
+    enabled: canViewFinance,
     queryFn: async () => {
-      const res = await api.get("/api/invoices");
+      const res = await api.get("/api/invoices").catch(() => []);
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
 
   const { data: expenses = [], isLoading: expensesLoading } = useQuery<any[]>({
     queryKey: ["analytics-expenses"],
+    enabled: canViewFinance,
     queryFn: async () => {
-      const res = await api.get("/api/expenses");
+      const res = await api.get("/api/expenses/claims").catch(() => []);
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
 
   const { data: sysConfig } = useQuery<any>({
     queryKey: ["system-config"],
+    enabled: canViewAnalytics,
     queryFn: async () => {
       try {
-        const res = await api.get("/api/system/config");
-        return res?.data || res || {};
+        const res = await api.get("/api/cms/pages/system-platform-settings");
+        return res?.content || res?.data?.content || res?.data || {};
       } catch {
         return {};
       }

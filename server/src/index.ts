@@ -134,6 +134,7 @@ import {
   hrPlantOpsRouter,
 } from "./routes/wave3-vernacular-integrations-plant.routes";
 import { assetsRouter } from "./routes/assets.routes";
+import { figmaSuiteRouter } from "./routes/figma-suite.routes";
 import { recruitmentRouter, publicJobsRouter } from "./routes/recruitment.routes";
 import { shiftsRouter } from "./routes/shifts.routes";
 import { expensesRouter } from "./routes/expenses.routes";
@@ -783,6 +784,7 @@ app.use("/api/public-api", publicApiRouter);
 app.use("/api/v1/notice-board", noticeBoardRouter);
 app.use("/api/notice-board", noticeBoardRouter);
 app.use("/api/v1/addons/webhook", outboundWebhooksRouter);
+app.use("/api/addons/webhook", outboundWebhooksRouter);
 app.use("/api/v1/webhook", outboundWebhooksRouter);
 app.use("/api/v1/outbound-webhooks", outboundWebhooksRouter);
 app.use("/api/outbound-webhooks", outboundWebhooksRouter);
@@ -928,6 +930,7 @@ app.use("/api/sidebar-menu", sidebarMenuRouter);
 app.use("/api/v1/sidebar-menu", sidebarMenuRouter);
 app.use("/api/external-gateways", externalGatewaysRouter);
 app.use("/api/v1/external-gateways", externalGatewaysRouter);
+app.use(["/api/figma-suite", "/api/v1/figma-suite"], figmaSuiteRouter);
 
 // Platform Foundation APIs (v1 & unversioned alias)
 app.use("/api/v1", platformFoundationRouter);

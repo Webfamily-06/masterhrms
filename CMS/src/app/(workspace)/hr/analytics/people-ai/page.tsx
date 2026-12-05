@@ -33,6 +33,7 @@ import {
   HzSectionCard,
   HzStatusPill,
   HzTabBar,
+  useRootPrimaryHex,
 } from "@/components/humanizen/hz-ui";
 import {
   Users,
@@ -71,6 +72,7 @@ export default function HrPeopleAnalyticsAiPage() {
   const [exportFormat, setExportFormat] = useState<"csv" | "json">("csv");
   const [exportFilterBand, setExportFilterBand] = useState<"all" | "high" | "medium">("all");
   const [riskFilter, setRiskFilter] = useState<"all" | "high" | "medium" | "low">("all");
+  const primaryHex = useRootPrimaryHex();
 
   useEffect(() => {
     setIsMounted(true);
@@ -124,8 +126,8 @@ export default function HrPeopleAnalyticsAiPage() {
 
   const deptCostOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
-      chart: { height: 270, type: "bar", background: "transparent", toolbar: { show: false }, fontFamily: "Inter, system-ui, sans-serif" },
-      colors: [HZ_COLORS.brand, HZ_COLORS.cyan],
+      chart: { height: 270, type: "bar", background: "transparent", toolbar: { show: false }, fontFamily: "inherit" },
+      colors: [primaryHex, HZ_COLORS.cyan],
       plotOptions: { bar: { borderRadius: 6, columnWidth: "44%" } },
       dataLabels: { enabled: false },
       xaxis: {
@@ -139,7 +141,7 @@ export default function HrPeopleAnalyticsAiPage() {
       },
       grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4 },
     }),
-    [depts]
+    [depts, primaryHex]
   );
 
   const deptCostSeries = useMemo(
@@ -151,8 +153,8 @@ export default function HrPeopleAnalyticsAiPage() {
 
   const diversityDonutOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
-      chart: { height: 240, type: "donut", background: "transparent", toolbar: { show: false }, fontFamily: "Inter, system-ui, sans-serif" },
-      colors: [HZ_COLORS.brand, HZ_COLORS.cyan, HZ_COLORS.amber],
+      chart: { height: 240, type: "donut", background: "transparent", toolbar: { show: false }, fontFamily: "inherit" },
+      colors: [primaryHex, HZ_COLORS.cyan, HZ_COLORS.amber],
       labels: ["Female", "Male", "Other / Unspecified"],
       legend: { position: "bottom", fontSize: "12px" },
       dataLabels: { enabled: false },
@@ -168,7 +170,7 @@ export default function HrPeopleAnalyticsAiPage() {
         },
       },
     }),
-    [metrics.activeHeadcount]
+    [metrics.activeHeadcount, primaryHex]
   );
 
   const diversityDonutSeries = useMemo(
@@ -231,7 +233,7 @@ export default function HrPeopleAnalyticsAiPage() {
                 type="button"
                 size="sm"
                 onClick={() => setExportOpen(true)}
-                className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+                className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
               >
                 <Download className="size-3.5 mr-1.5" />
                 Export Report
@@ -337,7 +339,7 @@ export default function HrPeopleAnalyticsAiPage() {
                         type="button"
                         disabled={askMut.isPending}
                         onClick={() => askMut.mutate(q)}
-                        className="rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-[11px] font-medium text-foreground hover:border-[#8559CF]/40 hover:bg-[#F6F3FC] hover:text-[#6B3BBA] dark:hover:bg-[#8559CF]/15 dark:hover:text-[#C3ABEC] transition-colors disabled:opacity-50 cursor-pointer"
+                        className="rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-[11px] font-medium text-foreground hover:border-primary/40 hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/15 dark:hover:text-primary transition-colors disabled:opacity-50 cursor-pointer"
                       >
                         {q}
                       </button>
@@ -360,16 +362,16 @@ export default function HrPeopleAnalyticsAiPage() {
                       type="button"
                       disabled={!question.trim() || askMut.isPending}
                       onClick={() => askMut.mutate(undefined)}
-                      className="h-10 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white px-4 text-xs font-semibold"
+                      className="h-10 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground px-4 text-xs font-semibold"
                     >
                       <Sparkles className="size-3.5 mr-1.5" />
                       {askMut.isPending ? "Analyzing..." : "Ask AI"}
                     </Button>
                   </div>
                   {aiAnswer && (
-                    <div className="rounded-xl border border-[#8559CF]/30 bg-[#F6F3FC]/80 dark:bg-[#8559CF]/15 p-4 text-sm space-y-1.5">
+                    <div className="rounded-xl border border-primary/30 bg-primary/10 dark:bg-primary/15 p-4 text-sm space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#6B3BBA] dark:text-[#C3ABEC]">Live Insight</span>
+                        <span className="font-semibold text-primary">Live Insight</span>
                         <Badge variant="soft">{aiAnswer.intent}</Badge>
                       </div>
                       <p className="text-foreground leading-relaxed">{aiAnswer.answer}</p>
@@ -439,7 +441,7 @@ export default function HrPeopleAnalyticsAiPage() {
                       onClick={() => setRiskFilter(band)}
                       className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
                         riskFilter === band
-                          ? "bg-[#8559CF] text-white"
+                          ? "bg-primary text-primary-foreground"
                           : "bg-muted/60 text-muted-foreground hover:text-foreground"
                       }`}
                     >
@@ -500,8 +502,8 @@ export default function HrPeopleAnalyticsAiPage() {
                 title="Employee Net Promoter Score (eNPS)"
                 description="Live workforce sentiment index"
               >
-                <div className="rounded-xl border border-[#8559CF]/25 bg-[#F6F3FC]/70 dark:bg-[#8559CF]/10 p-6 text-center space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <div className="rounded-xl border border-primary/25 bg-primary/10 dark:bg-primary/10 p-6 text-center space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-primary">
                     Current Company eNPS
                   </p>
                   <p className="text-4xl font-black tracking-tight text-foreground">
@@ -516,7 +518,7 @@ export default function HrPeopleAnalyticsAiPage() {
                 <div className="mt-4">
                   <Button asChild variant="outline" size="sm" className="w-full text-xs">
                     <Link to="/hr/engagement">
-                      <TrendingUp className="size-3.5 mr-1.5 text-[#8559CF]" /> Open Engagement Suite
+                      <TrendingUp className="size-3.5 mr-1.5 text-primary" /> Open Engagement Suite
                     </Link>
                   </Button>
                 </div>
@@ -535,7 +537,7 @@ export default function HrPeopleAnalyticsAiPage() {
                         type="button"
                         disabled={askMut.isPending}
                         onClick={() => askMut.mutate(q)}
-                        className="rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-[11px] font-medium hover:border-[#8559CF]/40 hover:bg-[#F6F3FC] hover:text-[#6B3BBA] cursor-pointer"
+                        className="rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-[11px] font-medium hover:border-primary/40 hover:bg-primary/10 hover:text-primary cursor-pointer"
                       >
                         {q}
                       </button>
@@ -555,16 +557,16 @@ export default function HrPeopleAnalyticsAiPage() {
                       type="button"
                       disabled={!question.trim() || askMut.isPending}
                       onClick={() => askMut.mutate(undefined)}
-                      className="h-10 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+                      className="h-10 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
                     >
                       <Send className="size-3.5 mr-1.5" />
                       Ask
                     </Button>
                   </div>
                   {aiAnswer && (
-                    <div className="rounded-xl border border-[#8559CF]/30 bg-[#F6F3FC]/80 dark:bg-[#8559CF]/15 p-4 text-sm space-y-1">
+                    <div className="rounded-xl border border-primary/30 bg-primary/10 dark:bg-primary/15 p-4 text-sm space-y-1">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#6B3BBA] dark:text-[#C3ABEC]">{aiAnswer.question}</span>
+                        <span className="font-semibold text-primary">{aiAnswer.question}</span>
                         <HzStatusPill label={aiAnswer.intent} tone="brand" showDot={false} />
                       </div>
                       <p className="text-foreground pt-1">{aiAnswer.answer}</p>
@@ -649,7 +651,7 @@ export default function HrPeopleAnalyticsAiPage() {
                         onClick={() => setExportFormat(fmt)}
                         className={`rounded-lg border p-3 text-left text-xs font-semibold uppercase transition-colors cursor-pointer ${
                           exportFormat === fmt
-                            ? "border-[#8559CF] bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/15 dark:text-[#C3ABEC]"
+                            ? "border-primary bg-primary/10 text-primary dark:bg-primary/15 dark:text-primary"
                             : "border-border/80 hover:bg-muted/50"
                         }`}
                       >
@@ -668,13 +670,51 @@ export default function HrPeopleAnalyticsAiPage() {
                         onClick={() => setExportFilterBand(band)}
                         className={`rounded-lg border px-3 py-2 text-xs font-semibold capitalize transition-colors cursor-pointer ${
                           exportFilterBand === band
-                            ? "border-[#8559CF] bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/15 dark:text-[#C3ABEC]"
+                            ? "border-primary bg-primary/10 text-primary dark:bg-primary/15 dark:text-primary"
                             : "border-border/80 hover:bg-muted/50"
                         }`}
                       >
                         {band === "all" ? "All Staff" : `${band} Risk`}
                       </button>
                     ))}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border/80 bg-muted/20 p-3 space-y-2">
+                  <Label className="text-xs font-semibold">Schedule Recurring Report Delivery (05.8)</Label>
+                  <div className="flex gap-2">
+                    <input
+                      type="email"
+                      placeholder="hr-leadership@company.com"
+                      id="sched-recip-input"
+                      className="flex-1 h-8 rounded-md border border-input bg-background px-2.5 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={async () => {
+                        const el = document.getElementById("sched-recip-input") as HTMLInputElement | null;
+                        const rec = el?.value?.trim();
+                        if (!rec) {
+                          toast.error("Enter a recipient email");
+                          return;
+                        }
+                        try {
+                          await api.post("/api/v1/figma-suite/analytics/schedules", {
+                            name: "Workforce Intelligence Digest",
+                            frequency: "Weekly (Mon 08:00)",
+                            format: exportFormat.toUpperCase(),
+                            recipients: rec,
+                          });
+                          toast.success(`Scheduled weekly report delivery to ${rec}`);
+                          if (el) el.value = "";
+                        } catch (err: any) {
+                          toast.error(err?.message || "Failed to save schedule");
+                        }
+                      }}
+                    >
+                      Save Schedule
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -686,7 +726,7 @@ export default function HrPeopleAnalyticsAiPage() {
                   type="button"
                   size="sm"
                   onClick={handleExportReport}
-                  className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+                  className="bg-primary hover:bg-primary/90 text-primary-foreground"
                 >
                   <Download className="size-3.5 mr-1.5" /> Download Report
                 </Button>

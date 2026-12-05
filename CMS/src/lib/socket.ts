@@ -16,7 +16,7 @@ const DERIVED_BASE_URL = RAW_API_URL
   ? RAW_API_URL.replace(/\/api\/?$/, "")
   : (typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1")
   ? window.location.origin
-  : (typeof window !== "undefined" ? window.location.origin : (process.env.NODE_ENV === "production" ? "" : "http://localhost:4000"));
+  : (typeof window !== "undefined" ? window.location.origin : (process.env.NODE_ENV === "production" ? "" : "http://127.0.0.1:4000"));
 
 // SOCKET_URL is only set when a dedicated Socket.IO server is explicitly configured.
 // On Vercel serverless (no NEXT_PUBLIC_SOCKET_URL), this is null and Socket.IO is disabled.
@@ -36,7 +36,7 @@ const IS_LOCAL =
 const SOCKET_URL: string | null = EXPLICIT_SOCKET_URL
   ? EXPLICIT_SOCKET_URL
   : (IS_LOCAL && process.env.NODE_ENV !== "production")
-  ? "http://localhost:4000"
+  ? "http://127.0.0.1:4000"
   : null;
 
 // Stable base URL for Pusher auth — always available regardless of Socket.IO status.
@@ -51,11 +51,11 @@ export function getPusherAuthEndpoint(): string {
   }
   if (typeof window !== "undefined") {
     if (process.env.NODE_ENV !== "production" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
-      return "http://localhost:4000/api/pusher/auth";
+      return "http://127.0.0.1:4000/api/pusher/auth";
     }
     return `${window.location.origin}/api/pusher/auth`;
   }
-  const serverOrigin = process.env.INTERNAL_API_URL || process.env.SERVER_URL || (process.env.NODE_ENV === "production" ? "" : "http://localhost:4000");
+  const serverOrigin = process.env.INTERNAL_API_URL || process.env.SERVER_URL || (process.env.NODE_ENV === "production" ? "" : "http://127.0.0.1:4000");
   return serverOrigin ? `${serverOrigin.replace(/\/+$/, "")}/api/pusher/auth` : "/api/pusher/auth";
 }
 
@@ -76,12 +76,6 @@ export function getSocketClient(): Socket {
         autoConnect: false,
         reconnection: false,
       });
-      if (process.env.NODE_ENV !== "production") {
-        console.warn(
-          "[SOCKET_CLIENT] No NEXT_PUBLIC_SOCKET_URL configured — Socket.IO is disabled on this deployment. " +
-          "Realtime features are handled by Pusher."
-        );
-      }
     }
     return globalSocket;
   }
@@ -89,8 +83,16 @@ export function getSocketClient(): Socket {
   if (!globalSocket) {
     globalSocket = io(SOCKET_URL, {
       transports: ["websocket", "polling"],
-      auth: (callback) => callback({ token: typeof window !== "undefined" ? localStorage.getItem("hrms_auth_token") : null }),
-      autoConnect: typeof window !== "undefined" && Boolean(localStorage.getItem("hrms_auth_token")),
+      auth: (callback) =>
+        callback({
+          token:
+            typeof window !== "undefined"
+              ? localStorage.getItem("hrms_auth_token") || localStorage.getItem("auth_token")
+              : null,
+        }),
+      autoConnect:
+        typeof window !== "undefined" &&
+        Boolean(localStorage.getItem("hrms_auth_token") || localStorage.getItem("auth_token")),
       reconnection: true,
       reconnectionAttempts: 10,
       reconnectionDelay: 1000,
@@ -98,15 +100,15 @@ export function getSocketClient(): Socket {
     globalSocket.on("connect", () => {
       // Socket connected
     });
-    globalSocket.on("connect_error", (err) => {
-      if (process.env.NODE_ENV !== "production") {
-        console.warn("[SOCKET_CLIENT] Connection error:", err.message);
-      }
+    globalSocket.on("connect_error", () => {
+      // Non-fatal transport fallback handles transient reconnects quietly
     });
     if (typeof window !== "undefined") (window as any).__socket = globalSocket;
     const reconnect = () => {
       globalSocket?.disconnect();
-      if (localStorage.getItem("hrms_auth_token")) globalSocket?.connect();
+      if (localStorage.getItem("hrms_auth_token") || localStorage.getItem("auth_token")) {
+        globalSocket?.connect();
+      }
     };
     window.addEventListener("auth-token-changed", reconnect);
     window.addEventListener("storage", (event) => {

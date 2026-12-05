@@ -502,7 +502,7 @@ export default function HrDocumentsPage() {
   ];
 
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6">
       <HzPageHeader
         title="Document Center"
         description="Store, publish, organize, and track employee acknowledgments for official HR policies and documents."
@@ -512,7 +512,7 @@ export default function HrDocumentsPage() {
             <Button
               onClick={openUpload}
               size="sm"
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold shadow-xs"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs"
             >
               <Plus className="h-4 w-4 mr-1.5" />
               Upload Document
@@ -644,7 +644,7 @@ export default function HrDocumentsPage() {
                 }}
                 className={`inline-flex items-center gap-2 px-3 py-3 text-xs font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? "border-[#8559CF] text-[#6B3BBA] dark:text-[#C3ABEC] font-semibold"
+                    ? "border-primary text-primary font-semibold"
                     : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -653,7 +653,7 @@ export default function HrDocumentsPage() {
                 <span
                   className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
                     active
-                      ? "bg-[#8559CF] text-white"
+                      ? "bg-primary text-primary-foreground"
                       : "bg-muted text-muted-foreground"
                   }`}
                 >
@@ -716,7 +716,7 @@ export default function HrDocumentsPage() {
                           type="button"
                           title="Review, Compare & Share"
                           onClick={() => setReviewTarget(doc)}
-                          className="inline-flex h-7 px-2 shrink-0 items-center justify-center rounded-md bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/20 dark:text-[#C3ABEC] text-[10px] font-semibold hover:bg-[#EEE7FA] transition-colors cursor-pointer"
+                          className="inline-flex h-7 px-2 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary dark:bg-primary/20 dark:text-primary text-[10px] font-semibold hover:bg-primary/20 transition-colors cursor-pointer"
                         >
                           Review
                         </button>

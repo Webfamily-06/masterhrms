@@ -228,7 +228,7 @@ export default function HrPreboardingBgvPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="Pre-boarding, Candidate Portal & India KYC / BGV"
         description="Send no-login candidate kits, run Aadhaar/PAN/Bank/UAN & BGV checks, e-sign Labour Code appointment letters, and convert to Day-1 Employees in one click."

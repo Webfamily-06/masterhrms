@@ -200,7 +200,7 @@ export default function ProjectTemplatesAndRulesPage() {
   const forms: any[] = Array.isArray(formsRes?.forms) ? formsRes.forms : [];
 
   return (
-    <div className="p-3.5 lg:p-5 w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="Templates, Automations & Intake Forms"
         description="Launch projects from blueprints, automate cross-app rules, and capture external client requests into live task boards."

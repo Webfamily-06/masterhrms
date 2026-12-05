@@ -98,7 +98,7 @@ export default function MeTrainingOverviewPage() {
         description="Upskill with assigned corporate training programs, live sessions, and verified certifications."
         badge={<HzStatusPill label={`${completed}/${trainings.length} Completed`} tone="brand" />}
         actions={
-          <Button asChild size="sm" className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold">
+          <Button asChild size="sm" className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold">
             <Link to="/me/training/trainings">
               Open My Courses <ArrowUpRight className="size-3.5 ml-1" />
             </Link>
@@ -176,7 +176,7 @@ export default function MeTrainingOverviewPage() {
               title="No active courses assigned"
               description="Explore corporate training programs or check upcoming live sessions."
               action={
-                <Button asChild size="sm" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                <Button asChild size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                   <Link to="/me/training/programs">Browse Programs</Link>
                 </Button>
               }

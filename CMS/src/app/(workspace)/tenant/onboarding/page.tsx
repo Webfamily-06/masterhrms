@@ -317,7 +317,7 @@ export default function TenantOnboardingWizardPage() {
   const adminName = profile?.full_name?.trim()?.split(/\s+/)[0] || "Admin";
 
   return (
-    <HzPageShell className="max-w-5xl pb-12">
+    <HzPageShell className="pb-12">
       <HzPageHeader
         title="Workspace Onboarding"
         description="Guided 4-step setup wizard to configure your company profile, departments, working policies, and initial team."
@@ -333,7 +333,7 @@ export default function TenantOnboardingWizardPage() {
       {step >= 1 && step <= 4 && (
         <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs">
           <div className="flex items-center justify-between text-xs mb-3">
-            <span className="font-semibold text-[#6B3BBA] dark:text-[#C3ABEC]">
+            <span className="font-semibold text-primary">
               Step {step} of 4
             </span>
             <span className="text-muted-foreground">
@@ -353,7 +353,7 @@ export default function TenantOnboardingWizardPage() {
                 type="button"
                 onClick={() => setStep(num as OnboardingStep)}
                 className={`h-2 rounded-full transition-colors cursor-pointer ${
-                  num <= step ? "bg-[#8559CF]" : "bg-muted"
+                  num <= step ? "bg-primary" : "bg-muted"
                 }`}
                 aria-label={`Jump to step ${num}`}
               />
@@ -365,9 +365,9 @@ export default function TenantOnboardingWizardPage() {
       {/* ================= STEP 0: WELCOME (HumaniZen 02.1) ================= */}
       {step === 0 && (
         <div className="space-y-6">
-          <div className="rounded-2xl border border-[#8559CF]/25 bg-gradient-to-r from-[#0F172A] via-[#141B34] to-[#261B47] text-white p-6 sm:p-8 shadow-sm">
+          <div className="rounded-2xl border border-primary/25 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white p-6 sm:p-8 shadow-sm">
             <div className="max-w-2xl space-y-3">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-[#C3ABEC]">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-white/90">
                 <Sparkles className="size-3.5" /> Guided Setup · ~8 minutes
               </span>
               <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
@@ -380,7 +380,7 @@ export default function TenantOnboardingWizardPage() {
                 <Button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="h-10 px-5 rounded-xl bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold shadow-xs"
+                  className="h-10 px-5 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs"
                 >
                   Start Guided Setup <ArrowRight className="size-4 ml-1.5" />
                 </Button>
@@ -434,10 +434,10 @@ export default function TenantOnboardingWizardPage() {
                 key={card.num}
                 type="button"
                 onClick={() => setStep(card.num)}
-                className="group text-left rounded-xl border border-border/80 bg-card p-5 shadow-xs hover:border-[#8559CF]/45 hover:shadow-sm transition-all cursor-pointer flex items-start justify-between gap-4"
+                className="group text-left rounded-xl border border-border/80 bg-card p-5 shadow-xs hover:border-primary/45 hover:shadow-sm transition-all cursor-pointer flex items-start justify-between gap-4"
               >
                 <div className="flex items-start gap-3.5 min-w-0">
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/15 dark:text-[#C3ABEC]">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary dark:bg-primary/15 dark:text-primary">
                     {card.icon}
                   </div>
                   <div className="space-y-1 min-w-0">
@@ -537,7 +537,7 @@ export default function TenantOnboardingWizardPage() {
               size="sm"
               disabled={saveCompanyMutation.isPending}
               onClick={() => saveCompanyMutation.mutate()}
-              className="h-9 px-5 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 px-5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               {saveCompanyMutation.isPending && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
               Save &amp; Continue <ArrowRight className="size-3.5 ml-1.5" />
@@ -581,7 +581,7 @@ export default function TenantOnboardingWizardPage() {
                         className={
                           exists
                             ? "w-full text-[11px] text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-                            : "w-full text-[11px] bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+                            : "w-full text-[11px] bg-primary hover:bg-primary/90 text-primary-foreground"
                         }
                       >
                         {exists ? (
@@ -620,7 +620,7 @@ export default function TenantOnboardingWizardPage() {
                   size="sm"
                   disabled={!customDeptName.trim() || createDeptMutation.isPending}
                   onClick={() => createDeptMutation.mutate({ name: customDeptName, description: customDeptDesc })}
-                  className="sm:col-span-2 h-9 bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs"
+                  className="sm:col-span-2 h-9 bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
                 >
                   <Plus className="size-3.5 mr-1" /> Add
                 </Button>
@@ -636,7 +636,7 @@ export default function TenantOnboardingWizardPage() {
               type="button"
               size="sm"
               onClick={() => setStep(3)}
-              className="h-9 px-5 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 px-5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               Continue to Work Policies <ArrowRight className="size-3.5 ml-1.5" />
             </Button>
@@ -663,7 +663,7 @@ export default function TenantOnboardingWizardPage() {
                       onClick={() => setWorkingDays((p) => ({ ...p, [day.key]: !p[day.key] }))}
                       className={`h-10 min-w-[68px] rounded-xl border px-3.5 text-xs font-semibold transition-all cursor-pointer ${
                         active
-                          ? "border-[#8559CF] bg-[#8559CF] text-white shadow-xs"
+                          ? "border-primary bg-primary text-primary-foreground shadow-xs"
                           : "border-border/80 bg-card text-muted-foreground hover:bg-muted/60"
                       }`}
                     >
@@ -695,7 +695,7 @@ export default function TenantOnboardingWizardPage() {
                   <button
                     type="button"
                     onClick={() => setCreateDefaultShift((v) => !v)}
-                    className="font-semibold text-[#6B3BBA] dark:text-[#C3ABEC] hover:underline cursor-pointer"
+                    className="font-semibold text-primary hover:underline cursor-pointer"
                   >
                     {createDefaultShift ? "Cancel new shift" : "+ Add starter shift"}
                   </button>
@@ -704,7 +704,7 @@ export default function TenantOnboardingWizardPage() {
             </div>
 
             {createDefaultShift && (
-              <div className="rounded-xl border border-[#8559CF]/30 bg-[#F6F3FC]/60 dark:bg-[#8559CF]/10 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-primary/30 bg-primary/10 dark:bg-primary/10 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="space-y-1">
                   <Label className="text-[11px] font-semibold">Shift Name</Label>
                   <Input value={shiftName} onChange={(e) => setShiftName(e.target.value)} className="h-9 text-xs bg-background" />
@@ -734,7 +734,7 @@ export default function TenantOnboardingWizardPage() {
               size="sm"
               disabled={savePoliciesMutation.isPending}
               onClick={() => savePoliciesMutation.mutate()}
-              className="h-9 px-5 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 px-5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               {savePoliciesMutation.isPending && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
               Save Policies &amp; Continue <ArrowRight className="size-3.5 ml-1.5" />
@@ -784,14 +784,14 @@ export default function TenantOnboardingWizardPage() {
                 size="sm"
                 disabled={inviteUserMutation.isPending}
                 onClick={() => inviteUserMutation.mutate()}
-                className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+                className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
               >
                 {inviteUserMutation.isPending ? <Loader2 className="size-3.5 mr-1.5 animate-spin" /> : <MailPlus className="size-3.5 mr-1.5" />}
                 Add Team Member
               </Button>
               <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
                 <Link to="/hr/employees/import">
-                  <UploadCloud className="size-3.5 mr-1.5 text-[#8559CF]" /> Import CSV / Excel Instead
+                  <UploadCloud className="size-3.5 mr-1.5 text-primary" /> Import CSV / Excel Instead
                 </Link>
               </Button>
             </div>
@@ -818,7 +818,7 @@ export default function TenantOnboardingWizardPage() {
               type="button"
               size="sm"
               onClick={() => setStep(5)}
-              className="h-9 px-5 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 px-5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               Finish Setup <CheckCircle2 className="size-3.5 ml-1.5" />
             </Button>
@@ -829,7 +829,7 @@ export default function TenantOnboardingWizardPage() {
       {/* ================= STEP 5: ALL SET (HumaniZen 02.6) ================= */}
       {step === 5 && (
         <div className="space-y-6">
-          <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-r from-[#ECFDF5] via-card to-[#F6F3FC] dark:from-emerald-500/15 dark:via-card dark:to-[#8559CF]/15 p-6 sm:p-8 text-center space-y-3">
+          <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-r from-[#ECFDF5] via-card to-primary/10 dark:from-emerald-500/15 dark:via-card dark:to-primary/15 p-6 sm:p-8 text-center space-y-3">
             <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-sm">
               <CheckCircle2 className="size-7" />
             </div>
@@ -864,15 +864,15 @@ export default function TenantOnboardingWizardPage() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <Link
                 to="/hr/employees/import"
-                className="rounded-xl border border-border/80 p-4 hover:border-[#8559CF]/45 transition-colors space-y-2 no-underline"
+                className="rounded-xl border border-border/80 p-4 hover:border-primary/45 transition-colors space-y-2 no-underline"
               >
-                <UploadCloud className="size-5 text-[#8559CF]" />
+                <UploadCloud className="size-5 text-primary" />
                 <h4 className="text-xs font-semibold text-foreground">Import Remaining Employees</h4>
                 <p className="text-[11px] text-muted-foreground">Bulk upload staff from CSV or Excel spreadsheets.</p>
               </Link>
               <Link
                 to="/hr/payroll/command-hub"
-                className="rounded-xl border border-border/80 p-4 hover:border-[#8559CF]/45 transition-colors space-y-2 no-underline"
+                className="rounded-xl border border-border/80 p-4 hover:border-primary/45 transition-colors space-y-2 no-underline"
               >
                 <Wallet className="size-5 text-emerald-600" />
                 <h4 className="text-xs font-semibold text-foreground">Configure Payroll &amp; Statutory</h4>
@@ -880,7 +880,7 @@ export default function TenantOnboardingWizardPage() {
               </Link>
               <Link
                 to="/tenant/integrations"
-                className="rounded-xl border border-border/80 p-4 hover:border-[#8559CF]/45 transition-colors space-y-2 no-underline"
+                className="rounded-xl border border-border/80 p-4 hover:border-primary/45 transition-colors space-y-2 no-underline"
               >
                 <Plug className="size-5 text-sky-600" />
                 <h4 className="text-xs font-semibold text-foreground">Connect Integrations</h4>
@@ -893,7 +893,7 @@ export default function TenantOnboardingWizardPage() {
                   <ShieldCheck className="size-3.5 mr-1.5" /> Configure RBAC Roles
                 </Link>
               </Button>
-              <Button asChild size="sm" className="h-9 px-5 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold">
+              <Button asChild size="sm" className="h-9 px-5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold">
                 <Link to="/tenant/dashboard">
                   Go to Tenant Dashboard <ArrowRight className="size-3.5 ml-1.5" />
                 </Link>

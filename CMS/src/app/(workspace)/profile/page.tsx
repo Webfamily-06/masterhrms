@@ -430,98 +430,120 @@ export default function ProfileSettingsPage() {
               {showPasswords ? "Hide" : "Show"}
             </button>
           </div>
-          <CardContent className="p-6 space-y-4">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
-                Current Password <span className="text-rose-500">*</span>
-              </Label>
-              <Input
-                type={showPasswords ? "text" : "password"}
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                placeholder="Enter current password"
-                className="h-10 text-xs"
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!changePasswordMutation.isPending) {
+                changePasswordMutation.mutate();
+              }
+            }}
+          >
+            <CardContent className="p-6 space-y-4">
+              <input
+                type="text"
+                name="username"
+                autoComplete="username"
+                value={authUser?.email || emailInput || ""}
+                readOnly
+                tabIndex={-1}
+                aria-hidden="true"
+                className="sr-only"
               />
-            </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">
+                  Current Password <span className="text-rose-500">*</span>
+                </Label>
+                <Input
+                  type={showPasswords ? "text" : "password"}
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Enter current password"
+                  className="h-10 text-xs"
+                />
+              </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
-                New Password <span className="text-rose-500">*</span>
-              </Label>
-              <Input
-                type={showPasswords ? "text" : "password"}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Enter new password"
-                className="h-10 text-xs"
-              />
-            </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">
+                  New Password <span className="text-rose-500">*</span>
+                </Label>
+                <Input
+                  type={showPasswords ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Enter new password"
+                  className="h-10 text-xs"
+                />
+              </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Confirm Password</Label>
-              <Input
-                type={showPasswords ? "text" : "password"}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Confirm new password"
-                className="h-10 text-xs"
-              />
-            </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Confirm Password</Label>
+                <Input
+                  type={showPasswords ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Confirm new password"
+                  className="h-10 text-xs"
+                />
+              </div>
 
-            {/* Email OTP Verification */}
-            <div className="rounded-lg border border-border/70 bg-muted/25 p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-semibold text-foreground">Email OTP Verification</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {otpInfo?.maskedEmail
-                      ? `OTP sent to ${otpInfo.maskedEmail}`
-                      : "Verify your identity via email OTP before updating password."}
-                  </p>
+              {/* Email OTP Verification */}
+              <div className="rounded-lg border border-border/70 bg-muted/25 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">Email OTP Verification</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {otpInfo?.maskedEmail
+                        ? `OTP sent to ${otpInfo.maskedEmail}`
+                        : "Verify your identity via email OTP before updating password."}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={requestOtpMutation.isPending}
+                    onClick={() => requestOtpMutation.mutate()}
+                    className="h-8 text-xs gap-1.5"
+                  >
+                    <i className={requestOtpMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-paper-plane-tilt"} />
+                    {otpInfo ? "Resend OTP" : "Send OTP"}
+                  </Button>
                 </div>
+                {otpInfo && (
+                  <div className="space-y-1">
+                    <Input
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      placeholder="Enter 6-digit OTP"
+                      className="h-9 text-xs"
+                    />
+                    {otpInfo.devOtp && (
+                      <p className="text-[11px] text-primary font-medium">
+                        Dev OTP: {otpInfo.devOtp}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end pt-2">
                 <Button
-                  type="button"
-                  variant="outline"
+                  type="submit"
                   size="sm"
-                  disabled={requestOtpMutation.isPending}
-                  onClick={() => requestOtpMutation.mutate()}
-                  className="h-8 text-xs gap-1.5"
+                  disabled={changePasswordMutation.isPending}
+                  className="h-9 px-4 text-xs bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
                 >
-                  <i className={requestOtpMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-paper-plane-tilt"} />
-                  {otpInfo ? "Resend OTP" : "Send OTP"}
+                  {changePasswordMutation.isPending && <i className="ph ph-spinner-gap animate-spin" />}
+                  Save Changes
                 </Button>
               </div>
-              {otpInfo && (
-                <div className="space-y-1">
-                  <Input
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    inputMode="numeric"
-                    placeholder="Enter 6-digit OTP"
-                    className="h-9 text-xs"
-                  />
-                  {otpInfo.devOtp && (
-                    <p className="text-[11px] text-primary font-medium">
-                      Dev OTP: {otpInfo.devOtp}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <Button
-                type="button"
-                size="sm"
-                disabled={changePasswordMutation.isPending}
-                onClick={() => changePasswordMutation.mutate()}
-                className="h-9 px-4 text-xs bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
-              >
-                {changePasswordMutation.isPending && <i className="ph ph-spinner-gap animate-spin" />}
-                Save Changes
-              </Button>
-            </div>
-          </CardContent>
+            </CardContent>
+          </form>
         </Card>
       </div>
 
@@ -547,7 +569,25 @@ export default function ProfileSettingsPage() {
 
         <CardContent className="p-8">
           {is2faEnabled ? (
-            <div className="max-w-lg mx-auto space-y-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!disable2faMutation.isPending) {
+                  disable2faMutation.mutate();
+                }
+              }}
+              className="max-w-lg mx-auto space-y-4"
+            >
+              <input
+                type="text"
+                name="username"
+                autoComplete="username"
+                value={authUser?.email || emailInput || ""}
+                readOnly
+                tabIndex={-1}
+                aria-hidden="true"
+                className="sr-only"
+              />
               <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4 flex items-start gap-3">
                 <i className="ph-duotone ph-shield-check text-2xl text-emerald-600 shrink-0 mt-0.5" />
                 <div className="text-xs">
@@ -562,6 +602,7 @@ export default function ProfileSettingsPage() {
                   <Label className="text-xs font-semibold">Account Password</Label>
                   <Input
                     type="password"
+                    autoComplete="current-password"
                     value={disablePassword}
                     onChange={(e) => setDisablePassword(e.target.value)}
                     placeholder="Enter account password"
@@ -574,6 +615,7 @@ export default function ProfileSettingsPage() {
                     value={disableCode}
                     onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     placeholder="123456"
                     className="h-9 text-xs"
                   />
@@ -581,18 +623,17 @@ export default function ProfileSettingsPage() {
               </div>
               <div className="flex justify-end">
                 <Button
-                  type="button"
+                  type="submit"
                   variant="destructive"
                   size="sm"
                   disabled={disable2faMutation.isPending}
-                  onClick={() => disable2faMutation.mutate()}
                   className="h-9 text-xs gap-1.5"
                 >
                   {disable2faMutation.isPending && <i className="ph ph-spinner-gap animate-spin" />}
                   Disable Two-Factor Authentication
                 </Button>
               </div>
-            </div>
+            </form>
           ) : totpSetup ? (
             <div className="max-w-lg mx-auto space-y-5 text-center">
               <p className="text-sm font-bold text-foreground">

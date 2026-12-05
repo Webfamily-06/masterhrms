@@ -1,8 +1,10 @@
 import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 
 export const trainingRouter = Router();
+trainingRouter.use(requireAuth, resolveTenantContext);
 
 
 

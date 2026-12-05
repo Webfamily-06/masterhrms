@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { prisma } from "../prisma";
 import { resolveTenantId } from "../lib/tenant";
 import { broadcastToTenant } from "../socket";
@@ -258,7 +259,7 @@ alertsRouter.post("/whatsapp", requireAuth, requireEntitlement("whatsapp-alerts"
  * POST /api/alerts/whatsapp/simulate
  * Process inbound keyword from WhatsApp user and generate live data-backed reply
  */
-alertsRouter.post("/whatsapp/simulate", requireAuth, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
+alertsRouter.post("/whatsapp/simulate", requireAuth, resolveTenantContext, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

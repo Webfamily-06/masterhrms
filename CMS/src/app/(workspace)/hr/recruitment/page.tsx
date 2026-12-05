@@ -220,7 +220,7 @@ export default function HrRecruitmentOverviewPage() {
             <Button
               asChild
               size="sm"
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <Link to="/hr/recruitment/job-postings">
                 <Plus className="size-3.5 mr-1.5" /> Create Job
@@ -320,7 +320,7 @@ export default function HrRecruitmentOverviewPage() {
               />
             </div>
             <div className="mt-6 pt-4 border-t border-border/60 grid grid-cols-2 gap-2">
-              <Button asChild size="sm" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+              <Button asChild size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                 <Link to="/hr/recruitment/candidates">Manage Pipeline</Link>
               </Button>
               <Button asChild variant="outline" size="sm" className="text-xs">
@@ -334,7 +334,7 @@ export default function HrRecruitmentOverviewPage() {
             title="Recent Job Postings"
             description="Active requisitions and target headcount"
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/hr/recruitment/job-postings">
                   View all <ArrowUpRight className="size-3.5 ml-1" />
                 </Link>
@@ -347,7 +347,7 @@ export default function HrRecruitmentOverviewPage() {
                 title="No open job postings"
                 description="Create your first job requisition to publish on your career site and receive candidates."
                 action={
-                  <Button asChild size="sm" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                  <Button asChild size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                     <Link to="/hr/recruitment/job-postings">Create Job Posting</Link>
                   </Button>
                 }
@@ -386,7 +386,7 @@ export default function HrRecruitmentOverviewPage() {
                   className="h-8 w-44 pl-8 text-xs rounded-lg"
                 />
               </div>
-              <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+              <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                 <Link to="/hr/recruitment/job-postings">Manage Jobs</Link>
               </Button>
             </div>
@@ -442,7 +442,7 @@ export default function HrRecruitmentOverviewPage() {
                   className="h-8 w-44 pl-8 text-xs rounded-lg"
                 />
               </div>
-              <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+              <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                 <Link to="/hr/recruitment/candidates">Full Pipeline</Link>
               </Button>
             </div>
@@ -495,7 +495,7 @@ export default function HrRecruitmentOverviewPage() {
             title="Scheduled Interviews"
             badge={<HzStatusPill label={`${interviews.length}`} tone="info" showDot={false} />}
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/hr/recruitment/interviews">Manage</Link>
               </Button>
             }
@@ -527,7 +527,7 @@ export default function HrRecruitmentOverviewPage() {
             title="Job Offers"
             badge={<HzStatusPill label={`${offers.length}`} tone="brand" showDot={false} />}
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/hr/recruitment/offers">Manage</Link>
               </Button>
             }

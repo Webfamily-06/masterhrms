@@ -499,7 +499,7 @@ export default function EmployeesDirectoryPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full space-y-6">
+    <div className="p-4 lg:p-6 w-full min-w-0 space-y-6">
       <HzPageHeader
         title="Employees Directory"
         description="Search, filter, import, export, and manage employee records across all branches and departments."
@@ -509,7 +509,7 @@ export default function EmployeesDirectoryPage() {
             {!isEmployeePortal && (
               <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs gap-1.5">
                 <Link to="/hr/employees/import">
-                  <UploadCloud className="h-3.5 w-3.5 text-[#8559CF]" />
+                  <UploadCloud className="h-3.5 w-3.5 text-primary" />
                   Bulk Import
                 </Link>
               </Button>
@@ -523,7 +523,7 @@ export default function EmployeesDirectoryPage() {
               <Button
                 asChild
                 size="sm"
-                className="gap-1.5 h-9 rounded-lg text-xs font-semibold bg-[#8559CF] hover:bg-[#6B3BBA] text-white shadow-xs"
+                className="gap-1.5 h-9 rounded-lg text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
               >
                 <Link to="/hr/employees/new">
                   <UserPlus className="h-3.5 w-3.5" />
@@ -733,7 +733,7 @@ export default function EmployeesDirectoryPage() {
             <Popover>
               <PopoverTrigger asChild>
                 <Button variant="outline" className="h-10 text-xs gap-1.5 px-3 bg-background">
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-[#8559CF]" />
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
                   <span>View</span>
                 </Button>
               </PopoverTrigger>
@@ -755,7 +755,7 @@ export default function EmployeesDirectoryPage() {
                         login: true,
                       });
                     }}
-                    className="text-[11px] font-medium text-[#6B3BBA] dark:text-[#C3ABEC] hover:underline cursor-pointer"
+                    className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
                   >
                     Reset
                   </button>
@@ -803,7 +803,7 @@ export default function EmployeesDirectoryPage() {
                 className={cn(
                   "flex items-center justify-center h-9 w-9 rounded-md transition-colors",
                   viewMode === "list"
-                    ? "bg-[#8559CF] text-white shadow-xs"
+                    ? "bg-primary text-primary-foreground shadow-xs"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground"
                 )}
               >
@@ -817,7 +817,7 @@ export default function EmployeesDirectoryPage() {
                 className={cn(
                   "flex items-center justify-center h-9 w-9 rounded-md transition-colors",
                   viewMode === "grid"
-                    ? "bg-[#8559CF] text-white shadow-xs"
+                    ? "bg-primary text-primary-foreground shadow-xs"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground"
                 )}
               >
@@ -849,7 +849,7 @@ export default function EmployeesDirectoryPage() {
                 className={cn(
                   "flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg transition-all whitespace-nowrap",
                   isSelected
-                    ? "bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/20 dark:text-[#C3ABEC] font-semibold ring-1 ring-[#8559CF]/30"
+                    ? "bg-primary/10 text-primary dark:bg-primary/20 dark:text-primary font-semibold ring-1 ring-primary/30"
                     : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                 )}
               >
@@ -859,7 +859,7 @@ export default function EmployeesDirectoryPage() {
                   className={cn(
                     "px-2 py-0.5 rounded-full text-[11px] font-semibold transition-colors",
                     isSelected
-                      ? "bg-[#8559CF] text-white"
+                      ? "bg-primary text-primary-foreground"
                       : "bg-muted text-muted-foreground"
                   )}
                 >

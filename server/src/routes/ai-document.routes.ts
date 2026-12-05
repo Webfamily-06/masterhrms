@@ -2,10 +2,12 @@ import { Router } from "express";
 import { AiDocumentService } from "../services/ai-document.service";
 import { AiAssistantService } from "../services/ai-assistant.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/entitlements";
 
 const router = Router();
 router.use(requireAuth);
+router.use(resolveTenantContext);
 router.use(requireAddon("ai-document"));
 
 /**

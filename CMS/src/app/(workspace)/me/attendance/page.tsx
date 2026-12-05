@@ -111,35 +111,58 @@ export default function MeAttendanceOverviewPage() {
   const todayStorageKey = `hz_att_break_${new Date().toISOString().slice(0, 10)}`;
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(todayStorageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (typeof parsed.breakStartedAt === "number") setBreakStartedAt(parsed.breakStartedAt);
-        if (typeof parsed.totalBreakSeconds === "number") setTotalBreakSeconds(parsed.totalBreakSeconds);
+    let active = true;
+    (async () => {
+      try {
+        const res: any = await api.get("/api/v1/figma-suite/me/break");
+        const st = res?.data || res;
+        if (!active || !st) return;
+        if (typeof st.breakStartedAt === "number") setBreakStartedAt(st.breakStartedAt);
+        if (typeof st.totalBreakSeconds === "number") setTotalBreakSeconds(st.totalBreakSeconds);
+      } catch {
+        // Fallback to local snapshot if offline
+        try {
+          const saved = localStorage.getItem(todayStorageKey);
+          if (saved && active) {
+            const parsed = JSON.parse(saved);
+            if (typeof parsed.breakStartedAt === "number") setBreakStartedAt(parsed.breakStartedAt);
+            if (typeof parsed.totalBreakSeconds === "number") setTotalBreakSeconds(parsed.totalBreakSeconds);
+          }
+        } catch {}
       }
-    } catch {
-      // ignore storage errors
-    }
+    })();
+    return () => {
+      active = false;
+    };
   }, [todayStorageKey]);
 
-  const handleToggleBreak = () => {
+  const handleToggleBreak = async () => {
     if (breakStartedAt) {
       const elapsed = Math.max(0, Math.floor((Date.now() - breakStartedAt) / 1000));
       const nextTotal = totalBreakSeconds + elapsed;
       setBreakStartedAt(null);
       setTotalBreakSeconds(nextTotal);
       try {
+        await api.post("/api/v1/figma-suite/me/break/end", {});
+      } catch {}
+      try {
         localStorage.setItem(todayStorageKey, JSON.stringify({ breakStartedAt: null, totalBreakSeconds: nextTotal }));
       } catch {}
-      toast.success(`Welcome back! Break logged (${Math.ceil(elapsed / 60)} min).`);
+      toast.success(
+        nextTotal > 3600
+          ? `Welcome back! Total break (${Math.ceil(nextTotal / 60)}m) exceeded 60m policy.`
+          : `Welcome back! Break logged (${Math.ceil(elapsed / 60)} min).`
+      );
     } else {
       const started = Date.now();
       setBreakStartedAt(started);
       try {
+        await api.post("/api/v1/figma-suite/me/break/start", {});
+      } catch {}
+      try {
         localStorage.setItem(todayStorageKey, JSON.stringify({ breakStartedAt: started, totalBreakSeconds }));
       } catch {}
-      toast.info("Break started — timer paused on break.");
+      toast.info("Break started — synced to attendance server.");
     }
   };
 
@@ -384,7 +407,7 @@ export default function MeAttendanceOverviewPage() {
                 type="button"
                 size="sm"
                 onClick={() => setVerifyDialog("in")}
-                className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+                className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
               >
                 <LogIn className="size-3.5 mr-1.5" />
                 Check In Now
@@ -425,11 +448,11 @@ export default function MeAttendanceOverviewPage() {
       />
 
       {/* HumaniZen Module 14 Live Check-In Banner Card */}
-      <div className="rounded-2xl border border-[#8559CF]/25 bg-gradient-to-r from-[#F6F3FC] via-card to-card dark:from-[#8559CF]/15 dark:via-card dark:to-card p-5 shadow-xs">
+      <div className="rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/10 via-card to-card dark:from-primary/15 dark:via-card dark:to-card p-5 shadow-xs">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <span className="text-xs font-semibold uppercase tracking-wider text-primary">
                 {format(new Date(), "EEEE, dd MMMM yyyy")}
               </span>
               {shiftToday?.name && (
@@ -453,7 +476,7 @@ export default function MeAttendanceOverviewPage() {
           <div className="flex items-center gap-2 flex-wrap">
             <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
               <Link to="/me/attendance/smart">
-                <Camera className="size-3.5 mr-1.5 text-[#8559CF]" /> Selfie / GPS Punch
+                <Camera className="size-3.5 mr-1.5 text-primary" /> Selfie / GPS Punch
               </Link>
             </Button>
             {!isClockedIn && !isClockedOut ? (
@@ -461,7 +484,7 @@ export default function MeAttendanceOverviewPage() {
                 type="button"
                 size="sm"
                 onClick={() => setVerifyDialog("in")}
-                className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+                className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
               >
                 <LogIn className="size-3.5 mr-1.5" /> Check In
               </Button>
@@ -584,7 +607,7 @@ export default function MeAttendanceOverviewPage() {
                             type="button"
                             variant="ghost"
                             size="xs"
-                            className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]"
+                            className="text-xs text-primary"
                             onClick={() => {
                               if (isoDate) {
                                 setCorrectionForm((prev) => ({ ...prev, attendanceDate: isoDate }));
@@ -633,12 +656,12 @@ export default function MeAttendanceOverviewPage() {
                   key={day.toISOString()}
                   className={`h-20 rounded-xl border p-2 flex flex-col justify-between transition-colors ${
                     isToday
-                      ? "border-[#8559CF] bg-[#F6F3FC]/60 dark:bg-[#8559CF]/15"
+                      ? "border-primary bg-primary/10 dark:bg-primary/15"
                       : "border-border/70 bg-card hover:bg-muted/30"
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className={`text-xs font-semibold ${isToday ? "text-[#6B3BBA] dark:text-[#C3ABEC]" : "text-foreground"}`}>
+                    <span className={`text-xs font-semibold ${isToday ? "text-primary" : "text-foreground"}`}>
                       {format(day, "d")}
                     </span>
                     {rec && <HzStatusPill label={st || "ok"} tone={attendanceTone(st)} showDot={false} className="px-1.5 py-0 text-[9px]" />}
@@ -663,7 +686,7 @@ export default function MeAttendanceOverviewPage() {
               type="button"
               size="xs"
               onClick={() => setCorrectionOpen(true)}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
             >
               <Send className="size-3 mr-1.5" /> Request Correction
             </Button>
@@ -679,7 +702,7 @@ export default function MeAttendanceOverviewPage() {
                   type="button"
                   size="sm"
                   onClick={() => setCorrectionOpen(true)}
-                  className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs"
+                  className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
                 >
                   Submit Correction
                 </Button>
@@ -747,7 +770,7 @@ export default function MeAttendanceOverviewPage() {
             </div>
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground flex items-center gap-1">
-                <MapPin className="size-3 text-[#8559CF]" /> Verification
+                <MapPin className="size-3 text-primary" /> Verification
               </span>
               <span className="font-medium text-foreground">Browser Geolocation (if granted)</span>
             </div>
@@ -763,7 +786,7 @@ export default function MeAttendanceOverviewPage() {
               onClick={() => (verifyDialog === "in" ? checkInMutation.mutate() : checkOutMutation.mutate())}
               className={
                 verifyDialog === "in"
-                  ? "bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+                  ? "bg-primary hover:bg-primary/90 text-primary-foreground"
                   : "bg-rose-600 hover:bg-rose-700 text-white"
               }
             >
@@ -835,7 +858,7 @@ export default function MeAttendanceOverviewPage() {
               size="sm"
               disabled={!correctionForm.reason.trim() || correctionMutation.isPending}
               onClick={() => correctionMutation.mutate()}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {correctionMutation.isPending && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
               Submit Request

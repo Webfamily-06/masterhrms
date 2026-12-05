@@ -231,8 +231,12 @@ function initSocket(server, allowedOrigins) {
             };
             next();
         }
-        catch {
-            next(new Error("Workspace authentication required"));
+        catch (err) {
+            const msg = String(err?.message || "Workspace authentication required");
+            if (process.env.NODE_ENV !== "production" && !msg.includes("jwt malformed") && !msg.includes("jwt must be provided")) {
+                console.warn("[WebSocket Auth]", msg);
+            }
+            next(new Error(msg.includes("jwt") ? "Workspace authentication required" : msg));
         }
     });
     ioInstance.on("connection", (socket) => {

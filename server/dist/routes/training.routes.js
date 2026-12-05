@@ -4,7 +4,9 @@ exports.trainingRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 exports.trainingRouter = (0, express_1.Router)();
+exports.trainingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // GET /api/training/courses (List courses)
 exports.trainingRouter.get("/courses", auth_1.requireAuth, async (req, res) => {
     try {

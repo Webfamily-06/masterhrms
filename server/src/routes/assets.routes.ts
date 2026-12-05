@@ -1,6 +1,7 @@
-import { Router, Response, Request } from "express";
-import { prisma } from "../prisma";
+import { Router, Response, Request, NextFunction } from "express";
+import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/addons";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
@@ -17,7 +18,7 @@ export const assetsRouter = Router();
 const handlePublicAssetTagLookup = async (req: Request, res: Response) => {
   try {
     const { assetTag } = req.params;
-    const asset = await prisma.asset.findFirst({
+    const asset = await rawPrisma.asset.findFirst({
       where: { assetTag },
       include: {
         categoryRel: { select: { name: true, icon: true, prefix: true } },
@@ -61,7 +62,7 @@ assetsRouter.get("/tag/:assetTag", handlePublicAssetTagLookup);
 assetsRouter.get("/tags/:assetTag", handlePublicAssetTagLookup);
 
 // All subsequent routes require Tenant Auth and Asset Management Add-on entitlement
-assetsRouter.use(requireAuth);
+assetsRouter.use(requireAuth, resolveTenantContext);
 assetsRouter.use(requireAddon("asset-management"));
 
 /**
@@ -411,12 +412,15 @@ assetsRouter.post("/", async (req: AuthRequest, res: Response) => {
 });
 
 // GET /api/addons/assets/:id - Fetch single asset details
-assetsRouter.get("/:id", async (req: AuthRequest, res: Response) => {
+assetsRouter.get("/:id", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  if (["requests", "disposals", "reports", "activity"].includes(req.params.id)) {
+    return next();
+  }
   try {
     const tenantId = req.user?.tenantId!;
     const { id } = req.params;
 
-    const asset = await prisma.asset.findFirst({
+    const asset = await rawPrisma.asset.findFirst({
       where: { id, tenantId },
       include: {
         categoryRel: true,

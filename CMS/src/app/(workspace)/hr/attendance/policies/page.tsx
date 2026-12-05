@@ -39,8 +39,10 @@ import {
   Trash2,
   LayoutGrid,
   Loader2,
+  MapPin,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { PageHeader } from "@/components/ui/page-header";
 import { toast } from "sonner";
 
 interface PolicyItem {
@@ -125,6 +127,32 @@ export default function HrAttendancePoliciesPage() {
   const startRow = filtered.length === 0 ? 0 : (page - 1) * limit + 1;
   const endRow = Math.min(page * limit, filtered.length);
 
+  // Branch Geofence Locations (HumaniZen 08.12-08.13)
+  const { data: branchLocations = [], refetch: refetchLocations } = useQuery<any[]>({
+    queryKey: ["hr-attendance-geofence-locations"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/api/v1/figma-suite/attendance/locations");
+        return res?.locations || res?.data?.locations || [];
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  const updateLocationMutation = useMutation({
+    mutationFn: async (loc: { branchId: string; geofenceRadius: number; allowedMethods: Record<string, boolean> }) =>
+      api.put(`/api/v1/figma-suite/attendance/locations/${loc.branchId}`, {
+        geofenceRadius: loc.geofenceRadius,
+        allowedMethods: loc.allowedMethods,
+      }),
+    onSuccess: () => {
+      toast.success("Location geofence & check-in methods saved");
+      refetchLocations();
+    },
+    onError: (err: any) => toast.error(err?.message || "Failed to update location geofence"),
+  });
+
   // Mutations
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -208,25 +236,23 @@ export default function HrAttendancePoliciesPage() {
   };
 
   return (
-    <div className="w-full space-y-5 font-sans">
-      {/* ── Page Header (Matches Screenshot 3) ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Attendance Policies</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Manage attendance rules and policies for your organization.
-          </p>
-        </div>
-        {!isEmployeePortal && (
-          <Button
-            onClick={openCreate}
-            className="h-9 px-4 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
-          >
-            <Plus className="h-4 w-4" />
-            Add Attendance Policy
-          </Button>
-        )}
-      </div>
+    <div className="w-full min-w-0 space-y-6">
+      <PageHeader
+        title="Attendance Policies"
+        description="Manage attendance rules and policies for your organization."
+        actions={
+          !isEmployeePortal ? (
+            <Button
+              onClick={openCreate}
+              variant="primary"
+              className="h-9 px-4 gap-1.5 text-xs font-semibold shadow-xs"
+            >
+              <Plus className="h-4 w-4" />
+              Add Attendance Policy
+            </Button>
+          ) : undefined
+        }
+      />
 
       {/* ── 4 KPI Cards Row ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -268,7 +294,7 @@ export default function HrAttendancePoliciesPage() {
         <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-muted-foreground">Avg Overtime Rate</p>
-            <p className="text-2xl font-bold text-foreground mt-1">${avgOvertimeRate.toFixed(2)}</p>
+            <p className="text-2xl font-bold text-foreground mt-1">₹{avgOvertimeRate.toFixed(2)}</p>
             <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-1">Per hour</p>
           </div>
           <div className="h-11 w-11 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
@@ -313,7 +339,7 @@ export default function HrAttendancePoliciesPage() {
                 className={cn(
                   "inline-flex items-center gap-1.5 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer",
                   active
-                    ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 font-semibold"
+                    ? "border-primary text-primary font-semibold"
                     : "border-transparent text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -322,7 +348,7 @@ export default function HrAttendancePoliciesPage() {
                 <span
                   className={cn(
                     "px-1.5 py-0.5 rounded-full text-[10px] font-semibold",
-                    active ? "bg-emerald-500 text-white" : "bg-muted text-muted-foreground"
+                    active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
                   )}
                 >
                   {tab.count}
@@ -448,7 +474,7 @@ export default function HrAttendancePoliciesPage() {
                     <DollarSign className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
                     <div>
                       <p className="font-bold text-foreground">
-                        ${Number(policy.overtimeRatePerHour ?? 150).toFixed(2)}/hr
+                        ₹{Number(policy.overtimeRatePerHour ?? 150).toFixed(2)}/hr
                       </p>
                       <p className="text-[11px] text-muted-foreground">Overtime Rate</p>
                     </div>
@@ -534,7 +560,94 @@ export default function HrAttendancePoliciesPage() {
         </div>
       </div>
 
-      {/* ── Modal: Add / Edit Attendance Policy (Matches Screenshot 4) ── */}
+      {/* ── Work Locations & Geofence Radius Control (HumaniZen 08.12–08.13) ── */}
+      {branchLocations.length > 0 && (
+        <div className="rounded-xl border border-border/80 bg-card p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-primary" /> Work Locations &amp; Geofence Radius (50m – 1 km)
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Configure branch check-in radius and allowed verification methods (Face ID, QR Code, GPS, Web).
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {branchLocations.map((loc: any) => {
+              const radius = Number(loc.geofenceRadius || 150);
+              const methods = loc.allowedMethods || { faceId: true, qr: true, gps: true, web: true };
+              return (
+                <div key={loc.id} className="rounded-xl border border-border/80 bg-muted/20 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-bold text-foreground">{loc.name}</p>
+                      <p className="text-[11px] text-muted-foreground truncate max-w-[200px]">{loc.address || "Office Site"}</p>
+                    </div>
+                    <Badge variant="outline" className="text-[11px] font-mono">{radius} m</Badge>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px] text-muted-foreground">
+                      <span>50 m</span>
+                      <span>Geofence Radius</span>
+                      <span>1,000 m</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={50}
+                      max={1000}
+                      step={25}
+                      defaultValue={radius}
+                      onMouseUp={(e) =>
+                        updateLocationMutation.mutate({
+                          branchId: loc.id,
+                          geofenceRadius: Number((e.target as HTMLInputElement).value),
+                          allowedMethods: methods,
+                        })
+                      }
+                      onTouchEnd={(e) =>
+                        updateLocationMutation.mutate({
+                          branchId: loc.id,
+                          geofenceRadius: Number((e.target as HTMLInputElement).value),
+                          allowedMethods: methods,
+                        })
+                      }
+                      className="w-full accent-primary cursor-pointer"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[
+                      { k: "faceId", label: "Face ID" },
+                      { k: "qr", label: "QR" },
+                      { k: "gps", label: "GPS" },
+                      { k: "web", label: "Web" },
+                    ].map((m) => (
+                      <button
+                        key={m.k}
+                        type="button"
+                        onClick={() =>
+                          updateLocationMutation.mutate({
+                            branchId: loc.id,
+                            geofenceRadius: radius,
+                            allowedMethods: { ...methods, [m.k]: !methods[m.k] },
+                          })
+                        }
+                        className={`px-2 py-1 rounded-md border text-[10px] font-semibold transition-colors ${
+                          methods[m.k]
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border text-muted-foreground"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <Dialog open={formOpen} onOpenChange={(o) => !o && setFormOpen(false)}>
         <DialogContent className="sm:max-w-md p-6">
           <DialogHeader>

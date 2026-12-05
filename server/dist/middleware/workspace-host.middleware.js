@@ -4,6 +4,17 @@ exports.workspaceHostMiddleware = workspaceHostMiddleware;
 const workspace_host_1 = require("../lib/workspace-host");
 const prisma_1 = require("../prisma");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const ALLOWED_TENANT_CMS_READ_PATTERNS = [
+    "/api/cms/pages/system-platform-settings",
+    "/api/cms/pages/system-addons-catalog",
+    "/api/cms/pages/system-monetization-plans",
+];
+const TENANT_INTERNAL_CMS_STATE_RE = /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-(purchased-addons-v2|ai-keys|employee-passports|performance-reviews|hardware-assets|approval-workflows|salary-settings|invoice-settings|custom-fields)$/;
+function isAllowedTenantCmsRead(method, rawPath) {
+    if (method !== "GET" && method !== "HEAD")
+        return false;
+    return ALLOWED_TENANT_CMS_READ_PATTERNS.includes(rawPath) || TENANT_INTERNAL_CMS_STATE_RE.test(rawPath);
+}
 /**
  * Middleware: Resolves incoming Host header to either:
  *  - Public / Root site
@@ -43,12 +54,7 @@ async function workspaceHostMiddleware(req, res, next) {
             }
             // CMS TENANT-HOST ISOLATION:
             // Allow read-only workspace config/catalog reads consumed by tenant UI (DEFECT-012); block all other /api/cms/*
-            const isAllowedTenantCmsRead = (req.method === "GET" || req.method === "HEAD") &&
-                (rawPath === "/api/cms/pages/system-platform-settings" ||
-                    rawPath === "/api/cms/pages/system-addons-catalog" ||
-                    rawPath === "/api/cms/pages/system-monetization-plans" ||
-                    /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-purchased-addons-v2$/.test(rawPath));
-            if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead) {
+            if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead(req.method, rawPath)) {
                 return res.status(404).json({
                     error: "Not Found",
                     code: "NOT_FOUND",
@@ -171,12 +177,7 @@ async function workspaceHostMiddleware(req, res, next) {
                 });
             }
             // CMS CUSTOM-DOMAIN ISOLATION:
-            const isAllowedCustomDomainCmsRead = (req.method === "GET" || req.method === "HEAD") &&
-                (rawPath === "/api/cms/pages/system-platform-settings" ||
-                    rawPath === "/api/cms/pages/system-addons-catalog" ||
-                    rawPath === "/api/cms/pages/system-monetization-plans" ||
-                    /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-purchased-addons-v2$/.test(rawPath));
-            if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedCustomDomainCmsRead) {
+            if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead(req.method, rawPath)) {
                 return res.status(404).json({
                     error: "Not Found",
                     code: "NOT_FOUND",
@@ -218,12 +219,7 @@ async function workspaceHostMiddleware(req, res, next) {
                         });
                     }
                     // CMS CUSTOM-DOMAIN ISOLATION:
-                    const isAllowedCustomCms1 = (req.method === "GET" || req.method === "HEAD") &&
-                        (rawPath === "/api/cms/pages/system-platform-settings" ||
-                            rawPath === "/api/cms/pages/system-addons-catalog" ||
-                            rawPath === "/api/cms/pages/system-monetization-plans" ||
-                            /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-purchased-addons-v2$/.test(rawPath));
-                    if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedCustomCms1) {
+                    if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead(req.method, rawPath)) {
                         return res.status(404).json({
                             error: "Not Found",
                             code: "NOT_FOUND",
@@ -293,12 +289,7 @@ async function workspaceHostMiddleware(req, res, next) {
                         });
                     }
                     // CMS CUSTOM-DOMAIN ISOLATION:
-                    const isAllowedCustomCms1 = (req.method === "GET" || req.method === "HEAD") &&
-                        (rawPath === "/api/cms/pages/system-platform-settings" ||
-                            rawPath === "/api/cms/pages/system-addons-catalog" ||
-                            rawPath === "/api/cms/pages/system-monetization-plans" ||
-                            /^\/api\/cms\/pages\/tenant-[a-z0-9-]+-purchased-addons-v2$/.test(rawPath));
-                    if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedCustomCms1) {
+                    if ((rawPath === "/api/cms" || rawPath.startsWith("/api/cms/")) && !isAllowedTenantCmsRead(req.method, rawPath)) {
                         return res.status(404).json({
                             error: "Not Found",
                             code: "NOT_FOUND",

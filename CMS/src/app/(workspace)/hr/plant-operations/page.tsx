@@ -77,7 +77,7 @@ export default function HrPlantOperationsPage() {
   });
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="Plant Operations — Visitor Gate, Canteen & Uniform / PPE"
         description="Manage factory visitor safety gate passes, subsidized canteen meal payroll deductions, and worker uniform / PPE renewal schedules."

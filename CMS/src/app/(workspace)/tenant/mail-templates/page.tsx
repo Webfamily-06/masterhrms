@@ -253,7 +253,12 @@ export default function TenantMailTemplatesPage() {
   }
 
   const renderedPreviewHtml = useMemo(() => {
-    return substituteUniversalEmailVars(current?.html_body || "", effectiveSampleVars);
+    const html = substituteUniversalEmailVars(current?.html_body || "", effectiveSampleVars);
+    // Keep same-origin assets relative/origin-matched inside preview iframe so multi-tenant subdomains do not trigger CSP noise
+    if (typeof window !== "undefined" && window.location?.origin) {
+      return html.replace(/https?:\/\/localhost:3000\//gi, `${window.location.origin}/`);
+    }
+    return html.replace(/https?:\/\/localhost:3000\//gi, "/");
   }, [current?.html_body, effectiveSampleVars]);
 
   const renderedPreviewSubject = useMemo(() => {
@@ -301,18 +306,18 @@ export default function TenantMailTemplatesPage() {
       case "Calendar":
         return "bg-amber-500/10 text-amber-600 border border-amber-500/20";
       case "Tasks":
-        return "bg-indigo-500/10 text-indigo-600 border border-indigo-500/20";
+        return "bg-primary/10 text-primary border border-primary/20";
       case "Invoices":
         return "bg-sky-500/10 text-sky-600 border border-sky-500/20";
       case "Payroll":
-        return "bg-purple-500/10 text-purple-600 border border-purple-500/20";
+        return "bg-sky-500/10 text-sky-600 border border-sky-500/20";
       default:
         return "bg-primary/10 text-primary border border-primary/20";
     }
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="Mail Templates"
         description="Manage and customize organization-wide HTML email templates for HR workflows, Calendar, Tasks, Invoices, and Payroll."

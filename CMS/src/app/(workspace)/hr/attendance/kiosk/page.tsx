@@ -359,36 +359,48 @@ export default function ShopFloorKioskModePage() {
             <CardHeader>
               <CardTitle className="text-base font-semibold">Terminal &amp; Employee Punch</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-medium block mb-1">Active Terminal *</label>
-                  <select
-                    value={selectedKioskId}
-                    onChange={(e) => setSelectedKioskId(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                  >
-                    {kiosks.map((k) => (
-                      <option key={k.id} value={k.id}>
-                        {k.name} ({k.kioskCode})
-                      </option>
-                    ))}
-                  </select>
+            <form onSubmit={(e) => e.preventDefault()} autoComplete="off">
+              <input
+                type="text"
+                name="username"
+                autoComplete="username"
+                value={selectedKioskId}
+                readOnly
+                tabIndex={-1}
+                aria-hidden="true"
+                className="sr-only"
+              />
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-medium block mb-1">Active Terminal *</label>
+                    <select
+                      value={selectedKioskId}
+                      onChange={(e) => setSelectedKioskId(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                    >
+                      {kiosks.map((k) => (
+                        <option key={k.id} value={k.id}>
+                          {k.name} ({k.kioskCode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium block mb-1">Kiosk Unlock PIN *</label>
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      minLength={4}
+                      maxLength={6}
+                      value={kioskPin}
+                      onChange={(e) => setKioskPin(e.target.value)}
+                      placeholder="4–6 digit PIN"
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="text-xs font-medium block mb-1">Kiosk Unlock PIN *</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={4}
-                    maxLength={6}
-                    value={kioskPin}
-                    onChange={(e) => setKioskPin(e.target.value)}
-                    placeholder="4–6 digit PIN"
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono"
-                  />
-                </div>
-              </div>
 
               <div>
                 <label className="text-xs font-medium block mb-1">Employee Code / Quick Select *</label>
@@ -446,7 +458,8 @@ export default function ShopFloorKioskModePage() {
                   </div>
                 </Alert>
               )}
-            </CardContent>
+              </CardContent>
+            </form>
           </Card>
         </div>
       )}

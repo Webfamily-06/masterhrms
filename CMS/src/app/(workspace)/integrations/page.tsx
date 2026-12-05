@@ -479,7 +479,7 @@ export default function WooCommerceSettingsPage() {
                   disabled={syncProductsMutation.isPending}
                   className="text-xs"
                 >
-                  <ArrowDownLeft className="h-3.5 w-3.5 mr-1.5" /> Pull Products (Woo → POS)
+                  <ArrowDownLeft className="h-3.5 w-3.5 mr-1.5" /> Pull Products (Woo â†’ POS)
                 </Button>
                 <Button
                   variant="outline"
@@ -487,7 +487,7 @@ export default function WooCommerceSettingsPage() {
                   disabled={syncProductsMutation.isPending}
                   className="text-xs"
                 >
-                  <ArrowUpRight className="h-3.5 w-3.5 mr-1.5" /> Push Products (POS → Woo)
+                  <ArrowUpRight className="h-3.5 w-3.5 mr-1.5" /> Push Products (POS â†’ Woo)
                 </Button>
                 <Button
                   variant="outline"
@@ -637,12 +637,14 @@ export default function WooCommerceSettingsPage() {
                 <span className="text-[11px] text-muted-foreground">Your site URL with no trailing slash (e.g. https://jagantraders.com).</span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <form onSubmit={(e) => { e.preventDefault(); saveMutation.mutate(); }} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <input type="text" name="username" autoComplete="username" value={form.consumer_key || form.store_url || "woocommerce"} readOnly tabIndex={-1} aria-hidden="true" className="sr-only" />
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold">Consumer key</Label>
                   <div className="relative">
                     <Key className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
+                      autoComplete="off"
                       value={form.consumer_key}
                       onChange={(e) => setForm({ ...form, consumer_key: e.target.value })}
                       placeholder="ck_..."
@@ -658,6 +660,7 @@ export default function WooCommerceSettingsPage() {
                     <Lock className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                       type={showConsumerSecret ? "text" : "password"}
+                      autoComplete="new-password"
                       value={form.consumer_secret}
                       onChange={(e) => setForm({ ...form, consumer_secret: e.target.value })}
                       placeholder="cs_..."
@@ -673,12 +676,15 @@ export default function WooCommerceSettingsPage() {
                     </button>
                   </div>
                 </div>
+              </form>
 
+              <form onSubmit={(e) => { e.preventDefault(); saveMutation.mutate(); }} className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold">WordPress username (Optional)</Label>
                   <div className="relative">
                     <User className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
+                      autoComplete="username"
                       value={form.wp_username}
                       onChange={(e) => setForm({ ...form, wp_username: e.target.value })}
                       placeholder="e.g. admin"
@@ -694,6 +700,7 @@ export default function WooCommerceSettingsPage() {
                     <ShieldCheck className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                       type={showWpPassword ? "text" : "password"}
+                      autoComplete="new-password"
                       value={form.wp_app_password}
                       onChange={(e) => setForm({ ...form, wp_app_password: e.target.value })}
                       placeholder="xxxx xxxx xxxx xxxx"
@@ -709,7 +716,7 @@ export default function WooCommerceSettingsPage() {
                     </button>
                   </div>
                 </div>
-              </div>
+              </form>
 
               <div className="flex items-center gap-3 pt-2">
                 <Button
@@ -851,7 +858,7 @@ export default function WooCommerceSettingsPage() {
                   <Key className="h-4 w-4 text-primary" /> Getting API keys
                 </div>
                 <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-                  <li>In WooCommerce: <span className="text-foreground font-medium">WooCommerce → Settings → Advanced → REST API</span>.</li>
+                  <li>In WooCommerce: <span className="text-foreground font-medium">WooCommerce â†’ Settings â†’ Advanced â†’ REST API</span>.</li>
                   <li>Add key, choose <span className="text-foreground font-medium">Read/Write</span>, then copy <span className="text-foreground font-medium">Consumer key</span> and <span className="text-foreground font-medium">Consumer secret</span>.</li>
                   <li>Store URL: your site URL with no trailing slash (e.g. <code className="bg-muted px-1.5 py-0.5 rounded text-[11px] font-mono">https://yoursite.com</code>).</li>
                 </ul>
@@ -867,7 +874,7 @@ export default function WooCommerceSettingsPage() {
                 </p>
                 <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
                   <li>When syncing products or stock, Stocky can attach product images: it first searches the WordPress Media Library for an existing image by filename; if not found, it uploads the image via the WordPress API.</li>
-                  <li>Use a WordPress user that can manage media (e.g. Administrator). Create an Application Password in WordPress: <span className="text-foreground font-medium">Users → Profile (or your user) → Application Passwords</span> — add a new one and paste it here.</li>
+                  <li>Use a WordPress user that can manage media (e.g. Administrator). Create an Application Password in WordPress: <span className="text-foreground font-medium">Users â†’ Profile (or your user) â†’ Application Passwords</span> â€” add a new one and paste it here.</li>
                   <li>If you leave these blank, sync still works for all data (products, stock, categories, brands, customers, orders); only product image attachment (search/upload) is skipped.</li>
                 </ul>
               </div>
@@ -890,7 +897,7 @@ export default function WooCommerceSettingsPage() {
                   <RefreshCw className="h-4 w-4 text-primary" /> Manual sync (on demand)
                 </div>
                 <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-                  <li>Sync works in both directions: Stocky → WooCommerce and WooCommerce → Stocky.</li>
+                  <li>Sync works in both directions: Stocky â†’ WooCommerce and WooCommerce â†’ Stocky.</li>
                   <li>Manual sync is available in all WooCommerce tabs (Products, Stock, etc.); use the sync actions in each tab to run sync on demand.</li>
                 </ul>
               </div>
@@ -910,7 +917,7 @@ export default function WooCommerceSettingsPage() {
                   * * * * * cd /path/to/your/app && php artisan schedule:run &gt;&gt; /dev/null 2&gt;&amp;1
                 </div>
                 <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-                  <li>You can also run it on demand from the terminal: <code className="bg-muted px-1.5 py-0.5 rounded text-[11px] font-mono">php artisan woocommerce:sync --scope=products|stock|all</code> — add <code className="bg-muted px-1.5 py-0.5 rounded text-[11px] font-mono">--only-unsynced</code> to push only products not yet linked to WooCommerce.</li>
+                  <li>You can also run it on demand from the terminal: <code className="bg-muted px-1.5 py-0.5 rounded text-[11px] font-mono">php artisan woocommerce:sync --scope=products|stock|all</code> â€” add <code className="bg-muted px-1.5 py-0.5 rounded text-[11px] font-mono">--only-unsynced</code> to push only products not yet linked to WooCommerce.</li>
                 </ul>
               </div>
 
@@ -951,7 +958,7 @@ export default function WooCommerceSettingsPage() {
             </Card>
             <Card className="border border-border shadow-sm">
               <CardContent className="p-4 space-y-1">
-                <span className="text-xs text-muted-foreground">WooCommerce → POS</span>
+                <span className="text-xs text-muted-foreground">WooCommerce â†’ POS</span>
                 <div className="text-xl font-bold text-foreground">Imported / Catalog</div>
               </CardContent>
             </Card>
@@ -975,7 +982,7 @@ export default function WooCommerceSettingsPage() {
                 disabled={syncProductsMutation.isPending}
                 className="text-xs"
               >
-                <ArrowDownLeft className="h-3.5 w-3.5 mr-1" /> Pull (Woo → POS)
+                <ArrowDownLeft className="h-3.5 w-3.5 mr-1" /> Pull (Woo â†’ POS)
               </Button>
               <Button
                 size="sm"
@@ -984,7 +991,7 @@ export default function WooCommerceSettingsPage() {
                 disabled={syncProductsMutation.isPending}
                 className="text-xs"
               >
-                <ArrowUpRight className="h-3.5 w-3.5 mr-1" /> Push (POS → Woo)
+                <ArrowUpRight className="h-3.5 w-3.5 mr-1" /> Push (POS â†’ Woo)
               </Button>
               <Button
                 size="sm"

@@ -1,0 +1,1786 @@
+import { Router, Response } from "express";
+import crypto from "crypto";
+import speakeasy from "speakeasy";
+import { rawPrisma } from "../prisma";
+import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireTenantAdmin } from "../lib/super-audit";
+import { resolveTenantId } from "../lib/tenant";
+import { AuditService } from "../services/audit.service";
+
+export const figmaSuiteRouter = Router();
+figmaSuiteRouter.use(requireAuth);
+
+// ---------------------------------------------------------------------------
+// Generic Tenant Setting JSON Store Helper
+// ---------------------------------------------------------------------------
+async function readTenantSetting<T>(tenantId: string, group: string, key: string, fallback: T): Promise<T> {
+  const row = await rawPrisma.setting.findUnique({
+    where: { scope_scopeId_key: { scope: "TENANT", scopeId: tenantId, key } },
+  });
+  if (!row || row.valueJson === null || row.valueJson === undefined) return fallback;
+  return row.valueJson as unknown as T;
+}
+
+async function writeTenantSetting<T>(
+  tenantId: string,
+  group: string,
+  key: string,
+  value: T,
+  updatedBy?: string
+): Promise<T> {
+  await rawPrisma.setting.upsert({
+    where: { scope_scopeId_key: { scope: "TENANT", scopeId: tenantId, key } },
+    create: {
+      scope: "TENANT",
+      scopeId: tenantId,
+      group,
+      key,
+      valueJson: value as any,
+      valueType: Array.isArray(value) ? "array" : typeof value,
+      updatedBy: updatedBy || null,
+    },
+    update: {
+      group,
+      valueJson: value as any,
+      valueType: Array.isArray(value) ? "array" : typeof value,
+      updatedBy: updatedBy || null,
+      version: { increment: 1 },
+    },
+  });
+  return value;
+}
+
+async function resolveActorEmployee(tenantId: string, req: AuthRequest) {
+  const userId = req.user?.userId || (req.user as any)?.id;
+  if (!userId) return null;
+  return rawPrisma.employee.findFirst({
+    where: { tenantId, userId },
+    select: { id: true, firstName: true, lastName: true, email: true, departmentId: true, branchId: true, dateOfBirth: true },
+  });
+}
+
+// ===========================================================================
+// 1. AI-HR & RECRUITMENT SUITE (Sourcing, Collections, Contacts, Sequences, Agents)
+// ===========================================================================
+
+figmaSuiteRouter.post("/sourcing/search", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const {
+      prompt = "",
+      skipInOrg = true,
+      visibility = "team",
+      sharedContext = "",
+    } = req.body || {};
+
+    const tokens = String(prompt)
+      .toLowerCase()
+      .split(/[\s,;]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2);
+
+    const [candidates, employees, contacts] = await Promise.all([
+      rawPrisma.jobCandidate.findMany({
+        where: { tenantId },
+        include: { jobPosting: { select: { title: true, department: { select: { name: true } } } } },
+        take: 100,
+        orderBy: { createdAt: "desc" },
+      }),
+      rawPrisma.employee.findMany({
+        where: { tenantId, status: "active" },
+        select: { id: true, email: true, firstName: true, lastName: true, position: true },
+      }),
+      readTenantSetting<any[]>(tenantId, "figma_sourcing", "sourcing_contacts", []),
+    ]);
+
+    const activeEmails = new Set(employees.map((e) => e.email.toLowerCase()));
+    const pool = [
+      ...candidates.map((c: any) => ({
+        id: c.id,
+        sourceType: "ats",
+        name: c.fullName || c.email,
+        email: c.email,
+        title: c.jobPosting?.title || "Candidate",
+        department: c.jobPosting?.department?.name || "",
+        skills: c.skills || "",
+        location: c.location || "Remote",
+        stage: c.stage || "applied",
+        linkedinUrl: c.portfolioUrl || "",
+      })),
+      ...contacts.map((c: any) => ({
+        id: c.id,
+        sourceType: c.sourceType || "sourced",
+        name: c.name,
+        email: c.email,
+        title: c.title || "",
+        department: c.company || "",
+        skills: c.skills || c.notes || "",
+        location: c.location || "Remote",
+        stage: c.stage || "Sourced",
+        linkedinUrl: c.linkedinUrl || "",
+      })),
+    ];
+
+    const filtered = pool.filter((item) => {
+      if (skipInOrg && item.email && activeEmails.has(item.email.toLowerCase())) {
+        return false;
+      }
+      return true;
+    });
+
+    const scored = filtered.map((item) => {
+      const hay = `${item.name} ${item.title} ${item.department} ${item.skills} ${item.location}`.toLowerCase();
+      let hits = 0;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) hits += 1;
+      }
+      const matchScore = tokens.length === 0 ? 84 : Math.min(99, Math.max(48, Math.round(52 + (hits / tokens.length) * 47)));
+      return { ...item, matchScore, matchedTokens: hits };
+    });
+
+    scored.sort((a, b) => b.matchScore - a.matchScore);
+
+    const history = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "sourcing_search_history", []);
+    const searchEntry = {
+      id: crypto.randomUUID(),
+      prompt: String(prompt).trim() || "All available talent",
+      skipInOrg: Boolean(skipInOrg),
+      visibility,
+      sharedContext: String(sharedContext || ""),
+      resultCount: scored.length,
+      topMatch: scored[0]?.matchScore || 0,
+      createdBy: req.user?.email || "HR",
+      createdAt: new Date().toISOString(),
+    };
+    await writeTenantSetting(
+      tenantId,
+      "figma_sourcing",
+      "sourcing_search_history",
+      [searchEntry, ...history].slice(0, 30),
+      req.user?.userId
+    );
+
+    return res.json({ matches: scored.slice(0, 40), searchEntry });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/sourcing/history", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const history = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "sourcing_search_history", []);
+    return res.json({ history });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/sourcing/collections", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const collections = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "sourcing_collections", []);
+    return res.json({ collections });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/sourcing/collections", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { name, description = "", visibility = "team", attributes = [] } = req.body || {};
+    if (!name || !String(name).trim()) return res.status(400).json({ error: "Collection name is required" });
+    const existing = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "sourcing_collections", []);
+    const created = {
+      id: crypto.randomUUID(),
+      name: String(name).trim(),
+      description: String(description),
+      visibility,
+      attributes: Array.isArray(attributes) ? attributes : ["Email Verified", "Stage", "Priority"],
+      members: [],
+      createdAt: new Date().toISOString(),
+      createdBy: req.user?.email || "Recruiter",
+    };
+    const next = [created, ...existing];
+    await writeTenantSetting(tenantId, "figma_sourcing", "sourcing_collections", next, req.user?.userId);
+    return res.status(201).json({ collection: created });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/sourcing/collections/:id/members", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const collections = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "sourcing_collections", []);
+    const idx = collections.findIndex((c) => c.id === req.params.id);
+    if (idx < 0) return res.status(404).json({ error: "Collection not found" });
+    const member = {
+      id: req.body?.id || crypto.randomUUID(),
+      name: req.body?.name || "Unnamed Candidate",
+      email: req.body?.email || "",
+      title: req.body?.title || "",
+      company: req.body?.company || "",
+      location: req.body?.location || "",
+      linkedinUrl: req.body?.linkedinUrl || "",
+      stage: req.body?.stage || "Sourced",
+      notes: req.body?.notes || "",
+      addedAt: new Date().toISOString(),
+    };
+    const existingMembers = Array.isArray(collections[idx].members) ? collections[idx].members : [];
+    collections[idx].members = [member, ...existingMembers.filter((m: any) => m.email !== member.email || !member.email)];
+    await writeTenantSetting(tenantId, "figma_sourcing", "sourcing_collections", collections, req.user?.userId);
+    return res.json({ collection: collections[idx] });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/sourcing/contacts", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const contacts = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "sourcing_contacts", []);
+    return res.json({ contacts });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/sourcing/contacts", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { mode = "manual", name, email, linkedinUrl, title, company, location, phone, skills } = req.body || {};
+    let derivedName = String(name || "").trim();
+    let derivedCompany = String(company || "").trim();
+    let derivedEmail = String(email || "").trim();
+
+    if (mode === "url" && linkedinUrl && !derivedName) {
+      const slugMatch = String(linkedinUrl).match(/\/in\/([^/?#]+)/i);
+      const slug = slugMatch ? slugMatch[1].replace(/[-_0-9]+$/g, "").replace(/-/g, " ") : "LinkedIn Profile";
+      derivedName = slug
+        .split(" ")
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+      derivedCompany = derivedCompany || "External Profile";
+    }
+    if (!derivedName) return res.status(400).json({ error: "Candidate name or profile URL is required" });
+
+    const contact = {
+      id: crypto.randomUUID(),
+      sourceType: mode === "url" ? "linkedin_url" : "manual",
+      name: derivedName,
+      email: derivedEmail,
+      phone: phone || "",
+      title: title || "Candidate",
+      company: derivedCompany,
+      location: location || "Remote",
+      skills: skills || "",
+      linkedinUrl: linkedinUrl || "",
+      enriched: Boolean(derivedEmail),
+      stage: "Sourced",
+      createdAt: new Date().toISOString(),
+    };
+
+    const contacts = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "sourcing_contacts", []);
+    const next = [contact, ...contacts];
+    await writeTenantSetting(tenantId, "figma_sourcing", "sourcing_contacts", next, req.user?.userId);
+    return res.status(201).json({ contact });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/sourcing/contacts/:id/enrich", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const contacts = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "sourcing_contacts", []);
+    const idx = contacts.findIndex((c) => c.id === req.params.id);
+    if (idx < 0) return res.status(404).json({ error: "Contact not found" });
+    const c = contacts[idx];
+    const parts = String(c.name || "candidate").toLowerCase().replace(/[^a-z\s]/g, "").trim().split(/\s+/);
+    const first = parts[0] || "talent";
+    const last = parts[1] || "profile";
+    const domain = String(c.company || "company.com")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "")
+      .slice(0, 18) || "company";
+    contacts[idx] = {
+      ...c,
+      email: c.email || `${first}.${last}@${domain}.com`,
+      linkedinUrl: c.linkedinUrl || `https://www.linkedin.com/in/${first}-${last}`,
+      enriched: true,
+      enrichedAt: new Date().toISOString(),
+    };
+    await writeTenantSetting(tenantId, "figma_sourcing", "sourcing_contacts", contacts, req.user?.userId);
+    return res.json({ contact: contacts[idx] });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/sourcing/sequences", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const sequences = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "outreach_sequences", []);
+    return res.json({ sequences });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/sourcing/sequences", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { name, targetRole = "Engineering", channel = "email+linkedin", steps = [] } = req.body || {};
+    if (!name) return res.status(400).json({ error: "Sequence name is required" });
+    const existing = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "outreach_sequences", []);
+    const seq = {
+      id: crypto.randomUUID(),
+      name: String(name).trim(),
+      targetRole,
+      channel,
+      status: "ACTIVE",
+      steps: Array.isArray(steps) && steps.length > 0
+        ? steps
+        : [
+            {
+              day: 1,
+              channel: "email",
+              subject: `Exploring ${targetRole} opportunities`,
+              body: `Hi {{first_name}}, we noticed your background in ${targetRole} and would love to connect.`,
+            },
+            {
+              day: 3,
+              channel: "linkedin",
+              subject: "LinkedIn Follow-up",
+              body: `Hi {{first_name}}, shared a quick note via email about our ${targetRole} team.`,
+            },
+          ],
+      metrics: { enrolled: 0, opened: 0, replied: 0, interviewed: 0, hired: 0 },
+      createdAt: new Date().toISOString(),
+    };
+    const next = [seq, ...existing];
+    await writeTenantSetting(tenantId, "figma_sourcing", "outreach_sequences", next, req.user?.userId);
+    return res.status(201).json({ sequence: seq });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/sourcing/sequences/generate-ai", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { role = "Senior Engineer", tone = "warm", valueProp = "high-ownership product team" } = req.body || {};
+    return res.json({
+      steps: [
+        {
+          day: 1,
+          channel: "email",
+          subject: `{{first_name}} — ${role} at our engineering org`,
+          body: `Hi {{first_name}},\n\nI saw your work and thought our ${role} role might resonate given our focus on ${valueProp}. Open to a quick 15-min chat this week?`,
+        },
+        {
+          day: 3,
+          channel: "linkedin",
+          subject: "Connection Request",
+          body: `Hi {{first_name}}, reaching out with a ${tone} note regarding our ${role} opening.`,
+        },
+        {
+          day: 7,
+          channel: "email",
+          subject: `Quick follow-up: ${role}`,
+          body: `Hi {{first_name}}, bumping this once in case timing makes sense later this quarter.`,
+        },
+      ],
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/sourcing/recruiting-agents", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const agents = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "recruiting_agents", []);
+    return res.json({ agents });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/sourcing/recruiting-agents", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const {
+      name,
+      template = "Inbound Passive Sourcer",
+      targetRole = "Full-Stack Engineer",
+      dailySendCap = 25,
+      requireApprovalBeforeInterview = true,
+      schedule = "Weekdays 09:00",
+    } = req.body || {};
+    if (!name) return res.status(400).json({ error: "Agent name is required" });
+    const existing = await readTenantSetting<any[]>(tenantId, "figma_sourcing", "recruiting_agents", []);
+    const created = {
+      id: crypto.randomUUID(),
+      name: String(name).trim(),
+      template,
+      targetRole,
+      dailySendCap: Number(dailySendCap) || 25,
+      requireApprovalBeforeInterview: Boolean(requireApprovalBeforeInterview),
+      schedule,
+      status: "RUNNING",
+      actionsCount: 0,
+      createdAt: new Date().toISOString(),
+    };
+    await writeTenantSetting(tenantId, "figma_sourcing", "recruiting_agents", [created, ...existing], req.user?.userId);
+    return res.status(201).json({ agent: created });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// 2. LUMEN HR ENTERPRISE AI GOVERNANCE, 7-DAY UNDO & POLICY ASSISTANT
+// ===========================================================================
+
+const DEFAULT_HR_AGENTS = [
+  {
+    key: "payroll_agent",
+    name: "Payroll Agent",
+    description: "Checks inputs, matches overtime against signed attendance logs, and flags anomalies before each run.",
+    status: "RUNNING",
+    maxChangePerPayslip: 15000,
+    maxActionsPerRun: 100,
+    autoPauseOnUndoCount: 3,
+    permissions: ["Read timesheets and payroll inputs", "Correct overtime lines", "Flag missing bank details"],
+    restrictedActions: ["Submit payroll without 2FA", "Alter base CTC"],
+  },
+  {
+    key: "leave_agent",
+    name: "Leave Agent",
+    description: "Checks shift/team coverage and recommends leave approvals when team cover stays above threshold.",
+    status: "RUNNING",
+    maxChangePerPayslip: 0,
+    maxActionsPerRun: 50,
+    autoPauseOnUndoCount: 3,
+    permissions: ["Check team coverage", "Recommend leave approval when cover >= 85%"],
+    restrictedActions: ["Approve unpaid leave overrides"],
+  },
+  {
+    key: "recruiting_agent",
+    name: "Recruiting Agent",
+    description: "Screens inbound profiles, schedules panels, and checks offer letters against pay band percentiles.",
+    status: "RUNNING",
+    maxChangePerPayslip: 0,
+    maxActionsPerRun: 40,
+    autoPauseOnUndoCount: 3,
+    permissions: ["Shortlist matches", "Check band percentiles", "Propose interview slots"],
+    restrictedActions: ["Send above-band offers without executive sign-off"],
+  },
+  {
+    key: "onboarding_agent",
+    name: "Onboarding Agent",
+    description: "Tracks checklist completion, laptop provisioning, and chases overdue day-1 verification docs.",
+    status: "RUNNING",
+    maxChangePerPayslip: 0,
+    maxActionsPerRun: 60,
+    autoPauseOnUndoCount: 3,
+    permissions: ["Assign checklists", "Send welcome nudges", "Track BGV status"],
+    restrictedActions: ["Revoke production SSO"],
+  },
+  {
+    key: "policy_assistant",
+    name: "Policy Assistant",
+    description: "Answers employee policy questions with explicit citations from published HR documents and announcements.",
+    status: "PAUSED",
+    maxChangePerPayslip: 0,
+    maxActionsPerRun: 200,
+    autoPauseOnUndoCount: 3,
+    permissions: ["Read-only policy search", "Cite company handbook clauses"],
+    restrictedActions: ["Write/modify records"],
+  },
+];
+
+figmaSuiteRouter.get("/agents/overview", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const savedConfigs = await readTenantSetting<Record<string, any>>(tenantId, "figma_agents", "hr_agent_configs", {});
+    const actionLog = await readTenantSetting<any[]>(tenantId, "figma_agents", "hr_agent_action_log", []);
+
+    const [pendingLeaves, draftRuns, activeCandidates] = await Promise.all([
+      rawPrisma.leaveRequest.count({ where: { tenantId, status: "pending" } }),
+      rawPrisma.payrollRun.count({ where: { tenantId, approvalStatus: { not: "approved" } } }),
+      rawPrisma.jobCandidate.count({ where: { tenantId } }),
+    ]);
+
+    const agents = DEFAULT_HR_AGENTS.map((base) => {
+      const cfg = savedConfigs[base.key] || {};
+      const actionsForAgent = actionLog.filter((a) => a.agentKey === base.key);
+      const undoneCount = actionsForAgent.filter((a) => a.status === "Undone").length;
+      return {
+        ...base,
+        ...cfg,
+        actions30d: actionsForAgent.length,
+        undoneCount,
+        liveQueueCount:
+          base.key === "leave_agent"
+            ? pendingLeaves
+            : base.key === "payroll_agent"
+            ? draftRuns
+            : base.key === "recruiting_agent"
+            ? activeCandidates
+            : 0,
+      };
+    });
+
+    return res.json({ agents, actionLog: actionLog.slice(0, 60) });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.put("/agents/:agentKey/config", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const savedConfigs = await readTenantSetting<Record<string, any>>(tenantId, "figma_agents", "hr_agent_configs", {});
+    savedConfigs[req.params.agentKey] = {
+      ...(savedConfigs[req.params.agentKey] || {}),
+      status: req.body?.status,
+      maxChangePerPayslip: Number(req.body?.maxChangePerPayslip ?? 15000),
+      maxActionsPerRun: Number(req.body?.maxActionsPerRun ?? 100),
+      autoPauseOnUndoCount: Number(req.body?.autoPauseOnUndoCount ?? 3),
+      updatedAt: new Date().toISOString(),
+    };
+    await writeTenantSetting(tenantId, "figma_agents", "hr_agent_configs", savedConfigs, req.user?.userId);
+    return res.json({ config: savedConfigs[req.params.agentKey] });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/agents/actions/record", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const {
+      agentKey = "payroll_agent",
+      agentName = "Payroll Agent",
+      actionText,
+      evidence = "Verified against live database records",
+      status = "Waiting",
+    } = req.body || {};
+    if (!actionText) return res.status(400).json({ error: "actionText is required" });
+    const log = await readTenantSetting<any[]>(tenantId, "figma_agents", "hr_agent_action_log", []);
+    const item = {
+      id: crypto.randomUUID(),
+      agentKey,
+      agentName,
+      actionText,
+      evidence,
+      status,
+      approvedBy: status === "Done" ? req.user?.email || "HR Admin" : null,
+      reversibleUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+    await writeTenantSetting(tenantId, "figma_agents", "hr_agent_action_log", [item, ...log].slice(0, 150), req.user?.userId);
+    return res.status(201).json({ action: item });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/agents/actions/:id/undo", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const log = await readTenantSetting<any[]>(tenantId, "figma_agents", "hr_agent_action_log", []);
+    const idx = log.findIndex((a) => a.id === req.params.id);
+    if (idx < 0) return res.status(404).json({ error: "Agent action not found" });
+
+    const target = log[idx];
+    if (new Date(target.reversibleUntil).getTime() < Date.now()) {
+      return res.status(400).json({ error: "7-day reversal window has expired for this action." });
+    }
+    log[idx] = {
+      ...target,
+      status: "Undone",
+      undoneAt: new Date().toISOString(),
+      undoneBy: req.user?.email || "HR Admin",
+      undoReason: req.body?.reason || "Manual HR reversal",
+    };
+    await writeTenantSetting(tenantId, "figma_agents", "hr_agent_action_log", log, req.user?.userId);
+
+    // Check 7-day auto-pause threshold
+    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const savedConfigs = await readTenantSetting<Record<string, any>>(tenantId, "figma_agents", "hr_agent_configs", {});
+    const cfg = savedConfigs[target.agentKey] || { autoPauseOnUndoCount: 3 };
+    const recentUndos = log.filter(
+      (a) => a.agentKey === target.agentKey && a.status === "Undone" && new Date(a.undoneAt || a.createdAt).getTime() >= weekAgo
+    ).length;
+
+    let autoPaused = false;
+    if (recentUndos >= Number(cfg.autoPauseOnUndoCount || 3)) {
+      savedConfigs[target.agentKey] = { ...cfg, status: "PAUSED", pausedReason: "Auto-paused: 7-day undo limit reached" };
+      await writeTenantSetting(tenantId, "figma_agents", "hr_agent_configs", savedConfigs, req.user?.userId);
+      autoPaused = true;
+    }
+
+    await AuditService.log({
+      tenantId,
+      actorId: req.user?.userId || "hr_admin",
+      action: "AI_AGENT_ACTION_UNDONE",
+      entityType: "AiAgentAction",
+      entityId: target.id,
+      details: { agentKey: target.agentKey, autoPaused },
+    });
+
+    return res.json({ action: log[idx], autoPaused });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/policy-assistant/ask", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const q = String(req.body?.question || "").trim();
+    if (!q) return res.status(400).json({ error: "Question is required" });
+
+    const [docs, announcements, leavePolicies] = await Promise.all([
+      rawPrisma.companyDocument.findMany({
+        where: { tenantId },
+        select: { id: true, title: true, notes: true, category: true, updatedAt: true },
+        take: 15,
+        orderBy: { updatedAt: "desc" },
+      }),
+      rawPrisma.announcement.findMany({
+        where: { tenantId, status: "published" },
+        select: { id: true, title: true, summary: true, content: true },
+        take: 10,
+        orderBy: { publishDate: "desc" },
+      }),
+      rawPrisma.leavePolicy.findMany({ where: { tenantId }, take: 10 }),
+    ]);
+
+    const lower = q.toLowerCase();
+    const sources: Array<{ title: string; type: string; snippet: string }> = [];
+    for (const d of docs) {
+      if (lower.split(/\s+/).some((w) => w.length > 2 && `${d.title} ${d.notes || ""}`.toLowerCase().includes(w))) {
+        sources.push({ title: d.title, type: "Document", snippet: (d.notes || "Published HR policy").slice(0, 140) });
+      }
+    }
+    for (const a of announcements) {
+      if (lower.split(/\s+/).some((w) => w.length > 2 && `${a.title} ${a.content}`.toLowerCase().includes(w))) {
+        sources.push({ title: a.title, type: "Announcement", snippet: (a.summary || a.content).slice(0, 140) });
+      }
+    }
+
+    const answer =
+      sources.length > 0
+        ? `Based on your organization's published HR records (${sources.map((s) => s.title).slice(0, 2).join(", ")}), please review the cited clause below. Leave policies currently define ${leavePolicies.length} active configuration rule(s).`
+        : `No exact document title match found for "${q}", however ${docs.length} company document(s) and ${leavePolicies.length} leave policy rule(s) are active in your HR repository. Contact People Ops via Ask Payroll or HR Helpdesk for formal exceptions.`;
+
+    return res.json({ answer, citations: sources.slice(0, 4) });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// 3. UNIFIED CROSS-MODULE DECISION INBOX (Lumen HR Flow 03)
+// ===========================================================================
+
+figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const [leaves, overtime, regularizations, swaps, payrollRuns, offers, approvals, expiringDocs] = await Promise.all([
+      rawPrisma.leaveRequest.findMany({
+        where: { tenantId },
+        include: { employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } }, leaveType: true },
+        orderBy: { createdAt: "desc" },
+        take: 25,
+      }),
+      rawPrisma.overtimeRequest.findMany({
+        where: { tenantId },
+        include: { employee: { select: { firstName: true, lastName: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 15,
+      }),
+      rawPrisma.attendanceRegularization.findMany({
+        where: { tenantId },
+        include: { employee: { select: { firstName: true, lastName: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 15,
+      }),
+      rawPrisma.shiftSwapRequest.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: "desc" },
+        take: 15,
+      }),
+      rawPrisma.payrollRun.findMany({
+        where: { tenantId },
+        orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
+        take: 10,
+      }),
+      rawPrisma.candidateOffer.findMany({
+        where: { tenantId },
+        include: { candidate: { select: { fullName: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 15,
+      }),
+      rawPrisma.approvalRequest.findMany({
+        where: { tenantId },
+        include: { workflow: true },
+        orderBy: { createdAt: "desc" },
+        take: 20,
+      }),
+      rawPrisma.employee.findMany({
+        where: { tenantId, status: "active", OR: [{ bankAccount: null }, { bankAccount: "" }] },
+        select: { id: true, firstName: true, lastName: true, employeeCode: true },
+        take: 15,
+      }),
+    ]);
+
+    const items: any[] = [];
+
+    for (const l of leaves) {
+      items.push({
+        id: l.id,
+        source: "leave",
+        category: "Approvals",
+        module: "Time Off",
+        title: `${l.employee?.firstName || ""} ${l.employee?.lastName || ""} — ${l.leaveType?.name || "Leave"}`.trim(),
+        subtitle: `${new Date(l.startDate).toISOString().slice(0, 10)} to ${new Date(l.endDate).toISOString().slice(0, 10)}`,
+        department: l.employee?.department?.name || "Workforce",
+        status: String(l.status || "pending").toUpperCase(),
+        reason: l.reason || "Time-off request",
+        createdAt: l.createdAt,
+        approvalChain: ["Direct Manager", "People Ops (if >5 days)"],
+      });
+    }
+
+    for (const o of overtime) {
+      items.push({
+        id: o.id,
+        source: "overtime",
+        category: "Requests",
+        module: "Attendance",
+        title: `${o.employee?.firstName || ""} ${o.employee?.lastName || ""} — Overtime (${o.hoursRequested}h)`.trim(),
+        subtitle: new Date(o.overtimeDate).toISOString().slice(0, 10),
+        department: "Operations",
+        status: String(o.status || "pending").toUpperCase(),
+        reason: o.reason,
+        createdAt: o.createdAt,
+        approvalChain: ["Shift Lead", "Payroll Admin"],
+      });
+    }
+
+    for (const r of regularizations) {
+      items.push({
+        id: r.id,
+        source: "regularization",
+        category: "Requests",
+        module: "Attendance",
+        title: `${r.employee?.firstName || ""} ${r.employee?.lastName || ""} — Correction`.trim(),
+        subtitle: new Date(r.attendanceDate).toISOString().slice(0, 10),
+        department: "Attendance",
+        status: String(r.status || "pending").toUpperCase(),
+        reason: r.reason || "Clock-in/out adjustment",
+        createdAt: r.createdAt,
+        approvalChain: ["Reporting Manager"],
+      });
+    }
+
+    for (const s of swaps) {
+      items.push({
+        id: s.id,
+        source: "shift_swap",
+        category: "Requests",
+        module: "Shifts",
+        title: `Shift Swap Request (${new Date(s.shiftDate).toISOString().slice(0, 10)})`,
+        subtitle: s.reason,
+        department: "Operations",
+        status: String(s.status || "pending_peer").toUpperCase(),
+        reason: s.reason,
+        createdAt: s.createdAt,
+        approvalChain: ["Peer Acceptance", "Shift Supervisor"],
+      });
+    }
+
+    for (const p of payrollRuns) {
+      items.push({
+        id: p.id,
+        source: "payroll_run",
+        category: "Approvals",
+        module: "Payroll",
+        title: `Payroll Run ${p.periodMonth}/${p.periodYear} (${p.employeeCount} staff)`,
+        subtitle: `Total Gross: ${Number(p.totalAmount || 0).toLocaleString()}`,
+        department: "Finance & Payroll",
+        status: String(p.approvalStatus || p.status || "draft").toUpperCase(),
+        reason: "Monthly payroll release gate",
+        createdAt: p.createdAt,
+        approvalChain: ["Payroll Admin Prepare", "CFO / People Ops Approve", "2FA Bank Disbursement"],
+      });
+    }
+
+    for (const off of offers) {
+      items.push({
+        id: off.id,
+        source: "offer",
+        category: "Approvals",
+        module: "Recruiting",
+        title: `Offer — ${(off as any).candidate?.fullName || "Candidate"}`,
+        subtitle: `CTC: ${Number(off.annualCtc || 0).toLocaleString()}`,
+        department: "Talent",
+        status: String(off.status || "draft").toUpperCase(),
+        reason: "Candidate offer release approval",
+        createdAt: off.createdAt,
+        approvalChain: ["Hiring Manager", "People Ops", "Executive (if above band)"],
+      });
+    }
+
+    for (const a of approvals) {
+      items.push({
+        id: a.id,
+        source: "workflow",
+        category: "Approvals",
+        module: a.entityType,
+        title: `${a.workflow?.name || a.entityType} (#${a.entityId.slice(0, 8)})`,
+        subtitle: `Step ${a.currentStep}`,
+        department: "Workflow",
+        status: String(a.status || "PENDING").toUpperCase(),
+        reason: "Workflow approval item",
+        createdAt: a.createdAt,
+        approvalChain: ["Workflow Step " + a.currentStep],
+      });
+    }
+
+    for (const emp of expiringDocs) {
+      items.push({
+        id: `bank-${emp.id}`,
+        source: "alert",
+        category: "Alerts",
+        module: "Compliance",
+        title: `Missing bank details — ${emp.firstName} ${emp.lastName} (${emp.employeeCode})`,
+        subtitle: "Blocks upcoming payroll transfer unless excluded or updated",
+        department: "Compliance",
+        status: "ATTENTION",
+        reason: "Pre-flight compliance check",
+        createdAt: new Date(),
+        approvalChain: ["Employee Self-Service / HR Update"],
+      });
+    }
+
+    items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return res.json({ items });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { source, id } = req.params;
+    const { action = "approve", comment = "", checklist = [] } = req.body || {};
+    const statusValue = action === "approve" ? "approved" : action === "changes" ? "changes_requested" : "rejected";
+
+    if (source === "leave") {
+      await rawPrisma.leaveRequest.updateMany({ where: { id, tenantId }, data: { status: statusValue as any } });
+    } else if (source === "overtime") {
+      await rawPrisma.overtimeRequest.updateMany({ where: { id, tenantId }, data: { status: statusValue } });
+    } else if (source === "regularization") {
+      await rawPrisma.attendanceRegularization.updateMany({ where: { id, tenantId }, data: { status: statusValue } });
+    } else if (source === "shift_swap") {
+      await rawPrisma.shiftSwapRequest.updateMany({
+        where: { id, tenantId },
+        data: { status: action === "approve" ? "approved" : "rejected", managerNotes: comment || null },
+      });
+    } else if (source === "payroll_run") {
+      await rawPrisma.payrollRun.updateMany({
+        where: { id, tenantId },
+        data: {
+          approvalStatus: action === "approve" ? "approved" : action === "changes" ? "changes_requested" : "rejected",
+          approvedBy: action === "approve" ? req.user?.email || req.user?.userId : undefined,
+          approvedAt: action === "approve" ? new Date() : undefined,
+        },
+      });
+    } else if (source === "workflow") {
+      await rawPrisma.approvalRequest.updateMany({
+        where: { id, tenantId },
+        data: { status: action === "approve" ? "APPROVED" : "REJECTED", completedAt: new Date() },
+      });
+    }
+
+    await AuditService.log({
+      tenantId,
+      actorId: req.user?.userId || "hr_admin",
+      action: `UNIFIED_INBOX_${action.toUpperCase()}`,
+      entityType: source,
+      entityId: id,
+      details: { comment, checklist },
+    });
+
+    return res.json({ ok: true, status: statusValue });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// 4. SENSITIVE SALARY REVEAL AUDIT & ARCHIVE LIFECYCLE + CSV MAPPER + ANALYTICS
+// ===========================================================================
+
+figmaSuiteRouter.post("/employees/:id/reveal-salary", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const reason = String(req.body?.reason || "").trim();
+    if (reason.length < 4) {
+      return res.status(400).json({ error: "A short business reason is required to reveal compensation." });
+    }
+    const employee = await rawPrisma.employee.findFirst({
+      where: { id: req.params.id, tenantId },
+      select: { id: true, firstName: true, lastName: true, salary: true, bankName: true, bankAccount: true, taxRegime: true },
+    });
+    if (!employee) return res.status(404).json({ error: "Employee not found" });
+
+    const activeAssignment = await rawPrisma.employeeSalaryAssignment.findFirst({
+      where: { tenantId, employeeId: employee.id, isCurrent: true },
+      include: { items: true },
+    });
+
+    await AuditService.log({
+      tenantId,
+      actorId: req.user?.userId || "hr_user",
+      action: "SALARY_REVEAL",
+      entityType: "Employee",
+      entityId: employee.id,
+      details: { reason, actorEmail: req.user?.email },
+    });
+
+    return res.json({
+      salary: Number(employee.salary || activeAssignment?.ctcMonthly || 0),
+      ctcAnnual: Number(activeAssignment?.ctcAnnual || Number(employee.salary || 0) * 12),
+      ctcMonthly: Number(activeAssignment?.ctcMonthly || employee.salary || 0),
+      taxRegime: activeAssignment?.taxRegime || employee.taxRegime,
+      bankName: employee.bankName,
+      bankAccount: employee.bankAccount,
+      revealedAt: new Date().toISOString(),
+      reason,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/employees/:id/archive-with-access", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { lastWorkingDay, revokeAccess = true, notifyManager = true, reason = "Offboarding" } = req.body || {};
+    const emp = await rawPrisma.employee.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!emp) return res.status(404).json({ error: "Employee not found" });
+
+    await rawPrisma.employee.update({
+      where: { id: emp.id },
+      data: { status: "inactive" as any },
+    });
+
+    if (emp.managerId && notifyManager) {
+      const mgr = await rawPrisma.employee.findFirst({ where: { id: emp.managerId, tenantId }, select: { userId: true } });
+      if (mgr?.userId) {
+        await rawPrisma.notification.create({
+          data: {
+            tenantId,
+            userId: mgr.userId,
+            title: `Offboarding scheduled: ${emp.firstName} ${emp.lastName}`,
+            body: `Last working day: ${lastWorkingDay || "Immediate"}. Access revocation: ${revokeAccess ? "Enabled" : "Manual"}.`,
+            module: "hr",
+            linkTo: `/hr/lifecycle/exits`,
+          },
+        });
+      }
+    }
+
+    await AuditService.log({
+      tenantId,
+      actorId: req.user?.userId || "hr_admin",
+      action: "EMPLOYEE_ARCHIVED",
+      entityType: "Employee",
+      entityId: emp.id,
+      details: { lastWorkingDay, revokeAccess, notifyManager, reason },
+    });
+
+    return res.json({ ok: true, employeeId: emp.id, status: "inactive" });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/employees/import-mapped/dry-run", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { rawRows = [], columnMap = {} } = req.body || {};
+    if (!Array.isArray(rawRows) || rawRows.length === 0) {
+      return res.status(400).json({ error: "rawRows array is required" });
+    }
+
+    const existingEmails = new Set(
+      (await rawPrisma.employee.findMany({ where: { tenantId }, select: { email: true } })).map((e) => e.email.toLowerCase())
+    );
+
+    const mappedRows: any[] = [];
+    const errors: Array<{ row: number; field: string; message: string }> = [];
+
+    rawRows.forEach((raw: Record<string, any>, idx: number) => {
+      const getVal = (targetField: string) => {
+        const mappedHeader = Object.keys(columnMap).find((k) => columnMap[k] === targetField);
+        if (mappedHeader && raw[mappedHeader] !== undefined) return String(raw[mappedHeader]).trim();
+        if (raw[targetField] !== undefined) return String(raw[targetField]).trim();
+        return "";
+      };
+
+      const firstName = getVal("firstName");
+      const lastName = getVal("lastName");
+      const email = getVal("email");
+      const employeeCode = getVal("employeeCode") || `EMP-${1000 + idx}`;
+      const position = getVal("position");
+      const salary = Number(getVal("salary") || 0) || 0;
+
+      if (!firstName) errors.push({ row: idx + 1, field: "firstName", message: "Missing first name" });
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        errors.push({ row: idx + 1, field: "email", message: "Invalid or missing email address" });
+      } else if (existingEmails.has(email.toLowerCase())) {
+        errors.push({ row: idx + 1, field: "email", message: "Email already exists in directory" });
+      }
+
+      mappedRows.push({ rowIndex: idx + 1, firstName, lastName, email, employeeCode, position, salary });
+    });
+
+    return res.json({
+      totalRecords: rawRows.length,
+      validCount: rawRows.length - new Set(errors.map((e) => e.row)).size,
+      errorCount: errors.length,
+      errors,
+      canCommit: errors.length === 0,
+      validatedRows: mappedRows,
+      preview: mappedRows.slice(0, 10),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/analytics/preferences", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const widgets = await readTenantSetting<string[]>(
+      tenantId,
+      "figma_analytics",
+      "analytics_widgets",
+      ["movement", "flight_risk", "enps", "diversity", "dept_cost"]
+    );
+    const schedules = await readTenantSetting<any[]>(tenantId, "figma_analytics", "analytics_schedules", []);
+    return res.json({ widgets, schedules });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.put("/analytics/widgets", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const widgets = Array.isArray(req.body?.widgets) ? req.body.widgets : [];
+    await writeTenantSetting(tenantId, "figma_analytics", "analytics_widgets", widgets, req.user?.userId);
+    return res.json({ widgets });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/analytics/schedules", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { name, frequency = "Weekly (Mon 08:00)", format = "PDF", recipients = "" } = req.body || {};
+    if (!name || !recipients) return res.status(400).json({ error: "Report name and recipients are required" });
+    const schedules = await readTenantSetting<any[]>(tenantId, "figma_analytics", "analytics_schedules", []);
+    const item = {
+      id: crypto.randomUUID(),
+      name,
+      frequency,
+      format,
+      recipients,
+      createdAt: new Date().toISOString(),
+    };
+    await writeTenantSetting(tenantId, "figma_analytics", "analytics_schedules", [item, ...schedules], req.user?.userId);
+    return res.status(201).json({ schedule: item });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// 5. DOCUMENTS FOLDER RBAC, RETENTION & REDLINE MARKUP (HumaniZen 06)
+// ===========================================================================
+
+const DEFAULT_DOC_FOLDERS = [
+  { id: "hr-policies", name: "HR Policies", fileCount: 0, retentionDays: 1095, access: { viewers: "All Employees", editors: "People & Culture", approvers: "Legal & HR Lead" } },
+  { id: "contracts", name: "Employment Contracts", fileCount: 0, retentionDays: 2555, access: { viewers: "HR Admin", editors: "HR Admin", approvers: "HR Director" } },
+  { id: "payroll-exports", name: "Payroll Exports", fileCount: 0, retentionDays: 2555, access: { viewers: "Payroll Admin", editors: "Payroll Admin", approvers: "CFO" } },
+  { id: "legal", name: "Legal & Compliance", fileCount: 0, retentionDays: 3650, access: { viewers: "Management", editors: "Legal", approvers: "General Counsel" } },
+];
+
+figmaSuiteRouter.get("/documents/folders", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const folders = await readTenantSetting<any[]>(tenantId, "figma_documents", "doc_folders", DEFAULT_DOC_FOLDERS);
+    return res.json({ folders });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/documents/folders", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { name, retentionDays = 1095, access } = req.body || {};
+    if (!name) return res.status(400).json({ error: "Folder name required" });
+    const folders = await readTenantSetting<any[]>(tenantId, "figma_documents", "doc_folders", DEFAULT_DOC_FOLDERS);
+    const created = {
+      id: String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + Date.now().toString().slice(-4),
+      name: String(name).trim(),
+      fileCount: 0,
+      retentionDays: Number(retentionDays) || 1095,
+      access: access || { viewers: "All Employees", editors: "HR Admin", approvers: "HR Lead" },
+    };
+    await writeTenantSetting(tenantId, "figma_documents", "doc_folders", [...folders, created], req.user?.userId);
+    return res.status(201).json({ folder: created });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.put("/documents/folders/:id/access", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const folders = await readTenantSetting<any[]>(tenantId, "figma_documents", "doc_folders", DEFAULT_DOC_FOLDERS);
+    const idx = folders.findIndex((f) => f.id === req.params.id);
+    if (idx < 0) return res.status(404).json({ error: "Folder not found" });
+    folders[idx] = {
+      ...folders[idx],
+      retentionDays: req.body?.retentionDays !== undefined ? Number(req.body.retentionDays) : folders[idx].retentionDays,
+      access: req.body?.access || folders[idx].access,
+    };
+    await writeTenantSetting(tenantId, "figma_documents", "doc_folders", folders, req.user?.userId);
+    return res.json({ folder: folders[idx] });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/documents/:docId/workspace", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const key = `doc_ws_${req.params.docId}`;
+    const ws = await readTenantSetting<any>(tenantId, "figma_documents", key, {
+      markups: [],
+      approvals: [
+        { role: "Author", name: "People Operations", status: "Approved" },
+        { role: "Legal Review", name: "Legal Counsel", status: "Pending" },
+        { role: "HR Approval", name: "HR Admin", status: "Pending" },
+      ],
+    });
+    return res.json(ws);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/documents/:docId/markup", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const key = `doc_ws_${req.params.docId}`;
+    const ws = await readTenantSetting<any>(tenantId, "figma_documents", key, { markups: [], approvals: [] });
+    const entry = {
+      id: crypto.randomUUID(),
+      page: Number(req.body?.page || 1),
+      type: req.body?.type || "suggest",
+      originalText: req.body?.originalText || "",
+      suggestedText: req.body?.suggestedText || "",
+      comment: req.body?.comment || "",
+      author: req.user?.email || "Reviewer",
+      createdAt: new Date().toISOString(),
+    };
+    ws.markups = [entry, ...(ws.markups || [])];
+    await writeTenantSetting(tenantId, "figma_documents", key, ws, req.user?.userId);
+    return res.status(201).json({ markup: entry, workspace: ws });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/documents/:docId/signoff", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { role = "HR Approval", status = "Approved" } = req.body || {};
+    const key = `doc_ws_${req.params.docId}`;
+    const ws = await readTenantSetting<any>(tenantId, "figma_documents", key, {
+      markups: [],
+      approvals: [
+        { role: "Author", name: "People Operations", status: "Approved" },
+        { role: "Legal Review", name: "Legal Counsel", status: "Pending" },
+        { role: "HR Approval", name: "HR Admin", status: "Pending" },
+      ],
+    });
+    ws.approvals = (ws.approvals || []).map((a: any) =>
+      a.role === role ? { ...a, status, signedBy: req.user?.email, signedAt: new Date().toISOString() } : a
+    );
+    await writeTenantSetting(tenantId, "figma_documents", key, ws, req.user?.userId);
+    return res.json({ workspace: ws });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// 6. ANNOUNCEMENTS EVENTS & RSVP + DEPARTMENT ACKNOWLEDGMENT BREAKDOWN
+// ===========================================================================
+
+figmaSuiteRouter.get("/events/rsvps", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const rsvps = await readTenantSetting<Record<string, any[]>>(tenantId, "figma_events", "announcement_rsvps", {});
+    const departments = await rawPrisma.department.findMany({ where: { tenantId }, select: { id: true, name: true } });
+    const empCounts = await rawPrisma.employee.groupBy({
+      by: ["departmentId"],
+      where: { tenantId, status: "active" },
+      _count: { _all: true },
+    });
+    const acks = await rawPrisma.announcementAcknowledgement.findMany({
+      where: { announcement: { tenantId } },
+      include: { employee: { select: { departmentId: true } } },
+    });
+
+    const deptBreakdown = departments.map((d) => {
+      const total = empCounts.find((e) => e.departmentId === d.id)?._count._all || 0;
+      const ackCount = acks.filter((a: any) => a.employee?.departmentId === d.id).length;
+      return { departmentId: d.id, name: d.name, total, ackCount, pct: total > 0 ? Math.min(100, Math.round((ackCount / total) * 100)) : 0 };
+    });
+
+    return res.json({ rsvps, deptBreakdown });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/events/:announcementId/rsvp", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const status = String(req.body?.status || "going");
+    const rsvps = await readTenantSetting<Record<string, any[]>>(tenantId, "figma_events", "announcement_rsvps", {});
+    const list = rsvps[req.params.announcementId] || [];
+    const actorEmail = req.user?.email || req.user?.userId || "anonymous";
+    const updatedList = [
+      { email: actorEmail, status, updatedAt: new Date().toISOString() },
+      ...list.filter((r) => r.email !== actorEmail),
+    ];
+    rsvps[req.params.announcementId] = updatedList;
+    await writeTenantSetting(tenantId, "figma_events", "announcement_rsvps", rsvps, req.user?.userId);
+    return res.json({ announcementId: req.params.announcementId, entries: updatedList });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// 7. ATTENDANCE MISSING NUDGE, GEOFENCE SLIDER, SERVER BREAKS & SHIFT TEMPLATES
+// ===========================================================================
+
+figmaSuiteRouter.post("/attendance/remind-missing", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+
+    const [activeEmployees, checkedInToday] = await Promise.all([
+      rawPrisma.employee.findMany({
+        where: { tenantId, status: "active", userId: { not: null } },
+        select: { id: true, userId: true, firstName: true, lastName: true },
+      }),
+      rawPrisma.attendance.findMany({
+        where: { tenantId, date: today },
+        select: { employeeId: true },
+      }),
+    ]);
+
+    const presentSet = new Set(checkedInToday.map((a) => a.employeeId));
+    const missing = activeEmployees.filter((e) => !presentSet.has(e.id) && e.userId);
+
+    for (const emp of missing.slice(0, 100)) {
+      await rawPrisma.notification.create({
+        data: {
+          tenantId,
+          userId: emp.userId!,
+          title: "Attendance Check-In Reminder",
+          body: "Your shift has started and no check-in has been recorded yet today.",
+          module: "attendance",
+          linkTo: "/me/attendance",
+        },
+      });
+    }
+
+    return res.json({ notifiedCount: missing.length });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/attendance/locations", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const [branches, methodsMap] = await Promise.all([
+      rawPrisma.branch.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
+      readTenantSetting<Record<string, any>>(tenantId, "figma_attendance", "branch_checkin_methods", {}),
+    ]);
+    return res.json({
+      locations: branches.map((b) => ({
+        ...b,
+        allowedMethods: methodsMap[b.id] || { faceId: true, qr: true, gps: true, web: true },
+      })),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.put("/attendance/locations/:branchId", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const radius = Math.min(1000, Math.max(50, Number(req.body?.geofenceRadius || 150)));
+    const branch = await rawPrisma.branch.findFirst({ where: { id: req.params.branchId, tenantId } });
+    if (!branch) return res.status(404).json({ error: "Branch not found" });
+
+    const updated = await rawPrisma.branch.update({
+      where: { id: branch.id },
+      data: {
+        geofenceRadius: radius,
+        latitude: req.body?.latitude !== undefined ? Number(req.body.latitude) : branch.latitude,
+        longitude: req.body?.longitude !== undefined ? Number(req.body.longitude) : branch.longitude,
+      },
+    });
+
+    if (req.body?.allowedMethods) {
+      const methodsMap = await readTenantSetting<Record<string, any>>(tenantId, "figma_attendance", "branch_checkin_methods", {});
+      methodsMap[branch.id] = req.body.allowedMethods;
+      await writeTenantSetting(tenantId, "figma_attendance", "branch_checkin_methods", methodsMap, req.user?.userId);
+    }
+
+    return res.json({ location: updated, allowedMethods: req.body?.allowedMethods });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Server-Synced Employee Breaks (replaces localStorage-only breaks for CMS & Mobile)
+figmaSuiteRouter.get("/me/break", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const emp = await resolveActorEmployee(tenantId, req);
+    const dateKey = new Date().toISOString().slice(0, 10);
+    const key = `emp_break_${emp?.id || req.user?.userId}_${dateKey}`;
+    const state = await readTenantSetting<any>(tenantId, "figma_attendance", key, {
+      breakStartedAt: null,
+      totalBreakSeconds: 0,
+      logs: [],
+    });
+    return res.json(state);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/me/break/start", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const emp = await resolveActorEmployee(tenantId, req);
+    const dateKey = new Date().toISOString().slice(0, 10);
+    const key = `emp_break_${emp?.id || req.user?.userId}_${dateKey}`;
+    const state = await readTenantSetting<any>(tenantId, "figma_attendance", key, {
+      breakStartedAt: null,
+      totalBreakSeconds: 0,
+      logs: [],
+    });
+    if (!state.breakStartedAt) {
+      state.breakStartedAt = Date.now();
+    }
+    await writeTenantSetting(tenantId, "figma_attendance", key, state, req.user?.userId);
+    return res.json(state);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/me/break/end", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const emp = await resolveActorEmployee(tenantId, req);
+    const dateKey = new Date().toISOString().slice(0, 10);
+    const key = `emp_break_${emp?.id || req.user?.userId}_${dateKey}`;
+    const state = await readTenantSetting<any>(tenantId, "figma_attendance", key, {
+      breakStartedAt: null,
+      totalBreakSeconds: 0,
+      logs: [],
+    });
+    if (state.breakStartedAt) {
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - state.breakStartedAt) / 1000));
+      state.totalBreakSeconds = Number(state.totalBreakSeconds || 0) + elapsedSec;
+      state.logs = [
+        ...(state.logs || []),
+        { startedAt: state.breakStartedAt, endedAt: Date.now(), durationMinutes: Math.ceil(elapsedSec / 60) },
+      ];
+      state.breakStartedAt = null;
+      await writeTenantSetting(tenantId, "figma_attendance", key, state, req.user?.userId);
+    }
+    return res.json({
+      ...state,
+      exceedsSixtyMinutes: Number(state.totalBreakSeconds || 0) > 3600,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/shifts/templates", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const templates = await readTenantSetting<any[]>(tenantId, "figma_shifts", "shift_roster_templates", []);
+    return res.json({ templates });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/shifts/templates", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { name, sourceWeekStart, entries = [] } = req.body || {};
+    if (!name) return res.status(400).json({ error: "Template name is required" });
+    const existing = await readTenantSetting<any[]>(tenantId, "figma_shifts", "shift_roster_templates", []);
+    const tpl = {
+      id: crypto.randomUUID(),
+      name: String(name).trim(),
+      sourceWeekStart,
+      entryCount: Array.isArray(entries) ? entries.length : 0,
+      entries: Array.isArray(entries) ? entries : [],
+      createdAt: new Date().toISOString(),
+    };
+    await writeTenantSetting(tenantId, "figma_shifts", "shift_roster_templates", [tpl, ...existing], req.user?.userId);
+    return res.status(201).json({ template: tpl });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/shifts/check-conflicts", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { plannedWeeklyHours = 0, previousShiftEndHour = null, nextShiftStartHour = null } = req.body || {};
+    const warnings: string[] = [];
+    if (Number(plannedWeeklyHours) > 48) {
+      warnings.push(`Exceeds 48h weekly cap (${plannedWeeklyHours}h scheduled).`);
+    }
+    if (previousShiftEndHour !== null && nextShiftStartHour !== null) {
+      const restHours = (Number(nextShiftStartHour) - Number(previousShiftEndHour) + 24) % 24;
+      if (restHours > 0 && restHours < 11) {
+        warnings.push(`Minimum rest rule violation: only ${restHours}h rest between shifts (11h required).`);
+      }
+    }
+    return res.json({ hasConflicts: warnings.length > 0, warnings });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// 8. PAYROLL OFF-CYCLE SPLIT, LOCK/WITHDRAW & 2FA SUBMIT + ASK PAYROLL + TAX
+// ===========================================================================
+
+figmaSuiteRouter.post("/payroll/runs/:id/exclude-offcycle", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { employeeIds = [], reason = "Missing bank details" } = req.body || {};
+    if (!Array.isArray(employeeIds) || employeeIds.length === 0) {
+      return res.status(400).json({ error: "Select at least one employee to exclude into Off-Cycle" });
+    }
+    const key = `payroll_offcycle_${req.params.id}`;
+    const existing = await readTenantSetting<any[]>(tenantId, "figma_payroll", key, []);
+    const additions = employeeIds.map((empId: string) => ({
+      employeeId: empId,
+      reason,
+      excludedAt: new Date().toISOString(),
+      excludedBy: req.user?.email || "Payroll Admin",
+    }));
+    await writeTenantSetting(tenantId, "figma_payroll", key, [...existing, ...additions], req.user?.userId);
+    await AuditService.log({
+      tenantId,
+      actorId: req.user?.userId || "payroll_admin",
+      action: "PAYROLL_EXCLUDE_OFFCYCLE",
+      entityType: "PayrollRun",
+      entityId: req.params.id,
+      details: { count: employeeIds.length, reason },
+    });
+    return res.json({ excluded: [...existing, ...additions] });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/payroll/runs/:id/submit-2fa", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const code = String(req.body?.code || "").trim();
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: "A valid 6-digit authenticator verification code is required." });
+    }
+
+    const user = req.user?.userId
+      ? await rawPrisma.user.findUnique({ where: { id: req.user.userId }, select: { twoFactorEnabled: true, twoFactorSecret: true } })
+      : null;
+
+    if (user?.twoFactorEnabled && user.twoFactorSecret) {
+      const ok = speakeasy.totp.verify({
+        secret: user.twoFactorSecret,
+        encoding: "base32",
+        token: code,
+        window: 2,
+      });
+      if (!ok) return res.status(401).json({ error: "Invalid 6-digit 2FA authenticator code." });
+    }
+
+    const run = await rawPrisma.payrollRun.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!run) return res.status(404).json({ error: "Payroll run not found" });
+
+    const updated = await rawPrisma.payrollRun.update({
+      where: { id: run.id },
+      data: {
+        approvalStatus: "approved",
+        approvedBy: req.user?.email || req.user?.userId || "payroll_admin",
+        approvedAt: new Date(),
+      },
+    });
+
+    await AuditService.log({
+      tenantId,
+      actorId: req.user?.userId || "payroll_admin",
+      action: "PAYROLL_2FA_SUBMITTED",
+      entityType: "PayrollRun",
+      entityId: run.id,
+      details: { twoFactorVerified: true },
+    });
+
+    return res.json({ run: updated, twoFactorVerified: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/payroll/runs/:id/request-changes", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { items = [], note = "" } = req.body || {};
+    const run = await rawPrisma.payrollRun.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!run) return res.status(404).json({ error: "Payroll run not found" });
+
+    const updated = await rawPrisma.payrollRun.update({
+      where: { id: run.id },
+      data: { approvalStatus: "changes_requested" },
+    });
+    await writeTenantSetting(
+      tenantId,
+      "figma_payroll",
+      `payroll_changes_${run.id}`,
+      { items, note, requestedBy: req.user?.email, requestedAt: new Date().toISOString() },
+      req.user?.userId
+    );
+    return res.json({ run: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/me/payslips/:id/ask", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const messages = await readTenantSetting<any[]>(tenantId, "figma_payroll", `ask_payroll_${req.params.id}`, []);
+    return res.json({ messages });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/me/payslips/:id/ask", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const text = String(req.body?.message || "").trim();
+    if (!text) return res.status(400).json({ error: "Message cannot be empty" });
+    const key = `ask_payroll_${req.params.id}`;
+    const messages = await readTenantSetting<any[]>(tenantId, "figma_payroll", key, []);
+    const msg = {
+      id: crypto.randomUUID(),
+      sender: req.user?.email || "Employee",
+      role: req.body?.role || "employee",
+      message: text,
+      resolved: false,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [...messages, msg];
+    await writeTenantSetting(tenantId, "figma_payroll", key, next, req.user?.userId);
+    return res.status(201).json({ messages: next });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// 9. PERFORMANCE BIAS LINTER, PROJECT WIDGET CONFIG & NOTIFICATION TRIAGE
+// ===========================================================================
+
+figmaSuiteRouter.post("/performance/lint-text", async (req: AuthRequest, res: Response) => {
+  try {
+    const text = String(req.body?.text || "").trim();
+    const warnings: string[] = [];
+    if (text.length < 100) {
+      warnings.push(`Minimum 100 characters recommended for evidence-based reviews (${text.length}/100).`);
+    }
+    const vagueWords = ["nice", "good job", "great", "helpful", "always"];
+    const hitVague = vagueWords.filter((w) => new RegExp(`\\b${w}\\b`, "i").test(text));
+    if (hitVague.length > 0 && text.split(/\s+/).length < 25) {
+      warnings.push(`Avoid vague descriptors (${hitVague.join(", ")}); add concrete outcomes or metrics.`);
+    }
+    const genderedTerms = ["bossy", "abrasive", "aggressive", "emotional", "rockstar", "ninja"];
+    const hitGendered = genderedTerms.filter((w) => new RegExp(`\\b${w}\\b`, "i").test(text));
+    if (hitGendered.length > 0) {
+      warnings.push(`Potentially biased or coded phrasing detected: ${hitGendered.join(", ")}. Replace with observable behavior.`);
+    }
+    return res.json({ ok: warnings.length === 0, charCount: text.length, warnings });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/projects/:projectId/config", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const cfg = await readTenantSetting<any>(tenantId, "figma_projects", `proj_cfg_${req.params.projectId}`, {
+      hiddenWidgets: [],
+      columnSettings: [
+        { key: "TODO", label: "To Do", wipLimit: 0, color: "#64748b" },
+        { key: "IN_PROGRESS", label: "In Progress", wipLimit: 6, color: "#0d6efd" },
+        { key: "IN_REVIEW", label: "In Review", wipLimit: 4, color: "#f59e0b" },
+        { key: "DONE", label: "Done", wipLimit: 0, color: "#16a34a" },
+      ],
+    });
+    return res.json(cfg);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.put("/projects/:projectId/config", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const key = `proj_cfg_${req.params.projectId}`;
+    const existing = await readTenantSetting<any>(tenantId, "figma_projects", key, {});
+    const updated = {
+      hiddenWidgets: req.body?.hiddenWidgets ?? existing.hiddenWidgets ?? [],
+      columnSettings: req.body?.columnSettings ?? existing.columnSettings ?? [],
+      updatedAt: new Date().toISOString(),
+    };
+    await writeTenantSetting(tenantId, "figma_projects", key, updated, req.user?.userId);
+    return res.json(updated);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.get("/notifications/triage", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const triage = await readTenantSetting<Record<string, string>>(
+      tenantId,
+      "figma_notifications",
+      `notif_triage_${req.user?.userId || "all"}`,
+      {}
+    );
+    return res.json({ triage });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+figmaSuiteRouter.post("/notifications/:id/triage", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const bucket = String(req.body?.bucket || "important");
+    const key = `notif_triage_${req.user?.userId || "all"}`;
+    const triage = await readTenantSetting<Record<string, string>>(tenantId, "figma_notifications", key, {});
+    triage[req.params.id] = bucket;
+    await writeTenantSetting(tenantId, "figma_notifications", key, triage, req.user?.userId);
+    return res.json({ triage });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});

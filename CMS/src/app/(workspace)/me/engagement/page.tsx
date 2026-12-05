@@ -132,7 +132,7 @@ export default function MeEngagementHubPage() {
   });
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="Engagement, Social Wall & Peer Kudos"
         description="Celebrate colleagues, share peer kudos points, answer anonymous pulse surveys, vote in company polls, and redeem rewards."

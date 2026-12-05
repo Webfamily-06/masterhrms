@@ -157,7 +157,7 @@ export default function MeLifecycleHubPage() {
             <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
               <Link to="/me/lifecycle/trips">Business Travel</Link>
             </Button>
-            <Button asChild size="sm" className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold">
+            <Button asChild size="sm" className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold">
               <Link to="/me/lifecycle/exit">
                 Exit Tracker <ArrowUpRight className="size-3.5 ml-1" />
               </Link>
@@ -224,7 +224,7 @@ export default function MeLifecycleHubPage() {
             title="Awards & Promotions"
             description="Your recorded career achievements"
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/me/lifecycle/awards">View Awards</Link>
               </Button>
             }
@@ -259,7 +259,7 @@ export default function MeLifecycleHubPage() {
             title="Recent Business Trips & Notices"
             description="Travel authorizations and advisory records"
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/me/lifecycle/trips">Manage Trips</Link>
               </Button>
             }

@@ -119,7 +119,7 @@ export default function TenantCoreModulesPage() {
   const lockedCount = coreModules.filter((m) => m.source === "disabled_by_superadmin").length;
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto" data-testid="tenant-core-modules-page">
+    <div className="space-y-6 w-full min-w-0" data-testid="tenant-core-modules-page">
       <PageHeader
         title="Core Application Modules"
         description="Manage your organization's 6 Core Application Modules. Enable or pause suites anytime, purchase locked suites, and attach Layer-2 Add-ons & Integrations from the Marketplace."

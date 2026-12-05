@@ -688,7 +688,8 @@ function NewEmployeeWizardPage() {
       />
 
       {/* ── Outer Wizard Container ── */}
-      <div
+      <form
+        onSubmit={(e) => e.preventDefault()}
         data-draft-managed="true"
         className="rounded-xl border border-border/80 bg-card shadow-xs p-5 lg:p-6 space-y-6"
       >
@@ -813,6 +814,7 @@ function NewEmployeeWizardPage() {
                   <Input
                     id="emp-email"
                     type="email"
+                    autoComplete="email"
                     value={formData.email}
                     onChange={(e) => updateField("email", e.target.value)}
                     placeholder="e.g. john@example.com"
@@ -830,6 +832,7 @@ function NewEmployeeWizardPage() {
                     <Input
                       id="emp-password"
                       type={showPassword ? "text" : "password"}
+                      autoComplete="new-password"
                       value={formData.password}
                       onChange={(e) => updateField("password", e.target.value)}
                       placeholder="Enter password"
@@ -1799,7 +1802,7 @@ function NewEmployeeWizardPage() {
             )}
           </div>
         </div>
-      </div>
+      </form>
 
       {/* ── Bottom Action Row (Matches Screenshot Bottom-Right Emerald Next ->) ── */}
       <div className="flex items-center justify-between">

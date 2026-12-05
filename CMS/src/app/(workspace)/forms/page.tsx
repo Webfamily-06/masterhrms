@@ -185,8 +185,8 @@ function FormsPage() {
     queryKey: ["departments"],
     queryFn: async () => {
       try {
-        const res = await api.get("/departments");
-        return Array.isArray(res) ? res : [];
+        const res = await api.get("/employees/departments");
+        return Array.isArray(res) ? res : res?.data || res?.departments || [];
       } catch {
         return [];
       }

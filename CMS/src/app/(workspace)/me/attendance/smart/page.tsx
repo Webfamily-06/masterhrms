@@ -225,7 +225,7 @@ export default function MeSmartAttendancePage() {
   });
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="Smart Selfie Punch & Field Force Visits"
         description="Verify your daily attendance with selfie face matching & branch geofence, queue offline punches, and log GPS client site visits."

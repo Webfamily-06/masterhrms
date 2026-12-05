@@ -1,11 +1,13 @@
 import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireHrOrAdmin, isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { createShiftSchema, updateShiftSchema } from "../schemas/shift.schema";
 
 export const shiftsRouter = Router();
+shiftsRouter.use(requireAuth, resolveTenantContext);
 
 const SHIFT_ADMIN_PERMS = ["hrm.shifts", "hrm.attendance", "shifts.manage"];
 const requireShiftAdmin = requireHrOrAdmin({
@@ -219,6 +221,17 @@ shiftsRouter.post("/roster/assign", requireAuth, requireShiftAdmin, async (req: 
     }
 
     const date = new Date(rosterDate);
+
+    if (String(shiftId).toLowerCase() === "off") {
+      await prisma.shiftRoster.deleteMany({
+        where: {
+          tenantId,
+          employeeId: String(employeeId),
+          rosterDate: date,
+        },
+      });
+      return res.json({ success: true, unassigned: true, employeeId, rosterDate });
+    }
 
     const roster = await prisma.shiftRoster.upsert({
       where: {

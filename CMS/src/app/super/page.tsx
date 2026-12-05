@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Link } from "@/src/lib/router-compat";
 import { api } from "@/lib/api";
 import { useCurrentProfile } from "@/lib/session";
+import { useRootPrimaryHex } from "@/components/humanizen/hz-ui";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -144,7 +145,7 @@ interface InsightsOverview {
   measuredAt: string;
 }
 
-const PLAN_COLORS = ["#8559CF", "#06B6D4", "#10B981", "#F5A524", "#0369A1", "#E11D48"];
+const BASE_PLAN_COLORS = ["#06B6D4", "#10B981", "#F5A524", "#0369A1", "#E11D48"];
 
 function formatINR(amount: number, decimals = 0): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -230,6 +231,8 @@ export default function SuperDashboard() {
   const qc = useQueryClient();
   const { data: profile } = useCurrentProfile();
   const [isMounted, setIsMounted] = useState(false);
+  const primaryHex = useRootPrimaryHex();
+  const planColors = useMemo(() => [primaryHex, ...BASE_PLAN_COLORS], [primaryHex]);
 
   const currentYear = new Date().getFullYear();
   const yearOptions = useMemo(
@@ -355,7 +358,7 @@ export default function SuperDashboard() {
         toolbar: { show: false },
         fontFamily: "inherit",
       },
-      colors: ["#8559CF"],
+      colors: [primaryHex],
       plotOptions: {
         bar: {
           borderRadius: 6,
@@ -389,7 +392,7 @@ export default function SuperDashboard() {
         },
       },
     }),
-    [companiesReg]
+    [companiesReg, primaryHex]
   );
 
   const companyChartSeries = useMemo(
@@ -409,7 +412,7 @@ export default function SuperDashboard() {
         toolbar: { show: false },
         fontFamily: "inherit",
       },
-      colors: ["#8559CF"],
+      colors: [primaryHex],
       plotOptions: {
         bar: {
           borderRadius: 6,
@@ -446,7 +449,7 @@ export default function SuperDashboard() {
         },
       },
     }),
-    [revenue]
+    [revenue, primaryHex]
   );
 
   const revenueChartSeries = useMemo(
@@ -466,7 +469,7 @@ export default function SuperDashboard() {
         toolbar: { show: false },
         fontFamily: "inherit",
       },
-      colors: PLAN_COLORS,
+      colors: planColors,
       labels: activePlanItems.map((p) => p.name),
       plotOptions: {
         pie: {
@@ -493,7 +496,7 @@ export default function SuperDashboard() {
         },
       },
     }),
-    [activePlanItems, planDist]
+    [activePlanItems, planDist, planColors]
   );
 
   const planChartSeries = useMemo(() => activePlanItems.map((p) => p.count), [activePlanItems]);
@@ -509,13 +512,13 @@ export default function SuperDashboard() {
       : 0;
 
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full min-w-0 space-y-6">
+    <div className="p-4 lg:p-6 w-full min-w-0 space-y-6">
       <PageHeader
         title="Super Admin Dashboard"
         description={`Welcome back, ${adminGreetingName}. Platform overview across tenants, subscriptions, billing, and support requests.`}
-        icon={<i className="ph-duotone ph-squares-four text-2xl text-[#8559CF]" />}
+        icon={<i className="ph-duotone ph-squares-four text-2xl text-primary" />}
         badge={
-          <Badge variant="soft" className="text-[11px] bg-[#F6F3FC] text-[#6B3BBA] border border-[#8559CF]/25 dark:bg-[#8559CF]/15 dark:text-[#C3ABEC]">
+          <Badge variant="soft" className="text-[11px] bg-primary/10 text-primary border border-primary/25 dark:bg-primary/15">
             <i className="ph ph-pulse mr-1" />
             Live Telemetry
           </Badge>
@@ -534,11 +537,11 @@ export default function SuperDashboard() {
             </Button>
             <Button asChild variant="outline" size="sm" className="gap-1.5 h-9 rounded-lg text-xs">
               <Link to="/super/notifications">
-                <i className="ph ph-megaphone text-sm text-[#8559CF]" />
+                <i className="ph ph-megaphone text-sm text-primary" />
                 Broadcast Alert
               </Link>
             </Button>
-            <Button asChild size="sm" className="gap-1.5 h-9 rounded-lg text-xs font-semibold bg-[#8559CF] hover:bg-[#6B3BBA] text-white shadow-xs">
+            <Button asChild size="sm" className="gap-1.5 h-9 rounded-lg text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs">
               <Link to="/super/tenants">
                 <i className="ph ph-plus text-sm" />
                 Create Tenant
@@ -561,7 +564,7 @@ export default function SuperDashboard() {
       )}
 
       {/* ─── Welcome Summary Strip (HumaniZen Dark Navy-Purple Gradient) ─── */}
-      <Card className="border border-[#8559CF]/25 rounded-2xl bg-gradient-to-r from-[#0F172A] via-[#141B34] to-[#261B47] text-white p-5 sm:p-6 shadow-xs overflow-hidden relative">
+      <Card className="border border-primary/25 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white p-5 sm:p-6 shadow-xs overflow-hidden relative">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
           <div className="space-y-1">
             <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white">
@@ -583,7 +586,7 @@ export default function SuperDashboard() {
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <Button asChild size="sm" className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold">
+            <Button asChild size="sm" className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold">
               <Link to="/super/tenants">
                 <i className="ph ph-buildings text-sm mr-1" />
                 Companies
@@ -591,7 +594,7 @@ export default function SuperDashboard() {
             </Button>
             <Button asChild variant="outline" size="sm" className="h-9 rounded-lg bg-white/5 border-white/20 text-white hover:bg-white/15 hover:text-white text-xs">
               <Link to="/super/plans">
-                <i className="ph ph-package text-sm mr-1 text-[#C3ABEC]" />
+                <i className="ph ph-package text-sm mr-1 text-white/90" />
                 All Packages
               </Link>
             </Button>
@@ -870,7 +873,7 @@ export default function SuperDashboard() {
                   <span className="flex items-center gap-1.5 text-muted-foreground truncate">
                     <span
                       className="size-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: PLAN_COLORS[idx % PLAN_COLORS.length] }}
+                      style={{ backgroundColor: planColors[idx % planColors.length] }}
                     />
                     <span className="truncate">{item.name}</span>
                   </span>

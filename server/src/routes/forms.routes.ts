@@ -1,11 +1,13 @@
-import { Router, Response } from "express";
+import { Router, Response, NextFunction } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import crypto from "crypto";
 import { calculateAnnualTDS } from "../services/payroll-engine.service";
 import { getStatutoryFormData } from "../services/statutory-form-data.service";
 
 export const formsRouter = Router();
+formsRouter.use(requireAuth, resolveTenantContext);
 /**
  * GET /api/forms
  * List custom forms with category, status, and search filters.
@@ -121,9 +123,12 @@ formsRouter.get("/summary/stats", requireAuth, async (req: AuthRequest, res: Res
  * GET /api/forms/:id
  * Get single form with fields.
  */
-formsRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+formsRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
+    if (id === "statutory-catalog" || id === "templates") {
+      return next();
+    }
     const tenantId = req.user?.tenantId;
 
     const form = await prisma.customForm.findUnique({

@@ -236,7 +236,7 @@ export default function MyAppraisalsPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="My Appraisals & 360° Reviews"
         description="Complete self-evaluations, nominate and respond to anonymous 360° peers, review direct reports, and exchange continuous feedback."

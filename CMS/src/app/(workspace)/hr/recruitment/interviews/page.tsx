@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
+import { PageHeader } from "@/components/ui/page-header";
+import { Button } from "@/components/ui/button";
 
 type InterviewStatus = "scheduled" | "completed" | "cancelled" | "no_show";
 
@@ -53,7 +55,7 @@ const AVATAR_TONES = [
   "bg-amber-500/15 text-amber-700 border-amber-500/25",
   "bg-emerald-500/15 text-emerald-700 border-emerald-500/25",
   "bg-sky-500/15 text-sky-700 border-sky-500/25",
-  "bg-purple-500/15 text-purple-700 border-purple-500/25",
+  "bg-primary/15 text-primary border-primary/25",
 ];
 
 function getTone(seed?: string | null): string {
@@ -324,38 +326,38 @@ export default function HrInterviewsPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-5 w-full">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">
-            {viewMode === "kanban" ? "Interviews Kanban" : "Interviews"}
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {viewMode === "kanban"
-              ? "Track and manage interview schedules visually across stages. Drag cards to update status."
-              : "Schedule and manage candidate interviews."}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors shadow-xs"
-          >
-            <i className="ph-bold ph-plus text-sm" />
-            Schedule Interview
-          </button>
-          <button
-            type="button"
-            title={viewMode === "kanban" ? "Switch to List View" : "Switch to Kanban View"}
-            onClick={() => setViewMode((v) => (v === "list" ? "kanban" : "list"))}
-            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted/60 transition-colors"
-          >
-            <i className={`ph ${viewMode === "kanban" ? "ph-list-bullets" : "ph-kanban"} text-base`} />
-          </button>
-        </div>
-      </div>
+    <div className="space-y-6 w-full min-w-0">
+      <PageHeader
+        title={viewMode === "kanban" ? "Interviews Kanban" : "Interviews"}
+        description={
+          viewMode === "kanban"
+            ? "Track and manage interview schedules visually across stages. Drag cards to update status."
+            : "Schedule and manage candidate interviews."
+        }
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={openCreate}
+              className="gap-1.5"
+            >
+              <i className="ph-bold ph-plus text-sm" />
+              Schedule Interview
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              title={viewMode === "kanban" ? "Switch to List View" : "Switch to Kanban View"}
+              onClick={() => setViewMode((v) => (v === "list" ? "kanban" : "list"))}
+            >
+              <i className={`ph ${viewMode === "kanban" ? "ph-list-bullets" : "ph-kanban"} text-base`} />
+            </Button>
+          </div>
+        }
+      />
 
       {/* 4 KPI Cards (List View) */}
       {viewMode === "list" && (
@@ -414,13 +416,13 @@ export default function HrInterviewsPage() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search..."
-                className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
               />
             </div>
             <select
               value={candidateFilter}
               onChange={(e) => setCandidateFilter(e.target.value)}
-              className="h-9 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500 min-w-[160px]"
+              className="h-9 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary min-w-[160px]"
             >
               <option value="all">All Candidates</option>
               {candidates.map((c: any) => (
@@ -461,14 +463,14 @@ export default function HrInterviewsPage() {
                   type="button"
                   onClick={() => setStatusTab(tab.key)}
                   className={`inline-flex items-center gap-2 pb-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${active
-                    ? "border-emerald-600 text-emerald-600"
+                    ? "border-primary text-primary"
                     : "border-transparent text-muted-foreground hover:text-foreground"
                     }`}
                 >
                   <i className={`ph ${tab.icon} text-sm`} />
                   <span>{tab.label}</span>
                   <span
-                    className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-semibold ${active ? "bg-emerald-600 text-white" : "bg-muted text-muted-foreground"
+                    className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-semibold ${active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
                       }`}
                   >
                     {tab.count}
@@ -539,16 +541,16 @@ export default function HrInterviewsPage() {
                     type="button"
                     onClick={() => setSelectedDayIso((cur) => (cur === wd.iso ? null : wd.iso))}
                     className={`py-2.5 px-1 flex flex-col items-center justify-center gap-0.5 transition-colors ${isSelected
-                      ? "bg-emerald-600 text-white"
+                      ? "bg-primary text-primary-foreground"
                       : "hover:bg-muted/50 text-foreground"
                       }`}
                   >
-                    <span className={`text-[10px] font-semibold ${isSelected ? "text-emerald-100" : "text-muted-foreground"}`}>
+                    <span className={`text-[10px] font-semibold ${isSelected ? "text-primary-foreground/80" : "text-muted-foreground"}`}>
                       {wd.weekday}
                     </span>
                     <span className="text-xs font-bold">{wd.dayNum}</span>
                     {hasAny && (
-                      <span className={`h-1.5 w-1.5 rounded-full ${isSelected ? "bg-white" : "bg-emerald-500"}`} />
+                      <span className={`h-1.5 w-1.5 rounded-full ${isSelected ? "bg-primary-foreground" : "bg-primary"}`} />
                     )}
                   </button>
                 );
@@ -603,7 +605,7 @@ export default function HrInterviewsPage() {
                                   {getInitials(candName)}
                                 </div>
                                 <div className="min-w-0">
-                                  <Link href={`/hr/recruitment/interviews/${item.id}`} className="text-xs font-semibold text-foreground hover:text-emerald-600 block truncate">
+                                  <Link href={`/hr/recruitment/interviews/${item.id}`} className="text-xs font-semibold text-foreground hover:text-primary block truncate">
                                     {candName}
                                   </Link>
                                   <p className="text-[11px] text-muted-foreground truncate">{jobTitle}</p>
@@ -611,7 +613,7 @@ export default function HrInterviewsPage() {
                               </div>
                             </td>
                             <td className="py-3.5 px-4">
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 border border-emerald-500/20 text-[11px] font-semibold whitespace-nowrap">
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 text-[11px] font-semibold whitespace-nowrap">
                                 {item.roundName || "Initial Screening"}
                               </span>
                             </td>
@@ -653,7 +655,7 @@ export default function HrInterviewsPage() {
                                     setStatusTarget(item);
                                     setNextStatus(st);
                                   }}
-                                  className="h-7 w-7 inline-flex items-center justify-center rounded-md text-indigo-600 hover:bg-indigo-500/10"
+                                  className="h-7 w-7 inline-flex items-center justify-center rounded-md text-primary hover:bg-primary/10"
                                 >
                                   <i className="ph ph-arrows-clockwise text-[15px]" />
                                 </button>
@@ -676,7 +678,7 @@ export default function HrInterviewsPage() {
           <div className="xl:col-span-4 space-y-4">
             <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
               <div className="px-4 py-3 border-b border-border/70 flex items-center gap-2">
-                <i className="ph ph-calendar-blank text-emerald-600 text-base" />
+                <i className="ph ph-calendar-blank text-primary text-base" />
                 <h3 className="text-xs font-bold text-foreground">
                   {selectedDayIso ? `Schedule – ${selectedDayIso}` : "Upcoming Interviews"}
                 </h3>
@@ -704,7 +706,7 @@ export default function HrInterviewsPage() {
                           </div>
                         </div>
                         <div>
-                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 border border-emerald-500/20 text-[10px] font-semibold">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 text-[10px] font-semibold">
                             {item.roundName || "Initial Screening"}
                           </span>
                         </div>
@@ -721,7 +723,7 @@ export default function HrInterviewsPage() {
                             href={item.meetingLink}
                             target="_blank"
                             rel="noreferrer"
-                            className="w-full h-8 rounded-lg border border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                            className="w-full h-8 rounded-lg border border-primary/40 bg-primary/10 hover:bg-primary/15 text-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
                           >
                             <i className="ph ph-video-camera text-sm" />
                             Join Interview
@@ -731,6 +733,49 @@ export default function HrInterviewsPage() {
                     );
                   })
                 )}
+              </div>
+            </div>
+
+            {/* Weekly Interviewer Hour-Load Sidebar (HumaniZen 13.4) */}
+            <div className="rounded-xl border border-border/80 bg-card shadow-xs p-4 space-y-3">
+              <h3 className="text-xs font-bold text-foreground">Interviewer Weekly Load</h3>
+              <div className="space-y-2 text-xs">
+                {(() => {
+                  const loadMap = new Map<string, { name: string; mins: number; count: number }>();
+                  const weekSet = new Set(weekDays.map((w) => w.iso));
+                  interviews.forEach((iv: any) => {
+                    const ymd = formatDateYmd(iv.scheduledAt);
+                    if (!weekSet.has(ymd)) return;
+                    const names: string[] = Array.isArray(iv.interviewers) && iv.interviewers.length > 0
+                      ? iv.interviewers.map((x: any) => `${x.firstName || ""} ${x.lastName || ""}`.trim() || x.email || "Interviewer")
+                      : [iv.interviewer?.firstName ? `${iv.interviewer.firstName} ${iv.interviewer.lastName || ""}`.trim() : "Assigned Panel"];
+                    const dur = Number(iv.durationMinutes || 45);
+                    names.forEach((n) => {
+                      const prev = loadMap.get(n) || { name: n, mins: 0, count: 0 };
+                      prev.mins += dur;
+                      prev.count += 1;
+                      loadMap.set(n, prev);
+                    });
+                  });
+                  const rows = Array.from(loadMap.values()).sort((a, b) => b.mins - a.mins).slice(0, 5);
+                  if (rows.length === 0) {
+                    return <p className="text-[11px] text-muted-foreground">No panel hours scheduled this week.</p>;
+                  }
+                  return rows.map((row) => {
+                    const hrs = (row.mins / 60).toFixed(1);
+                    return (
+                      <div key={row.name} className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="truncate text-foreground font-medium">{row.name}</span>
+                          <span className="font-semibold text-primary shrink-0">{hrs}h · {row.count} slots</span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                          <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, Math.round((row.mins / 360) * 100))}%` }} />
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </div>
 
@@ -820,7 +865,7 @@ export default function HrInterviewsPage() {
                               {getInitials(candName)}
                             </div>
                             <div className="min-w-0">
-                              <Link href={`/hr/recruitment/interviews/${item.id}`} draggable={false} className="text-xs font-bold text-foreground hover:text-emerald-600 block truncate">
+                              <Link href={`/hr/recruitment/interviews/${item.id}`} draggable={false} className="text-xs font-bold text-foreground hover:text-primary block truncate">
                                 {candName}
                               </Link>
                               <p className="text-[11px] text-muted-foreground truncate">
@@ -850,7 +895,7 @@ export default function HrInterviewsPage() {
                         </div>
 
                         <div className="flex flex-wrap gap-1.5">
-                          <span className="px-2 py-0.5 rounded bg-purple-500/10 text-purple-700 border border-purple-500/20 text-[10px] font-semibold">
+                          <span className="px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 text-[10px] font-semibold">
                             {item.roundName || "Initial Screening"}
                           </span>
                           <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-700 border border-amber-500/20 text-[10px] font-semibold">
@@ -928,7 +973,7 @@ export default function HrInterviewsPage() {
                 <select
                   value={form.candidateId}
                   onChange={(e) => setForm((p) => ({ ...p, candidateId: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 >
                   <option value="">Select Candidate</option>
                   {candidates.map((c: any) => (
@@ -947,7 +992,7 @@ export default function HrInterviewsPage() {
                   <select
                     value={form.roundName}
                     onChange={(e) => setForm((p) => ({ ...p, roundName: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                   >
                     <option value="">Select Interview Round</option>
                     {Array.from(new Set(interviewRounds.map((r: any) => r.name))).map((name: any) => (
@@ -960,7 +1005,7 @@ export default function HrInterviewsPage() {
                     value={form.roundName}
                     onChange={(e) => setForm((p) => ({ ...p, roundName: e.target.value }))}
                     placeholder="e.g. Technical Assessment"
-                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                   />
                 )}
               </div>
@@ -973,7 +1018,7 @@ export default function HrInterviewsPage() {
                   <select
                     value={form.interviewType}
                     onChange={(e) => setForm((p) => ({ ...p, interviewType: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                   >
                     <option value="">Select Interview Type</option>
                     {interviewTypes.map((t: any) => (
@@ -986,7 +1031,7 @@ export default function HrInterviewsPage() {
                     value={form.interviewType}
                     onChange={(e) => setForm((p) => ({ ...p, interviewType: e.target.value }))}
                     placeholder="e.g. Video Interview"
-                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                   />
                 )}
               </div>
@@ -1000,7 +1045,7 @@ export default function HrInterviewsPage() {
                     type="date"
                     value={form.date}
                     onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -1011,7 +1056,7 @@ export default function HrInterviewsPage() {
                     type="time"
                     value={form.time}
                     onChange={(e) => setForm((p) => ({ ...p, time: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                   />
                 </div>
               </div>
@@ -1026,7 +1071,7 @@ export default function HrInterviewsPage() {
                   value={form.durationMinutes}
                   onChange={(e) => setForm((p) => ({ ...p, durationMinutes: e.target.value.replace(/[^0-9]/g, "") }))}
                   placeholder="e.g. 60"
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 />
               </div>
 
@@ -1037,7 +1082,7 @@ export default function HrInterviewsPage() {
                   value={form.location}
                   onChange={(e) => setForm((p) => ({ ...p, location: e.target.value }))}
                   placeholder="e.g. Conference Room A, Floor 2"
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 />
               </div>
 
@@ -1048,7 +1093,7 @@ export default function HrInterviewsPage() {
                   value={form.meetingLink}
                   onChange={(e) => setForm((p) => ({ ...p, meetingLink: e.target.value }))}
                   placeholder="https://meet.google.com/xxx-xxxx-xxx"
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 />
               </div>
 
@@ -1066,7 +1111,7 @@ export default function HrInterviewsPage() {
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleInterviewer(e.id)}
-                          className="h-3.5 w-3.5 accent-emerald-600"
+                          className="h-3.5 w-3.5 accent-primary"
                         />
                         <span className="text-foreground">{name}</span>
                       </label>
@@ -1079,7 +1124,7 @@ export default function HrInterviewsPage() {
                 <button type="button" onClick={() => setModalMode(null)} className="h-9 px-4 rounded-lg border border-border text-xs font-semibold text-foreground hover:bg-muted/60">
                   Cancel
                 </button>
-                <button type="submit" disabled={saveMutation.isPending} className="h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold">
+                <button type="submit" disabled={saveMutation.isPending} className="h-9 px-5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-60 text-primary-foreground text-xs font-semibold">
                   {saveMutation.isPending ? "Saving..." : "Save"}
                 </button>
               </div>
@@ -1106,7 +1151,7 @@ export default function HrInterviewsPage() {
                 <select
                   value={nextStatus}
                   onChange={(e) => setNextStatus(e.target.value as InterviewStatus)}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 >
                   <option value="scheduled">Scheduled</option>
                   <option value="completed">Completed</option>
@@ -1122,7 +1167,7 @@ export default function HrInterviewsPage() {
                   type="button"
                   disabled={updateStatusMutation.isPending}
                   onClick={() => updateStatusMutation.mutate({ id: statusTarget.id, status: nextStatus })}
-                  className="h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold"
+                  className="h-9 px-5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-60 text-primary-foreground text-xs font-semibold"
                 >
                   {updateStatusMutation.isPending ? "Saving..." : "Save"}
                 </button>

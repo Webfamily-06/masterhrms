@@ -146,7 +146,7 @@ export default function HrLifecycleDashboardPage() {
             <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
               <Link to="/hr/lifecycle/promotions">Promotions</Link>
             </Button>
-            <Button asChild size="sm" className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold">
+            <Button asChild size="sm" className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold">
               <Link to="/hr/lifecycle/exits">
                 Exit Clearance <ArrowUpRight className="size-3.5 ml-1" />
               </Link>

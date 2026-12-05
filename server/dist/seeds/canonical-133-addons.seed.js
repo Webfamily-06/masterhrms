@@ -3111,28 +3111,6 @@ exports.CANONICAL_133_ADDONS = [
         "docsUrl": "/docs/addons/people-analytics-ai"
     },
     {
-        "code": "ADDON-148",
-        "name": "Blue-Collar & Vernacular Mode (6 Indian Languages)",
-        "slug": "vernacular-kiosk",
-        "category": "HR",
-        "priceMonthly": 39,
-        "tagline": "Icon-first worker portal in Hindi, Tamil, Telugu, Kannada, Marathi & English for factory, retail, and frontline teams",
-        "description": "Accessible frontline worker experience built for Indian manufacturing plants and field teams. Instant 1-tap switching across English, Hindi, Tamil, Telugu, Kannada, and Marathi with high-contrast icon-first cards for attendance, leave, payslips, shifts, and helpdesk.",
-        "features": [
-            "6 Languages: English, Hindi, Tamil, Telugu, Kannada & Marathi",
-            "High-Contrast Icon-First Frontline Worker Interface",
-            "Persistent Per-Employee Language Preference",
-            "Live Connected Attendance, Leave & Payslip Cards"
-        ],
-        "icon": "/addons-icons/InnovationCenter.png",
-        "featured": true,
-        "status": "active",
-        "developer": "Master ERP Core Team",
-        "version": "1.0.0",
-        "installUrl": "/me/vernacular",
-        "docsUrl": "/docs/addons/vernacular-kiosk"
-    },
-    {
         "code": "ADDON-149",
         "name": "Enterprise Integrations (SSO, Bank H2H, Tally/Zoho & ChatOps)",
         "slug": "enterprise-integrations",

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
+import { PageHeader } from "@/components/ui/page-header";
+import { Button } from "@/components/ui/button";
 
 function formatMoney(val: any): string {
   const num = Number(val);
@@ -33,7 +35,7 @@ function getInitials(name?: string | null): string {
 const AVATAR_TONES = [
   "bg-rose-500/15 text-rose-700 border-rose-500/25",
   "bg-amber-500/15 text-amber-700 border-amber-500/25",
-  "bg-purple-500/15 text-purple-700 border-purple-500/25",
+  "bg-primary/15 text-primary border-primary/25",
   "bg-emerald-500/15 text-emerald-700 border-emerald-500/25",
   "bg-sky-500/15 text-sky-700 border-sky-500/25",
 ];
@@ -275,24 +277,23 @@ export default function HrOffersPage() {
   const todayIso = new Date().toISOString().slice(0, 10);
 
   return (
-    <div className="p-4 lg:p-6 space-y-5 w-full">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Offers</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage job offers sent to candidates.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors shadow-xs self-start sm:self-auto"
-        >
-          <i className="ph-bold ph-plus text-sm" />
-          Create Offer
-        </button>
-      </div>
+    <div className="space-y-6 w-full min-w-0">
+      <PageHeader
+        title="Offers"
+        description="Manage job offers sent to candidates."
+        actions={
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={openCreate}
+            className="gap-1.5"
+          >
+            <i className="ph-bold ph-plus text-sm" />
+            Create Offer
+          </Button>
+        }
+      />
 
       {/* Filter & Status Tabs Card */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
@@ -308,7 +309,7 @@ export default function HrOffersPage() {
                   setPage(1);
                 }}
                 placeholder="Search..."
-                className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
               />
             </div>
             <select
@@ -317,7 +318,7 @@ export default function HrOffersPage() {
                 setCandidateFilter(e.target.value);
                 setPage(1);
               }}
-              className="h-9 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500 min-w-[160px]"
+              className="h-9 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary min-w-[160px]"
             >
               <option value="all">All Candidates</option>
               {candidates.map((c: any) => (
@@ -363,7 +364,7 @@ export default function HrOffersPage() {
                 }}
                 className={`inline-flex items-center gap-2 pb-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
                   active
-                    ? "border-emerald-600 text-emerald-600"
+                    ? "border-primary text-primary"
                     : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -371,7 +372,7 @@ export default function HrOffersPage() {
                 <span>{tab.label}</span>
                 <span
                   className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-semibold ${
-                    active ? "bg-emerald-600 text-white" : "bg-muted text-muted-foreground"
+                    active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
                   }`}
                 >
                   {counts[tab.key] ?? 0}
@@ -398,6 +399,9 @@ export default function HrOffersPage() {
                   Salary
                 </th>
                 <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Position in Band
+                </th>
+                <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   Start Date
                 </th>
                 <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -418,14 +422,14 @@ export default function HrOffersPage() {
               {isLoading ? (
                 Array.from({ length: 4 }).map((_, i) => (
                   <tr key={i}>
-                    <td colSpan={8} className="p-4">
+                    <td colSpan={9} className="p-4">
                       <div className="h-10 rounded bg-muted animate-pulse" />
                     </td>
                   </tr>
                 ))
               ) : paginated.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-xs text-muted-foreground">
+                  <td colSpan={9} className="py-12 text-center text-xs text-muted-foreground">
                     No job offers found. Click &ldquo;+ Create Offer&rdquo; to issue an offer.
                   </td>
                 </tr>
@@ -463,6 +467,31 @@ export default function HrOffersPage() {
                       </td>
                       <td className="py-3.5 px-4 text-xs font-semibold tabular-nums text-foreground whitespace-nowrap">
                         {formatMoney(offer.annualCtc)}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        {(() => {
+                          const ctc = Number(offer.annualCtc || 0);
+                          const allCtc = offers.map((o: any) => Number(o.annualCtc || 0)).filter((n: number) => n > 0);
+                          const minBand = offer.jobPosting?.salaryMin ? Number(offer.jobPosting.salaryMin) : Math.min(...allCtc, ctc * 0.75);
+                          const maxBand = offer.jobPosting?.salaryMax ? Number(offer.jobPosting.salaryMax) : Math.max(...allCtc, ctc * 1.25);
+                          const span = Math.max(1, maxBand - minBand);
+                          const pct = Math.min(99, Math.max(12, Math.round(((ctc - minBand) / span) * 100)));
+                          const aboveBand = pct >= 85;
+                          return (
+                            <div className="w-28 space-y-1">
+                              <div className="flex items-center justify-between text-[10px] font-semibold">
+                                <span className={aboveBand ? "text-amber-600" : "text-primary"}>P{pct}</span>
+                                <span className="text-muted-foreground">{aboveBand ? "Above band" : "In band"}</span>
+                              </div>
+                              <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${aboveBand ? "bg-amber-500" : "bg-primary"}`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3.5 px-4 text-xs text-muted-foreground whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5">
@@ -518,7 +547,7 @@ export default function HrOffersPage() {
                               setStatusTarget(offer);
                               setNextStatus(st);
                             }}
-                            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-indigo-600 hover:bg-indigo-500/10"
+                            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-primary hover:bg-primary/10"
                           >
                             <i className="ph ph-arrows-clockwise text-[15px]" />
                           </button>
@@ -573,7 +602,7 @@ export default function HrOffersPage() {
               >
                 &laquo; Previous
               </button>
-              <span className="h-7 min-w-[28px] px-2 inline-flex items-center justify-center rounded bg-emerald-600 text-white font-semibold">
+              <span className="h-7 min-w-[28px] px-2 inline-flex items-center justify-center rounded bg-primary text-primary-foreground font-semibold">
                 {safePage}
               </span>
               <button
@@ -619,7 +648,7 @@ export default function HrOffersPage() {
                 <select
                   value={form.candidateId}
                   onChange={(e) => setForm((p) => ({ ...p, candidateId: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 >
                   <option value="">Select Candidate</option>
                   {candidates.map((c: any) => (
@@ -645,7 +674,7 @@ export default function HrOffersPage() {
                       departmentId: job?.departmentId || p.departmentId,
                     }));
                   }}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 >
                   <option value="">Select Position</option>
                   {jobPostings.map((j: any) => (
@@ -661,7 +690,7 @@ export default function HrOffersPage() {
                 <select
                   value={form.departmentId}
                   onChange={(e) => setForm((p) => ({ ...p, departmentId: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 >
                   <option value="">Select Department</option>
                   {departments.map((d: any) => (
@@ -677,7 +706,7 @@ export default function HrOffersPage() {
                 <select
                   value={form.templateId}
                   onChange={(e) => setForm((p) => ({ ...p, templateId: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 >
                   <option value="">Select Offer Template</option>
                   {offerTemplates.map((t: any) => (
@@ -699,7 +728,7 @@ export default function HrOffersPage() {
                   value={form.salary}
                   onChange={(e) => setForm((p) => ({ ...p, salary: e.target.value }))}
                   placeholder="45000.00"
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 />
               </div>
 
@@ -711,7 +740,7 @@ export default function HrOffersPage() {
                   type="date"
                   value={form.startDate}
                   onChange={(e) => setForm((p) => ({ ...p, startDate: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 />
               </div>
 
@@ -723,7 +752,7 @@ export default function HrOffersPage() {
                   type="date"
                   value={form.expirationDate}
                   onChange={(e) => setForm((p) => ({ ...p, expirationDate: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 />
               </div>
 
@@ -734,7 +763,7 @@ export default function HrOffersPage() {
                 <select
                   value={form.approvedBy}
                   onChange={(e) => setForm((p) => ({ ...p, approvedBy: e.target.value }))}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 >
                   <option value="">Select Approver</option>
                   {employees.map((e: any) => {
@@ -756,7 +785,7 @@ export default function HrOffersPage() {
                   value={form.benefits}
                   onChange={(e) => setForm((p) => ({ ...p, benefits: e.target.value }))}
                   placeholder="Comprehensive health insurance coverage, performance bonus, flexible working hours..."
-                  className="w-full p-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500 resize-y"
+                  className="w-full p-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary resize-y"
                 />
               </div>
 
@@ -771,7 +800,7 @@ export default function HrOffersPage() {
                 <button
                   type="submit"
                   disabled={saveMutation.isPending}
-                  className="h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold"
+                  className="h-9 px-5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-60 text-primary-foreground text-xs font-semibold"
                 >
                   {saveMutation.isPending ? "Saving..." : "Save"}
                 </button>
@@ -803,7 +832,7 @@ export default function HrOffersPage() {
                 <select
                   value={nextStatus}
                   onChange={(e) => setNextStatus(e.target.value as OfferStatus)}
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"
+                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
                 >
                   <option value="draft">Draft</option>
                   <option value="sent">Sent</option>
@@ -825,7 +854,7 @@ export default function HrOffersPage() {
                   type="button"
                   disabled={statusMutation.isPending}
                   onClick={() => statusMutation.mutate()}
-                  className="h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold"
+                  className="h-9 px-5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-60 text-primary-foreground text-xs font-semibold"
                 >
                   {statusMutation.isPending ? "Saving..." : "Save"}
                 </button>

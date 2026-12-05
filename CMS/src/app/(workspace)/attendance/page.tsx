@@ -264,7 +264,7 @@ function AttendancePage() {
     queryFn: async () => {
       try {
         const records = await api.get(`/attendance?date=${todayStr}`);
-        return Array.isArray(records) ? records.find((r: any) => (r.employeeId || r.employee_id) === myEmployee?.id) : null;
+        return Array.isArray(records) ? (records.find((r: any) => (r.employeeId || r.employee_id) === myEmployee?.id) ?? null) : null;
       } catch {
         return null;
       }

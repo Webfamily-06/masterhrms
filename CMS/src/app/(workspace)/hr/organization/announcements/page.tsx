@@ -336,7 +336,7 @@ export default function AnnouncementsPage() {
   ).length;
 
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto w-full space-y-6">
+    <div className="p-4 lg:p-6 w-full min-w-0 space-y-6">
       <HzPageHeader
         title="Events & Announcements"
         description="Broadcast company news, policy updates, and targeted branch or department notices."
@@ -345,7 +345,7 @@ export default function AnnouncementsPage() {
           <div className="flex items-center gap-2">
             <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
               <Link to={isEmployeePortal ? "/me/calendar" : "/hr/calendar"}>
-                <Calendar className="h-3.5 w-3.5 mr-1.5 text-[#8559CF]" />
+                <Calendar className="h-3.5 w-3.5 mr-1.5 text-primary" />
                 Events Calendar
               </Link>
             </Button>
@@ -353,7 +353,7 @@ export default function AnnouncementsPage() {
               <Button
                 onClick={openCreate}
                 size="sm"
-                className="h-9 px-4 gap-1.5 rounded-lg text-xs font-semibold bg-[#8559CF] hover:bg-[#6B3BBA] text-white shadow-xs"
+                className="h-9 px-4 gap-1.5 rounded-lg text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
               >
                 <Plus className="h-4 w-4" />
                 New Announcement

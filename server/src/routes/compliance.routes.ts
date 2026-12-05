@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { prisma, rawPrisma } from "../prisma";
 import {
   evaluateComplianceRules,
@@ -15,6 +16,7 @@ import {
 import { normalizeFinancialYear } from "../utils/financial-year";
 
 export const complianceRouter = Router();
+complianceRouter.use(requireAuth, resolveTenantContext);
 
 /**
  * GET /api/compliance/rules-config

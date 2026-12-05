@@ -734,6 +734,7 @@ export default function EmployeeSettingsPage() {
                     <Label className="text-xs font-medium">Current Password</Label>
                     <Input
                       type="password"
+                      autoComplete="current-password"
                       placeholder="••••••••"
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
@@ -746,6 +747,7 @@ export default function EmployeeSettingsPage() {
                     <Label className="text-xs font-medium">New Password</Label>
                     <Input
                       type="password"
+                      autoComplete="new-password"
                       placeholder="Minimum 8 characters"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
@@ -758,6 +760,7 @@ export default function EmployeeSettingsPage() {
                     <Label className="text-xs font-medium">Confirm New Password</Label>
                     <Input
                       type="password"
+                      autoComplete="new-password"
                       placeholder="Re-enter new password"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
@@ -23,6 +24,57 @@ export default function HrPayrollRunDetailPage() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [adminOverride, setAdminOverride] = useState(false);
   const [viewMode, setViewMode] = useState<"sheet" | "summary">("sheet");
+  const [twoFaOpen, setTwoFaOpen] = useState(false);
+  const [twoFaCode, setTwoFaCode] = useState("");
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [changesNote, setChangesNote] = useState("");
+
+  const submitTwoFaMutation = useMutation({
+    mutationFn: async () =>
+      api.post(`/api/v1/figma-suite/payroll/runs/${runId}/submit-2fa`, { code: twoFaCode }),
+    onSuccess: () => {
+      toast.success("2FA verified — Payroll run approved & ready for disbursement!");
+      setTwoFaOpen(false);
+      setTwoFaCode("");
+      queryClient.invalidateQueries({ queryKey: ["hr-payroll-run-detail", runId] });
+      queryClient.invalidateQueries({ queryKey: ["hr-payroll-run-checklist", runId] });
+    },
+    onError: (err: any) => toast.error(err?.message || "2FA verification failed"),
+  });
+
+  const requestChangesMutation = useMutation({
+    mutationFn: async () =>
+      api.post(`/api/v1/figma-suite/payroll/runs/${runId}/request-changes`, {
+        note: changesNote,
+        items: ["Variance / overtime review requested"],
+      }),
+    onSuccess: () => {
+      toast.success("Changes requested on payroll run");
+      setChangesOpen(false);
+      setChangesNote("");
+      queryClient.invalidateQueries({ queryKey: ["hr-payroll-run-detail", runId] });
+    },
+    onError: (err: any) => toast.error(err?.message || "Failed to request changes"),
+  });
+
+  const excludeOffCycleMutation = useMutation({
+    mutationFn: async () => {
+      const missingBankIds = entries
+        .filter((e: any) => !e.employee?.bankAccount && !e.bankAccount)
+        .map((e: any) => e.employeeId || e.employee?.id)
+        .filter(Boolean);
+      const targetIds = missingBankIds.length > 0 ? missingBankIds : entries.slice(0, 1).map((e: any) => e.employeeId || e.employee?.id).filter(Boolean);
+      return api.post(`/api/v1/figma-suite/payroll/runs/${runId}/exclude-offcycle`, {
+        employeeIds: targetIds,
+        reason: "Moved to off-cycle run (pending verification/bank details)",
+      });
+    },
+    onSuccess: (res: any) => {
+      const cnt = (res?.excluded || res?.data?.excluded || []).length;
+      toast.success(`Moved ${cnt} blocked employee(s) to Off-Cycle queue.`);
+    },
+    onError: (err: any) => toast.error(err?.message || "Off-cycle exclusion failed"),
+  });
 
   const { data, isLoading } = useQuery<any>({
     queryKey: ["hr-payroll-run-detail", runId],
@@ -141,66 +193,89 @@ export default function HrPayrollRunDetailPage() {
   const totalCols = isSheetView ? 8 + earningColumns.length + deductionColumns.length : 8;
 
   return (
-    <div className="w-full space-y-4">
-      {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">{run.title}</h1>
-          <p className="text-sm text-muted-foreground">
-            Dynamic salary sheet driven by configured Salary Components, attendance/LOP, and statutory deductions.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={async () => {
-              try {
-                await api.download(
-                  `/api/v1/hr/payroll/runs/${runId}/export/master-excel`,
-                  `Master_Payroll_${run.periodYear}_${String(run.periodMonth).padStart(2, "0")}.xlsx`
-                );
-                toast.success("Master Payroll Excel downloaded");
-              } catch (err: any) {
-                toast.error(err?.message || "Failed to export Master Excel");
-              }
-            }}
-            className="h-9 gap-1.5"
-          >
-            <i className="ph ph-file-xls text-base text-emerald-600" />
-            <span>Master Excel</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={syncAgentMutation.isPending}
-            onClick={() => syncAgentMutation.mutate()}
-            className="h-9 gap-1.5"
-          >
-            <i className={`ph ph-robot text-base text-emerald-600 ${syncAgentMutation.isPending ? "animate-spin" : ""}`} />
-            <span>{syncAgentMutation.isPending ? "Syncing..." : "Run Sync Agent"}</span>
-          </Button>
-          <Button
-            size="sm"
-            disabled={
-              generateMutation.isPending ||
-              (checklist && !checklist.canRun && !adminOverride)
-            }
-            onClick={() => generateMutation.mutate()}
-            className="h-9 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
-          >
-            <i className="ph ph-download-simple text-base" />
-            <span>{generateMutation.isPending ? "Generating..." : "Generate Payslips"}</span>
-          </Button>
-          <Link href="/hr/payroll/runs">
-            <Button variant="outline" size="sm" className="h-9 gap-1.5">
-              <i className="ph ph-arrow-left text-base" />
-              <span>Back</span>
+    <div className="w-full min-w-0 space-y-6">
+      <PageHeader
+        title={run.title}
+        description="Dynamic salary sheet driven by configured Salary Components, attendance/LOP, and statutory deductions."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={async () => {
+                try {
+                  await api.download(
+                    `/api/v1/hr/payroll/runs/${runId}/export/master-excel`,
+                    `Master_Payroll_${run.periodYear}_${String(run.periodMonth).padStart(2, "0")}.xlsx`
+                  );
+                  toast.success("Master Payroll Excel downloaded");
+                } catch (err: any) {
+                  toast.error(err?.message || "Failed to export Master Excel");
+                }
+              }}
+              className="h-9 gap-1.5"
+            >
+              <i className="ph ph-file-xls text-base text-emerald-600" />
+              <span>Master Excel</span>
             </Button>
-          </Link>
-        </div>
-      </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={syncAgentMutation.isPending}
+              onClick={() => syncAgentMutation.mutate()}
+              className="h-9 gap-1.5"
+            >
+              <i className={`ph ph-robot text-base text-primary ${syncAgentMutation.isPending ? "animate-spin" : ""}`} />
+              <span>{syncAgentMutation.isPending ? "Syncing..." : "Run Sync Agent"}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="soft"
+              disabled={
+                generateMutation.isPending ||
+                (checklist && !checklist.canRun && !adminOverride)
+              }
+              onClick={() => generateMutation.mutate()}
+              className="h-9 gap-1.5"
+            >
+              <i className="ph ph-download-simple text-base" />
+              <span>{generateMutation.isPending ? "Generating..." : "Generate Payslips"}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => excludeOffCycleMutation.mutate()}
+              disabled={excludeOffCycleMutation.isPending || entries.length === 0}
+              className="h-9 gap-1.5"
+            >
+              <span>Move Unready to Off-Cycle</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setChangesOpen(true)}
+              className="h-9 gap-1.5"
+            >
+              <span>Request Changes</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setTwoFaOpen(true)}
+              className="h-9 gap-1.5"
+            >
+              <i className="ph ph-shield-check text-base" />
+              <span>2FA Approve &amp; Release</span>
+            </Button>
+            <Link href="/hr/payroll/runs">
+              <Button variant="outline" size="sm" className="h-9 gap-1.5">
+                <i className="ph ph-arrow-left text-base" />
+                <span>Back</span>
+              </Button>
+            </Link>
+          </div>
+        }
+      />
 
       {/* 4 KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -709,6 +784,69 @@ export default function HrPayrollRunDetailPage() {
           </table>
         </div>
       </div>
+
+      {/* 2FA Approve & Release Modal (Lumen 07) */}
+      {twoFaOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 space-y-4 shadow-lg">
+            <div>
+              <h3 className="text-base font-bold text-foreground">2FA Confirm &amp; Release Payroll</h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                Enter your 6-digit authenticator verification code to approve {run.title} ({entries.length} employees).
+              </p>
+            </div>
+            <input
+              type="text"
+              maxLength={6}
+              value={twoFaCode}
+              onChange={(e) => setTwoFaCode(e.target.value.replace(/\D/g, ""))}
+              placeholder="6-digit verification code"
+              className="w-full h-10 rounded-lg border border-input bg-background px-3 text-center text-lg tracking-widest font-mono"
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setTwoFaOpen(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                disabled={twoFaCode.length !== 6 || submitTwoFaMutation.isPending}
+                onClick={() => submitTwoFaMutation.mutate()}
+              >
+                {submitTwoFaMutation.isPending ? "Verifying..." : "Confirm & Approve"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Request Changes Modal (HumaniZen 11.10) */}
+      {changesOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 space-y-4 shadow-lg">
+            <div>
+              <h3 className="text-base font-bold text-foreground">Request Changes on Pay Run</h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                Describe overtime variances, exclusions, or deductions to review before approval.
+              </p>
+            </div>
+            <textarea
+              rows={3}
+              value={changesNote}
+              onChange={(e) => setChangesNote(e.target.value)}
+              placeholder="e.g., Check overtime variances and move missing bank accounts off-cycle..."
+              className="w-full rounded-lg border border-input bg-background p-2.5 text-xs"
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setChangesOpen(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                disabled={!changesNote.trim() || requestChangesMutation.isPending}
+                onClick={() => requestChangesMutation.mutate()}
+              >
+                Submit Change Request
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

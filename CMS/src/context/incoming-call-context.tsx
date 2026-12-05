@@ -108,8 +108,8 @@ class RingtonePlayer {
 
       playToneBurst();
       this.intervalId = setInterval(playToneBurst, 3000);
-    } catch (e) {
-      console.warn("[RingtonePlayer] AudioContext initialization failed:", e);
+    } catch {
+      // Browser autoplay policy may block Web Audio until user gesture
     }
   }
 
@@ -324,8 +324,8 @@ export function IncomingCallProvider({ children }: { children: React.ReactNode }
           window.addEventListener("keydown", onFirstInteraction);
           cleanupGestureListener = detachListeners;
         }
-      } catch (err) {
-        console.warn("[IncomingCallContext] Service worker registration/sync warning:", err);
+      } catch {
+        // Push registration deferred silently when SW or notifications are unavailable
       }
     };
 
@@ -363,7 +363,6 @@ export function IncomingCallProvider({ children }: { children: React.ReactNode }
     // DEVICE-LEVEL SESSION SECURITY: Validate active authentication on this device
     const token = getAuthToken();
     if (!token) {
-      console.warn("[IncomingCallProvider] Ignored incoming call on unauthenticated/logged-out device.");
       return;
     }
 
@@ -630,8 +629,8 @@ export function IncomingCallProvider({ children }: { children: React.ReactNode }
             }
           });
         }
-      } catch (e) {
-        console.warn("[IncomingCallProvider] Socket initialization error:", e);
+      } catch {
+        // Non-fatal socket fallback
       }
     }
 

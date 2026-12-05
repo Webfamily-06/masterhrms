@@ -131,7 +131,7 @@ function BudgetsPage() {
   const { data: departments = [] } = useQuery<any[]>({
     queryKey: ["departments", tenantId],
     queryFn: async () => {
-      const res = await api.get("/api/departments");
+      const res = await api.get("/employees/departments");
       return Array.isArray(res) ? res : res.data || [];
     },
     enabled: !!tenantId,

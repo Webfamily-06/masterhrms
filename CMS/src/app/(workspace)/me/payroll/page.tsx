@@ -38,6 +38,7 @@ import {
   HzSectionCard,
   HzStatusPill,
   HzTabBar,
+  useRootPrimaryHex,
   type HzTone,
 } from "@/components/humanizen/hz-ui";
 import {
@@ -87,6 +88,7 @@ export default function MePayrollOverviewPage() {
   const [activeTab, setActiveTab] = useState<MyPayrollTab>("slip");
   const [selectedSlipIndex, setSelectedSlipIndex] = useState<number>(0);
   const [askPayrollOpen, setAskPayrollOpen] = useState(false);
+  const primaryHex = useRootPrimaryHex();
   const [askForm, setAskForm] = useState({
     topic: "Payslip Calculation",
     subject: "",
@@ -192,9 +194,9 @@ export default function MePayrollOverviewPage() {
         type: "bar",
         background: "transparent",
         toolbar: { show: false },
-        fontFamily: "Inter, system-ui, sans-serif",
+        fontFamily: "inherit",
       },
-      colors: [HZ_COLORS.brand],
+      colors: [primaryHex],
       plotOptions: { bar: { borderRadius: 6, columnWidth: "46%" } },
       dataLabels: { enabled: false },
       xaxis: {
@@ -211,7 +213,7 @@ export default function MePayrollOverviewPage() {
       },
       grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4 },
     }),
-    [trendSlips]
+    [trendSlips, primaryHex]
   );
 
   const trendSeries = useMemo(
@@ -288,13 +290,13 @@ export default function MePayrollOverviewPage() {
               onClick={() => setAskPayrollOpen(true)}
               className="h-9 rounded-lg text-xs"
             >
-              <HelpCircle className="size-3.5 mr-1.5 text-[#8559CF]" />
+              <HelpCircle className="size-3.5 mr-1.5 text-primary" />
               Ask Payroll
             </Button>
             <Button
               asChild
               size="sm"
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <Link to="/me/payroll/payslips">
                 Open Full Payslips <ArrowUpRight className="size-3.5 ml-1" />
@@ -388,7 +390,7 @@ export default function MePayrollOverviewPage() {
             title="No payslips published yet"
             description="Once HR completes your first payroll cycle, your itemized payslip, take-home split, and 6-month trend will appear here."
             action={
-              <Button asChild size="sm" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+              <Button asChild size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                 <Link to="/me/payroll/salary">View Salary Structure</Link>
               </Button>
             }
@@ -402,10 +404,10 @@ export default function MePayrollOverviewPage() {
                 description="Itemized net pay summary and statutory split"
                 badge={<HzStatusPill label={String(currentSlip.status || "Paid")} tone="success" />}
               >
-                <div className="rounded-xl border border-[#8559CF]/25 bg-[#F6F3FC]/70 dark:bg-[#8559CF]/10 p-5 space-y-4">
+                <div className="rounded-xl border border-primary/25 bg-primary/10 dark:bg-primary/10 p-5 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                     <div>
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B3BBA] dark:text-[#C3ABEC]">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
                         Net Take-Home Pay
                       </p>
                       <p className="text-3xl font-black tracking-tight text-foreground tabular-nums mt-1">
@@ -494,7 +496,7 @@ export default function MePayrollOverviewPage() {
                 </div>
 
                 <div className="mt-4 flex items-center gap-2 rounded-lg bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
-                  <Lock className="size-3.5 text-[#8559CF] shrink-0" />
+                  <Lock className="size-3.5 text-primary shrink-0" />
                   <span>Only you and authorized Payroll administrators can access this payslip.</span>
                 </div>
               </HzSectionCard>
@@ -531,7 +533,7 @@ export default function MePayrollOverviewPage() {
                     onClick={() => setAskPayrollOpen(true)}
                     className="w-full mt-2 text-xs rounded-lg"
                   >
-                    <HelpCircle className="size-3.5 mr-1.5 text-[#8559CF]" /> Question about this slip?
+                    <HelpCircle className="size-3.5 mr-1.5 text-primary" /> Question about this slip?
                   </Button>
                 </div>
               </HzSectionCard>
@@ -546,7 +548,7 @@ export default function MePayrollOverviewPage() {
           title="All Payslips"
           description="Complete historical pay statements available for download"
           actions={
-            <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+            <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
               <Link to="/me/payroll/payslips">PDF Archive</Link>
             </Button>
           }
@@ -589,7 +591,7 @@ export default function MePayrollOverviewPage() {
                             type="button"
                             variant="ghost"
                             size="xs"
-                            className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]"
+                            className="text-xs text-primary"
                             onClick={() => {
                               setSelectedSlipIndex(idx);
                               setActiveTab("slip");
@@ -615,7 +617,7 @@ export default function MePayrollOverviewPage() {
             title="Income Tax & TDS Profile"
             description="Tax regime, annual declarations, and Form 16 readiness"
             actions={
-              <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+              <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                 <Link to="/me/payroll/tax">Manage Tax</Link>
               </Button>
             }
@@ -735,7 +737,7 @@ export default function MePayrollOverviewPage() {
               size="sm"
               disabled={!askForm.subject.trim() || !askForm.description.trim() || askPayrollMutation.isPending}
               onClick={() => askPayrollMutation.mutate()}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {askPayrollMutation.isPending ? (
                 <Loader2 className="size-3.5 mr-1.5 animate-spin" />

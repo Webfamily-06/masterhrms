@@ -221,7 +221,6 @@ exports.ADDON_PARENT_CORE_MODULE_MAP = {
     "succession-skills": "hrms",
     "earned-wage-access": "hrms",
     "people-analytics-ai": "hrms",
-    "vernacular-kiosk": "hrms",
     "plant-operations": "hrms",
     "okr-performance": "hrms",
     "learning-lms": "hrms",

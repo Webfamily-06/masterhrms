@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.hrPlantOpsRouter = exports.hrEnterpriseIntegrationsRouter = exports.meVernacularRouter = void 0;
+exports.hrPlantOpsRouter = exports.hrEnterpriseIntegrationsRouter = void 0;
 const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
 const auth_1 = require("../middleware/auth");
@@ -27,91 +27,6 @@ function requireHrOrAdmin(req, res, next) {
         return next();
     return res.status(403).json({ error: "Forbidden: HR or Admin role required." });
 }
-async function resolveCurrentEmployee(db, tenantId, req) {
-    const userId = req.user?.userId || req.user?.id;
-    const email = req.user?.email;
-    return db.employee.findFirst({
-        where: { tenantId, OR: [...(userId ? [{ userId }] : []), ...(email ? [{ email }] : [])] },
-        select: { id: true, employeeCode: true, firstName: true, lastName: true, position: true },
-    });
-}
-// =========================================================================
-// A15: BLUE-COLLAR & VERNACULAR MODE (/api/me/vernacular)
-// =========================================================================
-exports.meVernacularRouter = (0, express_1.Router)();
-exports.meVernacularRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireAddon)("vernacular-kiosk"));
-exports.meVernacularRouter.get("/home", async (req, res) => {
-    try {
-        const tenantId = req.user?.tenantId;
-        const db = (0, tenant_context_1.getTenantDb)();
-        const emp = await resolveCurrentEmployee(db, tenantId, req);
-        if (!emp) {
-            return res.json({
-                employee: null,
-                preference: { preferredLocale: "en", iconFirstMode: true },
-                dictionary: wave3_enterprise_engine_service_1.VERNACULAR_DICTIONARY,
-                stats: { presentDaysThisMonth: 0, latestNetSalary: 0 },
-            });
-        }
-        const now = new Date();
-        const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-        const [pref, presentCount, latestPayslip] = await Promise.all([
-            db.vernacularPreference.findUnique({ where: { employeeId: emp.id } }),
-            db.attendance.count({ where: { tenantId, employeeId: emp.id, date: { gte: monthStart } } }),
-            db.payslip.findFirst({
-                where: { tenantId, employeeId: emp.id },
-                orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
-            }),
-        ]);
-        return res.json({
-            employee: emp,
-            preference: pref || { preferredLocale: "en", iconFirstMode: true, voicePromptsEnabled: false },
-            dictionary: wave3_enterprise_engine_service_1.VERNACULAR_DICTIONARY,
-            stats: {
-                presentDaysThisMonth: presentCount,
-                latestNetSalary: Number(latestPayslip?.netSalary || 0),
-                latestPayslipPeriod: latestPayslip
-                    ? `${String(latestPayslip.periodMonth).padStart(2, "0")}/${latestPayslip.periodYear}`
-                    : null,
-            },
-        });
-    }
-    catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to load vernacular home." });
-    }
-});
-exports.meVernacularRouter.put("/preference", async (req, res) => {
-    try {
-        const tenantId = req.user?.tenantId;
-        const db = (0, tenant_context_1.getTenantDb)();
-        const emp = await resolveCurrentEmployee(db, tenantId, req);
-        if (!emp)
-            return res.status(404).json({ error: "Employee profile not found." });
-        const locale = String(req.body.preferredLocale || "en");
-        if (!Object.keys(wave3_enterprise_engine_service_1.VERNACULAR_DICTIONARY).includes(locale)) {
-            return res.status(400).json({ error: "Unsupported locale. Choose en, hi, ta, te, kn, or mr." });
-        }
-        const saved = await db.vernacularPreference.upsert({
-            where: { employeeId: emp.id },
-            create: {
-                tenantId,
-                employeeId: emp.id,
-                preferredLocale: locale,
-                iconFirstMode: req.body.iconFirstMode !== false,
-                voicePromptsEnabled: Boolean(req.body.voicePromptsEnabled),
-            },
-            update: {
-                preferredLocale: locale,
-                iconFirstMode: req.body.iconFirstMode !== false,
-                voicePromptsEnabled: Boolean(req.body.voicePromptsEnabled),
-            },
-        });
-        return res.json(saved);
-    }
-    catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to save language preference." });
-    }
-});
 // =========================================================================
 // A16: ENTERPRISE INTEGRATIONS (/api/hr/enterprise-integrations)
 // =========================================================================

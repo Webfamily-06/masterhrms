@@ -19,7 +19,7 @@ export default function TenantIntegrationsPage() {
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto pb-16">
+    <div className="w-full min-w-0 space-y-6 pb-16">
       <Suspense
         fallback={
           <div className="text-xs text-muted-foreground py-8">

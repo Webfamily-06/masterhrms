@@ -125,6 +125,7 @@ export default function AISettingsPage() {
         </div>
 
         <form onSubmit={handleSave} className="space-y-4 text-xs">
+          <input type="text" name="username" autoComplete="username" value={tenantId || "ai-keys"} readOnly tabIndex={-1} aria-hidden="true" className="sr-only" />
           <div>
             <label className="font-semibold text-gray-900 dark:text-gray-100 mb-1 block">
               Google Gemini API Key
@@ -132,6 +133,7 @@ export default function AISettingsPage() {
             <input
               type="password"
               value={geminiApiKey}
+              autoComplete="new-password"
               onChange={(e) => setGeminiApiKey(e.target.value)}
               className="w-full px-3 py-2 border border-border-color rounded-md bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 font-mono focus:outline-none focus:ring-1 focus:ring-primary"
             />
@@ -145,6 +147,7 @@ export default function AISettingsPage() {
             <input
               type="password"
               value={anthropicApiKey}
+              autoComplete="new-password"
               onChange={(e) => setAnthropicApiKey(e.target.value)}
               className="w-full px-3 py-2 border border-border-color rounded-md bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 font-mono focus:outline-none focus:ring-1 focus:ring-primary"
             />
@@ -158,6 +161,7 @@ export default function AISettingsPage() {
             <input
               type="password"
               value={openAiApiKey}
+              autoComplete="new-password"
               onChange={(e) => setOpenAiApiKey(e.target.value)}
               className="w-full px-3 py-2 border border-border-color rounded-md bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 font-mono focus:outline-none focus:ring-1 focus:ring-primary"
             />

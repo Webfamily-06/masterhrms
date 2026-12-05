@@ -56,7 +56,7 @@ export default function HrEnterpriseIntegrationsPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="Enterprise Integrations (SSO, Bank H2H, Tally/Zoho & ChatOps)"
         description="Configure SAML/OIDC SSO providers and export Bank Host-to-Host NEFT salary files, TallyPrime Payroll XML, Zoho Books journals, and Slack/Teams cards."

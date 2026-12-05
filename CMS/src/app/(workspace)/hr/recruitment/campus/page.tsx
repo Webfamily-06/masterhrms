@@ -249,7 +249,7 @@ export default function HrCampusHiringPage() {
   const selectedCount = candidates.filter((c: any) => c.status === "Selected").length;
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6">
       {/* ── Page Header ── */}
       <PageHeader
         title="Campus Hiring & Placement Drives"
@@ -498,7 +498,7 @@ export default function HrCampusHiringPage() {
                           candidate.status === "Selected" && "bg-emerald-500/10 text-emerald-600 border-emerald-500/30",
                           candidate.status === "Shortlisted" && "bg-amber-500/10 text-amber-600 border-amber-500/30",
                           candidate.status === "In progress" && "bg-sky-500/10 text-sky-600 border-sky-500/30",
-                          candidate.status === "Applied" && "bg-purple-500/10 text-purple-600 border-purple-500/30",
+                          candidate.status === "Applied" && "bg-primary/10 text-primary border-primary/30",
                           candidate.status === "Rejected" && "bg-rose-500/10 text-rose-600 border-rose-500/30"
                         )}
                       >

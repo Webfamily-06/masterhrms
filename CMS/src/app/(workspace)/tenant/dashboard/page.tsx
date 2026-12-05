@@ -24,6 +24,7 @@ import {
   HzSectionCard,
   HzStatusPill,
   HzTabBar,
+  useRootPrimaryHex,
   type HzTone,
 } from "@/components/humanizen/hz-ui";
 import {
@@ -52,6 +53,7 @@ export default function TenantDashboardPage() {
   const [isMounted, setIsMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<TenantDashTab>("overview");
   const [dateRange, setDateRange] = useState<HzDateRangeValue>("this_month");
+  const primaryHex = useRootPrimaryHex();
   const { data: profile } = useCurrentProfile();
   const { formatCurrency, tenant: settingsTenant } = useWorkspaceSettings();
 
@@ -155,8 +157,8 @@ export default function TenantDashboardPage() {
 
   const deptChartOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
-      chart: { type: "bar", background: "transparent", toolbar: { show: false }, fontFamily: "Inter, system-ui, sans-serif" },
-      colors: [HZ_COLORS.brand],
+      chart: { type: "bar", background: "transparent", toolbar: { show: false }, fontFamily: "inherit" },
+      colors: [primaryHex],
       plotOptions: { bar: { borderRadius: 6, horizontal: true, barHeight: "48%" } },
       dataLabels: { enabled: false },
       xaxis: {
@@ -168,7 +170,7 @@ export default function TenantDashboardPage() {
       yaxis: { labels: { style: { colors: HZ_COLORS.slate500, fontSize: "11px" } } },
       grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4 },
     }),
-    [deptDist]
+    [deptDist, primaryHex]
   );
 
   const deptChartSeries = useMemo(
@@ -178,8 +180,8 @@ export default function TenantDashboardPage() {
 
   const attendanceChartOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
-      chart: { type: "bar", stacked: true, background: "transparent", toolbar: { show: false }, fontFamily: "Inter, system-ui, sans-serif" },
-      colors: [HZ_COLORS.brand, "#E2E8F0"],
+      chart: { type: "bar", stacked: true, background: "transparent", toolbar: { show: false }, fontFamily: "inherit" },
+      colors: [primaryHex, "#E2E8F0"],
       plotOptions: { bar: { columnWidth: "44%", borderRadius: 6, borderRadiusApplication: "end" } },
       xaxis: {
         categories: attendanceTrend.labels || [],
@@ -199,7 +201,7 @@ export default function TenantDashboardPage() {
       dataLabels: { enabled: false },
       legend: { position: "top", horizontalAlign: "right", fontSize: "12px" },
     }),
-    [attendanceTrend.labels]
+    [attendanceTrend.labels, primaryHex]
   );
 
   const attendanceChartSeries = useMemo(
@@ -216,8 +218,8 @@ export default function TenantDashboardPage() {
 
   const leaveDonutOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
-      chart: { type: "donut", background: "transparent", toolbar: { show: false }, fontFamily: "Inter, system-ui, sans-serif" },
-      colors: [HZ_COLORS.brand, HZ_COLORS.cyan, HZ_COLORS.emeraldBright, HZ_COLORS.amber, HZ_COLORS.roseBright],
+      chart: { type: "donut", background: "transparent", toolbar: { show: false }, fontFamily: "inherit" },
+      colors: [primaryHex, HZ_COLORS.cyan, HZ_COLORS.emeraldBright, HZ_COLORS.amber, HZ_COLORS.roseBright],
       labels: leaveDist.length > 0 ? leaveDist.map((d) => d.name) : ["No Leave Requests"],
       legend: { position: "bottom", fontSize: "11px" },
       stroke: { width: 0 },
@@ -234,7 +236,7 @@ export default function TenantDashboardPage() {
         },
       },
     }),
-    [leaveDist, leaveSummary.totalRequests]
+    [leaveDist, leaveSummary.totalRequests, primaryHex]
   );
 
   const leaveDonutSeries = useMemo(
@@ -309,13 +311,13 @@ export default function TenantDashboardPage() {
             </Button>
             <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
               <Link to="/tenant/integrations">
-                <Plug className="size-3.5 mr-1.5 text-[#8559CF]" /> Integrations
+                <Plug className="size-3.5 mr-1.5 text-primary" /> Integrations
               </Link>
             </Button>
             <Button
               asChild
               size="sm"
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <Link to="/hr/employees/new">
                 <UserPlus className="size-3.5 mr-1.5" /> Add Employee
@@ -326,11 +328,11 @@ export default function TenantDashboardPage() {
       />
 
       {/* Tenant Action Summary Banner */}
-      <div className="rounded-2xl border border-[#8559CF]/25 bg-gradient-to-r from-[#0F172A] via-[#141B34] to-[#261B47] text-white p-5 shadow-xs">
+      <div className="rounded-2xl border border-primary/25 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white p-5 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#C3ABEC]">
+              <span className="inline-flex items-center rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white/90">
                 {tenantName}
               </span>
               <span className="text-[11px] text-slate-300">{seatSummary}</span>
@@ -358,7 +360,7 @@ export default function TenantDashboardPage() {
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <Button asChild size="sm" className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold">
+            <Button asChild size="sm" className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold">
               <Link to="/hr/employees">
                 <Users className="size-3.5 mr-1.5" /> Directory ({headcount.total})
               </Link>
@@ -455,7 +457,7 @@ export default function TenantDashboardPage() {
               className="lg:col-span-5"
               title="Employees by Department"
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/organization/departments">Manage</Link>
                 </Button>
               }
@@ -473,7 +475,7 @@ export default function TenantDashboardPage() {
               className="lg:col-span-4"
               title="5-Day Attendance Trend"
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/attendance/records">Records</Link>
                 </Button>
               }
@@ -505,7 +507,7 @@ export default function TenantDashboardPage() {
               className="lg:col-span-4"
               title="Pending Leave Approvals"
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/leave/applications">Open Queue</Link>
                 </Button>
               }
@@ -533,17 +535,17 @@ export default function TenantDashboardPage() {
               className="lg:col-span-4"
               title="Tasks & Upcoming Holidays"
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/organization/holidays">Holidays</Link>
                 </Button>
               }
             >
               <div className="grid grid-cols-2 gap-2.5 mb-4">
-                <Link to="/hr/todo" className="rounded-xl bg-muted/40 border border-border/70 p-3 hover:border-[#8559CF]/40 transition-colors no-underline">
+                <Link to="/hr/todo" className="rounded-xl bg-muted/40 border border-border/70 p-3 hover:border-primary/40 transition-colors no-underline">
                   <span className="text-[11px] text-muted-foreground block">Open Tasks</span>
                   <span className="text-xl font-bold text-foreground tabular-nums">{openTodos}</span>
                 </Link>
-                <Link to="/hr/todo" className="rounded-xl bg-muted/40 border border-border/70 p-3 hover:border-[#8559CF]/40 transition-colors no-underline">
+                <Link to="/hr/todo" className="rounded-xl bg-muted/40 border border-border/70 p-3 hover:border-primary/40 transition-colors no-underline">
                   <span className="text-[11px] text-muted-foreground block">Completed</span>
                   <span className="text-xl font-bold text-emerald-600 tabular-nums">{completedTodos}</span>
                 </Link>
@@ -579,7 +581,7 @@ export default function TenantDashboardPage() {
             title="Employment Type Mix"
             description={`${empTypeTotal} categorized personnel`}
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/hr/employees">Directory <ArrowUpRight className="size-3.5 ml-1" /></Link>
               </Button>
             }
@@ -597,7 +599,7 @@ export default function TenantDashboardPage() {
             title="Seat Utilization & License Health"
             description={subscription?.planName ? `Active Plan: ${subscription.planName}` : "Workspace subscription capacity"}
             actions={
-              <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+              <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                 <Link to="/tenant/subscription">Manage Plan</Link>
               </Button>
             }

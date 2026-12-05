@@ -83,8 +83,11 @@ export async function getFirebaseApp() {
     }
     lastFirebaseFingerprint = fp;
     return firebaseAppInstance;
-  } catch (err) {
-    console.warn("[Firebase CMS] Firebase SDK initialization deferred or package not present:", err);
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (!msg.includes("firebase/app") && !msg.includes("Cannot find module")) {
+      console.warn("[Firebase CMS] Firebase SDK initialization deferred or package not present:", err);
+    }
     return null;
   }
 }

@@ -1046,6 +1046,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                   placeholder="************"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -1068,6 +1069,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
                 <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Confirm Password</label>
                 <input
                   type="password"
+                  autoComplete="new-password"
                   placeholder="************"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
@@ -1213,12 +1215,12 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
         </div>
       </div>
 
-      {/* Right Brand Showcase Panel (HumaniZen Module 01 Desktop Split) */}
-      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-gradient-to-br from-[#0F172A] via-[#141B34] to-[#261B47] text-white p-8 xl:p-12 flex-col justify-between gap-6">
-        {/* Subtle Purple & Cyan Ambient Glow */}
+      {/* Right Brand Showcase Panel */}
+      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 text-white p-8 xl:p-12 flex-col justify-between gap-6">
+        {/* Subtle Root Primary & Cyan Ambient Glow */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-24 size-96 rounded-full bg-[#8559CF]/25 blur-3xl"
+          className="pointer-events-none absolute -top-24 -right-24 size-96 rounded-full bg-primary/25 blur-3xl"
         />
         <div
           aria-hidden="true"
@@ -1228,7 +1230,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
         {/* Top Highlight Pill */}
         <div className="relative z-10 flex items-center justify-between">
           <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-slate-200 backdrop-blur-sm">
-            <span className="rounded-full bg-[#8559CF] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+            <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary-foreground">
               Enterprise
             </span>
             <span>Payroll, attendance &amp; people operations in one platform</span>
@@ -1239,7 +1241,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
         <div className="relative z-10 my-auto max-w-xl space-y-8">
           <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-5 backdrop-blur-md shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#C3ABEC]">
+              <span className="text-xs font-semibold uppercase tracking-wider text-primary-foreground/80">
                 {resolvedTenantName ? `${resolvedTenantName} Workspace` : `${appName} Command Suite`}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
@@ -1256,7 +1258,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               <div className="rounded-xl border border-white/10 bg-white/5 p-3.5">
                 <p className="text-[11px] text-slate-400">Attendance</p>
                 <p className="text-lg font-bold text-white mt-1">GPS &amp; Shifts</p>
-                <p className="text-[11px] text-[#C3ABEC] mt-0.5">Biometric Ready</p>
+                <p className="text-[11px] text-sky-300 mt-0.5">Biometric Ready</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/5 p-3.5">
                 <p className="text-[11px] text-slate-400">Payroll</p>
@@ -1285,7 +1287,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
                 key={item.num}
                 className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-200"
               >
-                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#8559CF] text-[11px] font-bold text-white">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">
                   {item.num}
                 </span>
                 <span className="leading-snug">{item.label}</span>

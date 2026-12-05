@@ -381,9 +381,11 @@ exports.employeeSelfServiceRouter.get("/dashboard", async (req, res) => {
     const tenantId = req.user.tenantId;
     try {
         const now = new Date();
-        const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-        const startOfYear = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
-        const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+        const timeZone = await attendance_service_1.AttendanceService.resolveTenantTimezone(tenantId).catch(() => "Asia/Kolkata");
+        const zoned = attendance_service_1.AttendanceService.getZonedParts(now, timeZone);
+        const today = attendance_service_1.AttendanceService.toPrismaDate(zoned.year, zoned.month, zoned.day);
+        const startOfYear = new Date(Date.UTC(zoned.year, 0, 1));
+        const startOfMonth = new Date(Date.UTC(zoned.year, zoned.month - 1, 1));
         const dayOfWeek = today.getUTCDay();
         const startOfWeek = new Date(today.getTime() - dayOfWeek * 86400000);
         // 1. Full Employee Profile + Relations
@@ -397,8 +399,13 @@ exports.employeeSelfServiceRouter.get("/dashboard", async (req, res) => {
                 user: { select: { profile: { select: { avatarUrl: true, phone: true } } } },
             },
         });
-        // 2. Attendance Today + Year-to-date Attendance Records
-        const [attendanceToday, ytdAttendance, shiftRoster] = await Promise.all([
+        // 2. Attendance Today + Policy + Approved Leave + Year-to-date Attendance Records
+        const policyConditions = [{ isDefault: true }];
+        if (empFull?.department?.id)
+            policyConditions.push({ departmentId: empFull.department.id });
+        if (empFull?.branch?.id)
+            policyConditions.push({ branchId: empFull.branch.id });
+        const [attendanceToday, ytdAttendance, shiftRoster, fallbackShift, attendancePolicy, approvedLeaveTodayRaw] = await Promise.all([
             db.attendance.findFirst({
                 where: { tenantId, employeeId, date: today },
                 orderBy: { createdAt: "desc" },
@@ -417,6 +424,24 @@ exports.employeeSelfServiceRouter.get("/dashboard", async (req, res) => {
             db.shiftRoster.findFirst({
                 where: { tenantId, employeeId, rosterDate: today },
                 include: { shift: true },
+            }),
+            db.shiftDefinition.findFirst({
+                where: { tenantId },
+                orderBy: { createdAt: "asc" },
+            }),
+            db.attendancePolicy.findFirst({
+                where: { tenantId, OR: policyConditions },
+                orderBy: { isDefault: "asc" },
+            }),
+            db.leaveRequest.findFirst({
+                where: {
+                    tenantId,
+                    employeeId,
+                    status: "approved",
+                    startDate: { lte: today },
+                    endDate: { gte: today },
+                },
+                select: { id: true, halfDay: true, halfDaySession: true, days: true, status: true },
             }),
         ]);
         // Compute real attendance stats (today, week, month, overtime, distribution, 7-month trend)
@@ -635,6 +660,19 @@ exports.employeeSelfServiceRouter.get("/dashboard", async (req, res) => {
                 status: zm.status,
             })),
         ].slice(0, 5);
+        const activeShiftDef = shiftRoster?.shift || fallbackShift || null;
+        const graceMinutes = attendancePolicy?.graceMinutes ?? 15;
+        const punctuality = attendanceToday?.checkIn
+            ? attendance_service_1.AttendanceService.evaluateCheckInPunctuality({
+                checkIn: new Date(attendanceToday.checkIn),
+                shiftDate: attendanceToday.date || today,
+                shiftInfo: attendance_service_1.AttendanceService.parseShift(activeShiftDef),
+                graceMinutes,
+                timeZone,
+                approvedLeave: approvedLeaveTodayRaw,
+            })
+            : null;
+        const locations = attendance_service_1.AttendanceService.extractPunchLocations(attendanceToday?.notes);
         const todayHoursNum = Number(attendanceToday?.hours || 0);
         const totalHoursThisMonth = Number(monthHours.toFixed(1));
         const latestMonthHrs = performanceValues[performanceValues.length - 1] || 0;
@@ -668,6 +706,23 @@ exports.employeeSelfServiceRouter.get("/dashboard", async (req, res) => {
                     hours: todayHoursNum,
                     lateMinutes: Number(attendanceToday?.lateMinutes || 0),
                     overtimeMinutes: Number(attendanceToday?.overtimeMinutes || 0),
+                    punctualityStatus: punctuality?.punctualityStatus ?? "not_checked_in",
+                    timerColor: punctuality?.timerColor ?? "neutral",
+                    graceMinutes,
+                    graceUsedMinutes: punctuality?.graceUsedMinutes ?? 0,
+                    effectiveShiftStartTime: punctuality?.effectiveShiftStartTime ?? activeShiftDef?.startTime ?? "09:30",
+                    approvedLeaveToday: punctuality?.approvedLeaveToday ??
+                        (approvedLeaveTodayRaw
+                            ? {
+                                id: approvedLeaveTodayRaw.id,
+                                halfDay: Boolean(approvedLeaveTodayRaw.halfDay),
+                                halfDaySession: approvedLeaveTodayRaw.halfDaySession ?? null,
+                                days: Number(approvedLeaveTodayRaw.days || 0),
+                            }
+                            : null),
+                    checkInLocation: locations.checkInLocation,
+                    checkOutLocation: locations.checkOutLocation,
+                    notes: attendanceToday?.notes || null,
                 },
                 attendanceSummary: {
                     todayHours: Number(todayHoursNum.toFixed(2)),
@@ -693,13 +748,19 @@ exports.employeeSelfServiceRouter.get("/dashboard", async (req, res) => {
                     remaining: Math.max(0, totalLeavesAllocated - leavesTaken),
                     leaveTypes,
                 },
-                shiftToday: shiftRoster
+                shiftToday: activeShiftDef
                     ? {
-                        name: shiftRoster.shift.name,
-                        startTime: shiftRoster.shift.startTime,
-                        endTime: shiftRoster.shift.endTime,
+                        name: activeShiftDef.name,
+                        startTime: activeShiftDef.startTime,
+                        endTime: activeShiftDef.endTime,
+                        graceMinutes,
                     }
-                    : null,
+                    : {
+                        name: "General Shift",
+                        startTime: "09:30",
+                        endTime: "18:30",
+                        graceMinutes,
+                    },
                 metrics: {
                     awardsThisYear: awardsCount,
                     activeWarnings: warningsCount,
@@ -778,58 +839,48 @@ exports.employeeSelfServiceRouter.get("/dashboard", async (req, res) => {
  * Records employee check-in punch with authoritative server timestamp
  */
 exports.employeeSelfServiceRouter.post("/attendance/check-in", async (req, res) => {
-    const db = prisma_1.rawPrisma || prisma_1.prisma;
     const employeeId = req.employee.id;
     const tenantId = req.user.tenantId;
-    const now = new Date();
-    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const rawLat = req.body?.latitude;
+    const rawLng = req.body?.longitude;
+    const latitude = rawLat !== undefined && rawLat !== null && Number.isFinite(Number(rawLat)) ? Number(rawLat) : undefined;
+    const longitude = rawLng !== undefined && rawLng !== null && Number.isFinite(Number(rawLng)) ? Number(rawLng) : undefined;
+    const ipAddress = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "";
     try {
-        const existing = await db.attendance.findFirst({
-            where: {
-                tenantId,
-                employeeId,
-                date: today,
-            },
+        const result = await attendance_service_1.AttendanceService.recordPunch(tenantId, employeeId, {
+            type: "check_in",
+            latitude,
+            longitude,
+            notes: req.body?.notes,
+            source: req.headers["x-client-platform"] === "mobile" ? "MOBILE" : "WEB",
+            ipAddress,
         });
-        if (existing && existing.checkIn) {
-            return res.status(400).json({ error: "Already checked in for today." });
-        }
-        const attendanceRecord = await db.attendance.upsert({
-            where: {
-                tenantId_employeeId_date: {
-                    tenantId,
-                    employeeId,
-                    date: today,
-                },
-            },
-            update: {
-                checkIn: now,
-                status: "present",
-            },
-            create: {
-                tenantId,
-                employeeId,
-                date: today,
-                checkIn: now,
-                status: "present",
-            },
-        });
+        const punchTime = result.record.checkIn || new Date();
         (0, socket_1.broadcastToTenant)(tenantId, "punch:new", {
             type: "check_in",
             employeeId,
             employeeName: `${req.employee.firstName} ${req.employee.lastName}`.trim(),
-            time: now.toLocaleTimeString(),
-            timestamp: now.toISOString(),
+            time: punchTime.toLocaleTimeString(),
+            timestamp: punchTime.toISOString(),
+            checkInLocation: result.checkInLocation || null,
+            punctuality: result.punctuality || null,
         });
         return res.json({
             success: true,
             message: "Check-in punch recorded successfully.",
-            data: attendanceRecord,
+            data: result.record,
+            punctuality: result.punctuality || null,
+            checkInLocation: result.checkInLocation || null,
         });
     }
     catch (err) {
+        if (err.code === "PERIOD_LOCKED")
+            return res.status(423).json({ error: err.message });
+        if (String(err?.message || "").includes("Already checked in")) {
+            return res.status(400).json({ error: err.message });
+        }
         console.error("[POST /me/attendance/check-in] Error:", err);
-        return res.status(500).json({ error: "Failed to record check-in punch" });
+        return res.status(500).json({ error: err?.message || "Failed to record check-in punch" });
     }
 });
 /**
@@ -837,48 +888,48 @@ exports.employeeSelfServiceRouter.post("/attendance/check-in", async (req, res) 
  * Records employee check-out punch and calculates total working hours
  */
 exports.employeeSelfServiceRouter.post("/attendance/check-out", async (req, res) => {
-    const db = prisma_1.rawPrisma || prisma_1.prisma;
     const employeeId = req.employee.id;
     const tenantId = req.user.tenantId;
-    const now = new Date();
-    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const rawLat = req.body?.latitude;
+    const rawLng = req.body?.longitude;
+    const latitude = rawLat !== undefined && rawLat !== null && Number.isFinite(Number(rawLat)) ? Number(rawLat) : undefined;
+    const longitude = rawLng !== undefined && rawLng !== null && Number.isFinite(Number(rawLng)) ? Number(rawLng) : undefined;
+    const ipAddress = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "";
     try {
-        const existing = await db.attendance.findFirst({
-            where: {
-                tenantId,
-                employeeId,
-                date: today,
-            },
+        const result = await attendance_service_1.AttendanceService.recordPunch(tenantId, employeeId, {
+            type: "check_out",
+            latitude,
+            longitude,
+            notes: req.body?.notes,
+            source: req.headers["x-client-platform"] === "mobile" ? "MOBILE" : "WEB",
+            ipAddress,
         });
-        if (!existing || !existing.checkIn) {
-            return res.status(400).json({ error: "Cannot check out without a valid check-in today." });
-        }
-        const diffMs = now.getTime() - new Date(existing.checkIn).getTime();
-        const hours = Math.max(0, +(diffMs / (1000 * 60 * 60)).toFixed(2));
-        const updated = await db.attendance.update({
-            where: { id: existing.id },
-            data: {
-                checkOut: now,
-                hours,
-            },
-        });
+        const punchTime = result.record.checkOut || new Date();
+        const hours = Number(result.record.hours || 0);
         (0, socket_1.broadcastToTenant)(tenantId, "punch:new", {
             type: "check_out",
             employeeId,
             employeeName: `${req.employee.firstName} ${req.employee.lastName}`.trim(),
-            time: now.toLocaleTimeString(),
+            time: punchTime.toLocaleTimeString(),
             hours,
-            timestamp: now.toISOString(),
+            timestamp: punchTime.toISOString(),
+            checkOutLocation: result.checkOutLocation || null,
         });
         return res.json({
             success: true,
             message: "Check-out punch recorded successfully.",
-            data: updated,
+            data: result.record,
+            checkOutLocation: result.checkOutLocation || null,
         });
     }
     catch (err) {
+        if (err.code === "PERIOD_LOCKED")
+            return res.status(423).json({ error: err.message });
+        if (String(err?.message || "").includes("No check-in")) {
+            return res.status(400).json({ error: err.message });
+        }
         console.error("[POST /me/attendance/check-out] Error:", err);
-        return res.status(500).json({ error: "Failed to record check-out punch" });
+        return res.status(500).json({ error: err?.message || "Failed to record check-out punch" });
     }
 });
 /**

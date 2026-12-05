@@ -138,6 +138,31 @@ function Employee360Page() {
 
   // Document actions state
   const [selectedLetter, setSelectedLetter] = useState<any | null>(null);
+  const [revealedSalaryInfo, setRevealedSalaryInfo] = useState<any | null>(null);
+  const [salaryRevealOpen, setSalaryRevealOpen] = useState(false);
+  const [salaryRevealReason, setSalaryRevealReason] = useState("");
+  const [isRevealingSalary, setIsRevealingSalary] = useState(false);
+
+  const handleConfirmSalaryReveal = async () => {
+    if (salaryRevealReason.trim().length < 4) {
+      toast.error("Please provide a brief audit reason (at least 4 characters).");
+      return;
+    }
+    try {
+      setIsRevealingSalary(true);
+      const res: any = await api.post(`/api/v1/figma-suite/employees/${id}/reveal-salary`, {
+        reason: salaryRevealReason.trim(),
+      });
+      setRevealedSalaryInfo(res?.data || res);
+      setSalaryRevealOpen(false);
+      setSalaryRevealReason("");
+      toast.success("Compensation revealed & logged to security audit trail");
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to reveal compensation");
+    } finally {
+      setIsRevealingSalary(false);
+    }
+  };
   const [selectedDoc, setSelectedDoc] = useState<any | null>(null);
   const [docToDelete, setDocToDelete] = useState<any | null>(null);
   const [isDeletingDoc, setIsDeletingDoc] = useState(false);
@@ -287,7 +312,7 @@ function Employee360Page() {
         <head>
           <title>${letter.title || "Employee Certificate"}</title>
           <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 40px; color: #111; line-height: 1.6; }
+            body { font-family: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 40px; color: #111; line-height: 1.6; }
             h1, h2, h3 { color: #000; }
             .header { border-bottom: 2px solid #e5e7eb; padding-bottom: 20px; margin-bottom: 30px; }
             .footer { border-top: 1px solid #e5e7eb; margin-top: 50px; padding-top: 20px; font-size: 12px; color: #6b7280; }
@@ -1045,9 +1070,22 @@ function Employee360Page() {
                     />
                     <DetailField
                       label="Annual Base Salary / CTC"
-                      value={emp.salary ? `₹${Number(emp.salary).toLocaleString()}` : "Restricted / Masked"}
+                      value={
+                        revealedSalaryInfo
+                          ? `₹${Number(revealedSalaryInfo.ctcAnnual || revealedSalaryInfo.salary || emp.salary || 0).toLocaleString()}`
+                          : "Masked (Reveal logged)"
+                      }
                       icon={<Landmark className="size-3.5 text-emerald-600" />}
                       highlight
+                      badge={
+                        <button
+                          type="button"
+                          onClick={() => (revealedSalaryInfo ? setRevealedSalaryInfo(null) : setSalaryRevealOpen(true))}
+                          className="text-[11px] font-semibold text-primary hover:underline"
+                        >
+                          {revealedSalaryInfo ? "Hide" : "Reveal"}
+                        </button>
+                      }
                     />
                   </div>
                 </CardContent>
@@ -1890,9 +1928,22 @@ function Employee360Page() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                     <DetailField
                       label="Annual CTC / Base Compensation"
-                      value={emp.salary ? `₹${Number(emp.salary).toLocaleString()}` : "Confidential"}
+                      value={
+                        revealedSalaryInfo
+                          ? `₹${Number(revealedSalaryInfo.ctcAnnual || revealedSalaryInfo.salary || emp.salary || 0).toLocaleString()}`
+                          : "Hidden · Reveal needs a reason"
+                      }
                       icon={<DollarSign className="size-3.5" />}
                       highlight
+                      badge={
+                        <button
+                          type="button"
+                          onClick={() => (revealedSalaryInfo ? setRevealedSalaryInfo(null) : setSalaryRevealOpen(true))}
+                          className="text-[11px] font-semibold text-primary hover:underline"
+                        >
+                          {revealedSalaryInfo ? "Hide" : "Reveal"}
+                        </button>
+                      }
                     />
                     <DetailField
                       label="Tax Regime"
@@ -2693,6 +2744,35 @@ function Employee360Page() {
             >
               {isRejectingDoc && <Loader2 className="size-3.5 animate-spin" />}
               Confirm Rejection
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Masked Compensation Audit Reveal Dialog */}
+      <Dialog open={salaryRevealOpen} onOpenChange={setSalaryRevealOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">Reveal Sensitive Compensation</DialogTitle>
+            <DialogDescription className="text-xs">
+              Compensation figures are masked by default. Enter an audit reason to temporarily reveal and log this access.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label className="text-xs font-medium">Audit Reason *</Label>
+            <Input
+              value={salaryRevealReason}
+              onChange={(e) => setSalaryRevealReason(e.target.value)}
+              placeholder="e.g., Annual compensation review / payroll check"
+              className="text-xs"
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setSalaryRevealOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="button" size="sm" disabled={isRevealingSalary || salaryRevealReason.trim().length < 4} onClick={handleConfirmSalaryReveal}>
+              {isRevealingSalary ? "Logging..." : "Confirm & Reveal"}
             </Button>
           </DialogFooter>
         </DialogContent>

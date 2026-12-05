@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -42,11 +42,52 @@ export function HzDocumentReviewDrawer({
   canApprove?: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<"review" | "compare" | "approve" | "share">("review");
+  const [tab, setTab] = useState<"review" | "compare" | "markup" | "approve" | "share">("review");
   const [changeComment, setChangeComment] = useState("");
+  const [markupPage, setMarkupPage] = useState("1");
+  const [markupOriginal, setMarkupOriginal] = useState("");
+  const [markupSuggested, setMarkupSuggested] = useState("");
   const [shareScope, setShareScope] = useState<"all" | "managers" | "hr">("all");
+  const [retentionDays, setRetentionDays] = useState("1095");
   const [inviteEmail, setInviteEmail] = useState("");
   const [activityLog, setActivityLog] = useState<Array<{ action: string; note: string; at: string }>>([]);
+
+  const { data: docWorkspace, refetch: refetchDocWs } = useQuery<any>({
+    queryKey: ["doc-workspace", doc?.id],
+    enabled: Boolean(open && doc?.id),
+    queryFn: async () => {
+      const res: any = await api.get(`/api/v1/figma-suite/documents/${doc.id}/workspace`);
+      return res?.data || res || { markups: [], approvals: [] };
+    },
+  });
+
+  const addMarkupMutation = useMutation({
+    mutationFn: async () =>
+      api.post(`/api/v1/figma-suite/documents/${doc.id}/markup`, {
+        page: Number(markupPage) || 1,
+        type: "redline",
+        originalText: markupOriginal,
+        suggestedText: markupSuggested,
+        comment: changeComment,
+      }),
+    onSuccess: () => {
+      toast.success("Redline annotation saved");
+      setMarkupOriginal("");
+      setMarkupSuggested("");
+      setChangeComment("");
+      refetchDocWs();
+    },
+    onError: (e: any) => toast.error(e?.message || "Failed to save markup"),
+  });
+
+  const signOffMutation = useMutation({
+    mutationFn: async (role: string) =>
+      api.post(`/api/v1/figma-suite/documents/${doc.id}/signoff`, { role, status: "Approved" }),
+    onSuccess: () => {
+      toast.success("Approval step signed off");
+      refetchDocWs();
+    },
+  });
 
   const approveMutation = useMutation({
     mutationFn: async (nextStatus: "published" | "draft") => {
@@ -108,8 +149,9 @@ export function HzDocumentReviewDrawer({
           tabs={[
             { id: "review", label: "Review", icon: <FileText className="size-3.5" /> },
             { id: "compare", label: "Compare", icon: <FileDiff className="size-3.5" /> },
+            { id: "markup", label: `Redline (${(docWorkspace?.markups || []).length})`, icon: <MessageSquareWarning className="size-3.5" /> },
             { id: "approve", label: "Approve & Activity", icon: <CheckCircle2 className="size-3.5" /> },
-            { id: "share", label: "Share & Access", icon: <Share2 className="size-3.5" /> },
+            { id: "share", label: "RBAC & Share", icon: <Share2 className="size-3.5" /> },
           ]}
         />
 
@@ -144,7 +186,7 @@ export function HzDocumentReviewDrawer({
               <div className="flex justify-end">
                 <Button asChild size="sm" variant="outline" className="text-xs rounded-lg">
                   <a href={docUrl} target="_blank" rel="noreferrer">
-                    <Download className="size-3.5 mr-1.5 text-[#8559CF]" /> Open / Download Original File
+                    <Download className="size-3.5 mr-1.5 text-primary" /> Open / Download Original File
                   </a>
                 </Button>
               </div>
@@ -186,6 +228,55 @@ export function HzDocumentReviewDrawer({
           </div>
         )}
 
+        {/* TAB: REDLINE MARKUP (06.15) */}
+        {tab === "markup" && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl border border-border/80 bg-muted/20 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="font-semibold text-foreground">Suggest Redline / Strike Edit</p>
+                <Input value={markupPage} onChange={(e) => setMarkupPage(e.target.value)} className="w-20 h-7 text-xs" placeholder="Page #" />
+              </div>
+              <Input
+                value={markupOriginal}
+                onChange={(e) => setMarkupOriginal(e.target.value)}
+                placeholder="Original clause text (to strike)..."
+                className="h-8 text-xs bg-background"
+              />
+              <Input
+                value={markupSuggested}
+                onChange={(e) => setMarkupSuggested(e.target.value)}
+                placeholder="Suggested replacement text..."
+                className="h-8 text-xs bg-background"
+              />
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => addMarkupMutation.mutate()}
+                disabled={!markupSuggested.trim() || addMarkupMutation.isPending}
+              >
+                Add Redline Markup
+              </Button>
+            </div>
+
+            <div className="space-y-2">
+              {(docWorkspace?.markups || []).length === 0 ? (
+                <p className="text-muted-foreground text-center py-4">No redline suggestions logged yet.</p>
+              ) : (
+                (docWorkspace?.markups || []).map((m: any) => (
+                  <div key={m.id} className="rounded-lg border border-border/80 p-3 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span className="font-semibold text-foreground">p. {m.page} · {m.author}</span>
+                      <span>{new Date(m.createdAt).toLocaleDateString()}</span>
+                    </div>
+                    {m.originalText && <p className="line-through text-rose-600">{m.originalText}</p>}
+                    <p className="text-emerald-700 dark:text-emerald-300 font-medium">+ {m.suggestedText}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
         {/* TAB 3: APPROVE / REQUEST CHANGES (06.14 – 06.19) */}
         {tab === "approve" && (
           <div className="space-y-4 text-xs">
@@ -203,9 +294,10 @@ export function HzDocumentReviewDrawer({
                   <Button
                     type="button"
                     size="sm"
+                    variant="primary"
                     disabled={approveMutation.isPending}
                     onClick={() => approveMutation.mutate("published")}
-                    className="h-8 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                    className="h-8 rounded-lg text-xs"
                   >
                     {approveMutation.isPending ? (
                       <Loader2 className="size-3.5 mr-1.5 animate-spin" />
@@ -228,6 +320,27 @@ export function HzDocumentReviewDrawer({
                 </div>
               </div>
             )}
+
+            <div className="space-y-2">
+              <p className="font-semibold text-foreground">Multi-Step Approval Chain</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(docWorkspace?.approvals || []).map((ap: any) => (
+                  <div key={ap.role} className="rounded-lg border border-border/80 p-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-foreground">{ap.role}</p>
+                      <p className="text-[11px] text-muted-foreground">{ap.status}</p>
+                    </div>
+                    {ap.status !== "Approved" ? (
+                      <Button size="xs" variant="outline" onClick={() => signOffMutation.mutate(ap.role)}>
+                        Sign
+                      </Button>
+                    ) : (
+                      <HzStatusPill label="Signed" tone="success" showDot={false} />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
 
             <div className="space-y-2">
               <p className="font-semibold text-foreground">Activity Trail</p>
@@ -275,7 +388,7 @@ export function HzDocumentReviewDrawer({
                       }}
                       className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                         active
-                          ? "border-[#8559CF] bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/15 dark:text-[#C3ABEC]"
+                          ? "border-primary bg-primary/10 text-primary dark:bg-primary/15"
                           : "border-border/80 hover:bg-muted/50"
                       }`}
                     >
@@ -284,6 +397,20 @@ export function HzDocumentReviewDrawer({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border/80 bg-muted/20 p-3 space-y-2">
+              <Label className="text-xs font-semibold">Folder Retention Policy</Label>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Retain compliance files for</span>
+                <Input
+                  type="number"
+                  value={retentionDays}
+                  onChange={(e) => setRetentionDays(e.target.value)}
+                  className="w-24 h-7 text-xs bg-background"
+                />
+                <span className="text-muted-foreground">days</span>
               </div>
             </div>
 
@@ -302,7 +429,7 @@ export function HzDocumentReviewDrawer({
                   toast.success(`Shared "${doc.title}" with ${inviteEmail}`);
                   setInviteEmail("");
                 }}
-                className="h-9 bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs"
+                className="h-9 bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
               >
                 Send Invite
               </Button>

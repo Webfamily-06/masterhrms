@@ -33,7 +33,7 @@ const nextConfig: NextConfig = {
       ? rawBackend.replace(/\/+$/, '')
       : process.env.NODE_ENV === 'production'
       ? ''
-      : 'http://localhost:4000';
+      : 'http://127.0.0.1:4000';
 
     if (!backendOrigin) {
       return [];
@@ -120,7 +120,7 @@ const nextConfig: NextConfig = {
   async headers() {
     const isDev = process.env.NODE_ENV !== 'production';
     const connectSrc = isDev
-      ? "connect-src 'self' http://localhost:4000 ws://localhost:4000 https: wss:"
+      ? "connect-src 'self' http://127.0.0.1:4000 ws://127.0.0.1:4000 http://localhost:4000 ws://localhost:4000 http://*.localhost:3000 ws://*.localhost:3000 https: wss:"
       : "connect-src 'self' https: wss:";
     const cspDirectives = [
       "default-src 'self'",

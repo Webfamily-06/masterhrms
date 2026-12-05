@@ -33,7 +33,6 @@ const sora = Sora({
   subsets: ['latin'],
   variable: '--font-sora',
   display: 'swap',
-  weight: ['400', '500', '600'],
 });
 
 export const fontVariables = [

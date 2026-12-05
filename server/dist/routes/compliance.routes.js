@@ -3,11 +3,13 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.complianceRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const prisma_1 = require("../prisma");
 const compliance_rules_service_1 = require("../services/compliance-rules.service");
 const payroll_engine_service_1 = require("../services/payroll-engine.service");
 const financial_year_1 = require("../utils/financial-year");
 exports.complianceRouter = (0, express_1.Router)();
+exports.complianceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 /**
  * GET /api/compliance/rules-config
  * Returns active versioned statutory rules configuration constants.

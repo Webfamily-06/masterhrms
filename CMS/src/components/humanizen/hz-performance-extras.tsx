@@ -28,6 +28,7 @@ import {
   HZ_COLORS,
   HzSectionCard,
   HzStatusPill,
+  useRootPrimaryHex,
 } from "@/components/humanizen/hz-ui";
 import {
   ArrowLeft,
@@ -45,6 +46,7 @@ const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
 export function HzCalibrationPanel({ reviews }: { reviews: any[] }) {
   const [isMounted, setIsMounted] = useState(false);
   const [selectedBand, setSelectedBand] = useState<number | "all">("all");
+  const primaryHex = useRootPrimaryHex();
 
   useEffect(() => {
     setIsMounted(true);
@@ -69,9 +71,9 @@ export function HzCalibrationPanel({ reviews }: { reviews: any[] }) {
         type: "bar",
         background: "transparent",
         toolbar: { show: false },
-        fontFamily: "Inter, system-ui, sans-serif",
+        fontFamily: "inherit",
       },
-      colors: [HZ_COLORS.brand, "#CBD5E1"],
+      colors: [primaryHex, "#CBD5E1"],
       plotOptions: { bar: { borderRadius: 6, columnWidth: "52%" } },
       dataLabels: { enabled: false },
       xaxis: {
@@ -90,7 +92,7 @@ export function HzCalibrationPanel({ reviews }: { reviews: any[] }) {
       grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4 },
       legend: { position: "top", horizontalAlign: "right", fontSize: "12px" },
     }),
-    []
+    [primaryHex]
   );
 
   const chartSeries = useMemo(
@@ -147,7 +149,7 @@ export function HzCalibrationPanel({ reviews }: { reviews: any[] }) {
                   onClick={() => setSelectedBand(active ? "all" : row.band)}
                   className={`w-full flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
                     active
-                      ? "border-[#8559CF] bg-[#F6F3FC] dark:bg-[#8559CF]/15"
+                      ? "border-primary bg-primary/10 dark:bg-primary/15"
                       : "border-border/70 bg-muted/20 hover:bg-muted/50"
                   }`}
                 >
@@ -275,7 +277,7 @@ export function HzNewCycleWizardDialog({
         {step <= 4 && (
           <div className="grid grid-cols-4 gap-1.5 py-1">
             {[1, 2, 3, 4].map((n) => (
-              <div key={n} className={`h-1.5 rounded-full ${n <= step ? "bg-[#8559CF]" : "bg-muted"}`} />
+              <div key={n} className={`h-1.5 rounded-full ${n <= step ? "bg-primary" : "bg-muted"}`} />
             ))}
           </div>
         )}
@@ -329,7 +331,7 @@ export function HzNewCycleWizardDialog({
                 onClick={() => setParticipantScope(opt.id)}
                 className={`w-full text-left rounded-xl border p-3.5 transition-colors cursor-pointer ${
                   participantScope === opt.id
-                    ? "border-[#8559CF] bg-[#F6F3FC] dark:bg-[#8559CF]/15"
+                    ? "border-primary bg-primary/10 dark:bg-primary/15"
                     : "border-border/80 hover:bg-muted/40"
                 }`}
               >
@@ -411,7 +413,7 @@ export function HzNewCycleWizardDialog({
               size="sm"
               disabled={step === 1 && !name.trim()}
               onClick={() => setStep((s) => (s + 1) as any)}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               Next <ArrowRight className="size-3.5 ml-1" />
             </Button>
@@ -421,14 +423,14 @@ export function HzNewCycleWizardDialog({
               size="sm"
               disabled={createMutation.isPending}
               onClick={() => createMutation.mutate()}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {createMutation.isPending ? <Loader2 className="size-3.5 mr-1.5 animate-spin" /> : <Rocket className="size-3.5 mr-1.5" />}
               Confirm &amp; Launch Cycle
             </Button>
           )}
           {step === 5 && (
-            <Button size="sm" onClick={() => handleClose(false)} className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white">
+            <Button size="sm" onClick={() => handleClose(false)} className="bg-primary hover:bg-primary/90 text-primary-foreground">
               Done
             </Button>
           )}

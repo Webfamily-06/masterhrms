@@ -26,8 +26,8 @@ export const resolveServerApiUrl = (): string => {
     );
   }
 
-  // Development SSR fallback
-  return 'http://localhost:4000/api';
+  // Development SSR fallback (IPv4 127.0.0.1 avoids Windows ::1 localhost SYN stall)
+  return 'http://127.0.0.1:4000/api';
 };
 
 export const API_URL =
@@ -254,8 +254,8 @@ export async function apiRequest<T = any>(
       }
     }
 
-    // 503 Service Unavailable: Maintenance Mode
-    if (response.status === 503) {
+    // 503 Service Unavailable: Maintenance Mode (redirect ONLY on explicit maintenance code, not transient DB/restart 503s)
+    if (response.status === 503 && data?.code === "SYSTEM_MAINTENANCE") {
       if (typeof window !== "undefined" && !window.location.pathname.startsWith("/maintenance")) {
         window.location.href = "/maintenance";
       }

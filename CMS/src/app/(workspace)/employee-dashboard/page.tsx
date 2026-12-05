@@ -136,7 +136,7 @@ export default function EmployeeDashboardPage() {
 							<span className="input-icon-addon">
 								<i className="ti ti-calendar text-gray-9"></i>
 							</span>
-							<input type="text" className="form-control datetimepicker" value="15-04-2025" />
+							<input type="text" className="form-control datetimepicker" defaultValue="15-04-2025" />
 						</div>
 						<div className="ms-2 mb-2 head-icons">
 							<a href="#" onClick={(e) => e.preventDefault()} className="" data-bs-toggle="tooltip" data-bs-placement="top"

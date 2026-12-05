@@ -437,6 +437,39 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['notifications', 'items']);
   },
 
+  async getBreakState() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/figma-suite/me/break');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async startBreak() {
+    return apiRequest<Record<string, unknown>>('/api/v1/figma-suite/me/break/start', {
+      method: 'POST',
+      body: {},
+    });
+  },
+
+  async endBreak() {
+    return apiRequest<Record<string, unknown>>('/api/v1/figma-suite/me/break/end', {
+      method: 'POST',
+      body: {},
+    });
+  },
+
+  async askPayrollQuestion(payslipId: string, message: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/figma-suite/me/payslips/${encodeURIComponent(payslipId)}/ask`, {
+      method: 'POST',
+      body: { message, role: 'employee' },
+    });
+  },
+
+  async askPolicyAssistant(question: string) {
+    return apiRequest<Record<string, unknown>>('/api/v1/figma-suite/policy-assistant/ask', {
+      method: 'POST',
+      body: { question },
+    });
+  },
+
   mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {
     const u = (raw.user as Record<string, unknown>) || {};
     const p = (u.profile as Record<string, unknown>) || {};

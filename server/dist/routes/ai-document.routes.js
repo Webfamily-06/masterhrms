@@ -4,9 +4,11 @@ const express_1 = require("express");
 const ai_document_service_1 = require("../services/ai-document.service");
 const ai_assistant_service_1 = require("../services/ai-assistant.service");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
 const router = (0, express_1.Router)();
 router.use(auth_1.requireAuth);
+router.use(tenant_context_middleware_1.resolveTenantContext);
 router.use((0, entitlements_1.requireAddon)("ai-document"));
 /**
  * CATEGORIES

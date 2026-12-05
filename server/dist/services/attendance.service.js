@@ -17,6 +17,144 @@ class MonthLockedError extends Error {
 exports.MonthLockedError = MonthLockedError;
 class AttendanceService {
     /**
+     * Formats Google Maps URL & coordinates string stored in Attendance notes.
+     */
+    static buildLocationLogNote(prefix, lat, lng) {
+        const latFixed = Number(lat).toFixed(6);
+        const lngFixed = Number(lng).toFixed(6);
+        return `Loc-${prefix}: ${latFixed},${lngFixed} | Map-${prefix}: https://www.google.com/maps?q=${latFixed},${lngFixed}`;
+    }
+    /**
+     * Parses stored IN / OUT Google Maps coordinates from Attendance notes.
+     */
+    static extractPunchLocations(notes) {
+        const raw = String(notes || "");
+        const parseCoords = (tag) => {
+            const tagged = raw.match(new RegExp(`Loc-${tag}:\\s*(-?\\d+(?:\\.\\d+)?),\\s*(-?\\d+(?:\\.\\d+)?)`, "i"));
+            if (tagged) {
+                const latitude = Number(tagged[1]);
+                const longitude = Number(tagged[2]);
+                if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+                    return {
+                        latitude,
+                        longitude,
+                        googleMapsUrl: `https://www.google.com/maps?q=${latitude.toFixed(6)},${longitude.toFixed(6)}`,
+                    };
+                }
+            }
+            return null;
+        };
+        let checkInLocation = parseCoords("IN");
+        const checkOutLocation = parseCoords("OUT");
+        if (!checkInLocation) {
+            const legacyMap = raw.match(/https:\/\/www\.google\.com\/maps\?q=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/i);
+            if (legacyMap) {
+                const latitude = Number(legacyMap[1]);
+                const longitude = Number(legacyMap[2]);
+                if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+                    checkInLocation = {
+                        latitude,
+                        longitude,
+                        googleMapsUrl: legacyMap[0],
+                    };
+                }
+            }
+        }
+        return { checkInLocation, checkOutLocation };
+    }
+    /**
+     * Evaluates On-Time (green), Grace Period (yellow), or Late (red) check-in punctuality,
+     * accounting for HR-approved Half-Day / Off-Day leave on the shift date.
+     */
+    static evaluateCheckInPunctuality(params) {
+        const { checkIn, shiftDate, shiftInfo, graceMinutes, timeZone, approvedLeave } = params;
+        const tYear = shiftDate.getUTCFullYear();
+        const tMonth = shiftDate.getUTCMonth() + 1;
+        const tDay = shiftDate.getUTCDate();
+        const [shH, shM] = (shiftInfo.startTime || "09:30").split(":").map((v) => parseInt(v, 10) || 0);
+        const [endH, endM] = (shiftInfo.endTime || "18:30").split(":").map((v) => parseInt(v, 10) || 0);
+        const shiftStartUtc = this.zonedTimeToUtc(tYear, tMonth, tDay, shH, shM, 0, timeZone);
+        let shiftEndUtc;
+        if (shiftInfo.isOvernight) {
+            const nextDay = new Date(Date.UTC(tYear, tMonth - 1, tDay + 1));
+            shiftEndUtc = this.zonedTimeToUtc(nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate(), endH, endM, 0, timeZone);
+        }
+        else {
+            shiftEndUtc = this.zonedTimeToUtc(tYear, tMonth, tDay, endH, endM, 0, timeZone);
+        }
+        const totalShiftMs = Math.max(2 * 3600 * 1000, shiftEndUtc.getTime() - shiftStartUtc.getTime());
+        const midpointUtc = new Date(shiftStartUtc.getTime() + Math.round(totalShiftMs / 2));
+        let effectiveShiftStartUtc = shiftStartUtc;
+        const isApproved = String(approvedLeave?.status || "").toLowerCase() === "approved";
+        const isHalfDay = Boolean(isApproved && (approvedLeave?.halfDay || Number(approvedLeave?.days || 0) === 0.5));
+        const sess = String(approvedLeave?.halfDaySession || "").toLowerCase();
+        if (isApproved && isHalfDay) {
+            if (sess.includes("first") || sess.includes("morning") || sess === "1") {
+                // 1st half leave approved by HR -> worker joins 2nd half at shift midpoint
+                effectiveShiftStartUtc = midpointUtc;
+            }
+            else if (sess.includes("second") || sess.includes("afternoon") || sess === "2") {
+                // 2nd half leave approved by HR -> worker joins 1st half at shift start
+                effectiveShiftStartUtc = shiftStartUtc;
+            }
+            else if (checkIn.getTime() >= shiftStartUtc.getTime() + graceMinutes * 60 * 1000 && checkIn.getTime() <= midpointUtc.getTime()) {
+                // Generic approved half-day without session label -> afternoon shift window counts on-time if <= midpoint
+                effectiveShiftStartUtc = midpointUtc;
+            }
+        }
+        const effParts = this.getZonedParts(effectiveShiftStartUtc, timeZone);
+        const effectiveShiftStartTime = `${String(effParts.hour).padStart(2, "0")}:${String(effParts.minute).padStart(2, "0")}`;
+        const graceThresholdUtc = new Date(effectiveShiftStartUtc.getTime() + graceMinutes * 60 * 1000);
+        const checkMs = checkIn.getTime();
+        const startMs = effectiveShiftStartUtc.getTime();
+        const graceMs = graceThresholdUtc.getTime();
+        const approvedLeaveToday = isApproved && approvedLeave
+            ? {
+                id: approvedLeave.id,
+                halfDay: Boolean(approvedLeave.halfDay),
+                halfDaySession: approvedLeave.halfDaySession ?? null,
+                days: Number(approvedLeave.days || 0),
+            }
+            : null;
+        if (checkMs <= startMs) {
+            return {
+                punctualityStatus: "on_time",
+                timerColor: "green",
+                status: "present",
+                lateMinutes: 0,
+                graceUsedMinutes: 0,
+                graceMinutes,
+                effectiveShiftStartTime,
+                effectiveShiftStartIso: effectiveShiftStartUtc.toISOString(),
+                approvedLeaveToday,
+            };
+        }
+        if (checkMs <= graceMs) {
+            return {
+                punctualityStatus: "grace_period",
+                timerColor: "yellow",
+                status: "present",
+                lateMinutes: 0,
+                graceUsedMinutes: Math.max(1, Math.ceil((checkMs - startMs) / 60000)),
+                graceMinutes,
+                effectiveShiftStartTime,
+                effectiveShiftStartIso: effectiveShiftStartUtc.toISOString(),
+                approvedLeaveToday,
+            };
+        }
+        return {
+            punctualityStatus: "late",
+            timerColor: "red",
+            status: "late",
+            lateMinutes: Math.max(1, Math.round((checkMs - startMs) / 60000)),
+            graceUsedMinutes: graceMinutes,
+            graceMinutes,
+            effectiveShiftStartTime,
+            effectiveShiftStartIso: effectiveShiftStartUtc.toISOString(),
+            approvedLeaveToday,
+        };
+    }
+    /**
      * Check if a given month is locked for attendance mutations.
      */
     static async isMonthLocked(tenantId, date) {
@@ -272,15 +410,23 @@ class AttendanceService {
         const fullDayHours = Number(policy?.fullDayHours ?? 8.0);
         const isOvertimeAllowed = policy?.isOvertimeAllowed ?? true;
         const minOvertimeMinutes = policy?.minOvertimeMinutes ?? 60;
-        // 5. Evaluate Geo-Fence if coordinates provided (GAP-DB-API-003)
+        // 5. Evaluate Geo-Fence & Build Google Maps log note if coordinates provided (GAP-DB-API-003)
         let geoFenceNote = "";
+        let locationLogNote = "";
         let isGeoValid = true;
-        if (options.latitude !== undefined && options.longitude !== undefined) {
+        const hasCoords = options.latitude !== undefined &&
+            options.longitude !== undefined &&
+            Number.isFinite(Number(options.latitude)) &&
+            Number.isFinite(Number(options.longitude));
+        if (hasCoords) {
+            const lat = Number(options.latitude);
+            const lng = Number(options.longitude);
+            locationLogNote = this.buildLocationLogNote(options.type === "check_out" ? "OUT" : "IN", lat, lng);
             // Dynamic branch geofencing: prefer assigned branch coordinates over static corporate defaults
             const officeLat = employee.branch?.latitude ?? 19.076;
             const officeLng = employee.branch?.longitude ?? 72.8777;
             const allowedRadiusMeters = employee.branch?.geofenceRadius ?? 500;
-            const dist = this.calculateDistanceMeters(options.latitude, options.longitude, officeLat, officeLng);
+            const dist = this.calculateDistanceMeters(lat, lng, officeLat, officeLng);
             const branchLabel = employee.branch?.name ? ` (${employee.branch.name})` : "";
             if (dist > allowedRadiusMeters) {
                 isGeoValid = false;
@@ -350,9 +496,25 @@ class AttendanceService {
             const shiftInfo = this.parseShift(shiftDef);
             const diffMs = now.getTime() - existing.checkIn.getTime();
             const totalHours = Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100;
+            const approvedLeave = await prisma_1.rawPrisma.leaveRequest.findFirst({
+                where: {
+                    tenantId,
+                    employeeId,
+                    status: "approved",
+                    startDate: { lte: shiftDate },
+                    endDate: { gte: shiftDate },
+                },
+                select: { id: true, halfDay: true, halfDaySession: true, days: true, status: true },
+            });
+            const isHalfDayApproved = Boolean(approvedLeave && (approvedLeave.halfDay || Number(approvedLeave.days || 0) === 0.5));
+            const sessOut = String(approvedLeave?.halfDaySession || "").toLowerCase();
+            const isSecondHalfOff = isHalfDayApproved && (sessOut.includes("second") || sessOut.includes("afternoon") || sessOut === "2");
             let newStatus = existing.status;
-            if (totalHours < halfDayHours && existing.status !== "late") {
+            if (totalHours < halfDayHours && existing.status !== "late" && !isHalfDayApproved) {
                 newStatus = "half_day";
+            }
+            else if (isHalfDayApproved && existing.status === "present" && totalHours >= halfDayHours / 2) {
+                newStatus = "present";
             }
             let overtimeMinutes = 0;
             if (isOvertimeAllowed && totalHours > fullDayHours) {
@@ -365,6 +527,8 @@ class AttendanceService {
             let earlyOutMinutes = 0;
             if (shiftInfo.endTime) {
                 const [endH, endM] = shiftInfo.endTime.split(":").map(Number);
+                const [stH, stM] = (shiftInfo.startTime || "09:30").split(":").map(Number);
+                const shiftStartUtc = this.zonedTimeToUtc(sYear, sMonth, sDay, stH, stM, 0, timeZone);
                 let shiftEndUtc;
                 if (shiftInfo.isOvernight) {
                     const nextDay = new Date(Date.UTC(sYear, sMonth - 1, sDay + 1));
@@ -373,11 +537,14 @@ class AttendanceService {
                 else {
                     shiftEndUtc = this.zonedTimeToUtc(sYear, sMonth, sDay, endH, endM, 0, timeZone);
                 }
-                if (now.getTime() < shiftEndUtc.getTime()) {
-                    earlyOutMinutes = Math.round((shiftEndUtc.getTime() - now.getTime()) / (60 * 1000));
+                const expectedEndUtc = isSecondHalfOff
+                    ? new Date(shiftStartUtc.getTime() + Math.round(Math.max(2 * 3600 * 1000, shiftEndUtc.getTime() - shiftStartUtc.getTime()) / 2))
+                    : shiftEndUtc;
+                if (now.getTime() < expectedEndUtc.getTime()) {
+                    earlyOutMinutes = Math.round((expectedEndUtc.getTime() - now.getTime()) / (60 * 1000));
                 }
             }
-            const combinedNotes = [existing.notes, geoFenceNote, options.notes].filter(Boolean).join(" | ");
+            const combinedNotes = [existing.notes, locationLogNote, geoFenceNote, options.notes].filter(Boolean).join(" | ");
             const updated = await prisma_1.rawPrisma.$transaction(async (tx) => {
                 const record = await tx.attendance.update({
                     where: { id: existing.id },
@@ -414,7 +581,18 @@ class AttendanceService {
                 status: newStatus,
                 checkOut: now.toISOString(),
             });
-            return { record: updated, action: "check_out", isGeoValid };
+            return {
+                record: updated,
+                action: "check_out",
+                isGeoValid,
+                checkOutLocation: hasCoords
+                    ? {
+                        latitude: Number(options.latitude),
+                        longitude: Number(options.longitude),
+                        googleMapsUrl: `https://www.google.com/maps?q=${Number(options.latitude).toFixed(6)},${Number(options.longitude).toFixed(6)}`,
+                    }
+                    : null,
+            };
         }
         // CHECK-IN
         // Determine target shift date: support late arrivals on overnight shifts
@@ -497,24 +675,48 @@ class AttendanceService {
                 orderBy: { createdAt: "asc" },
             });
         }
+        const approvedLeave = await prisma_1.rawPrisma.leaveRequest.findFirst({
+            where: {
+                tenantId,
+                employeeId,
+                status: "approved",
+                startDate: { lte: targetDate },
+                endDate: { gte: targetDate },
+            },
+            select: { id: true, halfDay: true, halfDaySession: true, days: true, status: true },
+        });
         const shiftInfo = this.parseShift(shiftDef);
-        let status = "present";
-        let lateMinutes = 0;
-        let lateNote = "";
-        if (shiftInfo.startTime && shiftInfo.startTime !== "00:00") {
-            const [shH, shM] = shiftInfo.startTime.split(":").map(Number);
-            const tYear = targetDate.getUTCFullYear();
-            const tMonth = targetDate.getUTCMonth() + 1;
-            const tDay = targetDate.getUTCDate();
-            const shiftStartUtc = this.zonedTimeToUtc(tYear, tMonth, tDay, shH, shM, 0, timeZone);
-            const graceThresholdUtc = new Date(shiftStartUtc.getTime() + graceMinutes * 60 * 1000);
-            if (now.getTime() > graceThresholdUtc.getTime()) {
-                status = "late";
-                lateMinutes = Math.max(0, Math.round((now.getTime() - shiftStartUtc.getTime()) / (60 * 1000)));
-                lateNote = `Late by ${lateMinutes}m`;
-            }
+        const punctuality = this.evaluateCheckInPunctuality({
+            checkIn: now,
+            shiftDate: targetDate,
+            shiftInfo,
+            graceMinutes,
+            timeZone,
+            approvedLeave,
+        });
+        const status = punctuality.status;
+        const lateMinutes = punctuality.lateMinutes;
+        const fmtHm = (mins) => {
+            const m = Math.max(0, Math.round(mins || 0));
+            return `${String(Math.floor(m / 60)).padStart(2, "0")}h : ${String(m % 60).padStart(2, "0")}m`;
+        };
+        let punctualityNote = "";
+        if (punctuality.punctualityStatus === "late") {
+            punctualityNote = `Late by ${fmtHm(lateMinutes)}`;
         }
-        const combinedNotes = [lateNote, geoFenceNote, options.notes, options.deviceId ? `Device: ${options.deviceId}` : ""]
+        else if (punctuality.punctualityStatus === "grace_period") {
+            punctualityNote = `Grace Period (${fmtHm(punctuality.graceUsedMinutes)} / ${fmtHm(graceMinutes)})`;
+        }
+        if (approvedLeave?.halfDay) {
+            punctualityNote = [punctualityNote, "Approved Half-Day Leave"].filter(Boolean).join(" | ");
+        }
+        const combinedNotes = [
+            punctualityNote,
+            locationLogNote,
+            geoFenceNote,
+            options.notes,
+            options.deviceId ? `Device: ${options.deviceId}` : "",
+        ]
             .filter(Boolean)
             .join(" | ");
         const created = await prisma_1.rawPrisma.$transaction(async (tx) => {
@@ -572,7 +774,19 @@ class AttendanceService {
             status,
             checkIn: now.toISOString(),
         });
-        return { record: created, action: "check_in", isGeoValid };
+        return {
+            record: created,
+            action: "check_in",
+            isGeoValid,
+            punctuality,
+            checkInLocation: hasCoords
+                ? {
+                    latitude: Number(options.latitude),
+                    longitude: Number(options.longitude),
+                    googleMapsUrl: `https://www.google.com/maps?q=${Number(options.latitude).toFixed(6)},${Number(options.longitude).toFixed(6)}`,
+                }
+                : null,
+        };
     }
     /**
      * Manual record creation / adjustment with required reason and MonthLock enforcement.

@@ -32,6 +32,7 @@ import {
   HzSectionCard,
   HzStatusPill,
   HzTabBar,
+  useRootPrimaryHex,
   type HzTone,
 } from "@/components/humanizen/hz-ui";
 import {
@@ -79,7 +80,7 @@ function formatDurationMinutes(totalMinutes: number | string | null | undefined)
   const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
   const h = String(Math.floor(mins / 60)).padStart(2, "0");
   const m = String(mins % 60).padStart(2, "0");
-  return `${h}h ${m}m`;
+  return `${h}h : ${m}m`;
 }
 
 function captureBrowserLocation(): Promise<{ latitude: number; longitude: number } | null> {
@@ -106,6 +107,7 @@ export default function EmployeeDashboardPage() {
   const [activeTab, setActiveTab] = useState<MeDashTab>("overview");
   const [applyLeaveOpen, setApplyLeaveOpen] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const primaryHex = useRootPrimaryHex();
 
   // Apply Leave Form State
   const [leaveTypeId, setLeaveTypeId] = useState("");
@@ -242,9 +244,9 @@ export default function EmployeeDashboardPage() {
 
   const leavesChartOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
-      chart: { height: 220, type: "donut", background: "transparent", toolbar: { show: false }, fontFamily: "Inter, system-ui, sans-serif" },
+      chart: { height: 220, type: "donut", background: "transparent", toolbar: { show: false }, fontFamily: "inherit" },
       dataLabels: { enabled: false },
-      colors: [HZ_COLORS.brand, HZ_COLORS.amber, HZ_COLORS.cyan, HZ_COLORS.roseBright, HZ_COLORS.emeraldBright],
+      colors: [primaryHex, HZ_COLORS.amber, HZ_COLORS.cyan, HZ_COLORS.roseBright, HZ_COLORS.emeraldBright],
       labels: ["On Time", "Late", "Work From Home", "Absent", "On Leave"],
       legend: { position: "bottom", fontSize: "11px" },
       plotOptions: {
@@ -263,7 +265,7 @@ export default function EmployeeDashboardPage() {
         },
       },
     }),
-    [dist.onTime]
+    [dist.onTime, primaryHex]
   );
 
   const performanceChartOptions: ApexCharts.ApexOptions = useMemo(
@@ -274,9 +276,9 @@ export default function EmployeeDashboardPage() {
         background: "transparent",
         toolbar: { show: false },
         zoom: { enabled: false },
-        fontFamily: "Inter, system-ui, sans-serif",
+        fontFamily: "inherit",
       },
-      colors: [HZ_COLORS.brand],
+      colors: [primaryHex],
       dataLabels: { enabled: false },
       stroke: { curve: "smooth", width: 2.5 },
       fill: {
@@ -301,7 +303,7 @@ export default function EmployeeDashboardPage() {
       grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4 },
       legend: { show: false },
     }),
-    [performanceTrend?.labels]
+    [performanceTrend?.labels, primaryHex]
   );
 
   const performanceChartSeries = useMemo(
@@ -385,7 +387,7 @@ export default function EmployeeDashboardPage() {
               type="button"
               size="sm"
               onClick={() => setApplyLeaveOpen(true)}
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <CalendarPlus className="size-3.5 mr-1.5" />
               Apply Leave
@@ -400,7 +402,7 @@ export default function EmployeeDashboardPage() {
           <span className="text-amber-900 dark:text-amber-200">
             You have <strong>{pendingLeaves}</strong> pending leave request(s) awaiting manager approval.
           </span>
-          <Link to="/me/leave/applications" className="font-semibold text-[#6B3BBA] dark:text-[#C3ABEC] hover:underline">
+          <Link to="/me/leave/applications" className="font-semibold text-primary hover:underline">
             View Leave Requests →
           </Link>
         </div>
@@ -409,11 +411,21 @@ export default function EmployeeDashboardPage() {
       {/* Hero Punch-In & Profile Strip */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Live Shift & Clock-In Card */}
-        <div className="lg:col-span-8 rounded-2xl border border-[#8559CF]/25 bg-gradient-to-r from-[#F6F3FC] via-card to-card dark:from-[#8559CF]/15 dark:via-card dark:to-card p-5 shadow-xs flex flex-col justify-between gap-4">
+        <div
+          className={`lg:col-span-8 rounded-2xl border p-5 shadow-xs flex flex-col justify-between gap-4 ${
+            timerColorKey === "green"
+              ? "border-emerald-500/40 bg-gradient-to-r from-emerald-500/10 via-card to-card"
+              : timerColorKey === "yellow"
+                ? "border-amber-500/40 bg-gradient-to-r from-amber-500/10 via-card to-card"
+                : timerColorKey === "red"
+                  ? "border-rose-500/40 bg-gradient-to-r from-rose-500/10 via-card to-card"
+                  : "border-primary/25 bg-gradient-to-r from-primary/10 via-card to-card"
+          }`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <span className="text-xs font-semibold uppercase tracking-wider text-primary">
                   {format(new Date(), "EEEE, dd MMMM yyyy")}
                 </span>
                 {shiftToday?.name && (
@@ -425,7 +437,17 @@ export default function EmployeeDashboardPage() {
                 )}
               </div>
               <div className="flex items-baseline gap-3 flex-wrap pt-1">
-                <span className="text-3xl sm:text-4xl font-black tracking-tight text-foreground tabular-nums">
+                <span
+                  className={`text-3xl sm:text-4xl font-black tracking-tight tabular-nums ${
+                    timerColorKey === "green"
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : timerColorKey === "yellow"
+                        ? "text-amber-600 dark:text-amber-400"
+                        : timerColorKey === "red"
+                          ? "text-rose-600 dark:text-rose-400"
+                          : "text-foreground"
+                  }`}
+                >
                   {liveTimer}
                 </span>
                 <HzStatusPill label={timerLabel} tone={timerTone} />
@@ -437,6 +459,37 @@ export default function EmployeeDashboardPage() {
                     }`
                   : "Clock in to start logging today's attendance and shift hours."}
               </p>
+              {(attendanceToday?.checkInLocation?.googleMapsUrl || attendanceToday?.checkOutLocation?.googleMapsUrl) ? (
+                <div className="flex items-center gap-3 flex-wrap pt-1 text-xs">
+                  {attendanceToday?.checkInLocation?.googleMapsUrl && (
+                    <a
+                      href={attendanceToday.checkInLocation.googleMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary font-medium inline-flex items-center gap-1 hover:underline"
+                    >
+                      <MapPin className="size-3.5" />
+                      Check-In Location ({Number(attendanceToday.checkInLocation.latitude).toFixed(4)}, {Number(attendanceToday.checkInLocation.longitude).toFixed(4)})
+                    </a>
+                  )}
+                  {attendanceToday?.checkOutLocation?.googleMapsUrl && (
+                    <a
+                      href={attendanceToday.checkOutLocation.googleMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-emerald-600 dark:text-emerald-400 font-medium inline-flex items-center gap-1 hover:underline"
+                    >
+                      <MapPin className="size-3.5" />
+                      Check-Out Location ({Number(attendanceToday.checkOutLocation.latitude).toFixed(4)}, {Number(attendanceToday.checkOutLocation.longitude).toFixed(4)})
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[11px] text-muted-foreground flex items-center gap-1 pt-0.5">
+                  <MapPin className="size-3 text-muted-foreground/80" />
+                  GPS location link captured on punch
+                </p>
+              )}
             </div>
 
             <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -446,7 +499,7 @@ export default function EmployeeDashboardPage() {
                   size="sm"
                   disabled={checkInMutation.isPending}
                   onClick={() => checkInMutation.mutate()}
-                  className="h-10 px-4 rounded-xl bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold shadow-xs"
+                  className="h-10 px-4 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs"
                 >
                   {checkInMutation.isPending ? (
                     <Loader2 className="size-4 mr-1.5 animate-spin" />
@@ -475,7 +528,7 @@ export default function EmployeeDashboardPage() {
               {isClockedOut && <HzStatusPill label="Shift Completed" tone="success" />}
               <Button asChild variant="outline" size="sm" className="h-10 rounded-xl text-xs">
                 <Link to="/me/attendance">
-                  <MapPin className="size-3.5 mr-1.5 text-[#8559CF]" /> Attendance Hub
+                  <MapPin className="size-3.5 mr-1.5 text-primary" /> Attendance Hub
                 </Link>
               </Button>
             </div>
@@ -493,7 +546,7 @@ export default function EmployeeDashboardPage() {
         <div className="lg:col-span-4 rounded-2xl border border-border/80 bg-card p-5 shadow-xs flex flex-col justify-between">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="size-12 rounded-xl bg-[#8559CF] text-white font-bold text-sm flex items-center justify-center shrink-0 overflow-hidden">
+              <div className="size-12 rounded-xl bg-primary text-primary-foreground font-bold text-sm flex items-center justify-center shrink-0 overflow-hidden">
                 {employee?.avatarUrl ? (
                   <img src={employee.avatarUrl} alt={fullName} className="size-full object-cover" />
                 ) : (
@@ -503,7 +556,7 @@ export default function EmployeeDashboardPage() {
               <div className="min-w-0">
                 <h3 className="text-sm font-bold text-foreground truncate">{isLoading ? "Loading..." : fullName}</h3>
                 <p className="text-xs text-muted-foreground truncate">{designation}</p>
-                <p className="text-[11px] text-[#6B3BBA] dark:text-[#C3ABEC] font-medium truncate">{department}</p>
+                <p className="text-[11px] text-primary font-medium truncate">{department}</p>
               </div>
             </div>
             <Button asChild variant="ghost" size="icon" className="size-8" title="Edit Profile">
@@ -621,7 +674,7 @@ export default function EmployeeDashboardPage() {
               title="Attendance & Leave Mix"
               description={`Year ${new Date().getFullYear()} punctuality summary`}
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/me/attendance/records">Details</Link>
                 </Button>
               }
@@ -640,7 +693,7 @@ export default function EmployeeDashboardPage() {
               title="Recent Notifications"
               badge={<HzStatusPill label={`${notifications.length}`} tone="brand" showDot={false} />}
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/me/notifications">View all</Link>
                 </Button>
               }
@@ -666,7 +719,7 @@ export default function EmployeeDashboardPage() {
               className="lg:col-span-4"
               title="Upcoming Meetings"
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/me/meetings">Schedule</Link>
                 </Button>
               }
@@ -688,7 +741,7 @@ export default function EmployeeDashboardPage() {
                           href={m.meetingUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#8559CF] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#6B3BBA] shrink-0"
+                          className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-primary/90 shrink-0"
                         >
                           Join <ExternalLink className="size-3" />
                         </a>
@@ -714,7 +767,7 @@ export default function EmployeeDashboardPage() {
             title="My Projects"
             badge={<HzStatusPill label={`${projects.length}`} tone="brand" showDot={false} />}
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/me/projects">All Projects</Link>
               </Button>
             }
@@ -746,7 +799,7 @@ export default function EmployeeDashboardPage() {
             title="My Tasks"
             badge={<HzStatusPill label={`${tasks.length}`} tone="info" showDot={false} />}
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/me/todo">Open Todo</Link>
               </Button>
             }
@@ -772,7 +825,7 @@ export default function EmployeeDashboardPage() {
             className="lg:col-span-3"
             title="My Skills"
             actions={
-              <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                 <Link to="/me/career-skills">Career</Link>
               </Button>
             }
@@ -811,7 +864,7 @@ export default function EmployeeDashboardPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {teamMembers.slice(0, 8).map((tm: any) => (
                   <div key={tm.id} className="flex items-center gap-3 rounded-xl border border-border/70 bg-muted/20 p-3">
-                    <div className="size-9 rounded-lg bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/20 dark:text-[#C3ABEC] font-bold text-xs flex items-center justify-center shrink-0">
+                    <div className="size-9 rounded-lg bg-primary/10 text-primary dark:bg-primary/20 dark:text-primary font-bold text-xs flex items-center justify-center shrink-0">
                       {getInitials(tm.name || tm.fullName)}
                     </div>
                     <div className="min-w-0">
@@ -826,9 +879,9 @@ export default function EmployeeDashboardPage() {
 
           <div className="lg:col-span-4 space-y-6">
             {teamBirthday && (
-              <HzSectionCard title="Team Celebration" badge={<Cake className="size-4 text-[#8559CF]" />}>
-                <div className="rounded-xl bg-[#F6F3FC] dark:bg-[#8559CF]/15 border border-[#8559CF]/25 p-4 text-center space-y-1">
-                  <Sparkles className="size-5 text-[#8559CF] mx-auto" />
+              <HzSectionCard title="Team Celebration" badge={<Cake className="size-4 text-primary" />}>
+                <div className="rounded-xl bg-primary/10 dark:bg-primary/15 border border-primary/25 p-4 text-center space-y-1">
+                  <Sparkles className="size-5 text-primary mx-auto" />
                   <p className="text-sm font-bold text-foreground">{teamBirthday.name || teamBirthday.fullName}</p>
                   <p className="text-xs text-muted-foreground">{teamBirthday.designation || "Birthday celebration"}</p>
                 </div>
@@ -906,7 +959,7 @@ export default function EmployeeDashboardPage() {
                 type="submit"
                 size="sm"
                 disabled={applyLeaveMutation.isPending}
-                className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground"
               >
                 {applyLeaveMutation.isPending ? "Submitting..." : "Submit Application"}
               </Button>

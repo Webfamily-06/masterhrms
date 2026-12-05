@@ -4,10 +4,11 @@ exports.okrRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const addons_1 = require("../middleware/addons");
 exports.okrRouter = (0, express_1.Router)();
 // Apply Auth and Add-on Entitlement requirement to all OKR endpoints
-exports.okrRouter.use(auth_1.requireAuth);
+exports.okrRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 exports.okrRouter.use((0, addons_1.requireAddon)("okr-performance"));
 /**
  * -------------------------------------------------------------

@@ -9,15 +9,50 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Calendar, Check, ChevronDown, ArrowRight } from "lucide-react";
 
 /**
- * HumaniZen Design System Color Palette (decoded from HumaniZen HRIS .fig tokens)
- * Strictly page-scoped — never alters sidebar navigation layout or menu styles.
+ * Theme Color Helpers — follows authoritative `:root` `--primary` system/tenant color
+ * rather than any hardcoded brand hex.
  */
+export function resolveRootPrimaryHex(fallback = "#0d6efd"): string {
+  if (typeof window === "undefined") return fallback;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim();
+  if (!raw) return fallback;
+  if (raw.startsWith("#") || raw.startsWith("rgb")) return raw;
+  try {
+    const probe = document.createElement("span");
+    probe.style.color = raw;
+    probe.style.display = "none";
+    document.body.appendChild(probe);
+    const resolved = getComputedStyle(probe).color;
+    probe.remove();
+    return resolved || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function useRootPrimaryHex(fallback = "#0d6efd"): string {
+  const [hex, setHex] = React.useState<string>(() => resolveRootPrimaryHex(fallback));
+
+  React.useEffect(() => {
+    const sync = () => setHex(resolveRootPrimaryHex(fallback));
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "class", "data-theme", "data-theme-mode"],
+    });
+    return () => observer.disconnect();
+  }, [fallback]);
+
+  return hex;
+}
+
 export const HZ_COLORS = {
-  brand: "#8559CF",
-  brandDark: "#6B3BBA",
-  brandLight: "#C3ABEC",
-  brandSubtle: "#F6F3FC",
-  brandTint: "#EEE7FA",
+  brand: "var(--primary, #0d6efd)",
+  brandDark: "var(--primary, #0d6efd)",
+  brandLight: "color-mix(in srgb, var(--primary, #0d6efd) 35%, transparent)",
+  brandSubtle: "color-mix(in srgb, var(--primary, #0d6efd) 10%, transparent)",
+  brandTint: "color-mix(in srgb, var(--primary, #0d6efd) 16%, transparent)",
   cyan: "#06B6D4",
   sky: "#0369A1",
   skySubtle: "#F0F9FF",
@@ -39,7 +74,7 @@ export type HzTone = "brand" | "success" | "warning" | "danger" | "info" | "neut
 
 const TONE_BADGE_MAP: Record<HzTone, string> = {
   brand:
-    "bg-[#F6F3FC] text-[#6B3BBA] border-[#8559CF]/25 dark:bg-[#8559CF]/15 dark:text-[#C3ABEC] dark:border-[#8559CF]/30",
+    "bg-primary/10 text-primary border-primary/25 dark:bg-primary/15 dark:text-primary dark:border-primary/30",
   success:
     "bg-[#ECFDF5] text-[#047857] border-emerald-500/25 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
   warning:
@@ -53,7 +88,7 @@ const TONE_BADGE_MAP: Record<HzTone, string> = {
 };
 
 const TONE_DOT_MAP: Record<HzTone, string> = {
-  brand: "bg-[#8559CF]",
+  brand: "bg-primary",
   success: "bg-[#047857] dark:bg-emerald-400",
   warning: "bg-[#F5A524]",
   danger: "bg-[#B91C1C] dark:bg-rose-400",
@@ -62,7 +97,7 @@ const TONE_DOT_MAP: Record<HzTone, string> = {
 };
 
 const TONE_ICON_MAP: Record<HzTone, string> = {
-  brand: "bg-[#F6F3FC] text-[#6B3BBA] border border-[#8559CF]/20 dark:bg-[#8559CF]/15 dark:text-[#C3ABEC]",
+  brand: "bg-primary/10 text-primary border border-primary/20 dark:bg-primary/15 dark:text-primary",
   success: "bg-[#ECFDF5] text-[#047857] border border-emerald-500/20 dark:bg-emerald-500/15 dark:text-emerald-300",
   warning: "bg-[#FFFBEB] text-[#B45309] border border-amber-500/20 dark:bg-amber-500/15 dark:text-amber-300",
   danger: "bg-rose-50 text-[#B91C1C] border border-rose-500/20 dark:bg-rose-500/15 dark:text-rose-300",
@@ -78,7 +113,7 @@ export function HzPageShell({
   className?: string;
 }) {
   return (
-    <div className={cn("p-4 lg:p-6 space-y-6 max-w-7xl mx-auto w-full", className)}>
+    <div className={cn("space-y-6 w-full min-w-0", className)}>
       {children}
     </div>
   );
@@ -149,7 +184,7 @@ export function HzTabBar({
               className={cn(
                 "inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer",
                 isActive
-                  ? "bg-[#8559CF] text-white shadow-xs"
+                  ? "bg-primary text-primary-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
               )}
             >
@@ -208,11 +243,11 @@ export function HzDateRangeFilter({
           variant="outline"
           size="sm"
           className={cn(
-            "h-9 gap-2 rounded-lg border-border/80 bg-card text-xs font-medium hover:border-[#8559CF]/50",
+            "h-9 gap-2 rounded-lg border-border/80 bg-card text-xs font-medium hover:border-primary/50",
             className
           )}
         >
-          <Calendar className="size-3.5 text-[#8559CF]" />
+          <Calendar className="size-3.5 text-primary" />
           <span>{current.label}</span>
           <ChevronDown className="size-3.5 text-muted-foreground" />
         </Button>
@@ -234,7 +269,7 @@ export function HzDateRangeFilter({
               className={cn(
                 "w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer",
                 selected
-                  ? "bg-[#F6F3FC] text-[#6B3BBA] font-semibold dark:bg-[#8559CF]/20 dark:text-[#C3ABEC]"
+                  ? "bg-primary/10 text-primary font-semibold dark:bg-primary/20 dark:text-primary"
                   : "text-foreground hover:bg-muted/60"
               )}
             >
@@ -242,7 +277,7 @@ export function HzDateRangeFilter({
                 <div>{opt.label}</div>
                 <div className="text-[10px] text-muted-foreground font-normal">{opt.hint}</div>
               </div>
-              {selected && <Check className="size-3.5 text-[#8559CF]" />}
+              {selected && <Check className="size-3.5 text-primary" />}
             </button>
           );
         })}
@@ -278,7 +313,7 @@ export function HzKpiCard({
     <div
       className={cn(
         "group relative flex flex-col justify-between rounded-xl border border-border/80 bg-card p-4 shadow-xs transition-all duration-150",
-        href && "hover:border-[#8559CF]/40 hover:shadow-sm cursor-pointer"
+        href && "hover:border-primary/40 hover:shadow-sm cursor-pointer"
       )}
     >
       <div className="flex items-start justify-between gap-3">
@@ -487,7 +522,7 @@ export function HzStepTimeline({ steps }: { steps: HzStepItem[] }) {
             className={cn(
               "flex items-start gap-3 rounded-xl border p-3 transition-colors",
               isActive
-                ? "border-[#8559CF]/40 bg-[#F6F3FC]/70 dark:bg-[#8559CF]/10"
+                ? "border-primary/40 bg-primary/10 dark:bg-primary/10"
                 : "border-border/70 bg-muted/20"
             )}
           >
@@ -497,7 +532,7 @@ export function HzStepTimeline({ steps }: { steps: HzStepItem[] }) {
                 isDone
                   ? "bg-[#047857] text-white"
                   : isActive
-                    ? "bg-[#8559CF] text-white"
+                    ? "bg-primary text-primary-foreground"
                     : "bg-muted text-muted-foreground border border-border"
               )}
             >
@@ -537,7 +572,7 @@ export function HzQuickModuleCard({
   return (
     <Link
       to={href as any}
-      className="group flex flex-col justify-between rounded-xl border border-border/80 bg-card p-4 shadow-xs transition-all duration-150 hover:border-[#8559CF]/45 hover:shadow-sm no-underline"
+      className="group flex flex-col justify-between rounded-xl border border-border/80 bg-card p-4 shadow-xs transition-all duration-150 hover:border-primary/45 hover:shadow-sm no-underline"
     >
       <div className="space-y-3">
         <div className="flex items-start justify-between gap-2">
@@ -552,7 +587,7 @@ export function HzQuickModuleCard({
           {badge && <HzStatusPill label={badge} tone="neutral" showDot={false} />}
         </div>
         <div className="space-y-1">
-          <h4 className="text-sm font-semibold text-foreground group-hover:text-[#6B3BBA] dark:group-hover:text-[#C3ABEC] transition-colors">
+          <h4 className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors">
             {title}
           </h4>
           <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
@@ -560,7 +595,7 @@ export function HzQuickModuleCard({
           </p>
         </div>
       </div>
-      <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-3 text-xs font-semibold text-[#6B3BBA] dark:text-[#C3ABEC]">
+      <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-3 text-xs font-semibold text-primary">
         <span>Open workspace</span>
         <ArrowRight className="size-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
       </div>
@@ -581,7 +616,7 @@ export function HzEmptyState({
 }) {
   return (
     <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/80 bg-muted/20 px-6 py-10 text-center">
-      <div className="mb-3 flex size-11 items-center justify-center rounded-xl bg-[#F6F3FC] text-[#6B3BBA] dark:bg-[#8559CF]/15 dark:text-[#C3ABEC]">
+      <div className="mb-3 flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary dark:bg-primary/15 dark:text-primary">
         {icon}
       </div>
       <h4 className="text-sm font-semibold text-foreground">{title}</h4>

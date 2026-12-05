@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -48,6 +48,8 @@ import {
   Monitor,
   Eye,
   EyeOff,
+  Camera,
+  Trash2,
 } from "lucide-react";
 
 interface ChangeRequestItem {
@@ -65,7 +67,9 @@ type ProfileTab = "overview" | "personal" | "statutory" | "security";
 
 export function MyProfileView() {
   const qc = useQueryClient();
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<ProfileTab>("overview");
+  const [avatarImgError, setAvatarImgError] = useState(false);
 
   // Direct edit dialog
   const [isDirectEditOpen, setIsDirectEditOpen] = useState(false);
@@ -78,10 +82,12 @@ export function MyProfileView() {
   const [changeKey, setChangeKey] = useState("bankAccount");
   const [changeValue, setChangeValue] = useState("");
 
-  // HumaniZen 17.3 – 17.4 Change Password State
+  // HumaniZen 17.3 – 17.4 Change Password State (supports backend Email OTP verification)
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpInfo, setOtpInfo] = useState<{ maskedEmail?: string; devOtp?: string } | null>(null);
   const [showPwd, setShowPwd] = useState(false);
   const [passwordUpdatedAt, setPasswordUpdatedAt] = useState<string | null>(null);
 
@@ -97,23 +103,90 @@ export function MyProfileView() {
     pwdChecks.upper &&
     pwdChecks.number &&
     pwdChecks.special &&
-    newPassword === confirmPassword;
+    newPassword === confirmPassword &&
+    otpCode.trim().length >= 6;
+
+  const requestPasswordOtpMutation = useMutation({
+    mutationFn: async () => {
+      if (!currentPassword.trim()) throw new Error("Enter your current password first.");
+      return api.post("/auth/change-password/request-otp", {
+        currentPassword: currentPassword.trim(),
+      });
+    },
+    onSuccess: (res: any) => {
+      const payload = res?.data || res || {};
+      setOtpInfo({ maskedEmail: payload.maskedEmail, devOtp: payload.devOtp });
+      toast.success(payload.message || "Verification OTP sent to your registered email.");
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to send confirmation OTP"),
+  });
 
   const changePasswordMutation = useMutation({
     mutationFn: async () =>
       api.post("/auth/change-password", {
         currentPassword,
         newPassword,
+        otp: otpCode.trim(),
       }),
     onSuccess: () => {
       toast.success("Password updated successfully!");
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
+      setOtpCode("");
+      setOtpInfo(null);
       setPasswordUpdatedAt(format(new Date(), "dd MMM yyyy, hh:mm a"));
     },
     onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to change password"),
   });
+
+  const uploadAvatarMutation = useMutation({
+    mutationFn: async (imageDataUrl: string) =>
+      api.post("/auth/profile/avatar", { imageDataUrl }),
+    onSuccess: () => {
+      setAvatarImgError(false);
+      toast.success("Profile photo updated successfully!");
+      qc.invalidateQueries({ queryKey: ["my-self-profile"] });
+      qc.invalidateQueries({ queryKey: ["auth-me-profile"] });
+      qc.invalidateQueries({ queryKey: ["current-session-user"] });
+      qc.invalidateQueries({ queryKey: ["me-dashboard-realtime"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to upload profile photo"),
+  });
+
+  const removeAvatarMutation = useMutation({
+    mutationFn: async () => api.delete("/auth/profile/avatar"),
+    onSuccess: () => {
+      setAvatarImgError(false);
+      toast.success("Profile photo removed.");
+      qc.invalidateQueries({ queryKey: ["my-self-profile"] });
+      qc.invalidateQueries({ queryKey: ["auth-me-profile"] });
+      qc.invalidateQueries({ queryKey: ["current-session-user"] });
+      qc.invalidateQueries({ queryKey: ["me-dashboard-realtime"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to remove profile photo"),
+  });
+
+  const handleAvatarFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select a valid image file (PNG, JPG, WebP, GIF).");
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      toast.error("Image must be 3 MB or smaller.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        uploadAvatarMutation.mutate(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
 
   const { user } = useSession();
   const { data: sessionProfile, isLoading: isSessionLoading } = useCurrentProfile(user);
@@ -125,8 +198,7 @@ export function MyProfileView() {
       try {
         const res = await api.get("/me/profile");
         return res?.data || res;
-      } catch (err: any) {
-        console.warn("[MyProfileView] /me/profile fetch note:", err?.message || err);
+      } catch {
         return null;
       }
     },
@@ -195,12 +267,19 @@ export function MyProfileView() {
     setIsChangeRequestOpen(true);
   };
 
+  const resolvedAvatarUrl: string | null =
+    profile?.avatarUrl || sessionProfile?.avatar_url || null;
+
+  useEffect(() => {
+    setAvatarImgError(false);
+  }, [resolvedAvatarUrl]);
+
   const pendingRequests: ChangeRequestItem[] = profile?.pendingChangeRequests || [];
 
   if (isEssLoading && isSessionLoading && !profile) {
     return (
       <div className="py-24 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-3">
-        <Loader2 className="size-6 animate-spin text-[#8559CF]" />
+        <Loader2 className="size-6 animate-spin text-primary" />
         <span>Loading employee account...</span>
       </div>
     );
@@ -220,7 +299,7 @@ export function MyProfileView() {
   }
 
   return (
-    <HzPageShell className="max-w-5xl pb-12">
+    <HzPageShell className="pb-12">
       <HzPageHeader
         title="My Account"
         description="Manage your personal employment record, contact channels, masked statutory & banking credentials, and linked sign-in accounts."
@@ -234,7 +313,7 @@ export function MyProfileView() {
             <Button
               size="sm"
               onClick={() => handleOpenChangeRequest("bank", "bankAccount")}
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <Lock className="size-3.5 mr-1.5" />
               Request Profile Change
@@ -243,13 +322,24 @@ export function MyProfileView() {
         }
       />
 
-      {/* HumaniZen Module 17 Identity Banner */}
-      <div className="rounded-2xl border border-[#8559CF]/25 bg-gradient-to-r from-[#F6F3FC] via-card to-card dark:from-[#8559CF]/15 dark:via-card dark:to-card p-5 shadow-xs">
+      {/* Profile Identity Banner & Avatar Photo Upload */}
+      <div className="rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/10 via-card to-card dark:from-primary/15 dark:via-card dark:to-card p-5 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-[#8559CF] text-white text-xl font-bold shadow-xs">
-              {profile.firstName?.slice(0, 1)}
-              {profile.lastName?.slice(0, 1)}
+            <div className="relative flex size-16 sm:size-20 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground text-xl font-bold shadow-xs overflow-hidden border border-primary/25">
+              {resolvedAvatarUrl && !avatarImgError ? (
+                <img
+                  src={resolvedAvatarUrl}
+                  alt={profile.fullName || "Profile photo"}
+                  className="size-full object-cover"
+                  onError={() => setAvatarImgError(true)}
+                />
+              ) : (
+                <>
+                  {profile.firstName?.slice(0, 1)}
+                  {profile.lastName?.slice(0, 1)}
+                </>
+              )}
             </div>
             <div className="min-w-0 space-y-1">
               <div className="flex items-center gap-2.5 flex-wrap">
@@ -263,10 +353,48 @@ export function MyProfileView() {
                 {profile.department?.name || "General"} · {profile.branch?.name || "HQ Office"}
               </p>
               <p className="text-[11px] text-muted-foreground flex items-center gap-1.5 pt-0.5">
-                <Info className="size-3.5 text-[#8559CF] shrink-0" />
+                <Info className="size-3.5 text-primary shrink-0" />
                 Job title, department, and reporting manager come from your authoritative HR record.
               </p>
             </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={handleAvatarFilePick}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={uploadAvatarMutation.isPending}
+              onClick={() => avatarInputRef.current?.click()}
+              className="h-8 rounded-lg text-xs"
+            >
+              {uploadAvatarMutation.isPending ? (
+                <Loader2 className="size-3.5 mr-1.5 animate-spin" />
+              ) : (
+                <Camera className="size-3.5 mr-1.5 text-primary" />
+              )}
+              {resolvedAvatarUrl ? "Change Photo" : "Upload Photo"}
+            </Button>
+            {resolvedAvatarUrl && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={removeAvatarMutation.isPending}
+                onClick={() => removeAvatarMutation.mutate()}
+                className="h-8 rounded-lg text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-500/10"
+              >
+                <Trash2 className="size-3.5 mr-1" />
+                Remove
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -403,7 +531,7 @@ export function MyProfileView() {
             <Button
               size="xs"
               onClick={() => handleOpenChangeRequest("bank", "bankAccount")}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
             >
               <Send className="size-3 mr-1" /> Request Update
             </Button>
@@ -471,12 +599,31 @@ export function MyProfileView() {
               title="Change Password"
               description="Use at least 8 characters with uppercase, number, and special symbol."
             >
-              <div className="space-y-3.5">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (pwdValid && !changePasswordMutation.isPending) {
+                    changePasswordMutation.mutate();
+                  }
+                }}
+                className="space-y-3.5"
+              >
+                <input
+                  type="text"
+                  name="username"
+                  autoComplete="username"
+                  value={user?.email || sessionProfile?.email || ""}
+                  readOnly
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  className="sr-only"
+                />
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold">Current Password</Label>
                   <div className="relative">
                     <Input
                       type={showPwd ? "text" : "password"}
+                      autoComplete="current-password"
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       placeholder="Enter current password"
@@ -497,6 +644,7 @@ export function MyProfileView() {
                     <Label className="text-xs font-semibold">New Password</Label>
                     <Input
                       type={showPwd ? "text" : "password"}
+                      autoComplete="new-password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="Create strong password"
@@ -507,6 +655,7 @@ export function MyProfileView() {
                     <Label className="text-xs font-semibold">Confirm New Password</Label>
                     <Input
                       type={showPwd ? "text" : "password"}
+                      autoComplete="new-password"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter new password"
@@ -535,19 +684,54 @@ export function MyProfileView() {
                   ))}
                 </div>
 
+                <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <Label className="text-xs font-semibold">Email Confirmation OTP *</Label>
+                      <p className="text-[11px] text-muted-foreground">
+                        {otpInfo?.maskedEmail
+                          ? `Code sent to ${otpInfo.maskedEmail}`
+                          : "Send a 6-digit confirmation code to your registered email."}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={!currentPassword.trim() || requestPasswordOtpMutation.isPending}
+                      onClick={() => requestPasswordOtpMutation.mutate()}
+                      className="text-xs"
+                    >
+                      {requestPasswordOtpMutation.isPending && <Loader2 className="size-3 mr-1 animate-spin" />}
+                      {otpInfo ? "Resend OTP" : "Send Email OTP"}
+                    </Button>
+                  </div>
+                  {otpInfo?.devOtp && (
+                    <p className="text-[11px] font-mono text-primary font-semibold">
+                      Dev OTP: {otpInfo.devOtp}
+                    </p>
+                  )}
+                  <Input
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value)}
+                    placeholder="Enter 6-digit email OTP"
+                    maxLength={6}
+                    className="h-9 text-xs font-mono tracking-widest"
+                  />
+                </div>
+
                 <div className="flex justify-end pt-1">
                   <Button
-                    type="button"
+                    type="submit"
                     size="sm"
                     disabled={!pwdValid || changePasswordMutation.isPending}
-                    onClick={() => changePasswordMutation.mutate()}
-                    className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+                    className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
                   >
                     {changePasswordMutation.isPending && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
                     Update Password
                   </Button>
                 </div>
-              </div>
+              </form>
             </HzSectionCard>
 
             <HzSectionCard
@@ -556,8 +740,8 @@ export function MyProfileView() {
               description="Current authenticated web workspace session"
             >
               <div className="space-y-3 text-xs">
-                <div className="flex items-start gap-3 rounded-xl border border-[#8559CF]/25 bg-[#F6F3FC]/60 dark:bg-[#8559CF]/10 p-3.5">
-                  <Monitor className="size-5 text-[#8559CF] shrink-0 mt-0.5" />
+                <div className="flex items-start gap-3 rounded-xl border border-primary/25 bg-primary/10 dark:bg-primary/10 p-3.5">
+                  <Monitor className="size-5 text-primary shrink-0 mt-0.5" />
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2">
                       <p className="font-semibold text-foreground">Current Browser Session</p>
@@ -621,7 +805,7 @@ export function MyProfileView() {
               size="sm"
               onClick={() => directEditMutation.mutate({ phone: phoneInput, gender: genderInput })}
               disabled={directEditMutation.isPending}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {directEditMutation.isPending && <Loader2 className="size-3.5 animate-spin mr-1.5" />}
               Save Changes
@@ -710,7 +894,7 @@ export function MyProfileView() {
                 });
               }}
               disabled={changeRequestMutation.isPending}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {changeRequestMutation.isPending && <Loader2 className="size-3.5 animate-spin mr-1.5" />}
               Submit to HR

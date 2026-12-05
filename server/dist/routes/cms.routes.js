@@ -781,6 +781,16 @@ exports.cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
                 published: true,
             });
         }
+        if (!page &&
+            /^tenant-([a-z0-9-]+)-(ai-keys|employee-passports|performance-reviews|hardware-assets|approval-workflows|salary-settings|invoice-settings|custom-fields)$/i.test(slug)) {
+            return res.json({
+                id: slug,
+                slug,
+                title: slug,
+                content: slug.endsWith("employee-passports") ? {} : null,
+                published: true,
+            });
+        }
         if (!page) {
             return res.status(404).json({ error: "CMS Page / config not found" });
         }

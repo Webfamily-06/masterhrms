@@ -174,7 +174,7 @@ export default function HrLeaveOverviewPage() {
             <Button
               asChild
               size="sm"
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <Link to="/hr/leave/applications">
                 Review Applications <ArrowUpRight className="size-3.5 ml-1" />
@@ -264,7 +264,7 @@ export default function HrLeaveOverviewPage() {
                     onClick={() => setStatusFilter(st)}
                     className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
                       statusFilter === st
-                        ? "bg-[#8559CF] text-white"
+                        ? "bg-primary text-primary-foreground"
                         : "bg-muted/60 text-muted-foreground hover:text-foreground"
                     }`}
                   >
@@ -281,7 +281,7 @@ export default function HrLeaveOverviewPage() {
               title="No matching leave requests"
               description="No applications match your current filter. Open Leave Applications to submit or manage company requests."
               action={
-                <Button asChild size="sm" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                <Button asChild size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                   <Link to="/hr/leave/applications">Open Leave Applications</Link>
                 </Button>
               }
@@ -325,7 +325,7 @@ export default function HrLeaveOverviewPage() {
                           <HzStatusPill label={String(r.status || "pending")} tone={statusToTone(r.status)} />
                         </td>
                         <td className="p-3 text-right">
-                          <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                          <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                             <Link to="/hr/leave/applications">Inspect</Link>
                           </Button>
                         </td>
@@ -345,7 +345,7 @@ export default function HrLeaveOverviewPage() {
           title="Configured Leave Categories"
           description="Active leave entitlements visible in Employee Self-Service"
           actions={
-            <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+            <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
               <Link to="/hr/leave/types">Manage Leave Types</Link>
             </Button>
           }
@@ -386,7 +386,7 @@ export default function HrLeaveOverviewPage() {
           title="Active Leave Policies"
           description="Automated validation rules applied during employee leave submission"
           actions={
-            <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+            <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
               <Link to="/hr/leave/policies">Configure Policies</Link>
             </Button>
           }

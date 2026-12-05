@@ -26,6 +26,20 @@ import {
 export default function HrAttendanceLivePage() {
   const queryClient = useQueryClient();
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
+  const [reminding, setReminding] = useState(false);
+
+  const handleRemindMissing = async () => {
+    try {
+      setReminding(true);
+      const res: any = await api.post("/api/v1/figma-suite/attendance/remind-missing", {});
+      const count = res?.notifiedCount ?? res?.data?.notifiedCount ?? 0;
+      toast.success(`Sent check-in reminder to ${count} absent/pending employee(s).`);
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to send reminders");
+    } finally {
+      setReminding(false);
+    }
+  };
 
   const { data: liveData, isLoading, refetch } = useQuery({
     queryKey: ["hr-attendance-live"],
@@ -59,29 +73,31 @@ export default function HrAttendanceLivePage() {
   const punches = liveData?.todayPunches || [];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <PageHeader
-            title="Realtime Attendance Board"
-            description="Live streaming attendance activity, active punch counters, and today's presence status."
-          />
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-            </span>
-            Live Stream Active
-          </div>
+    <div className="w-full min-w-0 space-y-6">
+      <PageHeader
+        title="Realtime Attendance Board"
+        description="Live streaming attendance activity, active punch counters, and today's presence status."
+        actions={
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
+              <span className="relative flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+              </span>
+              Live Stream Active
+            </div>
 
-          <Button variant="outline" size="sm" onClick={() => refetch()} className="gap-2">
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
-        </div>
-      </div>
+            <Button variant="outline" size="sm" onClick={handleRemindMissing} disabled={reminding} className="gap-2">
+              <Bell className="h-3.5 w-3.5 text-amber-500" />
+              {reminding ? "Reminding..." : `Remind Missing (${summary.notYetIn || 0})`}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => refetch()} className="gap-2">
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </Button>
+          </div>
+        }
+      />
 
       {/* Live Counters Grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
@@ -113,7 +129,7 @@ export default function HrAttendanceLivePage() {
           title="On Leave"
           value={summary.onLeave}
           description="Approved leave today"
-          icon={<CalendarCheck className="h-5 w-5 text-purple-500" />}
+          icon={<CalendarCheck className="h-5 w-5 text-sky-500" />}
         />
         <StatCard
           title="Not Yet In"

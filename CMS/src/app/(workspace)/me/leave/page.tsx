@@ -182,7 +182,7 @@ export default function MeLeaveOverviewPage() {
               type="button"
               size="sm"
               onClick={() => setApplyOpen(true)}
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
             >
               <Plus className="size-3.5 mr-1.5" /> Request Time Off
             </Button>
@@ -257,7 +257,7 @@ export default function MeLeaveOverviewPage() {
                   onClick={() => setStatusFilter(st)}
                   className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
                     statusFilter === st
-                      ? "bg-[#8559CF] text-white"
+                      ? "bg-primary text-primary-foreground"
                       : "bg-muted/60 text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -273,7 +273,7 @@ export default function MeLeaveOverviewPage() {
               title="No leave requests yet"
               description="Submit a time-off request to see its live approval status here."
               action={
-                <Button type="button" size="sm" onClick={() => setApplyOpen(true)} className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                <Button type="button" size="sm" onClick={() => setApplyOpen(true)} className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                   Request Time Off
                 </Button>
               }
@@ -409,7 +409,7 @@ export default function MeLeaveOverviewPage() {
               size="sm"
               disabled={!leaveTypeId || applyMutation.isPending}
               onClick={() => applyMutation.mutate()}
-              className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {applyMutation.isPending && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
               Submit Request

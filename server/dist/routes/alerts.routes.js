@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.alertsRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const prisma_1 = require("../prisma");
 const tenant_1 = require("../lib/tenant");
 const socket_1 = require("../socket");
@@ -220,7 +221,7 @@ exports.alertsRouter.post("/whatsapp", auth_1.requireAuth, (0, entitlements_1.re
  * POST /api/alerts/whatsapp/simulate
  * Process inbound keyword from WhatsApp user and generate live data-backed reply
  */
-exports.alertsRouter.post("/whatsapp/simulate", auth_1.requireAuth, (0, entitlements_1.requireEntitlement)("whatsapp-alerts"), async (req, res) => {
+exports.alertsRouter.post("/whatsapp/simulate", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("whatsapp-alerts"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)

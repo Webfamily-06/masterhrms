@@ -7,6 +7,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
+import { useRootPrimaryHex } from "@/components/humanizen/hz-ui";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,7 @@ const HEALTH_BADGE: Record<string, { label: string; cls: string }> = {
 
 export default function ProjectPortfolioPage() {
   const queryClient = useQueryClient();
+  const primaryHex = useRootPrimaryHex();
   const [search, setSearch] = useState("");
   const [healthFilter, setHealthFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -136,13 +138,13 @@ export default function ProjectPortfolioPage() {
       ],
       options: {
         chart: { toolbar: { show: false }, fontFamily: "inherit" },
-        colors: ["#0d6efd", "#f59e0b", "#16a34a"],
+        colors: [primaryHex, "#f59e0b", "#16a34a"],
         plotOptions: { bar: { borderRadius: 4, columnWidth: "52%" } },
         xaxis: { categories: top.map((p) => p.name.slice(0, 16)) },
         legend: { position: "top" as const },
       },
     };
-  }, [filteredProjects]);
+  }, [filteredProjects, primaryHex]);
 
   const healthDonut = useMemo(
     () => ({
@@ -157,7 +159,7 @@ export default function ProjectPortfolioPage() {
   );
 
   return (
-    <div className="p-3.5 lg:p-5 w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-6">
       <PageHeader
         title="Project Portfolio & Financial Health"
         description="Executive health tracking, budget burn vs timesheet labor costs, and billed milestone revenue across active projects."

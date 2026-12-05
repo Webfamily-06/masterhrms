@@ -155,7 +155,7 @@ function PerformanceIndicatorPage() {
     queryKey: ["departments-lookup"],
     queryFn: async () => {
       try {
-        const res = await api.get("/departments");
+        const res = await api.get("/employees/departments");
         return res?.departments || res || [];
       } catch {
         return [];
@@ -272,7 +272,7 @@ function PerformanceIndicatorPage() {
 
   if (!isEntitled) {
     return (
-      <div className="p-8 max-w-5xl mx-auto space-y-8 animate-in fade-in duration-300">
+      <div className="w-full min-w-0 space-y-6 animate-in fade-in duration-300">
         <div className="flex items-center gap-3">
           <div className="h-12 w-12 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
             <Sliders className="h-6 w-6" />

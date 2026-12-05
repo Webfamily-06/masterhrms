@@ -10,6 +10,7 @@ import { OutboxService } from "../services/outbox.service";
 import { requireTurnstile } from "../middleware/turnstile.middleware";
 
 export const recruitmentRouter = Router();
+recruitmentRouter.use(requireAuth, resolveTenantContext);
 export const publicJobsRouter = Router();
 
 /**

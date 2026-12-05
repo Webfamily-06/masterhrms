@@ -4,6 +4,7 @@ exports.assetsRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const addons_1 = require("../middleware/addons");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
@@ -18,7 +19,7 @@ exports.assetsRouter = (0, express_1.Router)();
 const handlePublicAssetTagLookup = async (req, res) => {
     try {
         const { assetTag } = req.params;
-        const asset = await prisma_1.prisma.asset.findFirst({
+        const asset = await prisma_1.rawPrisma.asset.findFirst({
             where: { assetTag },
             include: {
                 categoryRel: { select: { name: true, icon: true, prefix: true } },
@@ -59,7 +60,7 @@ exports.assetsRouter.get("/public/tag/:assetTag", handlePublicAssetTagLookup);
 exports.assetsRouter.get("/tag/:assetTag", handlePublicAssetTagLookup);
 exports.assetsRouter.get("/tags/:assetTag", handlePublicAssetTagLookup);
 // All subsequent routes require Tenant Auth and Asset Management Add-on entitlement
-exports.assetsRouter.use(auth_1.requireAuth);
+exports.assetsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 exports.assetsRouter.use((0, addons_1.requireAddon)("asset-management"));
 /**
  * -------------------------------------------------------------
@@ -359,11 +360,14 @@ exports.assetsRouter.post("/", async (req, res) => {
     }
 });
 // GET /api/addons/assets/:id - Fetch single asset details
-exports.assetsRouter.get("/:id", async (req, res) => {
+exports.assetsRouter.get("/:id", async (req, res, next) => {
+    if (["requests", "disposals", "reports", "activity"].includes(req.params.id)) {
+        return next();
+    }
     try {
         const tenantId = req.user?.tenantId;
         const { id } = req.params;
-        const asset = await prisma_1.prisma.asset.findFirst({
+        const asset = await prisma_1.rawPrisma.asset.findFirst({
             where: { id, tenantId },
             include: {
                 categoryRel: true,

@@ -1,12 +1,13 @@
 import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/addons";
 
 export const okrRouter = Router();
 
 // Apply Auth and Add-on Entitlement requirement to all OKR endpoints
-okrRouter.use(requireAuth);
+okrRouter.use(requireAuth, resolveTenantContext);
 okrRouter.use(requireAddon("okr-performance"));
 
 /**

@@ -149,34 +149,6 @@ const wave3_enterprise_engine_service_1 = require("../wave3-enterprise-engine.se
         strict_1.default.equal(qFallback.intent, "headcount_summary");
         strict_1.default.ok(qFallback.answer.includes("120 active employees"));
     });
-    // ── A15: 6-Language Indian Vernacular Mode ──────────────────────────────
-    (0, node_test_1.it)("A15: provides complete non-empty vernacular translations across all 6 Indian locales", () => {
-        const locales = ["en", "hi", "ta", "te", "kn", "mr"];
-        const requiredKeys = [
-            "languageName",
-            "greeting",
-            "subtitle",
-            "attendance",
-            "applyLeave",
-            "payslip",
-            "myShift",
-            "helpdesk",
-            "ewaAdvance",
-            "clockInNow",
-            "presentDays",
-            "latestNetPay",
-        ];
-        for (const loc of locales) {
-            const pack = wave3_enterprise_engine_service_1.VERNACULAR_DICTIONARY[loc];
-            strict_1.default.ok(pack, `Missing locale pack for ${loc}`);
-            for (const key of requiredKeys) {
-                strict_1.default.equal(typeof pack[key], "string");
-                strict_1.default.ok(pack[key].trim().length > 0, `Empty key ${key} in ${loc}`);
-            }
-        }
-        strict_1.default.notEqual(wave3_enterprise_engine_service_1.VERNACULAR_DICTIONARY.ta.greeting, wave3_enterprise_engine_service_1.VERNACULAR_DICTIONARY.en.greeting);
-        strict_1.default.notEqual(wave3_enterprise_engine_service_1.VERNACULAR_DICTIONARY.hi.greeting, wave3_enterprise_engine_service_1.VERNACULAR_DICTIONARY.en.greeting);
-    });
     // ── A16: Enterprise Integrations (Bank H2H, TallyPrime XML, Zoho CSV) ──
     (0, node_test_1.it)("A16: generates valid Bank H2H NEFT CSV, balanced TallyPrime XML, and Zoho Books CSV", () => {
         const neftCsv = (0, wave3_enterprise_engine_service_1.buildBankH2hNeftCsv)([

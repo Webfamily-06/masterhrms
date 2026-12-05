@@ -554,20 +554,20 @@ async function buildLivePeopleAnalytics(db, tenantId) {
                 department: { select: { name: true } },
             },
         }),
-        db.employeeExit.count({ where: { tenantId } }),
-        db.engagementSurveyResponse.findMany({ where: { tenantId }, select: { enpsScore: true } }),
+        db.employeeExit.count({ where: { tenantId } }).catch(() => 0),
+        db.engagementSurveyResponse.findMany({ where: { tenantId }, select: { enpsScore: true } }).catch(() => []),
         db.appraisalParticipant.findMany({
             where: { tenantId },
             select: { employeeId: true, calibratedRating: true, computedWeightedScore: true },
             orderBy: { createdAt: "desc" },
-        }),
+        }).catch(() => []),
         db.attendance.count({
             where: {
                 tenantId,
                 date: todayDate,
-                status: { in: ["present", "late", "half_day", "wfh"] },
+                status: { in: ["present", "late", "half_day"] },
             },
-        }),
+        }).catch(() => 0),
         db.attendance.groupBy({
             by: ["employeeId"],
             where: { tenantId, date: { gte: sixtyDaysAgo }, status: "absent" },

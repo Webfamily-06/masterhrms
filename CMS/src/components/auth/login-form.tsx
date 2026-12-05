@@ -218,6 +218,7 @@ export default function LoginForm() {
               type={showPassword ? 'text' : 'password'}
               id="login-password"
               name="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"

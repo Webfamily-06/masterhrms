@@ -12,6 +12,7 @@ const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
 const turnstile_middleware_1 = require("../middleware/turnstile.middleware");
 exports.recruitmentRouter = (0, express_1.Router)();
+exports.recruitmentRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 exports.publicJobsRouter = (0, express_1.Router)();
 /**
  * =============================================================

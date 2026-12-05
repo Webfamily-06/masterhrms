@@ -9,8 +9,7 @@ import { Alert } from "@/components/ui/alert";
 import { toast } from "sonner";
 
 const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL ||
-  (process.env.NODE_ENV === "production" ? "/api" : "http://localhost:4000/api");
+  process.env.NEXT_PUBLIC_API_URL || "/api";
 
 export default function PublicCandidatePreboardingPortalPage({
   params,

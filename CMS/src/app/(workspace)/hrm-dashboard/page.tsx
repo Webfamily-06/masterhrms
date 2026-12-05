@@ -29,6 +29,7 @@ import {
   HzStatusPill,
   HzStepTimeline,
   HzTabBar,
+  useRootPrimaryHex,
 } from "@/components/humanizen/hz-ui";
 import {
   Users,
@@ -65,6 +66,7 @@ export default function HrmDashboardPage() {
   const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
   const [dateRange, setDateRange] = useState<HzDateRangeValue>("this_month");
   const [selectedDept, setSelectedDept] = useState<string>("all");
+  const primaryHex = useRootPrimaryHex();
 
   useEffect(() => {
     setIsMounted(true);
@@ -137,7 +139,7 @@ export default function HrmDashboardPage() {
     Number(empTypes.intern || 0) ||
     Number(headcount.total || 0);
 
-  // HumaniZen Purple + Cyan + Emerald ApexCharts Configs
+  // Root System Primary + Cyan + Emerald ApexCharts Configs
   const attendanceBarOptions: ApexCharts.ApexOptions = useMemo(
     () => ({
       chart: {
@@ -146,10 +148,10 @@ export default function HrmDashboardPage() {
         stacked: true,
         background: "transparent",
         toolbar: { show: false },
-        fontFamily: "Inter, system-ui, sans-serif",
+        fontFamily: "inherit",
       },
       plotOptions: { bar: { columnWidth: "42%", borderRadius: 6, borderRadiusApplication: "end" } },
-      colors: [HZ_COLORS.brand, "#E2E8F0"],
+      colors: [primaryHex, "#E2E8F0"],
       xaxis: {
         categories: attendanceTrend.labels,
         axisBorder: { show: false },
@@ -163,7 +165,7 @@ export default function HrmDashboardPage() {
       dataLabels: { enabled: false },
       legend: { position: "top", horizontalAlign: "right", fontSize: "12px" },
     }),
-    [attendanceTrend.labels]
+    [attendanceTrend.labels, primaryHex]
   );
 
   const attendanceBarSeries = useMemo(
@@ -181,18 +183,18 @@ export default function HrmDashboardPage() {
         type: "bar",
         background: "transparent",
         toolbar: { show: false },
-        fontFamily: "Inter, system-ui, sans-serif",
+        fontFamily: "inherit",
       },
-      colors: [HZ_COLORS.brand],
+      colors: [primaryHex],
       fill: {
         type: "gradient",
         gradient: {
           shade: "light",
           type: "vertical",
           shadeIntensity: 0.2,
-          gradientToColors: [HZ_COLORS.brandLight],
+          gradientToColors: [primaryHex],
           opacityFrom: 1,
-          opacityTo: 0.85,
+          opacityTo: 0.78,
         },
       },
       plotOptions: { bar: { borderRadius: 6, columnWidth: "44%" } },
@@ -214,7 +216,7 @@ export default function HrmDashboardPage() {
       },
       grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4, padding: { left: 16, right: 16 } },
     }),
-    [filteredDeptDist]
+    [filteredDeptDist, primaryHex]
   );
 
   const deptBarSeries = useMemo(
@@ -234,9 +236,9 @@ export default function HrmDashboardPage() {
         type: "donut",
         background: "transparent",
         toolbar: { show: false },
-        fontFamily: "Inter, system-ui, sans-serif",
+        fontFamily: "inherit",
       },
-      colors: [HZ_COLORS.brand, HZ_COLORS.cyan, HZ_COLORS.emeraldBright, HZ_COLORS.amber, HZ_COLORS.roseBright],
+      colors: [primaryHex, HZ_COLORS.cyan, HZ_COLORS.emeraldBright, HZ_COLORS.amber, HZ_COLORS.roseBright],
       labels:
         leaveSummary.distribution?.length > 0
           ? leaveSummary.distribution.map((d: any) => d.name)
@@ -259,7 +261,7 @@ export default function HrmDashboardPage() {
         },
       },
     }),
-    [leaveSummary.distribution, leaveSummary.totalRequests]
+    [leaveSummary.distribution, leaveSummary.totalRequests, primaryHex]
   );
 
   const leaveDonutSeries = useMemo(
@@ -278,9 +280,9 @@ export default function HrmDashboardPage() {
         type: "area",
         background: "transparent",
         toolbar: { show: false },
-        fontFamily: "Inter, system-ui, sans-serif",
+        fontFamily: "inherit",
       },
-      colors: [HZ_COLORS.brand],
+      colors: [primaryHex],
       stroke: { curve: "smooth", width: 2.5 },
       fill: {
         type: "gradient",
@@ -392,7 +394,7 @@ export default function HrmDashboardPage() {
             <Button
               asChild
               size="sm"
-              className="h-9 rounded-lg bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs font-semibold shadow-xs"
+              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs"
             >
               <Link to="/hr/employees/new">
                 <UserPlus className="size-3.5 mr-1.5" />
@@ -491,7 +493,7 @@ export default function HrmDashboardPage() {
               title="Department Headcount Distribution"
               description="Active workforce spread across organizational departments"
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/organization/departments">
                     Manage <ArrowUpRight className="size-3.5 ml-1" />
                   </Link>
@@ -510,7 +512,7 @@ export default function HrmDashboardPage() {
               title="5-Day Attendance Trend"
               description="Daily present vs absent/off workforce velocity"
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/attendance/records">
                     Timesheet <ArrowUpRight className="size-3.5 ml-1" />
                   </Link>
@@ -532,7 +534,7 @@ export default function HrmDashboardPage() {
               title="Pending Leave Approvals"
               badge={<HzStatusPill label={`${pendingApprovals.length}`} tone={pendingApprovals.length > 0 ? "warning" : "success"} showDot={false} />}
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/leave/applications">Review all</Link>
                 </Button>
               }
@@ -565,7 +567,7 @@ export default function HrmDashboardPage() {
               title="Late Arrivals Today"
               badge={<HzStatusPill label={`${filteredLateArrivals.length}`} tone={filteredLateArrivals.length > 0 ? "danger" : "success"} showDot={false} />}
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/attendance/regularizations">Regularize</Link>
                 </Button>
               }
@@ -610,13 +612,13 @@ export default function HrmDashboardPage() {
               className="lg:col-span-4"
               title="Payroll Snapshot"
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/payroll/runs">Open Payroll</Link>
                 </Button>
               }
             >
-              <div className="rounded-xl border border-[#8559CF]/25 bg-[#F6F3FC]/70 dark:bg-[#8559CF]/10 p-4 space-y-1">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B3BBA] dark:text-[#C3ABEC]">
+              <div className="rounded-xl border border-primary/25 bg-primary/10 dark:bg-primary/10 p-4 space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
                   Latest Net Payroll
                 </p>
                 <p className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
@@ -640,7 +642,7 @@ export default function HrmDashboardPage() {
               className="lg:col-span-4"
               title="Upcoming Holidays & Meetings"
               actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-[#6B3BBA] dark:text-[#C3ABEC]">
+                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
                   <Link to="/hr/calendar">Calendar</Link>
                 </Button>
               }
@@ -790,7 +792,7 @@ export default function HrmDashboardPage() {
               </div>
 
               <div className="mt-6 grid grid-cols-2 gap-2 pt-4 border-t border-border/60">
-                <Button asChild size="sm" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                <Button asChild size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                   <Link to="/hr/employees/new">
                     <UserPlus className="size-3.5 mr-1.5" /> Add Employee
                   </Link>
@@ -911,7 +913,7 @@ export default function HrmDashboardPage() {
                 <Button asChild variant="outline" size="sm" className="flex-1 text-xs">
                   <Link to="/hr/attendance/records">Attendance Matrix</Link>
                 </Button>
-                <Button asChild size="sm" className="flex-1 bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                <Button asChild size="sm" className="flex-1 bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                   <Link to="/hr/attendance/smart">Live Attendance</Link>
                 </Button>
               </div>
@@ -972,7 +974,7 @@ export default function HrmDashboardPage() {
               title="Payroll Cost Trajectory"
               description="Net disbursement trend across completed pay cycles"
               actions={
-                <Button asChild size="xs" className="bg-[#8559CF] hover:bg-[#6B3BBA] text-white text-xs">
+                <Button asChild size="xs" className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs">
                   <Link to="/hr/payroll/runs">Run Payroll</Link>
                 </Button>
               }
@@ -985,7 +987,7 @@ export default function HrmDashboardPage() {
               <div className="mt-4 flex flex-wrap gap-2 pt-3 border-t border-border/60">
                 <Button asChild variant="outline" size="xs" className="text-xs">
                   <Link to="/hr/payroll/command-hub">
-                    <Sparkles className="size-3.5 mr-1 text-[#8559CF]" /> Payroll Command Hub
+                    <Sparkles className="size-3.5 mr-1 text-primary" /> Payroll Command Hub
                   </Link>
                 </Button>
                 <Button asChild variant="outline" size="xs" className="text-xs">

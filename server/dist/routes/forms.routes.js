@@ -7,9 +7,11 @@ exports.OFFICIAL_STATUTORY_FORMS = exports.formsRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const crypto_1 = __importDefault(require("crypto"));
 const statutory_form_data_service_1 = require("../services/statutory-form-data.service");
 exports.formsRouter = (0, express_1.Router)();
+exports.formsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 /**
  * GET /api/forms
  * List custom forms with category, status, and search filters.
@@ -117,9 +119,12 @@ exports.formsRouter.get("/summary/stats", auth_1.requireAuth, async (req, res) =
  * GET /api/forms/:id
  * Get single form with fields.
  */
-exports.formsRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
+exports.formsRouter.get("/:id", auth_1.requireAuth, async (req, res, next) => {
     try {
         const { id } = req.params;
+        if (id === "statutory-catalog" || id === "templates") {
+            return next();
+        }
         const tenantId = req.user?.tenantId;
         const form = await prisma_1.prisma.customForm.findUnique({
             where: { id },
