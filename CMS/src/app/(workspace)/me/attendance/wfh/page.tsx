@@ -116,7 +116,7 @@ export default function EmployeeWorkFromHomePage() {
     <div className="w-full space-y-6">
       {/* ── Page Header ── */}
       <PageHeader
-        title="Work From Home"
+        title="My WFH Requests"
         description="Submit remote work applications, manage planned remote schedules, and track manager approval statuses."
         actions={
           <div className="flex items-center gap-2">

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
 import { api, unwrapArray } from "@/lib/api";
@@ -326,13 +327,18 @@ export default function HrPerformanceGoalsPage() {
         description="Set and track performance goals for your employees."
         actions={
           !isEmployeePortal ? (
-            <Button
-              onClick={openAddModal}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
-            >
-              <Plus className="h-4 w-4 mr-1.5" />
-              Add Goal
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button asChild variant="outline" size="sm" className="h-9 text-xs">
+                <Link href="/hr/performance/goal-types">Goal Types</Link>
+              </Button>
+              <Button
+                onClick={openAddModal}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
+              >
+                <Plus className="h-4 w-4 mr-1.5" />
+                Add Goal
+              </Button>
+            </div>
           ) : undefined
         }
       />

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
 import { api, unwrapArray } from "@/lib/api";
@@ -509,14 +510,19 @@ export default function HrDocumentsPage() {
         badge={<HzStatusPill label={`${kpis.total} Files`} tone="brand" />}
         actions={
           !isEmployeePortal ? (
-            <Button
-              onClick={openUpload}
-              size="sm"
-              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs"
-            >
-              <Plus className="h-4 w-4 mr-1.5" />
-              Upload Document
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
+                <Link href="/hr/documents/categories">Categories</Link>
+              </Button>
+              <Button
+                onClick={openUpload}
+                size="sm"
+                className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs"
+              >
+                <Plus className="h-4 w-4 mr-1.5" />
+                Upload Document
+              </Button>
+            </div>
           ) : undefined
         }
       />

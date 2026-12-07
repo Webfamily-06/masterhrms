@@ -11,20 +11,40 @@ import { EmailOutboxService } from "../services/email-outbox.service";
 import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail } from "../lib/otp";
 import { ERP_MODULES } from "../lib/erp-modules";
 import { CORE_MODULES, resolveCoreModuleKey } from "../lib/core-modules";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import { resolveTenantCoreModules, expandEnabledModuleKeys, getGlobalCoreModuleSettings, type ResolvedCoreModuleState } from "../services/core-modules.service";
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import bcrypt from "bcryptjs";
 import { getUploadsRoot } from "../services/media/media.service";
 import { z } from "zod";
 import speakeasy from "speakeasy";
 import QRCode from "qrcode";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = rawPrisma || proxiedPrisma;
-import { generateToken, generateMfaToken, verifyMfaToken } from "../lib/jwt";
-import { verifyPasswordQueued, PasswordQueueOverloadedError } from "../lib/password-worker-pool";
+import {
+  generateToken,
+  issueHybridSessionToken,
+  generateMfaToken,
+  verifyMfaToken,
+} from "../lib/jwt";
+import {
+  verifyPasswordQueued,
+  hashPasswordQueued,
+  isLegacyBcryptHash,
+  PasswordQueueOverloadedError,
+} from "../lib/password-worker-pool";
+import {
+  decryptPqcLoginEnvelope,
+  getPqcHandshakeDescriptor,
+  isPqcEnvelopeShape,
+  PQC_PROTOCOL_VERSION,
+  PQC_KEM_ALGORITHM,
+  PQC_SIG_ALGORITHM,
+  PQC_KDF_ALGORITHM,
+  PQC_ENVELOPE_CIPHER,
+} from "../lib/pqc-crypto";
 import { checkAccountLockout, recordFailedLogin, clearFailedLogins } from "../lib/login-protection";
 import { authCredentialRateLimiter } from "../middleware/security-hardening.middleware";
 import { recordLoginHistory } from "../services/login-history.service";
@@ -54,6 +74,66 @@ import { sensitiveEndpointLimiter } from "../middleware/security-hardening.middl
 
 export { OAuthFactory };
 export const authRouter = Router();
+
+function unwrapPqcAuthEnvelope(req: any, res: Response, next: () => void) {
+  const envelope = req.body?.pqcEnvelope;
+  if (!envelope) return next();
+  if (!isPqcEnvelopeShape(envelope)) {
+    return res.status(400).json({
+      error: "Invalid Post-Quantum encrypted authentication envelope.",
+      code: "INVALID_PQC_ENVELOPE",
+    });
+  }
+  try {
+    const decrypted = decryptPqcLoginEnvelope(envelope);
+    const { pqcEnvelope: _discard, ...outerFields } = req.body || {};
+    req.body = {
+      ...outerFields,
+      ...decrypted.payload,
+    };
+    req.pqcTransport = {
+      verified: true,
+      protocol: PQC_PROTOCOL_VERSION,
+      kem: PQC_KEM_ALGORITHM,
+      keyId: decrypted.keyId,
+    };
+    return next();
+  } catch (err: any) {
+    return res.status(400).json({
+      error: err?.message || "Failed to decrypt Post-Quantum login envelope. Please retry.",
+      code: "PQC_HANDSHAKE_RETRY",
+    });
+  }
+}
+
+// GET /api/auth/pqc/handshake
+// Public ML-KEM-768 + ML-DSA-65 cryptographic parameters for hybrid Post-Quantum login envelopes
+authRouter.get("/pqc/handshake", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.json(getPqcHandshakeDescriptor());
+});
+
+// GET /api/auth/pqc/status
+// Cryptographic suite posture summary for Login Portal & security telemetry
+authRouter.get("/pqc/status", (_req, res) => {
+  const descriptor = getPqcHandshakeDescriptor();
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({
+    enabled: true,
+    mode: "HYBRID_POST_QUANTUM",
+    protocol: descriptor.protocol,
+    algorithms: {
+      keyEncapsulation: PQC_KEM_ALGORITHM,
+      sessionSignature: PQC_SIG_ALGORITHM,
+      passwordKdf: PQC_KDF_ALGORITHM,
+      transportCipher: PQC_ENVELOPE_CIPHER,
+      classicalFallback: "HS256 + HKDF-SHA256",
+    },
+    keyId: descriptor.keyId,
+    hybridCompatibility: true,
+    issuedAt: descriptor.issuedAt,
+  });
+});
 
 // SEC-005: Re-export cryptographically secure backup code generator (uses crypto.randomInt)
 export const generateBackupCodes = generateRandomBackupCodes;
@@ -296,7 +376,7 @@ authRouter.get("/public/tenant/credentials", sensitiveEndpointLimiter, async (re
 });
 
 // POST /api/auth/register
-authRouter.post("/register", requireTurnstile("signup"), async (req, res) => {
+authRouter.post("/register", unwrapPqcAuthEnvelope, requireTurnstile("signup"), async (req, res) => {
   try {
     const {
       email,
@@ -372,7 +452,7 @@ authRouter.post("/register", requireTurnstile("signup"), async (req, res) => {
       finalSlug = candidate;
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await hashPasswordQueued(password);
 
     const user = await prisma.user.create({
       data: {
@@ -466,7 +546,7 @@ authRouter.post("/register", requireTurnstile("signup"), async (req, res) => {
         console.warn("[Register] Device session create failure:", err?.message);
       }
 
-      const token = generateToken({
+      const { token, pqcProof } = issueHybridSessionToken({
         userId: user.id,
         email: user.email,
         tenantId: provisionResult.tenant.id,
@@ -502,6 +582,15 @@ authRouter.post("/register", requireTurnstile("signup"), async (req, res) => {
           trialEndsAt: provisionResult.trialEndsAt,
         },
         token,
+        pqcProof,
+        authSecurity: {
+          protocol: PQC_PROTOCOL_VERSION,
+          kem: PQC_KEM_ALGORITHM,
+          sig: PQC_SIG_ALGORITHM,
+          kdf: PQC_KDF_ALGORITHM,
+          transportEncrypted: Boolean((req as any).pqcTransport?.verified),
+          keyId: pqcProof.keyId,
+        },
       });
     }
 
@@ -563,7 +652,7 @@ authRouter.post("/unlock", async (req, res) => {
       return res.status(401).json({ error: "Invalid email or password." });
     }
 
-    const isValid = await bcrypt.compare(password, user.passwordHash);
+    const isValid = await verifyPasswordQueued(password, user.passwordHash);
     if (!isValid) {
       return res.status(401).json({ error: "Invalid email or password." });
     }
@@ -583,7 +672,7 @@ authRouter.post("/unlock", async (req, res) => {
       console.warn("[SuperLogin] Device session create failure:", err?.message);
     }
 
-    const token = generateToken({
+    const { token, pqcProof } = issueHybridSessionToken({
       userId: user.id,
       email: user.email,
       tenantId: user.profile?.tenantId,
@@ -595,6 +684,14 @@ authRouter.post("/unlock", async (req, res) => {
     return res.json({
       success: true,
       token,
+      pqcProof,
+      authSecurity: {
+        protocol: PQC_PROTOCOL_VERSION,
+        kem: PQC_KEM_ALGORITHM,
+        sig: PQC_SIG_ALGORITHM,
+        kdf: PQC_KDF_ALGORITHM,
+        keyId: pqcProof.keyId,
+      },
       user: {
         id: user.id,
         email: user.email,
@@ -688,6 +785,21 @@ const loginHandler = async (req: any, res: Response) => {
     }
 
     clearFailedLogins(normalizedEmail);
+
+    // Progressive Memory-Hard Password Upgrade: transparently re-hash legacy bcrypt passwords to Argon2id on login
+    let passwordKdf: string = isLegacyBcryptHash(authCandidate.passwordHash) ? "bcrypt->Argon2id" : PQC_KDF_ALGORITHM;
+    if (isLegacyBcryptHash(authCandidate.passwordHash)) {
+      try {
+        const upgradedHash = await hashPasswordQueued(password);
+        await prisma.user.update({
+          where: { id: authCandidate.id },
+          data: { passwordHash: upgradedHash },
+        });
+        passwordKdf = PQC_KDF_ALGORITHM;
+      } catch (rehashErr: any) {
+        console.warn("[PQC Auth] Non-fatal Argon2id progressive rehash warning:", rehashErr?.message);
+      }
+    }
 
     // Fetch full user context ONLY after password verification succeeds
     let user = await prisma.user.findUnique({
@@ -942,7 +1054,7 @@ const loginHandler = async (req: any, res: Response) => {
         console.warn("[DeviceSession] Non-fatal session create failure:", err.message);
       }
 
-      const token = generateToken({
+      const { token, pqcProof } = issueHybridSessionToken({
         userId: user.id,
         email: user.email,
         tenantId: user.profile?.tenantId,
@@ -1033,6 +1145,15 @@ const loginHandler = async (req: any, res: Response) => {
 
       return res.json({
         token,
+        pqcProof,
+        authSecurity: {
+          protocol: PQC_PROTOCOL_VERSION,
+          kem: PQC_KEM_ALGORITHM,
+          sig: PQC_SIG_ALGORITHM,
+          kdf: passwordKdf,
+          transportEncrypted: Boolean(req.pqcTransport?.verified),
+          keyId: pqcProof.keyId,
+        },
         refreshToken: sessionResult?.refreshToken,
         sessionId: sessionResult?.sessionId,
         user: {
@@ -1097,6 +1218,7 @@ const loginHandler = async (req: any, res: Response) => {
 authRouter.post(
   "/login",
   ...authCredentialRateLimiter,
+  unwrapPqcAuthEnvelope,
   requireTurnstile((req) =>
     req.body?.portal === "super" || req.headers["x-auth-portal"] === "super"
       ? "super_login"
@@ -1109,6 +1231,7 @@ authRouter.post(
 authRouter.post(
   "/super-login",
   ...authCredentialRateLimiter,
+  unwrapPqcAuthEnvelope,
   (req, _res, next) => {
     req.body = req.body || {};
     req.body.portal = "super";
@@ -1322,7 +1445,7 @@ authRouter.post("/reset-password", ...authCredentialRateLimiter, async (req, res
     ).catch(() => { });
 
     // Update password hash
-    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const passwordHash = await hashPasswordQueued(newPassword);
     await prisma.user.update({
       where: { id: user.id },
       data: { passwordHash },
@@ -1597,7 +1720,7 @@ authRouter.post("/resend-verification", async (req, res) => {
  */
 
 // POST /api/auth/2fa/verify-login
-authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, async (req, res) => {
+authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, unwrapPqcAuthEnvelope, async (req: any, res) => {
   try {
     const { mfaToken, code } = req.body;
 
@@ -1775,7 +1898,7 @@ authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, async (req, r
       console.warn("[DeviceSession] 2FA session creation fallback:", err.message);
     }
 
-    const token = generateToken({
+    const { token, pqcProof } = issueHybridSessionToken({
       userId: user.id,
       email: user.email,
       tenantId: user.profile?.tenantId,
@@ -1839,6 +1962,15 @@ authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, async (req, r
       },
       roles,
       token,
+      pqcProof,
+      authSecurity: {
+        protocol: PQC_PROTOCOL_VERSION,
+        kem: PQC_KEM_ALGORITHM,
+        sig: PQC_SIG_ALGORITHM,
+        kdf: user.passwordHash?.startsWith("$argon2id$") ? PQC_KDF_ALGORITHM : "bcrypt-legacy",
+        transportEncrypted: Boolean(req.pqcTransport?.verified),
+        keyId: pqcProof.keyId,
+      },
       refreshToken: sessionResult?.refreshToken,
       sessionId: sessionResult?.sessionId,
       tenantSlug,
@@ -2084,7 +2216,7 @@ authRouter.post("/2fa/disable", requireAuth, async (req: AuthRequest, res: Respo
     }
 
     if (currentPassword) {
-      const isMatch = await bcrypt.compare(String(currentPassword), userRecord.passwordHash);
+      const isMatch = await verifyPasswordQueued(String(currentPassword), userRecord.passwordHash);
       if (!isMatch) {
         return res.status(400).json({ error: "Incorrect current password." });
       }
@@ -2427,11 +2559,13 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
         }
       }
 
+      const isEmployeeSystemRole = workspaceRole?.name === "Employee";
       allowedDashboards = ERP_MODULES.filter((mod) => {
         const isModEnabled = enabledModules.includes(mod.key);
         const hasDashboardPerm =
           workspaceRole?.name === "Workspace Admin" ||
-          permissions.includes(mod.permission);
+          matchesPermissionCode(mod.permission, permissions) ||
+          (mod.key === "hrm" && !isEmployeeSystemRole && permissions.some((p) => p.startsWith("hrm.")));
         return isModEnabled && hasDashboardPerm;
       }).map((m) => m.key);
 
@@ -2477,6 +2611,15 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
       activeAddons,
       allowedDashboards,
       twoFactorEnabled: user!.twoFactorEnabled,
+      authSecurity: {
+        protocol: PQC_PROTOCOL_VERSION,
+        kem: PQC_KEM_ALGORITHM,
+        sig: PQC_SIG_ALGORITHM,
+        kdf: user!.passwordHash?.startsWith("$argon2id$") ? PQC_KDF_ALGORITHM : "bcrypt-legacy",
+        pqcSessionVerified: Boolean(req.user?.pqcVerified),
+        pqcAlg: req.user?.pqcAlg || null,
+        pqcKid: req.user?.pqcKid || null,
+      },
       ...(isImpersonating
         ? {
             isImpersonating: true,
@@ -2681,7 +2824,7 @@ authRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response) 
     }
 
     if (password && typeof password === "string" && password.trim().length >= 6) {
-      const passwordHash = await bcrypt.hash(password.trim(), 10);
+      const passwordHash = await hashPasswordQueued(password.trim());
       await prisma.user.update({
         where: { id: userId },
         data: { passwordHash },
@@ -3628,7 +3771,7 @@ async function handleOAuthCallback(req: any, res: Response) {
         throw new Error(`Could not retrieve verified email address from ${providerLabel}`);
       }
 
-      const randomPassword = await bcrypt.hash(crypto.randomUUID(), 10);
+      const randomPassword = await hashPasswordQueued(crypto.randomUUID());
       user = await prisma.user.create({
         data: {
           email,
@@ -3914,7 +4057,7 @@ authRouter.post("/change-password/request-otp", requireAuth, async (req: AuthReq
 
     // If currentPassword was provided, verify it up front for immediate UX feedback
     if (currentPassword) {
-      const isMatch = await bcrypt.compare(String(currentPassword), user.passwordHash);
+      const isMatch = await verifyPasswordQueued(String(currentPassword), user.passwordHash);
       if (!isMatch) {
         return res.status(400).json({ error: "Incorrect current password." });
       }
@@ -4009,7 +4152,7 @@ authRouter.post("/change-password", requireAuth, async (req: AuthRequest, res: R
       return res.status(404).json({ error: "User record not found." });
     }
 
-    const isMatch = await bcrypt.compare(String(currentPassword), user.passwordHash);
+    const isMatch = await verifyPasswordQueued(String(currentPassword), user.passwordHash);
     if (!isMatch) {
       return res.status(400).json({ error: "Incorrect current password." });
     }
@@ -4038,7 +4181,7 @@ authRouter.post("/change-password", requireAuth, async (req: AuthRequest, res: R
       return res.status(400).json({ error: "Invalid confirmation OTP. Please check your email and try again." });
     }
 
-    const passwordHash = await bcrypt.hash(String(newPassword), 10);
+    const passwordHash = await hashPasswordQueued(String(newPassword));
     await prisma.user.update({
       where: { id: userId },
       data: { passwordHash },

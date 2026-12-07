@@ -116,14 +116,20 @@ describe("PENTEST-005: Security Headers & Per-Account Brute-Force Lockout", () =
 });
 
 describe("PERF-002: Worker-Thread Password Pool & Queue Concurrency", () => {
-  it("hashes and verifies passwords accurately via worker pool and rejects against DUMMY_BCRYPT_HASH", async () => {
-    const hash = await hashPasswordQueued("StrongPass!2026", 8);
-    expect(hash.startsWith("$2")).toBe(true);
-    expect(await verifyPasswordQueued("StrongPass!2026", hash)).toBe(true);
-    expect(await verifyPasswordQueued("WrongPass", hash)).toBe(false);
+  it("hashes and verifies Argon2id and legacy bcrypt passwords via worker pool and rejects against DUMMY_BCRYPT_HASH", async () => {
+    const argonHash = await hashPasswordQueued("StrongPass!2026");
+    expect(argonHash.startsWith("$argon2id$")).toBe(true);
+    expect(await verifyPasswordQueued("StrongPass!2026", argonHash)).toBe(true);
+    expect(await verifyPasswordQueued("WrongPass", argonHash)).toBe(false);
+
+    const legacyHash = await hashPasswordQueued("LegacyPass!2026", { algorithm: "bcrypt", rounds: 8 });
+    expect(legacyHash.startsWith("$2")).toBe(true);
+    expect(await verifyPasswordQueued("LegacyPass!2026", legacyHash)).toBe(true);
+    expect(await verifyPasswordQueued("WrongPass", legacyHash)).toBe(false);
+
     expect(await verifyPasswordQueued("Anything", DUMMY_BCRYPT_HASH)).toBe(false);
     const stats = getLoginQueueStats();
-    expect(stats.completed).toBeGreaterThanOrEqual(4);
+    expect(stats.completed).toBeGreaterThanOrEqual(6);
     expect(stats.queued).toBe(0);
   });
 });

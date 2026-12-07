@@ -178,6 +178,13 @@ export default function CertificateTemplatesPage() {
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            variant="outline"
+            onClick={() => router.push("/hr/organization/certificate-branding")}
+            className="flex items-center gap-1.5 text-xs"
+          >
+            <Award className="h-3.5 w-3.5 text-primary" /> Branding &amp; Seals
+          </Button>
           <Button variant="outline" onClick={() => setIsHtmlModalOpen(true)} className="flex items-center gap-1.5 text-xs">
             <FileCode className="h-3.5 w-3.5" /> Import HTML/CSS
           </Button>

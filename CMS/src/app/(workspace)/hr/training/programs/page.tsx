@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
@@ -281,13 +282,18 @@ export default function HrTrainingProgramsPage() {
         description="Manage training programs, materials, and enrollment settings."
         actions={
           !isEmployeePortal ? (
-            <Button
-              onClick={openAdd}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
-            >
-              <Plus className="h-4 w-4 mr-1.5" />
-              Add Training Program
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button asChild variant="outline" size="sm" className="h-9 text-xs">
+                <Link href="/hr/training/types">Training Types</Link>
+              </Button>
+              <Button
+                onClick={openAdd}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
+              >
+                <Plus className="h-4 w-4 mr-1.5" />
+                Add Training Program
+              </Button>
+            </div>
           ) : undefined
         }
       />

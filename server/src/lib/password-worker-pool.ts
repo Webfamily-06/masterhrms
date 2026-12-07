@@ -2,7 +2,73 @@ import os from "os";
 import path from "path";
 import fs from "fs";
 import { Worker } from "worker_threads";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { argon2id } = require("@noble/hashes/argon2") as {
+  argon2id: (
+    password: string | Uint8Array,
+    salt: string | Uint8Array,
+    opts: { t: number; m: number; p: number; dkLen?: number }
+  ) => Uint8Array;
+};
+
+const DEFAULT_ARGON2_M = 19456;
+const DEFAULT_ARGON2_T = 2;
+const DEFAULT_ARGON2_P = 1;
+const DEFAULT_ARGON2_DKLEN = 32;
+
+function toUnpaddedBase64(buf: Uint8Array | Buffer): string {
+  return Buffer.from(buf).toString("base64").replace(/=+$/, "");
+}
+
+function fromUnpaddedBase64(str: string): Buffer {
+  const padLen = (4 - (str.length % 4)) % 4;
+  return Buffer.from(str + "=".repeat(padLen), "base64");
+}
+
+function hashArgon2idSync(password: string): string {
+  const salt = crypto.randomBytes(16);
+  const digest = argon2id(password, new Uint8Array(salt), {
+    t: DEFAULT_ARGON2_T,
+    m: DEFAULT_ARGON2_M,
+    p: DEFAULT_ARGON2_P,
+    dkLen: DEFAULT_ARGON2_DKLEN,
+  });
+  return `$argon2id$v=19$m=${DEFAULT_ARGON2_M},t=${DEFAULT_ARGON2_T},p=${DEFAULT_ARGON2_P}$${toUnpaddedBase64(salt)}$${toUnpaddedBase64(digest)}`;
+}
+
+function verifyArgon2idSync(password: string, encodedHash: string): boolean {
+  const parts = encodedHash.split("$");
+  if (parts.length !== 6 || parts[1] !== "argon2id") return false;
+  const paramMap: Record<string, number> = {};
+  for (const kv of parts[3].split(",")) {
+    const [k, v] = kv.split("=");
+    if (k && v) paramMap[k] = Number(v);
+  }
+  const { m, t, p } = paramMap;
+  if (
+    !Number.isInteger(m) ||
+    !Number.isInteger(t) ||
+    !Number.isInteger(p) ||
+    m < 1024 ||
+    m > 262144 ||
+    t < 1 ||
+    t > 16 ||
+    p < 1 ||
+    p > 8
+  ) {
+    return false;
+  }
+  const saltBuf = fromUnpaddedBase64(parts[4]);
+  const expectedBuf = fromUnpaddedBase64(parts[5]);
+  if (saltBuf.length < 8 || expectedBuf.length < 16 || expectedBuf.length > 64) return false;
+  const actual = Buffer.from(
+    argon2id(password, new Uint8Array(saltBuf), { t, m, p, dkLen: expectedBuf.length })
+  );
+  return actual.length === expectedBuf.length && crypto.timingSafeEqual(actual, expectedBuf);
+}
 
 /**
  * Valid pre-computed bcrypt hash (10 rounds) used for constant-time comparison
@@ -29,6 +95,7 @@ interface PendingJob {
   password: string;
   hash?: string;
   rounds?: number;
+  algorithm?: "argon2id" | "bcrypt";
   enqueuedAt: number;
   resolve: (value: any) => void;
   reject: (err: Error) => void;
@@ -143,18 +210,34 @@ class PasswordWorkerPool {
           password: job.password,
           hash: job.hash,
           rounds: job.rounds,
+          algorithm: job.algorithm,
         });
       }
     }
   }
 
-  public enqueue<T>(op: "compare" | "hash", password: string, hash?: string, rounds?: number): Promise<T> {
+  public enqueue<T>(
+    op: "compare" | "hash",
+    password: string,
+    hash?: string,
+    rounds?: number,
+    algorithm?: "argon2id" | "bcrypt"
+  ): Promise<T> {
     this.ensureInitialized();
 
-    // Fallback to async bcryptjs if worker script unavailable (e.g. bundled edge/mock env)
+    // Fallback when worker script unavailable (e.g. bundled edge/mock env)
     if (this.slots.length === 0) {
-      if (op === "compare") return bcrypt.compare(password, hash || DUMMY_BCRYPT_HASH) as Promise<T>;
-      return bcrypt.hash(password, rounds || 10) as Promise<T>;
+      if (op === "compare") {
+        const target = hash || DUMMY_BCRYPT_HASH;
+        if (target.startsWith("$argon2id$")) {
+          return Promise.resolve(verifyArgon2idSync(password, target) as unknown as T);
+        }
+        return bcrypt.compare(password, target) as Promise<T>;
+      }
+      if (algorithm === "bcrypt") {
+        return bcrypt.hash(password, rounds || 10) as Promise<T>;
+      }
+      return Promise.resolve(hashArgon2idSync(password) as unknown as T);
     }
 
     // Backpressure: gracefully shed load when queue is full instead of crashing with OOM
@@ -193,6 +276,7 @@ class PasswordWorkerPool {
         password,
         hash,
         rounds,
+        algorithm,
         enqueuedAt,
         resolve,
         reject,
@@ -222,19 +306,39 @@ class PasswordWorkerPool {
 
 export const passwordWorkerPool = new PasswordWorkerPool();
 
+export function isLegacyBcryptHash(hash: string | null | undefined): boolean {
+  return Boolean(hash && hash.startsWith("$2"));
+}
+
+export function isArgon2idHash(hash: string | null | undefined): boolean {
+  return Boolean(hash && hash.startsWith("$argon2id$"));
+}
+
 /**
- * Offloads bcrypt.compare to the multi-threaded worker pool with bounded queue backpressure.
+ * Offloads Argon2id / legacy bcrypt comparison to the multi-threaded worker pool with bounded queue backpressure.
  */
 export function verifyPasswordQueued(password: string, hash: string | null | undefined): Promise<boolean> {
-  const targetHash = hash && hash.startsWith("$2") ? hash : DUMMY_BCRYPT_HASH;
+  const targetHash =
+    hash && (hash.startsWith("$argon2id$") || hash.startsWith("$2")) ? hash : DUMMY_BCRYPT_HASH;
   return passwordWorkerPool.enqueue<boolean>("compare", password, targetHash);
 }
 
 /**
- * Offloads bcrypt.hash to the multi-threaded worker pool.
+ * Offloads Argon2id (default) or legacy bcrypt password hashing to the multi-threaded worker pool.
  */
-export function hashPasswordQueued(password: string, rounds = 10): Promise<string> {
-  return passwordWorkerPool.enqueue<string>("hash", password, undefined, rounds);
+export function hashPasswordQueued(
+  password: string,
+  optionsOrRounds?: number | { algorithm?: "argon2id" | "bcrypt"; rounds?: number }
+): Promise<string> {
+  const algorithm =
+    typeof optionsOrRounds === "object" && optionsOrRounds?.algorithm
+      ? optionsOrRounds.algorithm
+      : "argon2id";
+  const rounds =
+    typeof optionsOrRounds === "number"
+      ? optionsOrRounds
+      : optionsOrRounds?.rounds ?? 10;
+  return passwordWorkerPool.enqueue<string>("hash", password, undefined, rounds, algorithm);
 }
 
 export function getLoginQueueStats() {

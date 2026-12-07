@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, setToken, clearToken } from '@/src/lib/api';
+import { sealPqcAuthPayload } from '@/src/lib/pqc-client';
 import { extractRolesFromToken } from '@/src/lib/auth-navigation';
 import { TurnstileWidget, TurnstileWidgetRef } from '@/src/components/security/turnstile-widget';
 import { toast } from 'sonner';
@@ -201,12 +202,19 @@ function Super06AuthContent() {
 
     setLoading(true);
     try {
-      const res = await api.post('/auth/super-login', {
+      const rawSuperLogin = {
         email: cleanEmail,
         password,
         portal: 'super',
-        turnstileToken: turnstileToken || undefined,
-      });
+      };
+      const { pqcEnvelope } = await sealPqcAuthPayload(rawSuperLogin);
+
+      const res = await api.post(
+        '/auth/super-login',
+        pqcEnvelope
+          ? { pqcEnvelope, portal: 'super', turnstileToken: turnstileToken || undefined }
+          : { ...rawSuperLogin, turnstileToken: turnstileToken || undefined }
+      );
 
       if (res.requires2FA) {
         setIsMfaStep(true);
@@ -235,7 +243,7 @@ function Super06AuthContent() {
         return;
       }
 
-      setToken(res.token);
+      setToken(res.token, res.pqcProof);
       qc.invalidateQueries({ queryKey: ['current-session-user'] });
       qc.invalidateQueries({ queryKey: ['current-profile'] });
       toast.success('Signed in to Master HRMS Super Admin Console.');
@@ -268,10 +276,12 @@ function Super06AuthContent() {
 
     setLoading(true);
     try {
-      const res = await api.post('/auth/2fa/verify-login', {
+      const mfaPayload = {
         mfaToken,
         code: cleanCode,
-      });
+      };
+      const { pqcEnvelope } = await sealPqcAuthPayload(mfaPayload);
+      const res = await api.post('/auth/2fa/verify-login', pqcEnvelope ? { pqcEnvelope } : mfaPayload);
 
       const roles: string[] = res.roles || res.user?.roles || [];
       if (!roles.includes('super_admin')) {
@@ -284,7 +294,7 @@ function Super06AuthContent() {
         return;
       }
 
-      setToken(res.token);
+      setToken(res.token, res.pqcProof);
       qc.invalidateQueries({ queryKey: ['current-session-user'] });
       toast.success('Super Administrator identity verified.');
       window.location.href = '/super';

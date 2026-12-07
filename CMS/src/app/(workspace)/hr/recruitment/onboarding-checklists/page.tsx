@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
@@ -155,14 +156,23 @@ export default function HrOnboardingChecklistsPage() {
             Manage onboarding checklists used for new hires.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors shadow-xs self-start sm:self-auto"
-        >
-          <i className="ph-bold ph-plus text-sm" />
-          Add Checklist
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <Link
+            href="/hr/recruitment/check-items"
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-border bg-card hover:bg-muted/60 text-foreground text-xs font-medium transition-colors"
+          >
+            <i className="ph ph-list-checks text-sm" />
+            Check Items
+          </Link>
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors shadow-xs"
+          >
+            <i className="ph-bold ph-plus text-sm" />
+            Add Checklist
+          </button>
+        </div>
       </div>
 
       {/* Filter & Tabs Card */}

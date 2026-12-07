@@ -611,6 +611,16 @@ function AttendancePage() {
           >
             <Download className="size-3.5 text-blue-600" /> Export CSV
           </Button>
+          <Link to="/hr/attendance/live">
+            <Button variant="outline" size="sm" className="gap-1.5 text-xs font-bold h-8">
+              <Activity className="size-3.5 text-emerald-600" /> Live Monitor
+            </Button>
+          </Link>
+          <Link to="/hr/attendance/daily-reports">
+            <Button variant="outline" size="sm" className="gap-1.5 text-xs font-bold h-8">
+              <BarChart3 className="size-3.5 text-primary" /> Daily Reports
+            </Button>
+          </Link>
           <Link to="/biometric">
             <Button variant="outline" size="sm" className="gap-1.5 text-xs font-bold text-primary border-primary/30 h-8">
               <Cpu className="size-3.5" /> Biometric Terminals Hub

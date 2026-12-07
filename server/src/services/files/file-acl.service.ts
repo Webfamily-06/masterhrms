@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import bcrypt from "bcryptjs";
+import { hashPasswordQueued, verifyPasswordQueued } from "../../lib/password-worker-pool";
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { OutboxService } from "../outbox.service";
 import { NotificationService } from "../notification.service";
@@ -635,7 +635,7 @@ export class FileAclService {
 
     let linkPasswordHash: string | null = null;
     if (options.password && options.password.trim()) {
-      linkPasswordHash = await bcrypt.hash(options.password.trim(), 10);
+      linkPasswordHash = await hashPasswordQueued(options.password.trim());
     }
 
     const allowDownload = options.allowDownload !== false;
@@ -779,7 +779,7 @@ export class FileAclService {
 
     if (requiresPassword) {
       if (password) {
-        isPasswordValid = await bcrypt.compare(password, acl.linkPasswordHash!);
+        isPasswordValid = await verifyPasswordQueued(password, acl.linkPasswordHash!);
         if (!isPasswordValid) {
           const err: any = new Error("Incorrect password for this shared link.");
           err.status = 401;

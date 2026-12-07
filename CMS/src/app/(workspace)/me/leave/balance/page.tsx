@@ -54,7 +54,7 @@ export default function MeLeaveBalancePage() {
   return (
     <div className="w-full space-y-6 overflow-x-hidden">
       <PageHeader
-        title="Leave Balances & Ledger"
+        title="My Leave Balance"
         description="Real-time leave entitlements, used days, pending holds, and immutable ledger history."
       >
         <div className="flex flex-wrap items-center gap-2">

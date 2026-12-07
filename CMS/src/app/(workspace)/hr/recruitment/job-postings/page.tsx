@@ -125,13 +125,22 @@ export default function HrJobPostingsPage() {
           </p>
         </div>
         {!isEmployeePortal && (
-          <Link
-            href="/hr/recruitment/job-postings/new"
-            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold transition-colors shadow-xs self-start sm:self-auto"
-          >
-            <i className="ph-bold ph-plus text-sm" />
-            Add Job Posting
-          </Link>
+          <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+            <Link
+              href="/hr/recruitment/job-categories"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-border bg-card hover:bg-muted/60 text-foreground text-xs font-medium transition-colors"
+            >
+              <i className="ph ph-sliders-horizontal text-sm" />
+              Categories &amp; Setup
+            </Link>
+            <Link
+              href="/hr/recruitment/job-postings/new"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold transition-colors shadow-xs"
+            >
+              <i className="ph-bold ph-plus text-sm" />
+              Add Job Posting
+            </Link>
+          </div>
         )}
       </div>
 

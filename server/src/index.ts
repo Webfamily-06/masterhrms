@@ -1215,6 +1215,10 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
       await UnifiedCatalogService.ensureCanonicalAddonsInDb();
       console.log(`📦 [STARTUP] Canonical Add-ons verified in database.`);
 
+      const { ensureHrmPermissionsSeeded } = await import("./lib/hrm-permissions-catalog");
+      await ensureHrmPermissionsSeeded();
+      console.log(`🔐 [STARTUP] HRM & Tenant Function Permission catalog verified in database.`);
+
       const audit = ConfigAuditService.auditEnvironment();
       console.log(`🛡️ [CONFIG AUDIT] Score: ${audit.score}/100 | Pass: ${audit.summary.passed} | Warn: ${audit.summary.warnings} | Fail: ${audit.summary.failures}`);
     } catch (err: any) {

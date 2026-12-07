@@ -145,7 +145,7 @@ export default function EmployeeShiftSwapsPage() {
     <div className="w-full space-y-6">
       {/* ── Page Header ── */}
       <PageHeader
-        title="Shift Swap Requests"
+        title="My Shift Swaps"
         description="Exchange scheduled work shifts with peers, manage incoming cover requests, and track supervisor authorizations."
         actions={
           <div className="flex items-center gap-2">

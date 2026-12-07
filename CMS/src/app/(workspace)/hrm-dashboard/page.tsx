@@ -4,6 +4,7 @@ import { useState, useEffect, Suspense, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { usePermissions } from "@/lib/permissions";
 import { OrganizationAnnouncementsWidget } from "@/components/dashboard/organization-announcements-widget";
 import { Link } from "@/src/lib/router-compat";
 import { format } from "date-fns";
@@ -67,6 +68,17 @@ export default function HrmDashboardPage() {
   const [dateRange, setDateRange] = useState<HzDateRangeValue>("this_month");
   const [selectedDept, setSelectedDept] = useState<string>("all");
   const primaryHex = useRootPrimaryHex();
+  const { can, canAny, isWorkspaceAdmin, isSuperAdmin } = usePermissions();
+
+  const canViewEmployees = isWorkspaceAdmin || isSuperAdmin || canAny("hrm.employees.view", "hrm.departments.view");
+  const canCreateEmployees = isWorkspaceAdmin || isSuperAdmin || can("hrm.employees.create");
+  const canViewAttendance =
+    isWorkspaceAdmin || isSuperAdmin || canAny("hrm.attendance.view", "hrm.attendances.view", "hrm.timesheets.view", "hrm.shifts.view");
+  const canViewLeave =
+    isWorkspaceAdmin || isSuperAdmin || canAny("hrm.leave.view", "hrm.leave-applications.view", "hrm.leave-balance.view", "hrm.approvals.view");
+  const canViewRecruitment = isWorkspaceAdmin || isSuperAdmin || can("hrm.recruitment.view");
+  const canViewPayroll =
+    isWorkspaceAdmin || isSuperAdmin || canAny("hrm.payroll.view", "hrm.payrolls.view", "hrm.payslip.view", "hrm.set-salary.view");
 
   useEffect(() => {
     setIsMounted(true);
@@ -371,6 +383,20 @@ export default function HrmDashboardPage() {
     ];
   }, [headcount.active, presentPct, payroll, leaveSummary.pendingCount]);
 
+  const visibleTabs = useMemo(() => {
+    const t: Array<{ id: DashboardTab; label: string; count?: number }> = [
+      { id: "overview", label: "Overview" },
+    ];
+    if (canViewEmployees) t.push({ id: "employees", label: "Employees", count: headcount.total });
+    if (canViewAttendance) t.push({ id: "attendance", label: "Attendance", count: headcount.presentToday });
+    if (canViewPayroll) t.push({ id: "payroll", label: "Payroll", count: payroll.runsCount });
+    return t;
+  }, [canViewEmployees, canViewAttendance, canViewPayroll, headcount.total, headcount.presentToday, payroll.runsCount]);
+
+  const effectiveActiveTab: DashboardTab = visibleTabs.some((t) => t.id === activeTab)
+    ? activeTab
+    : "overview";
+
   return (
     <HzPageShell>
       {/* Page Header */}
@@ -391,30 +417,27 @@ export default function HrmDashboardPage() {
               <RefreshCw className={`size-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
               Refresh Live
             </Button>
-            <Button
-              asChild
-              size="sm"
-              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs"
-            >
-              <Link to="/hr/employees/new">
-                <UserPlus className="size-3.5 mr-1.5" />
-                Add Employee
-              </Link>
-            </Button>
+            {canCreateEmployees && (
+              <Button
+                asChild
+                size="sm"
+                className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs"
+              >
+                <Link to="/hr/employees/new">
+                  <UserPlus className="size-3.5 mr-1.5" />
+                  Add Employee
+                </Link>
+              </Button>
+            )}
           </>
         }
       />
 
       {/* HumaniZen Module 03 Segmented Tab Bar + Filter Row */}
       <HzTabBar
-        activeTab={activeTab}
+        activeTab={effectiveActiveTab}
         onChange={(id) => setActiveTab(id as DashboardTab)}
-        tabs={[
-          { id: "overview", label: "Overview" },
-          { id: "employees", label: "Employees", count: headcount.total },
-          { id: "attendance", label: "Attendance", count: headcount.presentToday },
-          { id: "payroll", label: "Payroll", count: payroll.runsCount },
-        ]}
+        tabs={visibleTabs}
         rightSlot={
           <>
             <Select value={selectedDept} onValueChange={setSelectedDept}>
@@ -437,209 +460,231 @@ export default function HrmDashboardPage() {
       />
 
       {/* ================= TAB 1: OVERVIEW (HumaniZen 03.1) ================= */}
-      {activeTab === "overview" && (
+      {effectiveActiveTab === "overview" && (
         <div className="space-y-6">
           <HzKpiStrip>
-            <HzKpiCard
-              label="Total Workforce"
-              value={headcount.total}
-              delta={`${activePct}% Active`}
-              deltaTone="success"
-              subtitle={`${headcount.active} active · ${headcount.onLeave} on leave`}
-              tone="brand"
-              icon={<Users className="size-5" />}
-              href="/hr/employees"
-              isLoading={isLoading}
-            />
-            <HzKpiCard
-              label="Present Today"
-              value={headcount.presentToday}
-              delta={`${presentPct}% Rate`}
-              deltaTone={presentPct >= 80 ? "success" : "warning"}
-              subtitle={`${lateArrivals.length} late arrival(s) today`}
-              tone="success"
-              icon={<Clock className="size-5" />}
-              href="/hr/attendance/records"
-              isLoading={isLoading}
-            />
-            <HzKpiCard
-              label="Pending Approvals"
-              value={leaveSummary.pendingCount}
-              delta={leaveSummary.pendingCount > 0 ? "Action Needed" : "All Clear"}
-              deltaTone={leaveSummary.pendingCount > 0 ? "warning" : "success"}
-              subtitle={`${leaveSummary.approvedCount} approved this year`}
-              tone="warning"
-              icon={<CalendarDays className="size-5" />}
-              href="/hr/leave/applications"
-              isLoading={isLoading}
-            />
-            <HzKpiCard
-              label="Open Job Postings"
-              value={recruitment.openJobs}
-              delta={`${recruitment.totalJobs} Total`}
-              deltaTone="info"
-              subtitle={`${training.activeCourses} active training programs`}
-              tone="info"
-              icon={<Briefcase className="size-5" />}
-              href="/hr/recruitment/job-postings"
-              isLoading={isLoading}
-            />
+            {canViewEmployees && (
+              <HzKpiCard
+                label="Total Workforce"
+                value={headcount.total}
+                delta={`${activePct}% Active`}
+                deltaTone="success"
+                subtitle={`${headcount.active} active · ${headcount.onLeave} on leave`}
+                tone="brand"
+                icon={<Users className="size-5" />}
+                href="/hr/employees"
+                isLoading={isLoading}
+              />
+            )}
+            {canViewAttendance && (
+              <HzKpiCard
+                label="Present Today"
+                value={headcount.presentToday}
+                delta={`${presentPct}% Rate`}
+                deltaTone={presentPct >= 80 ? "success" : "warning"}
+                subtitle={`${lateArrivals.length} late arrival(s) today`}
+                tone="success"
+                icon={<Clock className="size-5" />}
+                href="/hr/attendance/records"
+                isLoading={isLoading}
+              />
+            )}
+            {canViewLeave && (
+              <HzKpiCard
+                label="Pending Approvals"
+                value={leaveSummary.pendingCount}
+                delta={leaveSummary.pendingCount > 0 ? "Action Needed" : "All Clear"}
+                deltaTone={leaveSummary.pendingCount > 0 ? "warning" : "success"}
+                subtitle={`${leaveSummary.approvedCount} approved this year`}
+                tone="warning"
+                icon={<CalendarDays className="size-5" />}
+                href="/hr/leave/applications"
+                isLoading={isLoading}
+              />
+            )}
+            {canViewRecruitment && (
+              <HzKpiCard
+                label="Open Job Postings"
+                value={recruitment.openJobs}
+                delta={`${recruitment.totalJobs} Total`}
+                deltaTone="info"
+                subtitle={`${training.activeCourses} active training programs`}
+                tone="info"
+                icon={<Briefcase className="size-5" />}
+                href="/hr/recruitment/job-postings"
+                isLoading={isLoading}
+              />
+            )}
           </HzKpiStrip>
 
           {/* Row Charts */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <HzSectionCard
-              className="lg:col-span-7"
-              title="Department Headcount Distribution"
-              description="Active workforce spread across organizational departments"
-              actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
-                  <Link to="/hr/organization/departments">
-                    Manage <ArrowUpRight className="size-3.5 ml-1" />
-                  </Link>
-                </Button>
-              }
-            >
-              {isMounted && (
-                <Suspense fallback={<div className="h-[270px] animate-pulse rounded-lg bg-muted/40" />}>
-                  <Chart options={deptBarOptions} series={deptBarSeries} type="bar" height={270} width="100%" />
-                </Suspense>
-              )}
-            </HzSectionCard>
+            {canViewEmployees && (
+              <HzSectionCard
+                className={canViewAttendance ? "lg:col-span-7" : "lg:col-span-12"}
+                title="Department Headcount Distribution"
+                description="Active workforce spread across organizational departments"
+                actions={
+                  <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
+                    <Link to="/hr/organization/departments">
+                      Manage <ArrowUpRight className="size-3.5 ml-1" />
+                    </Link>
+                  </Button>
+                }
+              >
+                {isMounted && (
+                  <Suspense fallback={<div className="h-[270px] animate-pulse rounded-lg bg-muted/40" />}>
+                    <Chart options={deptBarOptions} series={deptBarSeries} type="bar" height={270} width="100%" />
+                  </Suspense>
+                )}
+              </HzSectionCard>
+            )}
 
-            <HzSectionCard
-              className="lg:col-span-5"
-              title="5-Day Attendance Trend"
-              description="Daily present vs absent/off workforce velocity"
-              actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
-                  <Link to="/hr/attendance/records">
-                    Timesheet <ArrowUpRight className="size-3.5 ml-1" />
-                  </Link>
-                </Button>
-              }
-            >
-              {isMounted && (
-                <Suspense fallback={<div className="h-[270px] animate-pulse rounded-lg bg-muted/40" />}>
-                  <Chart options={attendanceBarOptions} series={attendanceBarSeries} type="bar" height={270} width="100%" />
-                </Suspense>
-              )}
-            </HzSectionCard>
+            {canViewAttendance && (
+              <HzSectionCard
+                className={canViewEmployees ? "lg:col-span-5" : "lg:col-span-12"}
+                title="5-Day Attendance Trend"
+                description="Daily present vs absent/off workforce velocity"
+                actions={
+                  <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
+                    <Link to="/hr/attendance/records">
+                      Timesheet <ArrowUpRight className="size-3.5 ml-1" />
+                    </Link>
+                  </Button>
+                }
+              >
+                {isMounted && (
+                  <Suspense fallback={<div className="h-[270px] animate-pulse rounded-lg bg-muted/40" />}>
+                    <Chart options={attendanceBarOptions} series={attendanceBarSeries} type="bar" height={270} width="100%" />
+                  </Suspense>
+                )}
+              </HzSectionCard>
+            )}
           </div>
 
-          {/* Row Monitoring: Pending Approvals + Late Arrivals + Leave Mix + Payroll/Announcements */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <HzSectionCard
-              className="lg:col-span-4"
-              title="Pending Leave Approvals"
-              badge={<HzStatusPill label={`${pendingApprovals.length}`} tone={pendingApprovals.length > 0 ? "warning" : "success"} showDot={false} />}
-              actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
-                  <Link to="/hr/leave/applications">Review all</Link>
-                </Button>
-              }
-            >
-              {pendingApprovals.length === 0 ? (
-                <HzEmptyState
-                  icon={<CheckCircle2 className="size-5" />}
-                  title="All caught up"
-                  description="No pending leave approvals right now."
-                />
-              ) : (
-                <div className="divide-y divide-border/60">
-                  {pendingApprovals.slice(0, 5).map((item: any) => (
-                    <div key={item.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-foreground truncate">{item.employeeName}</p>
-                        <p className="text-[11px] text-muted-foreground truncate">
-                          {item.leaveType} · {item.days}d ({item.startDate ? format(new Date(item.startDate), "dd MMM") : "—"})
-                        </p>
-                      </div>
-                      <HzStatusPill label="Pending" tone="warning" />
+          {/* Row Monitoring: Pending Approvals + Late Arrivals + Leave Mix */}
+          {(canViewLeave || canViewAttendance) && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {canViewLeave && (
+                <HzSectionCard
+                  className="lg:col-span-4"
+                  title="Pending Leave Approvals"
+                  badge={<HzStatusPill label={`${pendingApprovals.length}`} tone={pendingApprovals.length > 0 ? "warning" : "success"} showDot={false} />}
+                  actions={
+                    <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
+                      <Link to="/hr/leave/applications">Review all</Link>
+                    </Button>
+                  }
+                >
+                  {pendingApprovals.length === 0 ? (
+                    <HzEmptyState
+                      icon={<CheckCircle2 className="size-5" />}
+                      title="All caught up"
+                      description="No pending leave approvals right now."
+                    />
+                  ) : (
+                    <div className="divide-y divide-border/60">
+                      {pendingApprovals.slice(0, 5).map((item: any) => (
+                        <div key={item.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-foreground truncate">{item.employeeName}</p>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {item.leaveType} · {item.days}d ({item.startDate ? format(new Date(item.startDate), "dd MMM") : "—"})
+                            </p>
+                          </div>
+                          <HzStatusPill label="Pending" tone="warning" />
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  )}
+                </HzSectionCard>
               )}
-            </HzSectionCard>
 
-            <HzSectionCard
-              className="lg:col-span-4"
-              title="Late Arrivals Today"
-              badge={<HzStatusPill label={`${filteredLateArrivals.length}`} tone={filteredLateArrivals.length > 0 ? "danger" : "success"} showDot={false} />}
-              actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
-                  <Link to="/hr/attendance/regularizations">Regularize</Link>
-                </Button>
-              }
-            >
-              {filteredLateArrivals.length === 0 ? (
-                <HzEmptyState
-                  icon={<Clock className="size-5" />}
-                  title="Zero late marks"
-                  description="Everyone who clocked in today arrived within shift grace."
-                />
-              ) : (
-                <div className="divide-y divide-border/60">
-                  {filteredLateArrivals.slice(0, 5).map((la: any) => (
-                    <div key={la.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-foreground truncate">{la.employeeName}</p>
-                        <p className="text-[11px] text-muted-foreground truncate">{la.department || "General"}</p>
-                      </div>
-                      <HzStatusPill label={`+${la.lateMinutes}m`} tone="danger" showDot={false} />
+              {canViewAttendance && (
+                <HzSectionCard
+                  className="lg:col-span-4"
+                  title="Late Arrivals Today"
+                  badge={<HzStatusPill label={`${filteredLateArrivals.length}`} tone={filteredLateArrivals.length > 0 ? "danger" : "success"} showDot={false} />}
+                  actions={
+                    <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
+                      <Link to="/hr/attendance/regularizations">Regularize</Link>
+                    </Button>
+                  }
+                >
+                  {filteredLateArrivals.length === 0 ? (
+                    <HzEmptyState
+                      icon={<Clock className="size-5" />}
+                      title="Zero late marks"
+                      description="Everyone who clocked in today arrived within shift grace."
+                    />
+                  ) : (
+                    <div className="divide-y divide-border/60">
+                      {filteredLateArrivals.slice(0, 5).map((la: any) => (
+                        <div key={la.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-foreground truncate">{la.employeeName}</p>
+                            <p className="text-[11px] text-muted-foreground truncate">{la.department || "General"}</p>
+                          </div>
+                          <HzStatusPill label={`+${la.lateMinutes}m`} tone="danger" showDot={false} />
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  )}
+                </HzSectionCard>
               )}
-            </HzSectionCard>
 
-            <HzSectionCard
-              className="lg:col-span-4"
-              title="Leave Type Distribution"
-              badge={<HzStatusPill label={`${leaveSummary.totalRequests} total`} tone="neutral" showDot={false} />}
-            >
-              {isMounted && (
-                <Suspense fallback={<div className="h-[220px] animate-pulse rounded-lg bg-muted/40" />}>
-                  <Chart options={leaveDonutOptions} series={leaveDonutSeries} type="donut" height={220} width="100%" />
-                </Suspense>
+              {canViewLeave && (
+                <HzSectionCard
+                  className="lg:col-span-4"
+                  title="Leave Type Distribution"
+                  badge={<HzStatusPill label={`${leaveSummary.totalRequests} total`} tone="neutral" showDot={false} />}
+                >
+                  {isMounted && (
+                    <Suspense fallback={<div className="h-[220px] animate-pulse rounded-lg bg-muted/40" />}>
+                      <Chart options={leaveDonutOptions} series={leaveDonutSeries} type="donut" height={220} width="100%" />
+                    </Suspense>
+                  )}
+                </HzSectionCard>
               )}
-            </HzSectionCard>
-          </div>
+            </div>
+          )}
 
           {/* Row Bottom: Payroll Snapshot + Holidays/Meetings + Live Announcements */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <HzSectionCard
-              className="lg:col-span-4"
-              title="Payroll Snapshot"
-              actions={
-                <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
-                  <Link to="/hr/payroll/runs">Open Payroll</Link>
-                </Button>
-              }
-            >
-              <div className="rounded-xl border border-primary/25 bg-primary/10 dark:bg-primary/10 p-4 space-y-1">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
-                  Latest Net Payroll
-                </p>
-                <p className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
-                  {formatCurrency(payroll.latestNet)}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Deductions: {formatCurrency(payroll.latestDeductions)} · {payroll.runsCount} completed runs
-                </p>
-              </div>
-              <div className="mt-4 grid grid-cols-2 gap-2">
-                <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
-                  <Link to="/hr/payroll/payslips">Payslips</Link>
-                </Button>
-                <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
-                  <Link to="/hr/payroll/command-hub">Command Hub</Link>
-                </Button>
-              </div>
-            </HzSectionCard>
+            {canViewPayroll && (
+              <HzSectionCard
+                className="lg:col-span-4"
+                title="Payroll Snapshot"
+                actions={
+                  <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
+                    <Link to="/hr/payroll/runs">Open Payroll</Link>
+                  </Button>
+                }
+              >
+                <div className="rounded-xl border border-primary/25 bg-primary/10 dark:bg-primary/10 p-4 space-y-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                    Latest Net Payroll
+                  </p>
+                  <p className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                    {formatCurrency(payroll.latestNet)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Deductions: {formatCurrency(payroll.latestDeductions)} · {payroll.runsCount} completed runs
+                  </p>
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
+                    <Link to="/hr/payroll/payslips">Payslips</Link>
+                  </Button>
+                  <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
+                    <Link to="/hr/payroll/command-hub">Command Hub</Link>
+                  </Button>
+                </div>
+              </HzSectionCard>
+            )}
 
             <HzSectionCard
-              className="lg:col-span-4"
+              className={canViewPayroll ? "lg:col-span-4" : "lg:col-span-6"}
               title="Upcoming Holidays & Meetings"
               actions={
                 <Button asChild variant="ghost" size="xs" className="text-xs text-primary">
@@ -689,7 +734,7 @@ export default function HrmDashboardPage() {
               </div>
             </HzSectionCard>
 
-            <div className="lg:col-span-4">
+            <div className={canViewPayroll ? "lg:col-span-4" : "lg:col-span-6"}>
               <OrganizationAnnouncementsWidget compact className="h-full mb-0" />
             </div>
           </div>

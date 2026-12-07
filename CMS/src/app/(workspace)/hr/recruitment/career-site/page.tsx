@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -66,7 +67,13 @@ export default function HrCareerSitePage() {
           title="Career Site & Public Job Portal"
           description="Manage public job visibility, branded tenant career portal URL, and inbound applicant ingestion."
         />
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Link
+            href="/hr/organization/career-page-seo"
+            className="inline-flex items-center justify-center rounded-md text-sm font-medium border border-border bg-background hover:bg-muted h-9 px-3 gap-1.5 transition-colors"
+          >
+            <Globe className="h-4 w-4 text-primary" /> Career Page SEO
+          </Link>
           <Button variant="outline" onClick={copyCareerSiteLink} className="gap-2">
             <Copy className="h-4 w-4" /> Copy Public Portal URL
           </Button>

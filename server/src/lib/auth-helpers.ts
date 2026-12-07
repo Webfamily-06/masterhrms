@@ -1,4 +1,4 @@
-import bcrypt from "bcryptjs";
+import { hashPasswordQueued } from "./password-worker-pool";
 import { PrismaClient } from "@prisma/client";
 import { lockWorkspaceCapacity, WorkspacePolicyError } from "../services/workspace-policy.service";
 
@@ -51,7 +51,7 @@ export async function provisionEmployeeUser(
 ): Promise<string> {
   const email = options.email.toLowerCase().trim();
   const rawPassword = options.password?.trim() || "Password@123";
-  const passwordHash = await bcrypt.hash(rawPassword, 10);
+  const passwordHash = await hashPasswordQueued(rawPassword);
   const fullName = `${options.firstName || ""} ${options.lastName || ""}`.trim() || email.split("@")[0];
   const requestedRole = options.workspaceRole || options.userRole || null;
   const legacyRole = normalizeLegacyAppRole(requestedRole);

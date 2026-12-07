@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
@@ -397,13 +398,21 @@ export default function HrMeetingsPage() {
         description="Schedule and manage meetings across teams."
         actions={
           !isEmployeePortal ? (
-            <Button
-              onClick={openSchedule}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
-            >
-              <Plus className="h-4 w-4 mr-1.5" />
-              Schedule Meeting
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button asChild variant="outline" size="sm" className="h-9 text-xs">
+                <Link href="/hr/meetings/rooms">Rooms</Link>
+              </Button>
+              <Button asChild variant="outline" size="sm" className="h-9 text-xs">
+                <Link href="/hr/meetings/types">Meeting Types</Link>
+              </Button>
+              <Button
+                onClick={openSchedule}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
+              >
+                <Plus className="h-4 w-4 mr-1.5" />
+                Schedule Meeting
+              </Button>
+            </div>
           ) : undefined
         }
       />

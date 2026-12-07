@@ -3,11 +3,11 @@
  * Resolves the authenticated user's landing page based on verified server-side roles.
  */
 
-export function extractRolesFromToken(token?: string | null): { roles: string[]; isImpersonating?: boolean } {
-  if (!token) return { roles: [] };
+export function extractRolesFromToken(token?: string | null): { roles: string[]; permissions?: string[]; isImpersonating?: boolean } {
+  if (!token) return { roles: [], permissions: [] };
   try {
     const parts = token.split(".");
-    if (parts.length < 2) return { roles: [] };
+    if (parts.length < 2) return { roles: [], permissions: [] };
     const base64Url = parts[1];
     const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
     const jsonPayload = decodeURIComponent(
@@ -19,10 +19,11 @@ export function extractRolesFromToken(token?: string | null): { roles: string[];
     const payload = JSON.parse(jsonPayload);
     return {
       roles: Array.isArray(payload.roles) ? payload.roles : [],
+      permissions: Array.isArray(payload.permissions) ? payload.permissions : [],
       isImpersonating: Boolean(payload.isImpersonating),
     };
   } catch {
-    return { roles: [] };
+    return { roles: [], permissions: [] };
   }
 }
 
@@ -57,14 +58,17 @@ export function resolveDefaultRoute(
   const isHrAdmin = isTenantAdmin || normalized.some((r) => ["hradmin", "hr", "hrmanager", "manager"].includes(r));
   const isRecruiter = normalized.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
   const isPayrollRole = normalized.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
-  const isEmployee = normalized.includes("employee") || normalized.includes("staff") || roles.length === 0;
+  const hasCustomRole = normalized.some(
+    (r) => !["employee", "staff", "client", "user"].includes(r)
+  );
+  const isEmployee = (normalized.includes("employee") || normalized.includes("staff") || roles.length === 0) && !hasCustomRole;
 
   // Resolve authorized landing page based on role hierarchy
   const defaultLanding = isSuperAdmin
     ? "/super"
     : isTenantAdmin
     ? "/tenant/dashboard"
-    : isHrAdmin
+    : isHrAdmin || hasCustomRole
     ? "/hr/dashboard"
     : isRecruiter
     ? "/hr/recruitment/dashboard"
@@ -131,14 +135,16 @@ export function resolveDefaultRoute(
     if (
       (redirect.startsWith("/hr/recruitment") || redirect.startsWith("/recruitment-dashboard")) &&
       !isHrAdmin &&
-      !isRecruiter
+      !isRecruiter &&
+      !hasCustomRole
     ) {
       return defaultLanding;
     }
     if (
       (redirect.startsWith("/hr/payroll") || redirect.startsWith("/payroll-dashboard")) &&
       !isHrAdmin &&
-      !isPayrollRole
+      !isPayrollRole &&
+      !hasCustomRole
     ) {
       return defaultLanding;
     }
@@ -146,7 +152,8 @@ export function resolveDefaultRoute(
       redirect.startsWith("/hr") &&
       !redirect.startsWith("/hr/recruitment") &&
       !redirect.startsWith("/hr/payroll") &&
-      !isHrAdmin
+      !isHrAdmin &&
+      !hasCustomRole
     ) {
       return defaultLanding;
     }

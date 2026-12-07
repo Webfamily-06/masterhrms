@@ -1,11 +1,14 @@
 /**
- * MASTERHRMS — Authoritative HR Sidebar Navigation & Route Reconciliation Manifest
- * 
- * Strict alignment with:
- * 1. 7 Core Sections (Overview, Workspace Management, Talent & Growth, Finance & Assets, Communications & Content, Reports & Analytics, Add-ons & Integrations)
- * 2. TanStack Router route tree verification across 118+ /hr/* routes + report routes
- * 3. Backend RBAC permission validation & Tenant add-on entitlement gating
- * 4. Exhaustive route inventory, visibility classifications, and alias resolution
+ * MASTERHRMS — Authoritative HR & Tenant-HRM Sidebar Navigation Manifest
+ *
+ * Canonical domain ordering shared across BOTH the HR Panel and the Tenant Admin Panel:
+ * 1. Overview
+ * 2. Workforce Management (Employees, Organization Structure, Attendance, Leave Management)
+ * 3. Talent & Growth (Recruitment, Employee Lifecycle, Performance & OKRs, Training & LMS, Engagement)
+ * 4. Finance & Assets (Payroll Management, Benefits & Compliance, Assets Management)
+ * 5. Communication & Documents (Meetings & Video, Documents & Contracts, Media & Files)
+ * 6. Reports, Analytics & AI
+ * 7. HR & System Settings
  */
 
 export type HRMenuItem = {
@@ -17,6 +20,8 @@ export type HRMenuItem = {
   addonSlug?: string;
   coreModule?: string;
   defaultTenantOnly?: boolean;
+  /** Optional key used to skip items in Tenant Admin sidebar when Tenant Main already provides them */
+  tenantSkip?: boolean;
 };
 
 export type HRRouteVisibility =
@@ -38,99 +43,56 @@ export interface HRRouteInventoryItem {
   description: string;
 }
 
+import { matchesPermissionCode } from "@/lib/permissions";
 import { HR_TODO_NAV_GROUP } from "./todo-navigation";
 import { HR_CHAT_NAV_GROUP } from "./chat-navigation";
 
-/**
- * 01 - 07 Canonical HR Sidebar Hierarchy
- */
 export const hrSidebar: HRMenuItem[] = [
-  // ─── 01. Overview ─────────────────────────────────────────────────────────
+  // ─── 01. Overview ──────────────────────────────────────────────────────────
   {
     label: "Overview",
-    icon: "layout-dashboard",
-    permission: "hrm.dashboard.view",
+    icon: "ph-squares-four",
     children: [
-      { label: "Dashboard", path: "/hr/dashboard", icon: "ph-squares-four", permission: "hrm.dashboard.view" },
-      { label: "Calendar", path: "/hr/calendar", icon: "ph-calendar", permission: "hrm.dashboard.view" },
-      {
-        label: "Approval",
-        icon: "ph-check-circle",
-        children: [
-          { label: "Approvals", path: "/hr/approvals", permission: "hrm.manage" },
-          { label: "Profile Change Requests", path: "/hr/requests/profile-changes", permission: "hrm.employees.view" },
-        ],
-      },
-      { label: "Notifications", path: "/hr/notifications", icon: "ph-bell", permission: "hrm.dashboard.view" },
-      { label: "Reminders & Alerts", path: "/hr/settings/reminders", icon: "ph-alarm", permission: "hrm.dashboard.view" },
+      { label: "HR Dashboard", path: "/hr/dashboard", icon: "ph-squares-four", permission: "hrm.dashboard.view" },
+      { label: "Approvals Center", path: "/hr/approvals", icon: "ph-check-circle", permission: "hrm.approvals.view" },
+      { label: "Calendar", path: "/hr/calendar", icon: "ph-calendar-blank", permission: "hrm.events.view", tenantSkip: true },
+      { ...(HR_TODO_NAV_GROUP as unknown as HRMenuItem), tenantSkip: true },
+      { ...(HR_CHAT_NAV_GROUP as unknown as HRMenuItem), tenantSkip: true },
+      { label: "Notifications", path: "/hr/notifications", icon: "ph-bell-ringing", permission: "hrm.dashboard.view", tenantSkip: true },
+      { label: "Profile Change Requests", path: "/hr/requests/profile-changes", icon: "ph-user-switch", permission: "hrm.employees.edit" },
     ],
   },
 
-  // ─── Applications (Classic-to-SaaS Parity) ─────────────────────────────────
+  // ─── 02. Workforce Management ──────────────────────────────────────────────
   {
-    label: "Applications",
-    icon: "grid-four",
-    permission: "hrm.dashboard.view",
-    children: [
-      HR_CHAT_NAV_GROUP,
-      {
-        label: "Projects",
-        icon: "ph-kanban",
-        coreModule: "projects",
-        permission: "project.dashboard.view",
-        children: [
-          { label: "Projects", path: "/projects", coreModule: "projects", permission: "project.dashboard.view" },
-          { label: "Tasks", path: "/projects?tab=tasks", coreModule: "projects", permission: "project.tasks.view" },
-          { label: "Discussions", path: "/projects?tab=discussions", coreModule: "projects", permission: "project.discussions.view" },
-          { label: "Team member", path: "/projects?tab=members", coreModule: "projects", permission: "project.members.view" },
-          { label: "Files", path: "/projects?tab=files", coreModule: "projects", permission: "project.files.view" },
-          { label: "Portfolio & Budgets", path: "/projects/portfolio", coreModule: "projects", permission: "project.dashboard.view" },
-          { label: "Team Workload", path: "/projects/workload", coreModule: "projects", permission: "project.dashboard.view" },
-          { label: "Templates & Rules", path: "/projects/templates", coreModule: "projects", permission: "project.projects.view" },
-          { label: "Timesheets", path: "/timesheets", coreModule: "projects", permission: "project.dashboard.view" },
-        ],
-      },
-      {
-        label: "File Manager",
-        path: "/apps/file-manager/list-view",
-        icon: "ph-folder-open",
-        permission: "hrm.dashboard.view",
-      },
-      HR_TODO_NAV_GROUP,
-      { label: "Notes & Scratchpad", path: "/apps/notes", icon: "ph-note-pencil", permission: "hrm.dashboard.view" },
-    ],
-  },
-
-  // ─── 02. Workspace Management ─────────────────────────────────────────────
-  {
-    label: "Workspace Management",
-    icon: "users",
+    label: "Workforce Management",
+    icon: "ph-users-three",
     children: [
       {
         label: "Employees",
-        path: "/hr/employees",
         icon: "ph-users",
         permission: "hrm.employees.view",
-      },
-      {
-        label: "Organization Tree",
-        path: "/hr/organization/tree",
-        icon: "ph-git-fork",
-        permission: "hrm.employees.view",
+        children: [
+          { label: "Employee Directory", path: "/hr/employees", permission: "hrm.employees.view" },
+          { label: "Workforce Planning", path: "/hr/workforce-planning", permission: "hrm.workforce-planning.view", addonSlug: "workforce-planning" },
+        ],
       },
       {
         label: "Organization Structure",
-        icon: "ph-tree-structure",
-        permission: "hrm.employees.view",
+        icon: "ph-buildings",
+        permission: "hrm.departments.view",
         children: [
-          { label: "Branches", path: "/hr/organization/branches", permission: "hrm.employees.view" },
-          { label: "Departments", path: "/hr/organization/departments", permission: "hrm.employees.view" },
-          { label: "Designations", path: "/hr/organization/designations", permission: "hrm.employees.view" },
-          { label: "Holiday", path: "/hr/organization/holidays", permission: "hrm.attendance.view" },
-          { label: "Announcements", path: "/hr/organization/announcements", permission: "hrm.dashboard.view" },
-          { label: "Award Types", path: "/hr/organization/award-types", permission: "hrm.employees.view" },
-          { label: "Document Types", path: "/hr/organization/document-types", permission: "hrm.employees.view" },
-          { label: "Career Page SEO", path: "/hr/organization/career-page-seo", permission: "hrm.employees.view" },
+          { label: "Organization Structure", path: "/hr/organization", permission: "hrm.departments.view" },
+          { label: "Branches", path: "/hr/organization/branches", permission: "hrm.branches.view" },
+          { label: "Departments", path: "/hr/organization/departments", permission: "hrm.departments.view" },
+          { label: "Designations", path: "/hr/organization/designations", permission: "hrm.designations.view" },
+          { label: "Manager Changes", path: "/hr/organization/manager-changes", permission: "hrm.employees.edit" },
+          { label: "Holidays", path: "/hr/organization/holidays", permission: "hrm.holidays.view" },
+          { label: "Announcements", path: "/hr/organization/announcements", permission: "hrm.announcements.view" },
+          { label: "Employee Suggestions", path: "/hr/organization/suggestions", permission: "hrm.suggestions.view" },
+          { label: "Document Types", path: "/hr/organization/document-types", permission: "hrm.employee-document-types.view" },
+          { label: "Award Types", path: "/hr/organization/award-types", permission: "hrm.award-types.view" },
+          { label: "Certificate Templates", path: "/hr/organization/certificate-templates", permission: "hrm.hrm-documents.view" },
         ],
       },
       {
@@ -138,281 +100,276 @@ export const hrSidebar: HRMenuItem[] = [
         icon: "ph-clock",
         permission: "hrm.attendance.view",
         children: [
+          { label: "Attendance Hub", path: "/hr/attendance", permission: "hrm.attendance.view" },
           { label: "Attendance Records", path: "/hr/attendance/records", permission: "hrm.attendance.view" },
-          { label: "Timesheet", path: "/hr/attendance/timesheets", permission: "hrm.attendance.view" },
-          { label: "Attendance Regularizations", path: "/hr/attendance/regularizations", permission: "hrm.attendance.view" },
-          { label: "Shifts", path: "/hr/attendance/shifts", permission: "hrm.attendance.view" },
-          { label: "Attendance Policies", path: "/hr/attendance/policies", permission: "hrm.attendance.view" },
+          { label: "Smart Attendance & Selfie", path: "/hr/attendance/smart", permission: "hrm.attendance.view", addonSlug: "smart-attendance" },
+          { label: "Shop-Floor Kiosk Mode", path: "/hr/attendance/kiosk", permission: "hrm.attendance.manage", addonSlug: "smart-attendance" },
+          { label: "Timesheets", path: "/hr/attendance/timesheets", permission: "hrm.timesheets.view" },
+          { label: "Attendance Regularizations", path: "/hr/attendance/regularizations", permission: "hrm.attendance-regularizations.view" },
+          { label: "Overtime Requests", path: "/hr/attendance/overtime", permission: "hrm.overtimes.view" },
+          { label: "Work From Home (WFH)", path: "/hr/attendance/wfh", permission: "hrm.attendance.view" },
+          { label: "Shifts", path: "/hr/attendance/shifts", permission: "hrm.shifts.view" },
+          { label: "Shift Swap Requests", path: "/hr/attendance/shift-swaps", permission: "hrm.shift-swaps.view" },
+          { label: "Attendance Policies", path: "/hr/attendance/policies", permission: "hrm.attendance-policies.view" },
+          { label: "Biometric Devices", path: "/hr/attendance/devices", permission: "hrm.biometric.view" },
         ],
       },
       {
         label: "Leave Management",
-        icon: "ph-calendar-blank",
+        icon: "ph-calendar-check",
         permission: "hrm.leave.view",
         children: [
-          { label: "Leave Applications", path: "/hr/leave/applications", permission: "hrm.leave.view" },
-          { label: "Leave Balances", path: "/hr/leave/balances", permission: "hrm.leave.view" },
-          { label: "Leave Types", path: "/hr/leave/types", permission: "hrm.leave.view" },
-          { label: "Leave Policies", path: "/hr/leave/policies", permission: "hrm.leave.view" },
+          { label: "Leave Hub", path: "/hr/leave", permission: "hrm.leave.view" },
+          { label: "Leave Applications", path: "/hr/leave/applications", permission: "hrm.leave-applications.view" },
+          { label: "Leave Balances", path: "/hr/leave/balances", permission: "hrm.leave-balance.view" },
+          { label: "Leave Types", path: "/hr/leave/types", permission: "hrm.leave-types.view" },
+          { label: "Leave Policies", path: "/hr/leave/policies", permission: "hrm.leave-policies.view" },
+          { label: "Encashment & Comp-Off", path: "/hr/leave/encashment-compoff", permission: "hrm.leave-applications.manage_status" },
         ],
       },
     ],
   },
 
-  // ─── 03. Talent & Growth ──────────────────────────────────────────────────
+  // ─── 03. Talent & Growth ───────────────────────────────────────────────────
   {
     label: "Talent & Growth",
-    icon: "briefcase-business",
+    icon: "ph-trend-up",
     children: [
       {
-        label: "Recruitment",
-        icon: "ph-user-plus",
+        label: "Recruitment (ATS)",
+        icon: "ph-briefcase",
         permission: "hrm.recruitment.view",
         children: [
-          { label: "Recruitment Dashboard", path: "/hr/recruitment/dashboard", permission: "hrm.recruitment.view" },
+          { label: "Recruitment Overview", path: "/hr/recruitment", permission: "hrm.recruitment.view" },
           { label: "Job Postings", path: "/hr/recruitment/job-postings", permission: "hrm.recruitment.view" },
           { label: "Candidates", path: "/hr/recruitment/candidates", permission: "hrm.recruitment.view" },
           { label: "Interviews", path: "/hr/recruitment/interviews", permission: "hrm.recruitment.view" },
-          { label: "Offers", path: "/hr/recruitment/offers", permission: "hrm.recruitment.view" },
-          { label: "Candidate Onboarding", path: "/hr/recruitment/candidate-onboarding", permission: "hrm.recruitment.view" },
-          { label: "Candidate Assessments", path: "/hr/recruitment/assessments", permission: "hrm.recruitment.view" },
-          { label: "Onboarding Checklists", path: "/hr/recruitment/onboarding-checklists", permission: "hrm.recruitment.view" },
-          { label: "Checklist Items", path: "/hr/recruitment/check-items", permission: "hrm.recruitment.view" },
-          { label: "Career", path: "/hr/recruitment/career", permission: "hrm.recruitment.view" },
-          { label: "Job Categories", path: "/hr/recruitment/job-categories", permission: "hrm.recruitment.view" },
-          { label: "Job Types", path: "/hr/recruitment/job-types", permission: "hrm.recruitment.view" },
-          { label: "Job Locations", path: "/hr/recruitment/job-locations", permission: "hrm.recruitment.view" },
-          { label: "Candidate Sources", path: "/hr/recruitment/candidate-sources", permission: "hrm.recruitment.view" },
-          { label: "Interview Types", path: "/hr/recruitment/interview-types", permission: "hrm.recruitment.view" },
-          { label: "Interview Rounds", path: "/hr/recruitment/interview-rounds", permission: "hrm.recruitment.view" },
-          { label: "Offer Templates", path: "/hr/recruitment/offer-templates", permission: "hrm.recruitment.view" },
+          { label: "Assessments", path: "/hr/recruitment/assessments", permission: "hrm.recruitment.view" },
+          { label: "Offer Letters", path: "/hr/recruitment/offers", permission: "hrm.recruitment.approve" },
+          { label: "Onboarding", path: "/hr/recruitment/onboarding", permission: "hrm.onboarding.view" },
+          { label: "Pre-boarding & KYC", path: "/hr/recruitment/preboarding", permission: "hrm.onboarding.view", addonSlug: "preboarding-bgv" },
+          { label: "Onboarding Checklists", path: "/hr/recruitment/onboarding-checklists", permission: "hrm.onboarding.manage" },
+          { label: "Employee Referrals", path: "/hr/recruitment/referrals", permission: "hrm.recruitment.view" },
+          { label: "Campus Hiring", path: "/hr/recruitment/campus", permission: "hrm.recruitment.view" },
+          { label: "Career Site", path: "/hr/recruitment/career-site", permission: "hrm.recruitment.manage" },
         ],
       },
       {
         label: "Employee Lifecycle",
-        icon: "ph-arrows-clockwise",
+        icon: "ph-git-branch",
         permission: "hrm.employees.view",
         children: [
-          { label: "Awards", path: "/hr/awards", permission: "hrm.employees.view" },
-          { label: "Promotions", path: "/hr/lifecycle/promotions", permission: "hrm.employees.view" },
-          { label: "Transfers", path: "/hr/lifecycle/transfers", permission: "hrm.employees.view" },
-          { label: "Warnings", path: "/hr/lifecycle/warnings", permission: "hrm.employees.view" },
-          { label: "Resignations", path: "/hr/lifecycle/resignations", permission: "hrm.employees.view" },
-          { label: "Terminations", path: "/hr/lifecycle/terminations", permission: "hrm.employees.view" },
-          { label: "Trips", path: "/hr/lifecycle/trips", permission: "hrm.employees.view" },
-          { label: "Complaints", path: "/hr/lifecycle/complaints", permission: "hrm.employees.view" },
+          { label: "Lifecycle Hub", path: "/hr/lifecycle", permission: "hrm.employees.view" },
+          { label: "Probation Tracking", path: "/hr/lifecycle/probation", permission: "hrm.employees.view" },
+          { label: "Promotions", path: "/hr/lifecycle/promotions", permission: "hrm.promotions.view" },
+          { label: "Transfers", path: "/hr/lifecycle/transfers", permission: "hrm.employee-transfers.view" },
+          { label: "Business Trips", path: "/hr/lifecycle/trips", permission: "hrm.trips.view" },
+          { label: "Warnings", path: "/hr/lifecycle/warnings", permission: "hrm.warnings.view" },
+          { label: "Complaints", path: "/hr/lifecycle/complaints", permission: "hrm.complaints.view" },
+          { label: "Resignations", path: "/hr/lifecycle/resignations", permission: "hrm.resignations.view" },
+          { label: "Terminations", path: "/hr/lifecycle/terminations", permission: "hrm.terminations.view" },
+          { label: "Exits & Clearance", path: "/hr/lifecycle/exits", permission: "hrm.terminations.view" },
+          { label: "Exit 2.0 & Alumni", path: "/hr/lifecycle/exit-intelligence", permission: "hrm.terminations.view", addonSlug: "exit-intelligence" },
         ],
       },
       {
-        label: "Performance Management",
-        icon: "ph-trend-up",
+        label: "Performance & OKRs",
+        icon: "ph-chart-line-up",
         permission: "hrm.performance.view",
         children: [
+          { label: "Performance Hub", path: "/hr/performance", permission: "hrm.performance.view" },
+          { label: "OKRs & Goals", path: "/hr/performance/goals", permission: "hrm.performance.view" },
+          { label: "Review Indicators", path: "/hr/performance/indicators", permission: "hrm.performance.manage" },
+          { label: "Review Cycles", path: "/hr/performance/cycles", permission: "hrm.performance.manage" },
           { label: "Employee Reviews", path: "/hr/performance/reviews", permission: "hrm.performance.view" },
-          { label: "Employee Goals", path: "/hr/performance/goals", permission: "hrm.performance.view" },
-          { label: "Review Cycles", path: "/hr/performance/cycles", permission: "hrm.performance.view" },
-          { label: "Indicators", path: "/hr/performance/indicators", permission: "hrm.performance.view" },
-          { label: "Goal Types", path: "/hr/performance/goal-types", permission: "hrm.performance.view" },
-          { label: "Indicator Categories", path: "/hr/performance/indicator-categories", permission: "hrm.performance.view" },
+          { label: "Appraisal Cycles & 9-Box", path: "/hr/performance/appraisals", permission: "hrm.performance.view", addonSlug: "appraisal-cycles" },
+          { label: "Continuous Feedback", path: "/hr/performance/feedback", permission: "hrm.performance.view", addonSlug: "appraisal-cycles" },
+          { label: "Performance Improvement (PIP)", path: "/hr/performance/pip", permission: "hrm.performance.manage" },
+          { label: "Succession & Skills Matrix", path: "/hr/talent/succession-skills", permission: "hrm.performance.view", addonSlug: "succession-skills" },
         ],
       },
       {
-        label: "Training & Development",
+        label: "Training & LMS",
         icon: "ph-graduation-cap",
         permission: "hrm.training.view",
         children: [
-          { label: "Employee Trainings", path: "/hr/training/employee-trainings", permission: "hrm.training.view" },
-          { label: "Training Sessions", path: "/hr/training/sessions", permission: "hrm.training.view" },
+          { label: "Training Overview", path: "/hr/training", permission: "hrm.training.view" },
           { label: "Training Programs", path: "/hr/training/programs", permission: "hrm.training.view" },
-          { label: "Training Types", path: "/hr/training/types", permission: "hrm.training.view" },
+          { label: "Training Sessions", path: "/hr/training/sessions", permission: "hrm.training.view" },
+          { label: "Employee Trainings", path: "/hr/training/employee-trainings", permission: "hrm.training.view" },
+          { label: "Certifications", path: "/hr/training/certifications", permission: "hrm.training.view" },
+        ],
+      },
+      {
+        label: "Engagement & Awards",
+        icon: "ph-trophy",
+        permission: "hrm.awards.view",
+        children: [
+          { label: "Engagement, eNPS & Kudos", path: "/hr/engagement", permission: "hrm.engagement.view", addonSlug: "engagement-suite" },
+          { label: "Awards Directory", path: "/hr/awards", permission: "hrm.awards.view" },
         ],
       },
     ],
   },
 
-  // ─── 04. Finance & Assets ─────────────────────────────────────────────────
+  // ─── 04. Finance & Assets ──────────────────────────────────────────────────
   {
     label: "Finance & Assets",
-    icon: "wallet",
+    icon: "ph-wallet",
     children: [
       {
         label: "Payroll Management",
-        icon: "ph-receipt",
+        icon: "ph-money",
         permission: "hrm.payroll.view",
         children: [
-          { label: "Payroll Dashboard", path: "/hr/payroll/dashboard", permission: "hrm.payroll.view" },
-          { label: "Salary Components", path: "/hr/payroll/components", permission: "hrm.payroll.view" },
-          { label: "Employee Salaries", path: "/hr/payroll/employee-salaries", permission: "hrm.payroll.view" },
-          { label: "Reimbursements & Loans", path: "/hr/payroll/reimbursements-loans", permission: "hrm.payroll.view" },
-          { label: "Tax Declarations", path: "/hr/payroll/tax", permission: "hrm.payroll.view" },
-          { label: "Payroll Runs", path: "/hr/payroll/runs", permission: "hrm.payroll.view" },
-          { label: "Payslips", path: "/hr/payroll/payslips", permission: "hrm.payroll.view" },
-          { label: "Client Billing & Invoices", path: "/hr/payroll/billing", permission: "hrm.payroll.view" },
-          { label: "Statutory Registers", path: "/hr/payroll/statutory-registers", permission: "hrm.payroll.view" },
+          { label: "Payroll Hub", path: "/hr/payroll", permission: "hrm.payroll.view" },
+          { label: "Payroll Command Hub", path: "/hr/payroll/command-hub", permission: "hrm.payroll.view" },
+          { label: "Payroll Runs", path: "/hr/payroll/runs", permission: "hrm.payrolls.view" },
+          { label: "Payslips", path: "/hr/payroll/payslips", permission: "hrm.payslip.view" },
+          { label: "Employee Salaries", path: "/hr/payroll/employee-salaries", permission: "hrm.set-salary.view" },
+          { label: "Salary Structures", path: "/hr/payroll/structures", permission: "hrm.payrolls.manage" },
+          { label: "Salary Components", path: "/hr/payroll/components", permission: "hrm.allowances.view" },
+          { label: "Compensation & Increments", path: "/hr/payroll/compensation", permission: "hrm.payrolls.manage", addonSlug: "compensation-planning" },
+          { label: "Reimbursements & Loans", path: "/hr/payroll/reimbursements-loans", permission: "hrm.loans.view" },
+          { label: "Earned Wage Access (EWA)", path: "/hr/payroll/ewa", permission: "hrm.payroll.view", addonSlug: "earned-wage-access" },
+          { label: "Tax Declarations & TDS", path: "/hr/payroll/tax", permission: "hrm.payrolls.manage" },
           { label: "Statutory Forms", path: "/hr/payroll/forms", permission: "hrm.payroll.view" },
+          { label: "Statutory Registers", path: "/hr/payroll/statutory-registers", permission: "hrm.payroll.view" },
+          { label: "Payroll Billing", path: "/hr/payroll/billing", permission: "hrm.payrolls.manage" },
+          { label: "Payroll Settings", path: "/hr/payroll/settings", permission: "hrm.payrolls.manage" },
+        ],
+      },
+      {
+        label: "Benefits & Compliance",
+        icon: "ph-shield-check",
+        permission: "hrm.benefits.view",
+        children: [
+          { label: "Benefits, Insurance & ESOP", path: "/hr/benefits", permission: "hrm.benefits.view", addonSlug: "benefits-admin" },
+          { label: "POSH & Statutory Calendar", path: "/hr/compliance/posh-calendar", permission: "hrm.compliance.view", addonSlug: "posh-compliance" },
+          { label: "Contract Labour (CLRA)", path: "/hr/compliance/clra", permission: "hrm.compliance.view", addonSlug: "clra-management" },
+          { label: "Plant Operations", path: "/hr/plant-operations", permission: "hrm.plant-operations.view", addonSlug: "plant-operations" },
         ],
       },
       {
         label: "Assets Management",
-        icon: "ph-hard-drive",
-        permission: "assets.dashboard.view",
+        icon: "ph-laptop",
+        permission: "hrm.assets.view",
         children: [
-          { label: "Dashboard", path: "/asset-dashboard", permission: "assets.dashboard.view" },
-          { label: "Assets", path: "/hr/assets", permission: "assets.dashboard.view" },
-          { label: "Depreciation", path: "/hr/assets/depreciation", permission: "assets.dashboard.view" },
-          { label: "Asset Types", path: "/hr/assets/types", permission: "assets.dashboard.view" },
+          { label: "Assets Register", path: "/hr/assets", permission: "hrm.assets.view" },
+          { label: "Asset Types", path: "/hr/assets/types", permission: "hrm.assets.manage" },
+          { label: "Asset Depreciation", path: "/hr/assets/depreciation", permission: "hrm.assets.view" },
+          { label: "Requests & Maintenance", path: "/hr/assets/requests-maintenance", permission: "hrm.assets.approve" },
         ],
       },
     ],
   },
 
-  // ─── 05. Communications & Contents ────────────────────────────────────────
+  // ─── 05. Communication & Documents ─────────────────────────────────────────
   {
-    label: "Communications & Contents",
-    icon: "messages-square",
+    label: "Communication & Documents",
+    icon: "ph-chat-teardrop-text",
     children: [
       {
-        label: "Meeting",
+        label: "Meetings & Video",
         icon: "ph-video-camera",
-        permission: "hrm.dashboard.view",
+        permission: "hrm.meetings.view",
         children: [
-          { label: "Meetings", path: "/hr/meetings", permission: "hrm.dashboard.view" },
-          { label: "Action Items", path: "/hr/meetings/action-items", permission: "hrm.dashboard.view" },
-          { label: "Meeting Types", path: "/hr/meetings/types", permission: "hrm.dashboard.view" },
-          { label: "Meeting Rooms", path: "/hr/meetings/rooms", permission: "hrm.dashboard.view" },
+          { label: "Meetings", path: "/hr/meetings", permission: "hrm.meetings.view" },
+          { label: "Action Items", path: "/hr/meetings/action-items", permission: "hrm.meetings.view" },
+          { label: "Zoom Meetings", path: "/hr/zoom-meetings", permission: "hrm.meetings.view" },
         ],
       },
       {
-        label: "Zoom Meeting",
-        path: "/hr/zoom-meetings",
-        icon: "ph-video",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Document & Contracts",
+        label: "Documents & Contracts",
         icon: "ph-file-text",
-        permission: "hrm.dashboard.view",
+        permission: "hrm.hrm-documents.view",
         children: [
-          { label: "HR Documents", path: "/hr/documents", permission: "hrm.dashboard.view" },
-          { label: "Employee Contracts", path: "/hr/documents/contracts", permission: "hrm.dashboard.view" },
-          { label: "Acknowledgments", path: "/hr/documents/acknowledgements", permission: "hrm.dashboard.view" },
-          { label: "Contract Templates", path: "/hr/documents/contract-templates", permission: "hrm.dashboard.view" },
-          { label: "Document Templates", path: "/hr/documents/templates", permission: "hrm.dashboard.view" },
-          { label: "Contract Types", path: "/hr/documents/contract-types", permission: "hrm.dashboard.view" },
-          { label: "Document Categories", path: "/hr/documents/categories", permission: "hrm.dashboard.view" },
+          { label: "HR Documents Vault", path: "/hr/documents", permission: "hrm.hrm-documents.view" },
+          { label: "Document Compliance", path: "/hr/documents/compliance", permission: "hrm.hrm-documents.view" },
+          { label: "Employee Contracts", path: "/hr/documents/contracts", permission: "hrm.contracts.view" },
+          { label: "Contract Templates", path: "/hr/documents/contract-templates", permission: "hrm.contracts.manage" },
+          { label: "HR Letters & Requests", path: "/hr/documents/letters", permission: "hrm.hrm-documents.view" },
+          { label: "Document Templates", path: "/hr/documents/templates", permission: "hrm.hrm-documents.manage" },
+          { label: "Acknowledgements", path: "/hr/documents/acknowledgements", permission: "hrm.acknowledgments.view" },
+        ],
+      },
+      {
+        label: "Files & HR Bot",
+        icon: "ph-folders",
+        permission: "hrm.hrm-documents.view",
+        children: [
+          { label: "File Manager", path: "/hr/files", permission: "hrm.hrm-documents.view" },
+          { label: "WhatsApp HR Bot", path: "/hr/communications/whatsapp-bot", permission: "hrm.communications.view", addonSlug: "whatsapp-ess-bot" },
         ],
       },
     ],
   },
 
-  // ─── 06. Reports & Analytics ──────────────────────────────────────────────
+  // ─── 06. Reports, Analytics & AI ───────────────────────────────────────────
   {
-    label: "Reports & Analytics",
-    icon: "chart-no-axes-combined",
-    permission: "analytics.dashboard.view",
-    children: [
-      { label: "Headcount", path: "/hr/reports/headcount", icon: "ph-chart-bar", permission: "analytics.reports.view" },
-      { label: "Attrition", path: "/hr/reports/attrition", icon: "ph-user-minus", permission: "analytics.reports.view" },
-      { label: "Attendance", path: "/hr/reports/attendance", icon: "ph-clock", permission: "analytics.reports.view" },
-      { label: "Leave", path: "/hr/reports/leave", icon: "ph-calendar-blank", permission: "analytics.reports.view" },
-      { label: "Payroll", path: "/hr/reports/payroll", icon: "ph-receipt", permission: "analytics.reports.view" },
-      { label: "Recruitment", path: "/hr/reports/recruitment", icon: "ph-user-plus", permission: "analytics.reports.view" },
-      { label: "Performance", path: "/hr/reports/performance", icon: "ph-trend-up", permission: "analytics.reports.view" },
-      { label: "Training", path: "/hr/reports/training", icon: "ph-graduation-cap", permission: "analytics.reports.view" },
-      { label: "Statutory", path: "/hr/reports/statutory", icon: "ph-shield-check", permission: "analytics.reports.view" },
-      { label: "Custom Reports", path: "/hr/reports/custom", icon: "ph-file-magnifying-glass", permission: "analytics.reports.view" },
-    ],
-  },
-
-  // ─── 07. Settings & System ───────────────────────────────────────────────
-  {
-    label: "Settings & System",
-    icon: "gear",
-    permission: "hrm.dashboard.view",
+    label: "Reports, Analytics & AI",
+    icon: "ph-chart-bar",
+    permission: "hrm.reports.view",
     children: [
       {
-        label: "General Settings",
-        path: "/hr/settings",
-        icon: "ph-gear",
-        permission: "hrm.dashboard.view",
-      },
-      {
-        label: "Settings",
-        icon: "ph-sliders-horizontal",
-        permission: "hrm.dashboard.view",
+        label: "HR Reports",
+        icon: "ph-file-chart",
+        permission: "hrm.reports.view",
         children: [
-          { label: "Settings Quick Hub", path: "/hr/settings?tab=overview", permission: "hrm.dashboard.view" },
-          { label: "Workspace Branding", path: "/hr/settings?tab=workspace-branding", permission: "hrm.dashboard.view" },
-          { label: "Company Profile", path: "/hr/settings?tab=company-profile", permission: "hrm.dashboard.view" },
-          { label: "Custom Domain", path: "/settings/custom-domain", permission: "hrm.dashboard.view" },
-          { label: "Users & Roles", path: "/users", permission: "hrm.dashboard.view" },
-          { label: "Email Accounts", path: "/settings/email-accounts", permission: "hrm.dashboard.view" },
+          { label: "Headcount & Attrition Report", path: "/hr/reports/headcount", permission: "hrm.reports.view" },
+          { label: "Attendance Report", path: "/hr/reports/attendance", permission: "hrm.reports.view" },
+          { label: "Leave Report", path: "/hr/reports/leave", permission: "hrm.reports.view" },
+          { label: "Payroll Report", path: "/hr/reports/payroll", permission: "hrm.reports.view" },
+          { label: "Performance Report", path: "/hr/reports/performance", permission: "hrm.reports.view" },
+          { label: "Recruitment Report", path: "/hr/reports/recruitment", permission: "hrm.reports.view" },
+          { label: "Statutory Report", path: "/hr/reports/statutory", permission: "hrm.reports.view" },
+          { label: "Custom Reports", path: "/hr/reports/custom", permission: "hrm.reports.view" },
         ],
       },
+      { label: "People Analytics & AI Copilot", path: "/hr/analytics/people-ai", icon: "ph-sparkle", permission: "hrm.analytics.view", addonSlug: "people-analytics-ai" },
+      { label: "AI Agent Governance & Undo", path: "/hr/ai-agents", icon: "ph-robot", permission: "hrm.analytics.view" },
     ],
   },
 
-  // ─── 09. Additional HR Tools (Secondary Pages — Default Tenant Only) ────
+  // ─── 07. HR & System Settings ──────────────────────────────────────────────
   {
-    label: "Additional HR Tools",
-    icon: "ph-dots-three-circle",
-    permission: "hrm.dashboard.view",
-    defaultTenantOnly: true,
+    label: "HR & System Settings",
+    icon: "ph-gear",
     children: [
-      { label: "Manager Changes", path: "/hr/organization/manager-changes", permission: "hrm.employees.view" },
-      { label: "Certificate Branding", path: "/hr/organization/certificate-branding", permission: "hrm.employees.view" },
-      { label: "Certificate Templates", path: "/hr/organization/certificate-templates", permission: "hrm.employees.view" },
-      { label: "Suggestion Box", path: "/hr/organization/suggestions", permission: "hrm.dashboard.view" },
-      { label: "Daily Reports", path: "/hr/attendance/daily-reports", permission: "hrm.attendance.view" },
-      { label: "Shift Swaps", path: "/hr/attendance/shift-swaps", permission: "hrm.attendance.view" },
-      { label: "Work From Home", path: "/hr/attendance/wfh", permission: "hrm.attendance.view" },
-      { label: "Overtime", path: "/hr/attendance/overtime", permission: "hrm.attendance.view" },
-      { label: "Live Attendance", path: "/hr/attendance/live", permission: "hrm.attendance.view" },
-      { label: "Device Sync", path: "/hr/attendance/devices", permission: "hrm.attendance.view" },
-      { label: "Leave Encashment & Comp-Off", path: "/hr/leave/encashment-compoff", permission: "hrm.leave.view" },
-      { label: "Pipeline", path: "/hr/recruitment/pipeline", permission: "hrm.recruitment.view" },
-      { label: "Campus Hiring", path: "/hr/recruitment/campus", permission: "hrm.recruitment.view" },
-      { label: "Employee Referrals", path: "/hr/recruitment/referrals", permission: "hrm.recruitment.view" },
-      { label: "Notice Period", path: "/hr/lifecycle/notice-period", permission: "hrm.employees.view" },
-      { label: "Probation", path: "/hr/lifecycle/probation", permission: "hrm.employees.view" },
-      { label: "Exit Management", path: "/hr/lifecycle/exits", permission: "hrm.employees.view" },
-      { label: "Performance PIP", path: "/hr/performance/pip", permission: "hrm.performance.view" },
-      { label: "Certifications", path: "/hr/training/certifications", permission: "hrm.training.view" },
-      { label: "Training Catalog", path: "/hr/training/trainings", permission: "hrm.training.view" },
-      { label: "Command Hub", path: "/hr/payroll/command-hub", permission: "hrm.payroll.view" },
-      { label: "Salary Structures", path: "/hr/payroll/salaries", permission: "hrm.payroll.view" },
-      { label: "Maintenance & Requests", path: "/hr/assets/requests-maintenance", permission: "assets.dashboard.view" },
-      { label: "Compliance & Expiry", path: "/hr/documents/compliance", permission: "hrm.dashboard.view" },
-      { label: "Letters & Requests", path: "/hr/documents/letters", permission: "hrm.dashboard.view" },
-      { label: "Mailbox", path: "/apps/email", permission: "hrm.dashboard.view" },
-      { label: "Email Accounts", path: "/settings/email-accounts", permission: "hrm.dashboard.view" },
-      { label: "My Profile", path: "/hr/profile", permission: "hrm.dashboard.view" },
-      { label: "HR Settings", path: "/hr/settings", permission: "hrm.dashboard.view" },
+      { label: "HR Settings Hub", path: "/hr/settings", icon: "ph-sliders", permission: "hrm.hr-settings.view" },
+      { label: "HR Policies", path: "/hr/settings/hr-policies", icon: "ph-scroll", permission: "hrm.company-policies.view" },
+      { label: "Reminder Automation", path: "/hr/settings/reminders", icon: "ph-bell-simple", permission: "hrm.hr-settings.manage" },
+      { label: "Enterprise Integrations Hub", path: "/hr/integrations/enterprise", icon: "ph-plugs-connected", permission: "hrm.hr-settings.manage", addonSlug: "enterprise-integrations" },
+      { label: "My Profile", path: "/hr/profile", icon: "ph-user-circle", permission: "hrm.dashboard.view", tenantSkip: true },
     ],
   },
 ];
 
-/**
- * Route Alias Reconciliation Map
- * Resolves documented aliases to actual TanStack router paths
- */
 export const HR_ROUTE_ALIASES: Record<string, string> = {
-  "/hr/recruitment/locations": "/hr/recruitment/job-locations",
-  "/hr/recruitment/rounds": "/hr/recruitment/interview-rounds",
+  "/hr": "/hr/dashboard",
+  "/hr/media": "/hr/files",
+  "/hr/lifecycle/awards": "/hr/awards",
+  "/hr/organization/structure": "/hr/organization",
+  "/hr/organization/tree": "/hr/organization",
+  "/hr/recruitment/career": "/hr/recruitment/career-site",
+  "/hr/payroll/salaries": "/hr/payroll/employee-salaries",
+  "/hr/leave/calendar": "/hr/calendar",
+  "/hr/attendance/timesheet": "/hr/attendance/timesheets",
+  "/hr/training/trainings": "/hr/training/employee-trainings",
+  "/hr/documents/document-templates": "/hr/documents/templates",
   "/hr/assets/depreciations": "/hr/assets/depreciation",
   "/hr/documents/employee": "/hr/documents/contracts",
   "/hr/documents/requests": "/hr/documents/letters",
+  "/hr/employees/exits": "/hr/lifecycle/terminations",
+  "/hr/employees/onboarding": "/hr/recruitment/onboarding",
+  "/hr/employees/transfers": "/hr/lifecycle/transfers",
+  "/hr/recruitment/locations": "/hr/recruitment/job-locations",
+  "/hr/recruitment/rounds": "/hr/recruitment/interview-rounds",
+  "/hrm-dashboard": "/hr/dashboard",
 };
 
 /**
- * Normalizes any requested path against the reconciliation alias dictionary
- */
-export function resolveReconciledHRPath(path: string): string {
-  return HR_ROUTE_ALIASES[path] || path;
-}
-
-/**
- * Filters the HR sidebar based on session roles, permissions, and tenant add-on entitlements
+ * Filter HR Sidebar strictly according to user permissions, active core modules & add-ons.
  */
 export function filterHRSidebar(
   items: HRMenuItem[],
@@ -426,6 +383,8 @@ export function filterHRSidebar(
     isCoreModuleActive?: (coreKey: string) => boolean;
     tenantSlug?: string | null;
     tenantId?: string | null;
+    /** When true (Tenant Admin Sidebar embed), skips items covered by Tenant Main (Chat/Todo/Calendar/Notifications/Profile) */
+    forTenantPanel?: boolean;
   }
 ): HRMenuItem[] {
   const {
@@ -436,24 +395,35 @@ export function filterHRSidebar(
     activeAddonSlugs = [],
     isAddonActive,
     isCoreModuleActive,
-    tenantSlug,
-    tenantId,
+    forTenantPanel = false,
   } = context;
 
-  const normalizedSlug = (tenantSlug || "").trim().toLowerCase();
-  const normalizedId = (tenantId || "").trim().toLowerCase();
-  const isDefaultTenant =
-    normalizedSlug === "default-tenant" ||
-    normalizedId === "tenant-default-001" ||
-    normalizedId === "default-tenant";
+  function hasMappedHrPermission(requiredPerm: string): boolean {
+    if (isSuperAdmin || isWorkspaceAdmin) return true;
+    if (matchesPermissionCode(requiredPerm, permissions)) return true;
 
-  // Preserve full items if Super Admin or Workspace Admin on default-tenant and no add-on filtering requested
-  if (isDefaultTenant && (isSuperAdmin || isWorkspaceAdmin) && !isAddonActive && activeAddonSlugs.length === 0) {
-    return items;
+    // Legacy fallback ONLY when HR role has no granular DB permissions synced yet
+    if (isHrAdmin && permissions.length === 0) {
+      const hrPrefixes = [
+        "hrm",
+        "employee",
+        "attendance",
+        "leave",
+        "payroll",
+        "recruitment",
+        "assets",
+        "analytics",
+        "benefits",
+        "compliance",
+        "engagement",
+      ];
+      return hrPrefixes.some((p) => requiredPerm.startsWith(p) || requiredPerm.includes(p));
+    }
+    return false;
   }
 
   function isItemAllowed(item: HRMenuItem): boolean {
-    if (item.defaultTenantOnly && !isDefaultTenant) {
+    if (forTenantPanel && item.tenantSkip) {
       return false;
     }
 
@@ -472,34 +442,14 @@ export function filterHRSidebar(
     }
 
     if (item.permission) {
-      if (isSuperAdmin || isWorkspaceAdmin) {
-        return true;
-      }
-      if (isHrAdmin) {
-        const hrPrefixes = ["hrm", "employee", "attendance", "leave", "payroll", "recruitment", "assets", "analytics"];
-        if (hrPrefixes.some((p) => item.permission!.startsWith(p) || item.permission!.includes(p))) {
-          return true;
-        }
-      }
-      if (
-        permissions.includes(item.permission) ||
-        permissions.includes("*") ||
-        permissions.includes("hrm.*") ||
-        permissions.includes("admin") ||
-        (item.permission.startsWith("hrm.") && (permissions.includes("hrm.manage") || permissions.includes("hrm"))) ||
-        (item.permission.startsWith("analytics.") && permissions.includes("analytics.manage")) ||
-        (item.permission.startsWith("assets.") && permissions.includes("assets.manage"))
-      ) {
-        return true;
-      }
-      return false;
+      return hasMappedHrPermission(item.permission);
     }
 
     return true;
   }
 
   function processGroup(item: HRMenuItem): HRMenuItem | null {
-    if (!isItemAllowed(item)) return null;
+    if (forTenantPanel && item.tenantSkip) return null;
 
     if (item.children && item.children.length > 0) {
       const allowedChildren = item.children
@@ -509,9 +459,15 @@ export function filterHRSidebar(
       if (allowedChildren.length === 0 && !item.path) {
         return null;
       }
+      // For container groups without direct route, allow if ANY child is permitted even if parent convenience perm wasn't checked
+      if (allowedChildren.length > 0 && !item.path) {
+        return { ...item, children: allowedChildren };
+      }
+      if (!isItemAllowed(item)) return null;
       return { ...item, children: allowedChildren };
     }
 
+    if (!isItemAllowed(item)) return null;
     return item;
   }
 

@@ -81,10 +81,25 @@ export function getAuthHeaders(extraHeaders?: HeadersInit): HeadersInit {
   };
 }
 
-export function setToken(token: string) {
+export interface PqcTokenProof {
+  alg?: string;
+  keyId?: string;
+  signatureB64u: string;
+  tokenDigest?: string;
+  sigHash?: string;
+}
+
+export function setToken(token: string, pqcProof?: PqcTokenProof | null) {
   if (typeof window !== "undefined") {
     localStorage.setItem("hrms_auth_token", token);
     localStorage.setItem("auth_token", token);
+    if (pqcProof?.signatureB64u) {
+      try {
+        localStorage.setItem("hrms_pqc_proof", JSON.stringify(pqcProof));
+      } catch {}
+    } else {
+      localStorage.removeItem("hrms_pqc_proof");
+    }
     try {
       const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
       document.cookie = `hrms_auth_token=${encodeURIComponent(token)}; path=/; max-age=604800; SameSite=Lax${secureFlag}`;
@@ -141,6 +156,7 @@ export function clearToken() {
     localStorage.removeItem("auth_token");
     localStorage.removeItem("token");
     localStorage.removeItem("hrms_user");
+    localStorage.removeItem("hrms_pqc_proof");
     try {
       const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
       document.cookie = `hrms_auth_token=; path=/; max-age=0; SameSite=Lax${secureFlag}`;
@@ -206,6 +222,17 @@ export async function apiRequest<T = any>(
 
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
+    if (typeof window !== "undefined" && !headers.has("X-PQC-Signature")) {
+      try {
+        const rawProof = localStorage.getItem("hrms_pqc_proof");
+        if (rawProof) {
+          const parsed = JSON.parse(rawProof);
+          if (parsed?.signatureB64u) {
+            headers.set("X-PQC-Signature", String(parsed.signatureB64u));
+          }
+        }
+      } catch {}
+    }
   }
 
   if (typeof window !== "undefined") {

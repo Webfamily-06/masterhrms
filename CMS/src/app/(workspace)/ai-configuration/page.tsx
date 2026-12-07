@@ -1,59 +1,118 @@
 'use client';
-import {  createFileRoute, Link  } from "@/src/lib/router-compat";
+
+import { Link } from "@/src/lib/router-compat";
 import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 import { toast } from "sonner";
 
+interface EngineConfig {
+  nlp: boolean;
+  cv: boolean;
+  contentGen: boolean;
+  predictive: boolean;
+  recommendations: boolean;
+  autoRetrain: boolean;
+  modelType: string;
+  temperature: number;
+  maxTokens: number;
+  fallbackModel: string;
+  retrainFreq: string;
+  retentionDays: string;
+}
 
+interface AiSettingsResponse {
+  geminiModel?: string;
+  claudeModel?: string;
+  engineConfig?: Partial<EngineConfig>;
+  data?: AiSettingsResponse;
+}
+
+const DEFAULT_CONFIG: EngineConfig = {
+  nlp: true,
+  cv: true,
+  contentGen: false,
+  predictive: true,
+  recommendations: true,
+  autoRetrain: false,
+  modelType: "gemini-1.5-pro",
+  temperature: 0.7,
+  maxTokens: 4096,
+  fallbackModel: "claude-3-5-sonnet-20240620",
+  retrainFreq: "Weekly",
+  retentionDays: "90",
+};
 
 export default function AIConfigurationPage() {
+  const qc = useQueryClient();
   const [activeTab, setActiveTab] = useState<"general" | "models" | "training" | "permissions">("general");
-  const [isScanning, setIsScanning] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const [draft, setDraft] = useState<Partial<EngineConfig>>({});
 
-  // Switch states
-  const [nlp, setNlp] = useState(true);
-  const [cv, setCv] = useState(true);
-  const [contentGen, setContentGen] = useState(false);
-  const [predictive, setPredictive] = useState(true);
-  const [recommendations, setRecommendations] = useState(true);
-  const [autoRetrain, setAutoRetrain] = useState(false);
+  const { data: settingsResp, isLoading } = useQuery<AiSettingsResponse>({
+    queryKey: ["ai-engine-configuration"],
+    queryFn: async () => {
+      const res = await api.get<AiSettingsResponse>("/api/ai/settings");
+      return res?.data || res || {};
+    },
+  });
 
-  // Model settings
-  const [modelType, setModelType] = useState("gemini-1.5-pro");
-  const [temperature, setTemperature] = useState(0.7);
-  const [maxTokens, setMaxTokens] = useState(4096);
-  const [fallbackModel, setFallbackModel] = useState("claude-3-5-sonnet");
-
-  // Training settings
-  const [retrainFreq, setRetrainFreq] = useState("Weekly");
-  const [retentionDays, setRetentionDays] = useState("90");
-
-  const handleRunScan = () => {
-    setIsScanning(true);
-    toast.info("Running AI System Diagnostics...");
-    setTimeout(() => {
-      setIsScanning(false);
-      toast.success("AI Diagnostics Complete: All 4 models and API keys operational.");
-    }, 1000);
+  const serverCfg = settingsResp?.engineConfig || {};
+  const config: EngineConfig = {
+    nlp: draft.nlp ?? serverCfg.nlp ?? DEFAULT_CONFIG.nlp,
+    cv: draft.cv ?? serverCfg.cv ?? DEFAULT_CONFIG.cv,
+    contentGen: draft.contentGen ?? serverCfg.contentGen ?? DEFAULT_CONFIG.contentGen,
+    predictive: draft.predictive ?? serverCfg.predictive ?? DEFAULT_CONFIG.predictive,
+    recommendations: draft.recommendations ?? serverCfg.recommendations ?? DEFAULT_CONFIG.recommendations,
+    autoRetrain: draft.autoRetrain ?? serverCfg.autoRetrain ?? DEFAULT_CONFIG.autoRetrain,
+    modelType: draft.modelType ?? serverCfg.modelType ?? settingsResp?.geminiModel ?? DEFAULT_CONFIG.modelType,
+    temperature: draft.temperature ?? serverCfg.temperature ?? DEFAULT_CONFIG.temperature,
+    maxTokens: draft.maxTokens ?? serverCfg.maxTokens ?? DEFAULT_CONFIG.maxTokens,
+    fallbackModel: draft.fallbackModel ?? serverCfg.fallbackModel ?? settingsResp?.claudeModel ?? DEFAULT_CONFIG.fallbackModel,
+    retrainFreq: draft.retrainFreq ?? serverCfg.retrainFreq ?? DEFAULT_CONFIG.retrainFreq,
+    retentionDays: draft.retentionDays ?? serverCfg.retentionDays ?? DEFAULT_CONFIG.retentionDays,
   };
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSaving(true);
-    setTimeout(() => {
-      setIsSaving(false);
-      toast.success("AI configuration saved successfully.");
-    }, 600);
-  };
+  const diagnosticsMutation = useMutation({
+    mutationFn: async () =>
+      api.post<{ message?: string }>("/api/addons/ai-assistant/settings/test", { model: config.modelType }),
+    onSuccess: (res) => {
+      toast.success(res?.message || `AI Diagnostics Complete: ${config.modelType} operational.`);
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "AI connection test failed.");
+    },
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const merged = {
+        ...(settingsResp || {}),
+        geminiModel: config.modelType,
+        claudeModel: config.fallbackModel,
+        engineConfig: config,
+      };
+      return api.post("/api/ai/settings", merged);
+    },
+    onSuccess: () => {
+      toast.success("AI configuration saved to database.");
+      setDraft({});
+      qc.invalidateQueries({ queryKey: ["ai-engine-configuration"] });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "Failed to save AI configuration.");
+    },
+  });
+
+  const isScanning = diagnosticsMutation.isPending;
+  const isSaving = saveMutation.isPending || isLoading;
 
   return (
     <div className="space-y-4">
-      {/* ── Page Header / Breadcrumb (Master HRMS Standard) ── */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-1 border-b border-border-color">
         <div>
           <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-0.5">AI Engine Configuration</h1>
           <div className="flex items-center gap-1.5 text-xs text-default">
-            <Link to="/hrm-dashboard" className="hover:text-primary">Dashboard</Link>
+            <Link to="/hr/dashboard" className="hover:text-primary">Dashboard</Link>
             <i className="ph ph-caret-right text-[10px]"></i>
             <span className="text-gray-900 dark:text-gray-100 font-medium">Enterprise Intelligence Suite</span>
           </div>
@@ -62,7 +121,7 @@ export default function AIConfigurationPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={handleRunScan}
+            onClick={() => diagnosticsMutation.mutate()}
             disabled={isScanning}
             className="px-3 py-1.5 text-xs font-semibold rounded-md border border-border-color bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-700 cursor-pointer flex items-center gap-1.5 shadow-xs"
           >
@@ -72,7 +131,6 @@ export default function AIConfigurationPage() {
         </div>
       </div>
 
-      {/* ── Tabs (matching ui/general-settings.html line 1274) ── */}
       <div className="inline-flex items-center gap-1 border border-border-color rounded-md p-1 bg-white dark:bg-slate-900 flex-wrap text-xs font-semibold">
         <button
           type="button"
@@ -120,9 +178,14 @@ export default function AIConfigurationPage() {
         </button>
       </div>
 
-      {/* ── Content Card ── */}
       <div className="bg-white dark:bg-slate-900 border border-border-color rounded-md p-5">
-        <form onSubmit={handleSave} className="space-y-6">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveMutation.mutate();
+          }}
+          className="space-y-6"
+        >
           {activeTab === "general" && (
             <div className="space-y-4">
               <div className="border-b border-border-color pb-3">
@@ -138,8 +201,8 @@ export default function AIConfigurationPage() {
                   </div>
                   <input
                     type="checkbox"
-                    checked={nlp}
-                    onChange={(e) => setNlp(e.target.checked)}
+                    checked={config.nlp}
+                    onChange={(e) => setDraft((p) => ({ ...p, nlp: e.target.checked }))}
                     className="size-4 rounded border-border-color text-primary focus:ring-0 cursor-pointer"
                   />
                 </div>
@@ -151,8 +214,8 @@ export default function AIConfigurationPage() {
                   </div>
                   <input
                     type="checkbox"
-                    checked={cv}
-                    onChange={(e) => setCv(e.target.checked)}
+                    checked={config.cv}
+                    onChange={(e) => setDraft((p) => ({ ...p, cv: e.target.checked }))}
                     className="size-4 rounded border-border-color text-primary focus:ring-0 cursor-pointer"
                   />
                 </div>
@@ -164,8 +227,8 @@ export default function AIConfigurationPage() {
                   </div>
                   <input
                     type="checkbox"
-                    checked={contentGen}
-                    onChange={(e) => setContentGen(e.target.checked)}
+                    checked={config.contentGen}
+                    onChange={(e) => setDraft((p) => ({ ...p, contentGen: e.target.checked }))}
                     className="size-4 rounded border-border-color text-primary focus:ring-0 cursor-pointer"
                   />
                 </div>
@@ -177,8 +240,8 @@ export default function AIConfigurationPage() {
                   </div>
                   <input
                     type="checkbox"
-                    checked={predictive}
-                    onChange={(e) => setPredictive(e.target.checked)}
+                    checked={config.predictive}
+                    onChange={(e) => setDraft((p) => ({ ...p, predictive: e.target.checked }))}
                     className="size-4 rounded border-border-color text-primary focus:ring-0 cursor-pointer"
                   />
                 </div>
@@ -190,8 +253,8 @@ export default function AIConfigurationPage() {
                   </div>
                   <input
                     type="checkbox"
-                    checked={recommendations}
-                    onChange={(e) => setRecommendations(e.target.checked)}
+                    checked={config.recommendations}
+                    onChange={(e) => setDraft((p) => ({ ...p, recommendations: e.target.checked }))}
                     className="size-4 rounded border-border-color text-primary focus:ring-0 cursor-pointer"
                   />
                 </div>
@@ -210,25 +273,25 @@ export default function AIConfigurationPage() {
                 <div>
                   <label className="font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Primary LLM Provider</label>
                   <select
-                    value={modelType}
-                    onChange={(e) => setModelType(e.target.value)}
+                    value={config.modelType}
+                    onChange={(e) => setDraft((p) => ({ ...p, modelType: e.target.value }))}
                     className="w-full px-3 py-2 border border-border-color rounded-md bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-primary"
                   >
                     <option value="gemini-1.5-pro">Google Gemini 1.5 Pro</option>
-                    <option value="claude-3-5-sonnet">Anthropic Claude 3.5 Sonnet</option>
+                    <option value="claude-3-5-sonnet-20240620">Anthropic Claude 3.5 Sonnet</option>
                     <option value="gpt-4o">OpenAI GPT-4o</option>
-                    <option value="local-deepseek">Self-Hosted DeepSeek R1</option>
+                    <option value="llama3-70b-8192">Groq Llama 3 70B</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Failover Provider</label>
                   <select
-                    value={fallbackModel}
-                    onChange={(e) => setFallbackModel(e.target.value)}
+                    value={config.fallbackModel}
+                    onChange={(e) => setDraft((p) => ({ ...p, fallbackModel: e.target.value }))}
                     className="w-full px-3 py-2 border border-border-color rounded-md bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-primary"
                   >
-                    <option value="claude-3-5-sonnet">Anthropic Claude 3.5 Sonnet</option>
+                    <option value="claude-3-5-sonnet-20240620">Anthropic Claude 3.5 Sonnet</option>
                     <option value="gemini-1.5-pro">Google Gemini 1.5 Pro</option>
                     <option value="gpt-4o">OpenAI GPT-4o</option>
                   </select>
@@ -236,15 +299,15 @@ export default function AIConfigurationPage() {
 
                 <div>
                   <label className="font-semibold text-gray-900 dark:text-gray-100 mb-1 block">
-                    Sampling Temperature ({temperature})
+                    Sampling Temperature ({config.temperature})
                   </label>
                   <input
                     type="range"
                     min="0"
                     max="1"
                     step="0.05"
-                    value={temperature}
-                    onChange={(e) => setTemperature(parseFloat(e.target.value))}
+                    value={config.temperature}
+                    onChange={(e) => setDraft((p) => ({ ...p, temperature: parseFloat(e.target.value) }))}
                     className="w-full"
                   />
                   <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
@@ -257,8 +320,8 @@ export default function AIConfigurationPage() {
                   <label className="font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Max Context Window Tokens</label>
                   <input
                     type="number"
-                    value={maxTokens}
-                    onChange={(e) => setMaxTokens(parseInt(e.target.value) || 2048)}
+                    value={config.maxTokens}
+                    onChange={(e) => setDraft((p) => ({ ...p, maxTokens: parseInt(e.target.value, 10) || 2048 }))}
                     className="w-full px-3 py-2 border border-border-color rounded-md bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-primary"
                   />
                 </div>
@@ -277,8 +340,8 @@ export default function AIConfigurationPage() {
                 <div>
                   <label className="font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Vector Re-indexing Schedule</label>
                   <select
-                    value={retrainFreq}
-                    onChange={(e) => setRetrainFreq(e.target.value)}
+                    value={config.retrainFreq}
+                    onChange={(e) => setDraft((p) => ({ ...p, retrainFreq: e.target.value }))}
                     className="w-full px-3 py-2 border border-border-color rounded-md bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-primary"
                   >
                     <option value="Daily">Daily at 02:00 AM UTC</option>
@@ -291,8 +354,8 @@ export default function AIConfigurationPage() {
                 <div>
                   <label className="font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Chat &amp; Inference Retention (Days)</label>
                   <select
-                    value={retentionDays}
-                    onChange={(e) => setRetentionDays(e.target.value)}
+                    value={config.retentionDays}
+                    onChange={(e) => setDraft((p) => ({ ...p, retentionDays: e.target.value }))}
                     className="w-full px-3 py-2 border border-border-color rounded-md bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-primary"
                   >
                     <option value="30">30 Days</option>
@@ -311,8 +374,8 @@ export default function AIConfigurationPage() {
                   </div>
                   <input
                     type="checkbox"
-                    checked={autoRetrain}
-                    onChange={(e) => setAutoRetrain(e.target.checked)}
+                    checked={config.autoRetrain}
+                    onChange={(e) => setDraft((p) => ({ ...p, autoRetrain: e.target.checked }))}
                     className="size-4 rounded border-border-color text-primary focus:ring-0 cursor-pointer"
                   />
                 </div>
@@ -358,7 +421,10 @@ export default function AIConfigurationPage() {
           <div className="flex justify-end gap-2 pt-4 border-t border-border-color">
             <button
               type="button"
-              onClick={() => toast.info("Reset to default configuration.")}
+              onClick={() => {
+                setDraft(DEFAULT_CONFIG);
+                toast.info("Default values staged. Click Save Configuration to persist.");
+              }}
               className="px-3 py-1.5 text-xs font-semibold rounded-md border border-border-color bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 hover:bg-light cursor-pointer"
             >
               Reset Defaults

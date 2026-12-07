@@ -518,6 +518,299 @@ const HRM_RESOURCE_ACTIONS: Array<{
       { action: "delete", name: "Delete Company Policies" },
     ],
   },
+  // ─── Extended Ordered HRM Function Modules ───────────────────────────────
+  {
+    resource: "approvals",
+    actions: [
+      { action: "manage", name: "Manage Approvals Center" },
+      { action: "view", name: "View Approvals Center" },
+      { action: "approve", name: "Approve Workflow Requests" },
+    ],
+  },
+  {
+    resource: "workforce-planning",
+    actions: [
+      { action: "manage", name: "Manage Workforce Planning" },
+      { action: "view", name: "View Workforce Planning" },
+      { action: "create", name: "Create Positions & Headcount Plans" },
+      { action: "edit", name: "Edit Positions & Headcount Plans" },
+      { action: "delete", name: "Delete Positions" },
+    ],
+  },
+  {
+    resource: "suggestions",
+    actions: [
+      { action: "manage", name: "Manage Employee Suggestions" },
+      { action: "view", name: "View Employee Suggestions" },
+      { action: "create", name: "Submit Suggestions" },
+      { action: "edit", name: "Respond / Update Suggestions" },
+    ],
+  },
+  {
+    resource: "timesheets",
+    actions: [
+      { action: "manage", name: "Manage Timesheets" },
+      { action: "view", name: "View Timesheets" },
+      { action: "create", name: "Log Timesheet Entries" },
+      { action: "approve", name: "Approve Timesheets" },
+    ],
+  },
+  {
+    resource: "attendance-regularizations",
+    actions: [
+      { action: "manage", name: "Manage Regularizations" },
+      { action: "view", name: "View Regularization Requests" },
+      { action: "create", name: "Submit Regularization" },
+      { action: "approve", name: "Approve / Reject Regularizations" },
+    ],
+  },
+  {
+    resource: "shift-swaps",
+    actions: [
+      { action: "manage", name: "Manage Shift Swaps" },
+      { action: "view", name: "View Shift Swaps" },
+      { action: "approve", name: "Approve Shift Swaps" },
+    ],
+  },
+  {
+    resource: "attendance-policies",
+    actions: [
+      { action: "manage", name: "Manage Attendance Policies" },
+      { action: "view", name: "View Attendance Policies" },
+      { action: "edit", name: "Edit Attendance Policies" },
+    ],
+  },
+  {
+    resource: "biometric",
+    actions: [
+      { action: "manage", name: "Manage Biometric Devices & Sync" },
+      { action: "view", name: "View Biometric Logs & Devices" },
+    ],
+  },
+  {
+    resource: "leave-policies",
+    actions: [
+      { action: "manage", name: "Manage Leave Policies" },
+      { action: "view", name: "View Leave Policies" },
+      { action: "edit", name: "Edit Leave Policies" },
+    ],
+  },
+  {
+    resource: "recruitment",
+    actions: [
+      { action: "manage", name: "Manage Recruitment (ATS)" },
+      { action: "view", name: "View Jobs, Candidates & Interviews" },
+      { action: "create", name: "Create Job Postings & Candidates" },
+      { action: "edit", name: "Edit Recruitment Pipeline" },
+      { action: "approve", name: "Approve Job Offers" },
+      { action: "delete", name: "Delete Recruitment Records" },
+    ],
+  },
+  {
+    resource: "onboarding",
+    actions: [
+      { action: "manage", name: "Manage Onboarding & Preboarding" },
+      { action: "view", name: "View Onboarding Checklists" },
+      { action: "create", name: "Create Onboarding Workflows" },
+      { action: "edit", name: "Update Onboarding Verification" },
+    ],
+  },
+  {
+    resource: "trips",
+    actions: [
+      { action: "manage", name: "Manage Business Trips & Expenses" },
+      { action: "view", name: "View Business Trips" },
+      { action: "create", name: "Create Business Trips" },
+      { action: "approve", name: "Approve Trip Expenses" },
+    ],
+  },
+  {
+    resource: "performance",
+    actions: [
+      { action: "manage", name: "Manage Performance & OKRs" },
+      { action: "view", name: "View Appraisals, Goals & Reviews" },
+      { action: "create", name: "Create Goals & Reviews" },
+      { action: "edit", name: "Conduct Appraisals & PIPs" },
+      { action: "approve", name: "Approve Final Appraisals" },
+    ],
+  },
+  {
+    resource: "training",
+    actions: [
+      { action: "manage", name: "Manage Training & LMS" },
+      { action: "view", name: "View Programs, Sessions & Certifications" },
+      { action: "create", name: "Create Training Programs & Sessions" },
+      { action: "edit", name: "Edit Trainings & Enrollments" },
+    ],
+  },
+  {
+    resource: "engagement",
+    actions: [
+      { action: "manage", name: "Manage Engagement, eNPS & Kudos" },
+      { action: "view", name: "View Engagement & Surveys" },
+      { action: "create", name: "Create Surveys & Recognitions" },
+    ],
+  },
+  {
+    resource: "benefits",
+    actions: [
+      { action: "manage", name: "Manage Benefits, Insurance & ESOPs" },
+      { action: "view", name: "View Employee Benefits" },
+      { action: "create", name: "Enroll / Create Benefits" },
+      { action: "edit", name: "Update Benefit Plans" },
+    ],
+  },
+  {
+    resource: "compliance",
+    actions: [
+      { action: "manage", name: "Manage POSH & Statutory Compliance" },
+      { action: "view", name: "View Statutory Registers & CLRA" },
+      { action: "edit", name: "Update Compliance Records" },
+    ],
+  },
+  {
+    resource: "plant-operations",
+    actions: [
+      { action: "manage", name: "Manage Plant Gate, Canteen & PPE" },
+      { action: "view", name: "View Plant Operations" },
+      { action: "edit", name: "Update Plant Logs" },
+    ],
+  },
+  {
+    resource: "assets",
+    actions: [
+      { action: "manage", name: "Manage Assets Register & Types" },
+      { action: "view", name: "View Assets & Depreciation" },
+      { action: "create", name: "Add / Assign Assets" },
+      { action: "edit", name: "Edit Asset Lifecycle" },
+      { action: "approve", name: "Approve Asset Maintenance Requests" },
+      { action: "delete", name: "Retire / Delete Assets" },
+    ],
+  },
+  {
+    resource: "meetings",
+    actions: [
+      { action: "manage", name: "Manage Meetings, Rooms & Types" },
+      { action: "view", name: "View Meetings & Action Items" },
+      { action: "create", name: "Schedule Meetings" },
+      { action: "edit", name: "Edit Meetings" },
+    ],
+  },
+  {
+    resource: "contracts",
+    actions: [
+      { action: "manage", name: "Manage Contracts & Templates" },
+      { action: "view", name: "View Employee Contracts" },
+      { action: "create", name: "Create Contracts & Templates" },
+      { action: "edit", name: "Edit Contracts" },
+    ],
+  },
+  {
+    resource: "communications",
+    actions: [
+      { action: "manage", name: "Manage WhatsApp Bot & Channels" },
+      { action: "view", name: "View HR Communications" },
+    ],
+  },
+  {
+    resource: "reports",
+    actions: [
+      { action: "manage", name: "Manage HR Reports" },
+      { action: "view", name: "View HR & Statutory Reports" },
+      { action: "export", name: "Export HR Reports" },
+    ],
+  },
+  {
+    resource: "analytics",
+    actions: [
+      { action: "manage", name: "Manage People Analytics & AI Agents" },
+      { action: "view", name: "View People Analytics & AI Copilot" },
+    ],
+  },
+  {
+    resource: "hr-settings",
+    actions: [
+      { action: "manage", name: "Manage HR Settings & Reminders" },
+      { action: "view", name: "View HR Settings" },
+      { action: "edit", name: "Update HR Configuration" },
+    ],
+  },
+];
+
+/** Tenant Administration & Workspace Governance Function Permissions */
+export const TENANT_GENERAL_PERMISSION_SEEDS: PermissionSeedDef[] = [
+  {
+    code: "tenant.dashboard.view",
+    module: "General",
+    resource: "tenant-dashboard",
+    action: "view",
+    name: "View Tenant Command Center",
+    description: "Access tenant workspace overview dashboard & metrics",
+  },
+  {
+    code: "tenant.users.manage",
+    module: "General",
+    resource: "tenant-users",
+    action: "manage",
+    name: "Manage Workspace Users & Invites",
+    description: "Invite, edit, suspend, and assign roles to workspace users",
+  },
+  {
+    code: "tenant.roles.manage",
+    module: "General",
+    resource: "tenant-roles",
+    action: "manage",
+    name: "Manage Roles & Permission Matrix",
+    description: "Create, configure, and map function permissions across workspace roles",
+  },
+  {
+    code: "tenant.modules.manage",
+    module: "General",
+    resource: "tenant-modules",
+    action: "manage",
+    name: "Manage Modules & Add-ons",
+    description: "Enable or disable core modules and marketplace add-ons",
+  },
+  {
+    code: "tenant.billing.manage",
+    module: "General",
+    resource: "tenant-billing",
+    action: "manage",
+    name: "Manage Subscription & Billing",
+    description: "View invoices, manage seats, and upgrade subscription plans",
+  },
+  {
+    code: "tenant.integrations.manage",
+    module: "General",
+    resource: "tenant-integrations",
+    action: "manage",
+    name: "Manage Integrations & Storage",
+    description: "Configure webhooks, mail templates, storage, and third-party apps",
+  },
+  {
+    code: "tenant.settings.manage",
+    module: "General",
+    resource: "tenant-settings",
+    action: "manage",
+    name: "Manage Workspace & HRM Setup",
+    description: "Configure tenant branding, custom domain, onboarding, and letter templates",
+  },
+  {
+    code: "tenant.audit-logs.view",
+    module: "General",
+    resource: "tenant-audit",
+    action: "view",
+    name: "View Security Audit Logs & Backups",
+    description: "Inspect tenant audit trail and backup/export archives",
+  },
+  {
+    code: "tenant.support.manage",
+    module: "General",
+    resource: "tenant-support",
+    action: "manage",
+    name: "Manage Priority Support Tickets",
+    description: "Submit and track tenant support requests",
+  },
 ];
 
 /** Tenant-only resources explicitly skipped from HR Role defaults */
@@ -540,15 +833,47 @@ export const HR_DEFAULT_PERMISSION_CODES: string[] = HRM_PERMISSION_SEEDS.filter
 
 let seededOnce = false;
 
-/** Idempotently ensure all HRM permissions exist in PostgreSQL `permissions` table */
+/** Idempotently ensure all HRM and Tenant General permissions exist in PostgreSQL `permissions` table, and backfill newly introduced HR defaults onto existing HR roles */
 export async function ensureHrmPermissionsSeeded(): Promise<void> {
   if (seededOnce) return;
   try {
+    const existingRows = await prisma.permission.findMany({ select: { code: true } });
+    const existingCodes = new Set(existingRows.map((p) => p.code));
+    const newlyIntroducedHrCodes = HR_DEFAULT_PERMISSION_CODES.filter((c) => !existingCodes.has(c));
+
     const erpPermissions = getAllPermissionDefinitions();
     await prisma.permission.createMany({
-      data: [...HRM_PERMISSION_SEEDS, ...erpPermissions],
+      data: [...HRM_PERMISSION_SEEDS, ...TENANT_GENERAL_PERMISSION_SEEDS, ...erpPermissions],
       skipDuplicates: true,
     });
+
+    if (newlyIntroducedHrCodes.length > 0) {
+      const [hrRoles, newPermRows] = await Promise.all([
+        prisma.workspaceRole.findMany({
+          where: {
+            OR: [
+              { name: { equals: "HR", mode: "insensitive" } },
+              { name: { equals: "HR Admin", mode: "insensitive" } },
+              { name: { equals: "HR Manager", mode: "insensitive" } },
+            ],
+          },
+          select: { id: true },
+        }),
+        prisma.permission.findMany({
+          where: { code: { in: newlyIntroducedHrCodes } },
+          select: { id: true },
+        }),
+      ]);
+      for (const role of hrRoles) {
+        if (newPermRows.length > 0) {
+          await prisma.rolePermission.createMany({
+            data: newPermRows.map((p) => ({ roleId: role.id, permissionId: p.id })),
+            skipDuplicates: true,
+          });
+        }
+      }
+    }
+
     seededOnce = true;
   } catch (err) {
     console.warn("[HRM Permissions] Seed skipped/warning:", (err as any)?.message);

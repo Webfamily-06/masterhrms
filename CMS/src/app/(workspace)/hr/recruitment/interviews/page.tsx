@@ -335,7 +335,10 @@ export default function HrInterviewsPage() {
             : "Schedule and manage candidate interviews."
         }
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button asChild variant="outline" size="sm" className="gap-1.5">
+              <Link href="/hr/recruitment/interview-rounds">Rounds &amp; Types</Link>
+            </Button>
             <Button
               type="button"
               variant="primary"

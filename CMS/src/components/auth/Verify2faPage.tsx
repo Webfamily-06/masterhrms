@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, setToken } from '@/src/lib/api';
+import { sealPqcAuthPayload } from '@/src/lib/pqc-client';
 import { resolveTenantSubdomainOrigin, isTenantSubdomainReachable } from '@/src/lib/platform-domain';
 import { toast } from 'sonner';
 import {
@@ -157,10 +158,12 @@ function Verify2faContent() {
     setErrorMessage('');
 
     try {
-      const res = await api.post('/auth/2fa/verify-login', {
+      const mfaPayload = {
         mfaToken,
         code: cleanCode,
-      });
+      };
+      const { pqcEnvelope } = await sealPqcAuthPayload(mfaPayload);
+      const res = await api.post('/auth/2fa/verify-login', pqcEnvelope ? { pqcEnvelope } : mfaPayload);
 
       if (res.token) {
         sessionStorage.removeItem('mfa_temp_token');
@@ -168,7 +171,7 @@ function Verify2faContent() {
         sessionStorage.removeItem('mfa_is_setup');
         sessionStorage.removeItem('mfa_method');
 
-        setToken(res.token);
+        setToken(res.token, res.pqcProof);
         qc.invalidateQueries({ queryKey: ['current-session-user'] });
         toast.success('Two-factor verification confirmed! Signing in...');
 

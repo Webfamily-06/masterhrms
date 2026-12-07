@@ -13,7 +13,7 @@ import { rawPrisma as prisma } from "../prisma";
 import { requireAuth, requireSuperAdmin, AuthRequest, invalidateAuthCache } from "../middleware/auth";
 import { generateToken } from "../lib/jwt";
 import { z } from "zod";
-import bcrypt from "bcryptjs";
+import { hashPasswordQueued } from "../lib/password-worker-pool";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
@@ -1421,7 +1421,7 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
       const existingUser = await tx.user.findUnique({ where: { email: ownerEmail } });
       let createdOwnerUser: any = null;
       if (!existingUser) {
-        const passwordHash = await bcrypt.hash(generatedPassword, 10);
+        const passwordHash = await hashPasswordQueued(generatedPassword);
         const ownerUser = await tx.user.create({
           data: {
             email: ownerEmail,
@@ -1700,7 +1700,7 @@ superRouter.post("/tenants/:id/reset-password", requireAuth, requireSuperAdmin, 
     }
 
     const newPassword = body.password || `TempPass#${Math.random().toString(36).slice(2, 8)}!`;
-    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const passwordHash = await hashPasswordQueued(newPassword);
 
     if (targetUser) {
       await prisma.user.update({
@@ -1954,7 +1954,7 @@ superRouter.post("/users", requireAuth, requireSuperAdmin, async (req: AuthReque
       String(fullName || "").trim() ||
       `${String(firstName || "").trim()} ${String(lastName || "").trim()}`.trim() ||
       cleanEmail.split("@")[0];
-    const passwordHash = await bcrypt.hash(rawPassword, 10);
+    const passwordHash = await hashPasswordQueued(rawPassword);
 
     const created = await prisma.$transaction(async (tx: any) => {
       const user = await tx.user.create({
@@ -6292,7 +6292,7 @@ superRouter.put(["/users/:id/reset-password", "/users/:id/password"], requireAut
       return res.status(404).json({ error: "User account not found." });
     }
 
-    const passwordHash = await bcrypt.hash(body.password, 10);
+    const passwordHash = await hashPasswordQueued(body.password);
     await prisma.user.update({
       where: { id: user.id },
       data: { passwordHash },

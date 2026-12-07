@@ -1,7 +1,7 @@
 import { Link, useRouterState } from "@/lib/router-compat";
 import React, { useState, useEffect, Fragment, useMemo } from "react";
 import type { ProfileWithRoles } from "@/lib/session";
-import { isModuleAllowed, isWorkspaceAdminUser } from "@/lib/permissions";
+import { isModuleAllowed, isWorkspaceAdminUser, hasMappedManagementAccess, hasPermission } from "@/lib/permissions";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { useNavigationResolver } from "@/lib/navigation-resolver";
@@ -21,30 +21,43 @@ import { cn } from "@/lib/utils";
 
 const EMPLOYEE_SUBMENU_KEY_MAP: Record<string, string> = {
   "Todo & Tasks": "meTodo",
+  "My Tasks & Todo": "meTodo",
   Organization: "meOrg",
   "Organization Structure": "meOrg",
+  "Company & Holidays": "meOrg",
   Attendance: "meAttendance",
+  "My Attendance": "meAttendance",
   "Attendance & Time Management": "meAttendance",
   "Leave Management": "meLeave",
+  "My Leave": "meLeave",
   Recruitment: "meRecruitment",
+  "Internal Careers & Referrals": "meRecruitment",
   "Recruitment & Career": "meRecruitment",
   "Employee Lifecycle": "meLifecycle",
+  "My Career Journey": "meLifecycle",
   Performance: "mePerformance",
+  "My Performance": "mePerformance",
   "Performance Management": "mePerformance",
   Training: "meTraining",
+  "My Learning & Training": "meTraining",
   "Training & Development": "meTraining",
   Payroll: "mePayroll",
+  "My Pay & Tax": "mePayroll",
   "Payroll Management": "mePayroll",
   "Payroll & Finance": "mePayroll",
   Assets: "meAssets",
+  "My Assets": "meAssets",
   "Assets Management": "meAssets",
   Meetings: "meMeetings",
+  "My Meetings": "meMeetings",
   "Meetings & Collaboration": "meMeetings",
   Documents: "meDocs",
+  "My Documents": "meDocs",
   "Documents & Files": "meDocs",
   "Documents & Contracts": "meDocs",
   "Media Library": "meMedia",
   Projects: "meProjects",
+  "My Projects": "meProjects",
   Chat: "meChat",
 };
 
@@ -56,16 +69,30 @@ const HR_SUBMENU_KEY_MAP: Record<string, string> = {
   Attendance: "hrAttendance",
   "Leave Management": "hrLeave",
   "Additional HR Tools": "hrAdditional",
+  "Recruitment (ATS)": "hrRecruitment",
   Recruitment: "hrRecruitment",
   "Employee Lifecycle": "hrLifecycle",
+  "Performance & OKRs": "hrPerformance",
   Performance: "hrPerformance",
   "Performance Management": "hrPerformance",
+  "Training & LMS": "hrTraining",
   Training: "hrTraining",
   "Training & Development": "hrTraining",
+  "Engagement & Awards": "hrEngagement",
+  "Payroll Management": "hrPayroll",
   Payroll: "hrPayroll",
+  "Benefits & Compliance": "hrBenefits",
+  "Assets Management": "hrAssets",
   Assets: "hrAssets",
+  "Meetings & Video": "hrMeetings",
   Meetings: "hrMeetings",
+  "Documents & Contracts": "hrDocs",
   "Company Documents": "hrDocs",
+  "Media, Files & Bot": "hrMedia",
+  "HR Reports": "hrReports",
+  Employees: "hrEmployees",
+  "Profile Change Requests": "hrApprovals",
+  "Approvals Center": "hrApprovals",
   "Strategic Planning": "hrPlanning",
   Applications: "hrApps",
   Chat: "hrAppsChat",
@@ -119,6 +146,16 @@ const HR_ICON_MAP: Record<string, string> = {
   "Training & Development": "ph-graduation-cap",
 
   // 04. Finance & Assets
+  "Engagement & Awards": "ph-trophy",
+  "Payroll Management": "ph-money",
+  "Benefits & Compliance": "ph-shield-check",
+  "Assets Management": "ph-laptop",
+  "Meetings & Video": "ph-video-camera",
+  "Documents & Contracts": "ph-file-text",
+  "Media, Files & Bot": "ph-folders",
+  "HR Reports": "ph-chart-bar",
+  "Reports, Analytics & AI": "ph-chart-bar",
+  "HR & System Settings": "ph-gear",
   Payroll: "ph-receipt",
   Assets: "ph-hard-drive",
 
@@ -319,49 +356,33 @@ export function DreamsSidebar({
     if (currentPath.startsWith("/projects") || currentPath.startsWith("/addons/projects")) {
       setOpenMenus((p) => ({ ...p, hrProjects: true }));
     }
-    if (currentPath === "/me/organization/holidays" || currentPath === "/me/organization/announcements") {
+    if (currentPath.startsWith("/me/organization")) {
       setOpenMenus((p) => ({ ...p, meOrg: true }));
     }
-    if (
-      currentPath === "/me/attendance/records" ||
-      currentPath === "/me/attendance/timesheet" ||
-      currentPath === "/me/attendance/regularizations" ||
-      currentPath === "/me/attendance/shifts" ||
-      currentPath === "/me/attendance/policies"
-    ) {
+    if (currentPath.startsWith("/me/attendance")) {
       setOpenMenus((p) => ({ ...p, meAttendance: true }));
     }
-    if (
-      currentPath === "/me/leave/applications" ||
-      currentPath === "/me/leave/balance" ||
-      currentPath === "/me/leave/policies"
-    ) {
+    if (currentPath.startsWith("/me/leave")) {
       setOpenMenus((p) => ({ ...p, meLeave: true }));
     }
     if (currentPath.startsWith("/me/recruitment")) setOpenMenus((p) => ({ ...p, meRecruitment: true }));
     if (currentPath.startsWith("/me/lifecycle") || currentPath === "/me/awards") {
       setOpenMenus((p) => ({ ...p, meLifecycle: true }));
     }
-    if (currentPath.startsWith("/me/performance")) setOpenMenus((p) => ({ ...p, mePerformance: true }));
-    if (
-      currentPath === "/me/training/trainings" ||
-      currentPath === "/me/training/sessions" ||
-      currentPath === "/me/training/programs"
-    ) {
+    if (currentPath.startsWith("/me/performance") || currentPath === "/me/career-skills") {
+      setOpenMenus((p) => ({ ...p, mePerformance: true }));
+    }
+    if (currentPath.startsWith("/me/training")) {
       setOpenMenus((p) => ({ ...p, meTraining: true }));
     }
-    if (currentPath === "/me/payroll/payslips" || currentPath === "/me/payroll/salary") {
+    if (currentPath.startsWith("/me/payroll") || currentPath === "/me/benefits") {
       setOpenMenus((p) => ({ ...p, mePayroll: true }));
     }
-    if (currentPath === "/me/assets" || currentPath === "/me/assets/requests") {
+    if (currentPath.startsWith("/me/assets")) {
       setOpenMenus((p) => ({ ...p, meAssets: true }));
     }
     if (currentPath.startsWith("/me/meetings")) setOpenMenus((p) => ({ ...p, meMeetings: true }));
-    if (
-      currentPath === "/me/documents" ||
-      currentPath === "/me/documents/contracts" ||
-      currentPath === "/me/documents/acknowledgements"
-    ) {
+    if (currentPath.startsWith("/me/documents")) {
       setOpenMenus((p) => ({ ...p, meDocs: true }));
     }
     if (currentPath.startsWith("/hr/approvals") || currentPath.startsWith("/hr/requests/profile-changes")) setOpenMenus((p) => ({ ...p, hrApprovals: true }));
@@ -404,6 +425,25 @@ export function DreamsSidebar({
     if (currentPath === "/integrations" || currentPath === "/shopify") {
       setOpenMenus((p) => ({ ...p, ecommerce: true }));
     }
+    // Auto-expand active HR / Tenant-HR submenu for the current route
+    for (const section of hrSidebar) {
+      for (const item of section.children || []) {
+        if (item.children && item.children.length > 0) {
+          const matchesChild = item.children.some(
+            (c) =>
+              c.path &&
+              (currentPath === c.path ||
+                (c.path !== "/hr" && c.path !== "/hr/dashboard" && currentPath.startsWith(c.path + "/")))
+          );
+          if (matchesChild) {
+            const mKey =
+              HR_SUBMENU_KEY_MAP[item.label] ||
+              `hr_${item.label.toLowerCase().replace(/[^a-z0-9]/g, "_")}`;
+            setOpenMenus((p) => (p[mKey] ? p : { ...p, [mKey]: true }));
+          }
+        }
+      }
+    }
   }, [currentPath]);
 
   const userRoles = profile?.roles || [];
@@ -414,13 +454,15 @@ export function DreamsSidebar({
   const isTenantAdmin = normalizedRoles.some((r) =>
     ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r)
   ) || normalizedRoleName.includes("workspaceadmin") || normalizedRoleName.includes("tenantadmin") || normalizedRoleName.includes("organizationadmin") || normalizedRoleName === "admin" || normalizedRoleName.includes("owner");
-  const isHrAdmin = normalizedRoles.some((r) => ["hradmin", "hr", "hrmanager"].includes(r)) || roleName.includes("hr");
-  const isAdminOrSuper = isSuperAdmin || isTenantAdmin || isHrAdmin;
+  const isHrAdmin = normalizedRoles.some((r) => ["hradmin", "hr", "hrmanager", "hradministrator"].includes(r)) || normalizedRoleName === "hr" || normalizedRoleName.includes("hrmanager") || normalizedRoleName.includes("hradmin");
+  const hasManagementAccess = hasMappedManagementAccess(profile);
+  const isAdminOrSuper = isSuperAdmin || isTenantAdmin || isHrAdmin || hasManagementAccess;
   const isManager = normalizedRoles.includes("manager") || roleName.includes("manager");
-  const isClientOnly = normalizedRoles.includes("client") && !isTenantAdmin && !isHrAdmin && !isSuperAdmin;
+  const isClientOnly = normalizedRoles.includes("client") && !isTenantAdmin && !isHrAdmin && !isSuperAdmin && !hasManagementAccess;
   const isTenantAddonHrPath = isTenantAddonHrRoute(currentPath);
   const isHrRoute =
     (currentPath === "/hr" || currentPath.startsWith("/hr/")) &&
+    !(isTenantAdmin || isSuperAdmin) &&
     !(isTenantAddonHrPath && (isTenantAdmin || isSuperAdmin));
   const isTenantRoute = currentPath === "/tenant" || currentPath.startsWith("/tenant/");
   const isEmployeeRoute = currentPath === "/me" || currentPath.startsWith("/me/");
@@ -430,11 +472,13 @@ export function DreamsSidebar({
       !isTenantAdmin &&
       !isHrAdmin &&
       !isSuperAdmin &&
+      !hasManagementAccess &&
       !isHrRoute &&
       !isTenantRoute);
   const isHrView =
     !isEmployeeRoute &&
-    (isHrRoute || (!isTenantRoute && isHrAdmin && !isTenantAdmin && !isSuperAdmin && !isEmployeeOnly));
+    !(isTenantAdmin || isSuperAdmin) &&
+    (isHrRoute || (!isTenantRoute && (isHrAdmin || hasManagementAccess) && !isEmployeeOnly));
 
   const currentTenantSlug =
     profile?.tenant?.slug ||
@@ -476,6 +520,131 @@ export function DreamsSidebar({
       tenantId: currentTenantId,
     });
   }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, isEntitled, currentTenantSlug, currentTenantId, coreModulesList]);
+
+  const filteredTenantHrSidebar = useMemo(() => {
+    return filterHRSidebar(hrSidebar, {
+      isWorkspaceAdmin: isTenantAdmin || isSuperAdmin,
+      isSuperAdmin,
+      isHrAdmin,
+      permissions: profile?.permissions || [],
+      isAddonActive: (slug: string) => isEntitled(slug),
+      isCoreModuleActive: (coreKey: string) => isCoreActive(coreKey, [coreKey]),
+      tenantSlug: currentTenantSlug,
+      tenantId: currentTenantId,
+      forTenantPanel: true,
+    });
+  }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, isEntitled, currentTenantSlug, currentTenantId, coreModulesList]);
+
+  const renderHrMenuSections = (sections: HRMenuItem[], sectionPrefix: string) =>
+    sections.map((section) => {
+      const isAddonSection = section.label.toLowerCase().includes("add-on");
+      return (
+        <Fragment key={`${sectionPrefix}-${section.label}`}>
+          {isAddonSection ? (
+            <AddonSectionHeading label={section.label} tag="ADD-ONS" icon="ph-puzzle-piece" />
+          ) : (
+            <li className="menu-title">
+              <span>{section.label.toUpperCase()}</span>
+            </li>
+          )}
+          {section.children?.map((item) => {
+            if (item.children && item.children.length > 0) {
+              const menuKey =
+                HR_SUBMENU_KEY_MAP[item.label] ||
+                `hr_${item.label.toLowerCase().replace(/[^a-z0-9]/g, "_")}`;
+              const isOpen = openMenus[menuKey] ?? false;
+              const isSubActive = item.children.some(
+                (c) =>
+                  c.path &&
+                  (currentPath === c.path ||
+                    (c.path !== "/hr" &&
+                      c.path !== "/hr/dashboard" &&
+                      currentPath.startsWith(c.path + "/")))
+              );
+              const iconClass = item.icon || HR_ICON_MAP[item.label] || "ph-folder";
+
+              return (
+                <li key={`${sectionPrefix}-${item.label}`} className="submenu">
+                  <a
+                    href="#"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      toggleSubmenu(menuKey);
+                    }}
+                    className={cn("cursor-pointer", isOpen && "subdrop", isSubActive && "active")}
+                  >
+                    <i className={cn("ph-duotone", iconClass)}></i>
+                    <span>{item.label}</span>
+                    <span className="menu-arrow"></span>
+                  </a>
+                  <ul style={{ display: !isMini && isOpen ? "block" : "none" }}>
+                    {item.children.map((child) => {
+                      const currentPathClean = currentPath.split("?")[0];
+                      const hasExactChildMatch = Boolean(
+                        item.children?.some(
+                          (c) => c.path && (currentPathClean === c.path || currentPath === c.path)
+                        )
+                      );
+                      const isChildActive =
+                        child.path &&
+                        (currentPathClean === child.path ||
+                          currentPath === child.path ||
+                          (!hasExactChildMatch &&
+                            child.path !== "/hr" &&
+                            child.path !== "/hr/dashboard" &&
+                            currentPath.startsWith(child.path + "/")));
+                      return (
+                        <li key={child.path || child.label}>
+                          <Link
+                            to={child.path!}
+                            onClick={onCloseMobile}
+                            className={cn(isChildActive && "active")}
+                          >
+                            <span className="truncate flex-1">{child.label}</span>
+                            {!isAddonSection && child.addonSlug && (
+                              <span className="sidebar-addon-pill">Add-on</span>
+                            )}
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              );
+            }
+
+            const isActive =
+              item.path &&
+              (currentPath === item.path ||
+                (item.path !== "/hr" &&
+                  item.path !== "/hr/dashboard" &&
+                  currentPath.startsWith(item.path + "/")) ||
+                (item.label === "File Manager" &&
+                  (currentPath.startsWith("/apps/file-manager") ||
+                    currentPath === "/tenant/files" ||
+                    currentPath === "/me/files" ||
+                    currentPath === "/hr/files")));
+            const iconClass = item.icon || HR_ICON_MAP[item.label] || "ph-circle";
+
+            return (
+              <li key={item.path || item.label}>
+                <Link
+                  to={item.path!}
+                  onClick={onCloseMobile}
+                  className={cn(isActive && "active")}
+                >
+                  <i className={cn("ph-duotone", iconClass)}></i>
+                  <span>{item.label}</span>
+                  {!isAddonSection && item.addonSlug && (
+                    <span className="sidebar-addon-pill">Add-on</span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+        </Fragment>
+      );
+    });
 
   const hasDirectReports = Boolean(
     (profile as any)?.hasDirectReports ||
@@ -718,16 +887,6 @@ export function DreamsSidebar({
                   <span>AI API Credentials</span>
                 </Link>
               </li>
-              <li>
-                <Link
-                  to="/system-states"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/system-states" && "active")}
-                >
-                  <i className="ph-duotone ph-stack"></i>
-                  <span>System States Directory</span>
-                </Link>
-              </li>
             </ul>
           ) : isClientOnly ? (
             <ul>
@@ -943,123 +1102,7 @@ export function DreamsSidebar({
             </ul>
           ) : isHrView ? (
             <ul>
-              {filteredHrSidebar.map((section) => {
-                const isAddonSection = section.label.toLowerCase().includes("add-on");
-                return (
-                <Fragment key={section.label}>
-                  {isAddonSection ? (
-                    <AddonSectionHeading
-                      label={section.label}
-                      tag="ADD-ONS"
-                      icon="ph-puzzle-piece"
-                    />
-                  ) : (
-                    <li className="menu-title">
-                      <span>{section.label.toUpperCase()}</span>
-                    </li>
-                  )}
-                  {section.children?.map((item) => {
-                    if (item.children && item.children.length > 0) {
-                      const menuKey =
-                        HR_SUBMENU_KEY_MAP[item.label] ||
-                        `hr_${item.label.toLowerCase().replace(/[^a-z0-9]/g, "_")}`;
-                      const isOpen = openMenus[menuKey] ?? false;
-                      const isSubActive = item.children.some(
-                        (c) =>
-                          c.path &&
-                          (currentPath === c.path ||
-                            (c.path !== "/hr" &&
-                              c.path !== "/hr/dashboard" &&
-                              currentPath.startsWith(c.path + "/")))
-                      );
-                      const iconClass = item.icon || HR_ICON_MAP[item.label] || "ph-folder";
-
-                      return (
-                        <li key={item.label} className="submenu">
-                          <a
-                            href="#"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              toggleSubmenu(menuKey);
-                            }}
-                            className={cn(
-                              "cursor-pointer",
-                              isOpen && "subdrop",
-                              isSubActive && "active"
-                            )}
-                          >
-                            <i className={cn("ph-duotone", iconClass)}></i>
-                            <span>{item.label}</span>
-                            <span className="menu-arrow"></span>
-                          </a>
-                          <ul style={{ display: !isMini && isOpen ? "block" : "none" }}>
-                            {item.children.map((child) => {
-                              const currentPathClean = currentPath.split("?")[0];
-                              const hasExactChildMatch = Boolean(
-                                item.children?.some(
-                                  (c) => c.path && (currentPathClean === c.path || currentPath === c.path)
-                                )
-                              );
-                              const isChildActive =
-                                child.path &&
-                                (currentPathClean === child.path ||
-                                  currentPath === child.path ||
-                                  (!hasExactChildMatch &&
-                                    child.path !== "/hr" &&
-                                    child.path !== "/hr/dashboard" &&
-                                    currentPath.startsWith(child.path + "/")));
-                              return (
-                                <li key={child.path || child.label}>
-                                  <Link
-                                    to={child.path!}
-                                    onClick={onCloseMobile}
-                                    className={cn(isChildActive && "active")}
-                                  >
-                                    <span className="truncate flex-1">{child.label}</span>
-                                    {!isAddonSection && child.addonSlug && (
-                                      <span className="sidebar-addon-pill">Add-on</span>
-                                    )}
-                                  </Link>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </li>
-                      );
-                    }
-
-                    const isActive =
-                      item.path &&
-                      (currentPath === item.path ||
-                        (item.path !== "/hr" &&
-                          item.path !== "/hr/dashboard" &&
-                          currentPath.startsWith(item.path + "/")) ||
-                        (item.label === "File Manager" &&
-                          (currentPath.startsWith("/apps/file-manager") ||
-                            currentPath === "/tenant/files" ||
-                            currentPath === "/me/files" ||
-                            currentPath === "/hr/files")));
-                    const iconClass = item.icon || HR_ICON_MAP[item.label] || "ph-circle";
-
-                    return (
-                      <li key={item.path || item.label}>
-                        <Link
-                          to={item.path!}
-                          onClick={onCloseMobile}
-                          className={cn(isActive && "active")}
-                        >
-                          <i className={cn("ph-duotone", iconClass)}></i>
-                          <span>{item.label}</span>
-                          {!isAddonSection && item.addonSlug && (
-                            <span className="sidebar-addon-pill">Add-on</span>
-                          )}
-                        </Link>
-                      </li>
-                    );
-                  })}
-                </Fragment>
-                );
-              })}
+              {renderHrMenuSections(filteredHrSidebar, "hrpanel")}
             </ul>
           ) : (
             <ul>
@@ -1354,13 +1397,12 @@ export function DreamsSidebar({
                     openMenus.aiCenter && "subdrop",
                     [
                       "/ai",
-                      "/ai-attendance-insights",
-                      "/ai-payroll-forecast",
-                      "/ai-hiring-forecast",
-                      "/ai-team-performance-insights",
+                      "/addons/ai-assistant",
+                      "/hr/analytics/people-ai",
+                      "/hr/ai-agents",
                       "/ai-configuration",
                       "/ai-settings"
-                    ].includes(currentPath) && "active"
+                    ].some((p) => currentPath === p || currentPath.startsWith(p + "/")) && "active"
                   )}
                 >
                   <i className="ph-duotone ph-sparkle text-purple-600"></i>
@@ -1371,32 +1413,27 @@ export function DreamsSidebar({
                 <ul style={{ display: !isMini && openMenus.aiCenter ? "block" : "none" }}>
                   <li>
                     <Link to="/addons/ai-assistant/settings" onClick={onCloseMobile} className={cn(currentPath.startsWith("/addons/ai-assistant") && "active")}>
-                      AI Copilot & Hub
+                      AI Copilot &amp; Hub
                     </Link>
                   </li>
                   <li>
-                    <Link to="/ai-attendance-insights" onClick={onCloseMobile} className={cn(currentPath === "/ai-attendance-insights" && "active")}>
-                      AI Attendance Insights
+                    <Link to="/hr/analytics/people-ai" onClick={onCloseMobile} className={cn(currentPath === "/hr/analytics/people-ai" && "active")}>
+                      People Analytics &amp; AI
                     </Link>
                   </li>
                   <li>
-                    <Link to="/ai-payroll-forecast" onClick={onCloseMobile} className={cn(currentPath === "/ai-payroll-forecast" && "active")}>
-                      AI Payroll Forecast
+                    <Link to="/hr/ai-agents" onClick={onCloseMobile} className={cn(currentPath === "/hr/ai-agents" && "active")}>
+                      AI Agent Governance
                     </Link>
                   </li>
                   <li>
-                    <Link to="/ai-hiring-forecast" onClick={onCloseMobile} className={cn(currentPath === "/ai-hiring-forecast" && "active")}>
-                      AI Hiring Forecast
+                    <Link to="/ai-configuration" onClick={onCloseMobile} className={cn(currentPath === "/ai-configuration" && "active")}>
+                      AI Engine Configuration
                     </Link>
                   </li>
                   <li>
-                    <Link to="/ai-team-performance-insights" onClick={onCloseMobile} className={cn(currentPath === "/ai-team-performance-insights" && "active")}>
-                      AI Team Performance
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/ai-configuration" onClick={onCloseMobile} className={cn((currentPath === "/ai-configuration" || currentPath === "/ai-settings") && "active")}>
-                      AI Configuration
+                    <Link to="/ai-settings" onClick={onCloseMobile} className={cn(currentPath === "/ai-settings" && "active")}>
+                      AI API Credentials
                     </Link>
                   </li>
                 </ul>
@@ -1707,146 +1744,8 @@ export function DreamsSidebar({
               </>
               )}
 
-              {/* ===================== 6. HRM ===================== */}
-              <li className="menu-title">
-                <span>HRM</span>
-              </li>
-
-              {/* Leaves Submenu */}
-              <li className="submenu">
-                <a
-                  href="#"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    toggleSubmenu("hrmLeave");
-                  }}
-                  className={cn(
-                    "cursor-pointer",
-                    openMenus.hrmLeave && "subdrop",
-                    ["/leave", "/leave-types", "/leave-report"].some(
-                      (p) => currentPath === p || currentPath.startsWith(p + "/")
-                    ) && "active"
-                  )}
-                >
-                  <i className="ph-duotone ph-calendar-blank"></i>
-                  <span>Leaves</span>
-                  <span className="menu-arrow"></span>
-                </a>
-                <ul style={{ display: !isMini && openMenus.hrmLeave ? "block" : "none" }}>
-                  <li>
-                    <Link to="/leave" onClick={onCloseMobile} className={cn(currentPath === "/leave" && "active")}>
-                      Leaves
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/leave-types" onClick={onCloseMobile} className={cn(currentPath === "/leave-types" && "active")}>
-                      Leave Types
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/leave-report" onClick={onCloseMobile} className={cn(currentPath === "/leave-report" && "active")}>
-                      Leave Report
-                    </Link>
-                  </li>
-                </ul>
-              </li>
-
-              <li>
-                <Link to="/employees" onClick={onCloseMobile} className={cn(currentPath === "/employees" && "active")}>
-                  <i className="ph-duotone ph-users-three"></i>
-                  <span>Employees</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/departments" onClick={onCloseMobile} className={cn(currentPath === "/departments" && "active")}>
-                  <i className="ph-duotone ph-tree-structure"></i>
-                  <span>Departments</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/designations" onClick={onCloseMobile} className={cn(currentPath === "/designations" && "active")}>
-                  <i className="ph-duotone ph-identification-badge"></i>
-                  <span>Designations / Roles</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/attendance" onClick={onCloseMobile} className={cn(currentPath === "/attendance" && "active")}>
-                  <i className="ph-duotone ph-clock"></i>
-                  <span>Attendance</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/timesheets" onClick={onCloseMobile} className={cn(currentPath === "/timesheets" && "active")}>
-                  <i className="ph-duotone ph-timer"></i>
-                  <span>Timesheets</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/shifts" onClick={onCloseMobile} className={cn(currentPath === "/shifts" && "active")}>
-                  <i className="ph-duotone ph-arrows-clockwise"></i>
-                  <span>Shifts & Schedules</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/holidays" onClick={onCloseMobile} className={cn(currentPath === "/holidays" && "active")}>
-                  <i className="ph-duotone ph-calendar"></i>
-                  <span>Holidays</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/payroll" onClick={onCloseMobile} className={cn(currentPath === "/payroll" && "active")}>
-                  <i className="ph-duotone ph-receipt"></i>
-                  <span>Payroll</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/recruitment" onClick={onCloseMobile} className={cn(currentPath === "/recruitment" && "active")}>
-                  <i className="ph-duotone ph-user-plus"></i>
-                  <span>Recruitment</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/candidate-pipeline" onClick={onCloseMobile} className={cn(currentPath === "/candidate-pipeline" && "active")}>
-                  <i className="ph-duotone ph-funnel"></i>
-                  <span>Candidate Pipeline</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/interview-scheduler" onClick={onCloseMobile} className={cn(currentPath === "/interview-scheduler" && "active")}>
-                  <i className="ph-duotone ph-video-camera"></i>
-                  <span>Interview Scheduler</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/offer-management" onClick={onCloseMobile} className={cn(currentPath === "/offer-management" && "active")}>
-                  <i className="ph-duotone ph-file-check"></i>
-                  <span>Offer Management</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/sourcing-campaigns" onClick={onCloseMobile} className={cn(currentPath === "/sourcing-campaigns" && "active")}>
-                  <i className="ph-duotone ph-megaphone"></i>
-                  <span>Sourcing Campaigns</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/performance-appraisal" onClick={onCloseMobile} className={cn(currentPath === "/performance-appraisal" && "active")}>
-                  <i className="ph-duotone ph-trend-up"></i>
-                  <span>Performance & Appraisal</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/training" onClick={onCloseMobile} className={cn(currentPath === "/training" && "active")}>
-                  <i className="ph-duotone ph-graduation-cap"></i>
-                  <span>Training & Development</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/hr-analytics" onClick={onCloseMobile} className={cn(currentPath === "/hr-analytics" && "active")}>
-                  <i className="ph-duotone ph-chart-bar"></i>
-                  <span>HR Analytics</span>
-                </Link>
-              </li>
+              {/* ===================== 6. HRM (Mirrors HR Panel Canonical Order) ===================== */}
+              {renderHrMenuSections(filteredTenantHrSidebar, "tenanthr")}
 
               {/* ===================== 7. CRM (Entitled CRM plans only) ===================== */}
               {isCrmUnlocked && (
@@ -2062,12 +1961,6 @@ export function DreamsSidebar({
                   <span>Document Repository</span>
                 </Link>
               </li>
-              <li>
-                <Link to="/hr/documents" onClick={onCloseMobile} className={cn(currentPath === "/hr/documents" && "active")}>
-                  <i className="ph-duotone ph-file-text"></i>
-                  <span>Document Types & Library</span>
-                </Link>
-              </li>
 
               {/* ===================== 12. SUPPORT (Entitled Support plans only) ===================== */}
               {isSupportUnlocked && (
@@ -2184,10 +2077,10 @@ export function DreamsSidebar({
                 );
               })()}
 
-              {/* HR & Workforce Add-ons (Centralized in Tenant Panel) */}
+              {/* Standalone Strategic & Non-/hr Add-ons (avoiding duplicate /hr/* links) */}
               {(() => {
                 const hrAddonItems = TENANT_HR_ADDON_ITEMS.filter(
-                  (item) => !item.addonSlug || isEntitled(item.addonSlug)
+                  (item) => !item.path.startsWith("/hr/") && (!item.addonSlug || isEntitled(item.addonSlug))
                 );
                 if (!hrAddonItems.length) return null;
                 const anyActive = hrAddonItems.some(
@@ -2289,7 +2182,7 @@ export function DreamsSidebar({
               })()}
 
               {/* ===================== 14. TENANT ADMINISTRATION ===================== */}
-              {(isTenantAdmin || isSuperAdmin || currentPath.startsWith("/tenant")) && (
+              {(isTenantAdmin || isSuperAdmin || hasPermission("tenant.dashboard.view", profile) || currentPath.startsWith("/tenant")) && (
                 <>
                   <li className="menu-title">
                     <span>TENANT ADMINISTRATION</span>
@@ -2442,6 +2335,24 @@ export function DreamsSidebar({
                           className={cn(currentPath === "/tenant/audit-logs" && "active")}
                         >
                           Audit Logs
+                        </Link>
+                      </li>
+                      <li>
+                        <Link
+                          to="/tenant/onboarding"
+                          onClick={onCloseMobile}
+                          className={cn(currentPath === "/tenant/onboarding" && "active")}
+                        >
+                          Setup Checklist
+                        </Link>
+                      </li>
+                      <li>
+                        <Link
+                          to="/tenant/support"
+                          onClick={onCloseMobile}
+                          className={cn(currentPath === "/tenant/support" && "active")}
+                        >
+                          Priority Support
                         </Link>
                       </li>
                     </ul>

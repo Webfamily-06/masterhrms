@@ -282,16 +282,24 @@ export default function HrOffersPage() {
         title="Offers"
         description="Manage job offers sent to candidates."
         actions={
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            onClick={openCreate}
-            className="gap-1.5"
-          >
-            <i className="ph-bold ph-plus text-sm" />
-            Create Offer
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button asChild variant="outline" size="sm" className="gap-1.5">
+              <Link href="/hr/recruitment/offer-templates">
+                <i className="ph ph-file-text text-sm" />
+                Offer Templates
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={openCreate}
+              className="gap-1.5"
+            >
+              <i className="ph-bold ph-plus text-sm" />
+              Create Offer
+            </Button>
+          </div>
         }
       />
 

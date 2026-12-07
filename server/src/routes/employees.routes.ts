@@ -3,7 +3,7 @@ import { validateBody } from "../middleware/validate.middleware";
 import { lockWorkspaceCapacity } from "../services/workspace-policy.service";
 import { Router, Response } from "express";
 import crypto from "crypto";
-import bcrypt from "bcryptjs";
+import { hashPasswordQueued } from "../lib/password-worker-pool";
 import { prisma } from "../prisma";
 import { requireAuth, requirePermission, requireRole, AuthRequest, invalidateAuthCache } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
@@ -1120,7 +1120,7 @@ employeesRouter.post("/:id/set-password", requireAuth, requireHrEmployeeAdmin, a
       return res.status(404).json({ error: "Employee record not found in this workspace." });
     }
 
-    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const passwordHash = await hashPasswordQueued(newPassword);
     const email = employee.email.toLowerCase().trim();
 
     await prisma.$transaction(async (tx) => {

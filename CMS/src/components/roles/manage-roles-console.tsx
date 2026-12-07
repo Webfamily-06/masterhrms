@@ -76,6 +76,154 @@ const MODULE_TAB_ORDER = [
   "Support",
 ];
 
+/** Ordered functional domains inside the HRM tab (mirrors the Sidebar Menu hierarchy). */
+const HRM_FUNCTION_DOMAIN_ORDER: Array<{ title: string; resources: string[] }> = [
+  { title: "01. Overview & Approvals", resources: ["dashboard", "hrm", "approvals"] },
+  {
+    title: "02. Workforce & Organization Structure",
+    resources: [
+      "employees",
+      "workforce-planning",
+      "branches",
+      "departments",
+      "designations",
+      "holidays",
+      "holiday-types",
+      "announcements",
+      "announcement-categories",
+      "suggestions",
+      "employee-document-types",
+      "award-types",
+    ],
+  },
+  {
+    title: "03. Attendance & Shifts",
+    resources: [
+      "attendances",
+      "timesheets",
+      "attendance-regularizations",
+      "overtimes",
+      "shifts",
+      "shift-swaps",
+      "attendance-policies",
+      "biometric",
+    ],
+  },
+  {
+    title: "04. Leave Management",
+    resources: ["leave-applications", "leave-types", "leave-balance", "leave-policies"],
+  },
+  {
+    title: "05. Recruitment & Onboarding (ATS)",
+    resources: ["recruitment", "onboarding"],
+  },
+  {
+    title: "06. Employee Lifecycle",
+    resources: [
+      "awards",
+      "promotions",
+      "employee-transfers",
+      "trips",
+      "warnings",
+      "warning-types",
+      "complaints",
+      "complaint-types",
+      "resignations",
+      "terminations",
+      "termination-types",
+    ],
+  },
+  {
+    title: "07. Performance, Training & Engagement",
+    resources: ["performance", "training", "engagement"],
+  },
+  {
+    title: "08. Payroll, Compensation & Benefits",
+    resources: [
+      "payrolls",
+      "payslip",
+      "set-salary",
+      "allowances",
+      "allowance-types",
+      "deductions",
+      "deduction-types",
+      "loans",
+      "loan-types",
+      "benefits",
+      "payroll",
+    ],
+  },
+  {
+    title: "09. Compliance, Plant & Assets",
+    resources: ["compliance", "plant-operations", "assets"],
+  },
+  {
+    title: "10. Meetings, Documents & Contracts",
+    resources: [
+      "events",
+      "event-types",
+      "meetings",
+      "hrm-documents",
+      "document-categories",
+      "contracts",
+      "acknowledgments",
+      "documents",
+      "communications",
+    ],
+  },
+  {
+    title: "11. Reports, Analytics & HR Settings",
+    resources: ["reports", "analytics", "hr-settings", "company-policies", "sensitive"],
+  },
+  {
+    title: "12. Tenant-Only Governance",
+    resources: ["working-days", "ip-restricts"],
+  },
+];
+
+const GENERAL_RESOURCE_ORDER = [
+  "tenant-dashboard",
+  "tenant-users",
+  "tenant-roles",
+  "tenant-modules",
+  "tenant-billing",
+  "tenant-integrations",
+  "tenant-settings",
+  "tenant-audit",
+  "tenant-support",
+];
+
+function getHrmDomainTitle(resource: string): string {
+  const clean = String(resource || "").toLowerCase();
+  const domain = HRM_FUNCTION_DOMAIN_ORDER.find((d) => d.resources.includes(clean));
+  return domain ? domain.title : "13. Additional Functions";
+}
+
+function sortResourceEntries(tab: string, entries: Array<[string, PermissionCatalogItem[]]>) {
+  if (tab === "General") {
+    return [...entries].sort(([a], [b]) => {
+      const ia = GENERAL_RESOURCE_ORDER.indexOf(a);
+      const ib = GENERAL_RESOURCE_ORDER.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+  }
+  if (tab === "HRM") {
+    const flatOrder = HRM_FUNCTION_DOMAIN_ORDER.flatMap((d) => d.resources);
+    return [...entries].sort(([a], [b]) => {
+      const ia = flatOrder.indexOf(a);
+      const ib = flatOrder.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+  }
+  return entries;
+}
+
 function normalizeModuleLabel(rawModule: string): string {
   const m = String(rawModule || "General").trim();
   const lower = m.toLowerCase();
@@ -214,6 +362,7 @@ export function ManageRolesConsole() {
     onSuccess: () => {
       toast.success(editorMode === "edit" ? "Role permissions updated." : "Role created successfully.");
       queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
+      queryClient.invalidateQueries({ queryKey: ["current-profile"] });
       setEditorMode("closed");
       setEditingRoleId(null);
     },
@@ -239,6 +388,7 @@ export function ManageRolesConsole() {
     onSuccess: (res: any) => {
       toast.success(res?.message || "HR default permissions synced.");
       queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
+      queryClient.invalidateQueries({ queryKey: ["current-profile"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to sync HR defaults.");
@@ -327,11 +477,30 @@ export function ManageRolesConsole() {
     const currentModuleResources =
       permissionsByModule.get(effectiveTab) || new Map<string, PermissionCatalogItem[]>();
     const q = moduleSearch.trim().toLowerCase();
-    const visibleResourceEntries = Array.from(currentModuleResources.entries()).filter(([resKey, items]) => {
+    const rawEntries = Array.from(currentModuleResources.entries()).filter(([resKey, items]) => {
       if (!q) return true;
       if (effectiveTab.toLowerCase().includes(q) || resKey.toLowerCase().includes(q)) return true;
       return items.some((p) => p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q));
     });
+    const visibleResourceEntries = sortResourceEntries(effectiveTab, rawEntries);
+
+    const allTabCodes = visibleResourceEntries.flatMap(([, items]) => items.map((i) => i.code));
+    const viewOnlyTabCodes = visibleResourceEntries.flatMap(([, items]) =>
+      items.filter((i) => i.action === "view" || i.action === "view_all").map((i) => i.code)
+    );
+
+    const groupedDomainEntries: Array<{ domainTitle: string | null; entries: Array<[string, PermissionCatalogItem[]]> }> =
+      effectiveTab === "HRM"
+        ? (() => {
+            const groups = new Map<string, Array<[string, PermissionCatalogItem[]]>>();
+            for (const entry of visibleResourceEntries) {
+              const title = getHrmDomainTitle(entry[0]);
+              if (!groups.has(title)) groups.set(title, []);
+              groups.get(title)!.push(entry);
+            }
+            return Array.from(groups.entries()).map(([domainTitle, entries]) => ({ domainTitle, entries }));
+          })()
+        : [{ domainTitle: null, entries: visibleResourceEntries }];
 
     return (
       <div className="w-full space-y-5">
@@ -472,50 +641,135 @@ export function ManageRolesConsole() {
               </div>
             )}
 
-            {/* Permission Group Cards (3-Column Checkbox Matrix matching Screenshot 3) */}
-            <div className="space-y-3">
-              <p className="text-xs font-bold text-foreground">Permissions</p>
+            {/* Function-Based Permission Matrix (Ordered by Sidebar Domains) */}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-foreground">
+                  Function Permissions ({effectiveTab})
+                </p>
+                {allTabCodes.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {viewOnlyTabCodes.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        className="text-[11px]"
+                        onClick={() =>
+                          setSelectedCodes((prev) => {
+                            const next = new Set(prev);
+                            viewOnlyTabCodes.forEach((c) => next.add(c));
+                            return next;
+                          })
+                        }
+                      >
+                        Select View-Only
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="text-[11px]"
+                      onClick={() =>
+                        setSelectedCodes((prev) => {
+                          const next = new Set(prev);
+                          allTabCodes.forEach((c) => next.add(c));
+                          return next;
+                        })
+                      }
+                    >
+                      Select All in {effectiveTab}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="text-[11px] text-rose-600"
+                      onClick={() =>
+                        setSelectedCodes((prev) => {
+                          const next = new Set(prev);
+                          allTabCodes.forEach((c) => next.delete(c));
+                          return next;
+                        })
+                      }
+                    >
+                      Clear {effectiveTab}
+                    </Button>
+                  </div>
+                )}
+              </div>
+
               {visibleResourceEntries.length === 0 ? (
                 <div className="p-8 text-center text-xs text-muted-foreground border border-dashed rounded-xl">
                   No permissions match your filter in {effectiveTab}.
                 </div>
               ) : (
-                visibleResourceEntries.map(([resKey, items]) => {
-                  const allChecked = items.length > 0 && items.every((i) => selectedCodes.has(i.code));
-                  const someChecked = items.some((i) => selectedCodes.has(i.code)) && !allChecked;
+                groupedDomainEntries.map((domainGroup) => {
+                  const domainItems = domainGroup.entries.flatMap(([, items]) => items);
+                  const domainAllChecked =
+                    domainItems.length > 0 && domainItems.every((i) => selectedCodes.has(i.code));
+                  const domainSomeChecked =
+                    domainItems.some((i) => selectedCodes.has(i.code)) && !domainAllChecked;
 
                   return (
-                    <div
-                      key={`${effectiveTab}-${resKey}`}
-                      className="rounded-xl border border-border/80 bg-background/50 p-4 space-y-3"
-                    >
-                      {/* Resource Group Header with Select-All Checkbox */}
-                      <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-                        <Checkbox
-                          checked={allChecked ? true : someChecked ? "indeterminate" : false}
-                          onCheckedChange={() => toggleResourceGroup(items)}
-                        />
-                        <span className="text-xs font-bold text-foreground">
-                          {formatResourceHeading(resKey)}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">({resKey})</span>
-                      </label>
-
-                      {/* 3-Column Checkbox Grid */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2.5 pl-0.5">
-                        {items.map((perm) => (
-                          <label
-                            key={perm.code}
-                            className="inline-flex items-center gap-2.5 text-xs text-foreground/90 cursor-pointer select-none hover:text-foreground"
-                          >
+                    <div key={domainGroup.domainTitle || "default-domain"} className="space-y-2.5">
+                      {domainGroup.domainTitle && (
+                        <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-muted/40 border border-border/60">
+                          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
                             <Checkbox
-                              checked={selectedCodes.has(perm.code)}
-                              onCheckedChange={() => togglePermissionCode(perm.code)}
+                              checked={domainAllChecked ? true : domainSomeChecked ? "indeterminate" : false}
+                              onCheckedChange={() => toggleResourceGroup(domainItems)}
                             />
-                            <span>{perm.name}</span>
+                            <span className="text-xs font-bold tracking-tight text-foreground">
+                              {domainGroup.domainTitle}
+                            </span>
                           </label>
-                        ))}
-                      </div>
+                          <span className="text-[11px] font-medium text-muted-foreground">
+                            {domainItems.filter((i) => selectedCodes.has(i.code)).length}/{domainItems.length} enabled
+                          </span>
+                        </div>
+                      )}
+
+                      {domainGroup.entries.map(([resKey, items]) => {
+                        const allChecked = items.length > 0 && items.every((i) => selectedCodes.has(i.code));
+                        const someChecked = items.some((i) => selectedCodes.has(i.code)) && !allChecked;
+
+                        return (
+                          <div
+                            key={`${effectiveTab}-${resKey}`}
+                            className="rounded-xl border border-border/80 bg-background/50 p-4 space-y-3"
+                          >
+                            {/* Resource Group Header with Select-All Checkbox */}
+                            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                              <Checkbox
+                                checked={allChecked ? true : someChecked ? "indeterminate" : false}
+                                onCheckedChange={() => toggleResourceGroup(items)}
+                              />
+                              <span className="text-xs font-bold text-foreground">
+                                {formatResourceHeading(resKey)}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground">({resKey})</span>
+                            </label>
+
+                            {/* 3-Column Checkbox Grid */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2.5 pl-0.5">
+                              {items.map((perm) => (
+                                <label
+                                  key={perm.code}
+                                  className="inline-flex items-center gap-2.5 text-xs text-foreground/90 cursor-pointer select-none hover:text-foreground"
+                                >
+                                  <Checkbox
+                                    checked={selectedCodes.has(perm.code)}
+                                    onCheckedChange={() => togglePermissionCode(perm.code)}
+                                  />
+                                  <span>{perm.name}</span>
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 })

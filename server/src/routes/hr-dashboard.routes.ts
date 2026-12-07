@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
+import { matchesPermissionCode } from "../lib/permission-matcher.js";
 import { prisma, rawPrisma } from "../prisma.js";
 
 export const hrDashboardRouter = Router();
@@ -208,53 +209,93 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
       (c) => String(c.status || "active").toLowerCase() === "active"
     ).length;
 
-    // Payroll stats
+    // Payroll stats (scoped by role permission mapping)
+    const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
+    const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase();
+    const perms = req.user?.permissions || [];
+    const isUnrestrictedAdmin =
+      roles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner"].includes(r)) ||
+      ["workspace admin", "tenant admin", "administrator", "super admin", "owner"].includes(wsRole) ||
+      (["hr manager", "hr admin", "hr administrator"].includes(wsRole) && perms.length === 0);
+
+    const canViewPayroll =
+      isUnrestrictedAdmin ||
+      matchesPermissionCode("hrm.payroll.view", perms) ||
+      matchesPermissionCode("hrm.payrolls.view", perms) ||
+      matchesPermissionCode("hrm.payslip.view", perms);
+    const canViewRecruitment =
+      isUnrestrictedAdmin || matchesPermissionCode("hrm.recruitment.view", perms);
+    const canViewLeave =
+      isUnrestrictedAdmin ||
+      matchesPermissionCode("hrm.leave.view", perms) ||
+      matchesPermissionCode("hrm.leave-applications.view", perms);
+    const canViewAttendance =
+      isUnrestrictedAdmin ||
+      matchesPermissionCode("hrm.attendance.view", perms) ||
+      matchesPermissionCode("hrm.attendances.view", perms);
+
     const latestRun = payrollRuns[0] as any;
-    const totalNetPayroll = Number(latestRun?.totalNet ?? latestRun?.totalAmount ?? 0);
-    const totalDeductions = Number(latestRun?.totalDeductions ?? 0);
+    const totalNetPayroll = canViewPayroll
+      ? Number(latestRun?.totalNet ?? latestRun?.totalAmount ?? 0)
+      : 0;
+    const totalDeductions = canViewPayroll ? Number(latestRun?.totalDeductions ?? 0) : 0;
 
     return res.json({
       success: true,
       data: {
+        scopes: {
+          payroll: canViewPayroll,
+          recruitment: canViewRecruitment,
+          leave: canViewLeave,
+          attendance: canViewAttendance,
+        },
         headcount: {
           total: totalEmployees,
           active: activeEmployees,
           onLeave: onLeaveEmployees,
           terminated: terminatedEmployees,
-          presentToday,
+          presentToday: canViewAttendance ? presentToday : 0,
           byEmploymentType,
         },
         departmentDistribution,
-        attendanceTrend: {
-          labels: dayLabels,
-          present: presentSeries,
-          absent: absentSeries,
-        },
-        lateArrivalsToday,
-        leaveSummary: {
-          totalRequests: leaveRequests.length,
-          pendingCount: pendingLeaveApprovals.length,
-          approvedCount: leaveRequests.filter((l) => String(l.status).toLowerCase() === "approved").length,
-          distribution: leaveDistribution,
-        },
-        pendingApprovals: pendingLeaveApprovals,
-        recruitment: {
-          totalJobs: jobPostings.length,
-          openJobs,
-        },
+        attendanceTrend: canViewAttendance
+          ? {
+              labels: dayLabels,
+              present: presentSeries,
+              absent: absentSeries,
+            }
+          : { labels: [], present: [], absent: [] },
+        lateArrivalsToday: canViewAttendance ? lateArrivalsToday : [],
+        leaveSummary: canViewLeave
+          ? {
+              totalRequests: leaveRequests.length,
+              pendingCount: pendingLeaveApprovals.length,
+              approvedCount: leaveRequests.filter((l) => String(l.status).toLowerCase() === "approved").length,
+              distribution: leaveDistribution,
+            }
+          : { totalRequests: 0, pendingCount: 0, approvedCount: 0, distribution: [] },
+        pendingApprovals: canViewLeave ? pendingLeaveApprovals : [],
+        recruitment: canViewRecruitment
+          ? {
+              totalJobs: jobPostings.length,
+              openJobs,
+            }
+          : { totalJobs: 0, openJobs: 0 },
         training: {
           totalCourses: trainingCourses.length,
           activeCourses,
         },
-        payroll: {
-          latestNet: totalNetPayroll,
-          latestDeductions: totalDeductions,
-          runsCount: payrollRuns.length,
-          history: payrollRuns
-            .slice()
-            .reverse()
-            .map((r: any) => Number(r.totalNet ?? r.totalAmount ?? 0)),
-        },
+        payroll: canViewPayroll
+          ? {
+              latestNet: totalNetPayroll,
+              latestDeductions: totalDeductions,
+              runsCount: payrollRuns.length,
+              history: payrollRuns
+                .slice()
+                .reverse()
+                .map((r: any) => Number(r.totalNet ?? r.totalAmount ?? 0)),
+            }
+          : { latestNet: 0, latestDeductions: 0, runsCount: 0, history: [] },
         upcomingHolidays,
         upcomingMeetings: upcomingMeetings.map((m: any) => ({
           id: m.id,

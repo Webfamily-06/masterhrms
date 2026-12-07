@@ -1,72 +1,195 @@
-'use client';
+"use client";
 
-import { BreadcrumbNav } from '@/components/ui/breadcrumb-nav';
-import { Card, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import {
-  ShieldAlert,
-  Printer,
-  CheckCircle2,
-} from 'lucide-react';
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { PageHeader } from "@/components/ui/page-header";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { StatCard } from "@/components/ui/stat-card";
+import { ShieldCheck, Save, Clock, CheckCircle2, Ticket, Printer } from "lucide-react";
+import { toast } from "sonner";
 
-const SLA_TIERS = [
-  { priority: 'P1 - Critical / Outage', response: '15 Minutes', resolution: '2 Hours', targetCompliance: '99.9%' },
-  { priority: 'P2 - High Severity', response: '1 Hour', resolution: '6 Hours', targetCompliance: '98.5%' },
-  { priority: 'P3 - Medium Operational', response: '4 Hours', resolution: '24 Hours', targetCompliance: '95.0%' },
-  { priority: 'P4 - Low / Inquiries', response: '12 Hours', resolution: '48 Hours', targetCompliance: '90.0%' },
-];
+interface SlaTier {
+  key: string;
+  priority: string;
+  responseHours: number;
+  resolutionHours: number;
+  targetCompliancePct: number;
+  active: boolean;
+}
+
+interface SlaPolicyResponse {
+  tiers?: SlaTier[];
+  liveStats?: {
+    totalTickets?: number;
+    openTickets?: number;
+    resolvedTickets?: number;
+    slaCompliancePct?: number;
+  };
+  data?: SlaPolicyResponse;
+}
 
 export default function SlaManagementPage() {
-  return (
-    <div className="space-y-6">
-      <BreadcrumbNav className="mb-2" />
+  const qc = useQueryClient();
+  const [draftTiers, setDraftTiers] = useState<SlaTier[] | null>(null);
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Service Level Agreement (SLA) Matrix</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Incident response targets, resolution commitments, and breach penalties.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
-          <Printer className="w-4 h-4" /> Print SLA Policy
-        </Button>
+  const { data, isLoading } = useQuery<SlaPolicyResponse>({
+    queryKey: ["helpdesk-sla-policies"],
+    queryFn: async () => {
+      const res = await api.get<SlaPolicyResponse>("/api/helpdesk/sla-policies");
+      return res?.data || res || {};
+    },
+  });
+
+  const editableTiers = draftTiers ?? (Array.isArray(data?.tiers) ? data.tiers : []);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => api.put("/api/helpdesk/sla-policies", { tiers: editableTiers }),
+    onSuccess: () => {
+      toast.success("Helpdesk SLA targets saved.");
+      setDraftTiers(null);
+      qc.invalidateQueries({ queryKey: ["helpdesk-sla-policies"] });
+    },
+    onError: (err: unknown) => {
+      const msg = err instanceof Error ? err.message : "Failed to save SLA policies.";
+      toast.error(msg);
+    },
+  });
+
+  const liveStats = data?.liveStats || {
+    totalTickets: 0,
+    openTickets: 0,
+    resolvedTickets: 0,
+    slaCompliancePct: 100,
+  };
+
+  const updateTierField = (index: number, field: keyof SlaTier, value: number | boolean) => {
+    const base = draftTiers ?? editableTiers;
+    setDraftTiers(base.map((row, idx) => (idx === index ? { ...row, [field]: value } : row)));
+  };
+
+  return (
+    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        title="Service Level Agreement (SLA) Matrix"
+        description="Configure response and resolution deadlines per priority tier synced with live helpdesk telemetry."
+        actions={
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+              <Printer className="h-4 w-4" />
+              Print Policy
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={saveMutation.isPending || editableTiers.length === 0}
+              onClick={() => saveMutation.mutate()}
+              className="gap-1.5"
+            >
+              <Save className="h-4 w-4" />
+              {saveMutation.isPending ? "Saving..." : "Save SLA Targets"}
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Live SLA Compliance"
+          value={`${liveStats.slaCompliancePct ?? 100}%`}
+          description="Resolved vs total tickets"
+          icon={<ShieldCheck className="h-4 w-4 text-emerald-600" />}
+        />
+        <StatCard
+          title="Total Tickets"
+          value={String(liveStats.totalTickets ?? 0)}
+          description="Tracked in workspace helpdesk"
+          icon={<Ticket className="h-4 w-4 text-primary" />}
+        />
+        <StatCard
+          title="Open Queue"
+          value={String(liveStats.openTickets ?? 0)}
+          description="Open & in-progress"
+          icon={<Clock className="h-4 w-4 text-amber-600" />}
+        />
+        <StatCard
+          title="Resolved Tickets"
+          value={String(liveStats.resolvedTickets ?? 0)}
+          description="Closed within SLA workflow"
+          icon={<CheckCircle2 className="h-4 w-4 text-sky-600" />}
+        />
       </div>
 
-      <Card className="border-border">
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40">
-                <TableHead>Severity Level</TableHead>
-                <TableHead>Response Time Target</TableHead>
-                <TableHead>Resolution Deadline</TableHead>
-                <TableHead className="text-center">Target Compliance</TableHead>
-                <TableHead className="text-center">Enforcement</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {SLA_TIERS.map((s, idx) => (
-                <TableRow key={idx}>
-                  <TableCell className="font-semibold text-gray-900 dark:text-gray-100">{s.priority}</TableCell>
-                  <TableCell className="font-mono text-xs font-bold text-primary">{s.response}</TableCell>
-                  <TableCell className="font-mono text-xs">{s.resolution}</TableCell>
-                  <TableCell className="text-center font-bold text-emerald-600">{s.targetCompliance}</TableCell>
-                  <TableCell className="text-center">
-                    <Badge variant="default">ACTIVE</Badge>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+      <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+        <CardHeader>
+          <CardTitle className="text-base font-semibold">Priority SLA Deadlines</CardTitle>
+          <CardDescription className="text-xs">
+            Adjust response and resolution hour targets persisted directly to tenant configuration.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="py-8 text-center text-xs text-muted-foreground">Loading SLA matrix...</div>
+          ) : (
+            <div className="overflow-x-auto border border-border/80 rounded-lg">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-border/80">
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3">Severity Tier</th>
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3">Response Target (Hrs)</th>
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3">Resolution Target (Hrs)</th>
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3">Compliance Goal (%)</th>
+                    <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {editableTiers.map((tier, idx) => (
+                    <tr key={tier.key} className="border-b border-border/60 last:border-0 hover:bg-muted/40 transition-colors text-xs">
+                      <td className="p-3 font-semibold text-foreground">{tier.priority}</td>
+                      <td className="p-3">
+                        <Input
+                          type="number"
+                          min={1}
+                          value={tier.responseHours}
+                          onChange={(e) => updateTierField(idx, "responseHours", Number(e.target.value) || 1)}
+                          className="h-8 w-24 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="p-3">
+                        <Input
+                          type="number"
+                          min={1}
+                          value={tier.resolutionHours}
+                          onChange={(e) => updateTierField(idx, "resolutionHours", Number(e.target.value) || 1)}
+                          className="h-8 w-24 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="p-3">
+                        <Input
+                          type="number"
+                          min={50}
+                          max={100}
+                          step={0.5}
+                          value={tier.targetCompliancePct}
+                          onChange={(e) => updateTierField(idx, "targetCompliancePct", Number(e.target.value) || 95)}
+                          className="h-8 w-24 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="p-3 text-center">
+                        <Badge variant={tier.active ? "success" : "soft"}>
+                          {tier.active ? "ACTIVE" : "PAUSED"}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
       </Card>
     </div>
   );

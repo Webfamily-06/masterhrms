@@ -655,3 +655,112 @@ helpdeskRouter.post("/tickets/:id/escalate-to-project", requireAuth, async (req:
     return res.status(500).json({ error: err.message || "Failed to escalate helpdesk ticket." });
   }
 });
+
+const DEFAULT_SLA_POLICY_TIERS = [
+  { key: "urgent", priority: "P1 - Critical / Urgent", responseHours: 1, resolutionHours: 4, targetCompliancePct: 99.5, active: true },
+  { key: "high", priority: "P2 - High Severity", responseHours: 2, resolutionHours: 12, targetCompliancePct: 98.0, active: true },
+  { key: "medium", priority: "P3 - Medium Operational", responseHours: 4, resolutionHours: 24, targetCompliancePct: 95.0, active: true },
+  { key: "low", priority: "P4 - Low / Inquiries", responseHours: 12, resolutionHours: 48, targetCompliancePct: 90.0, active: true },
+];
+
+// GET /api/helpdesk/sla-policies (Persisted tenant SLA matrix + live compliance stats)
+helpdeskRouter.get("/sla-policies", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const [setting, tickets] = await Promise.all([
+      prisma.setting.findFirst({
+        where: { scope: "TENANT", scopeId: tenantId, key: "helpdesk_sla_policies" },
+      }),
+      prisma.helpdeskTicket.findMany({
+        where: { tenantId },
+        select: { priority: true, status: true, slaHours: true, createdAt: true, resolvedAt: true },
+      }),
+    ]);
+
+    const tiers = Array.isArray((setting?.valueJson as any)?.tiers)
+      ? (setting!.valueJson as any).tiers
+      : DEFAULT_SLA_POLICY_TIERS;
+
+    const total = tickets.length;
+    const resolved = tickets.filter((t) => t.status === "resolved" || t.status === "closed").length;
+    const open = tickets.filter((t) => t.status === "open" || t.status === "in_progress").length;
+
+    return res.json({
+      success: true,
+      tiers,
+      liveStats: {
+        totalTickets: total,
+        openTickets: open,
+        resolvedTickets: resolved,
+        slaCompliancePct: total > 0 ? Math.round((resolved / total) * 100) : 100,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load SLA policies." });
+  }
+});
+
+// PUT /api/helpdesk/sla-policies (Update & persist tenant SLA matrix)
+helpdeskRouter.put("/sla-policies", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!isHelpdeskAdmin(req)) {
+      return res.status(403).json({ error: "Forbidden: Helpdesk or HR Admin privileges required to update SLA policies." });
+    }
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const tiers = Array.isArray(req.body?.tiers) ? req.body.tiers : null;
+    if (!tiers || tiers.length === 0) {
+      return res.status(400).json({ error: "At least one SLA policy tier is required." });
+    }
+
+    const sanitizedTiers = tiers.map((t: any) => ({
+      key: String(t.key || "medium").toLowerCase(),
+      priority: String(t.priority || "Standard").trim().slice(0, 80),
+      responseHours: Math.max(1, Number(t.responseHours) || 4),
+      resolutionHours: Math.max(1, Number(t.resolutionHours) || 24),
+      targetCompliancePct: Math.min(100, Math.max(50, Number(t.targetCompliancePct) || 95)),
+      active: t.active !== false,
+    }));
+
+    await prisma.setting.upsert({
+      where: {
+        scope_scopeId_key: {
+          scope: "TENANT",
+          scopeId: tenantId,
+          key: "helpdesk_sla_policies",
+        },
+      },
+      update: {
+        valueJson: { tiers: sanitizedTiers },
+        valueType: "json",
+        updatedBy: (req.user as any)?.userId || (req.user as any)?.id || null,
+      },
+      create: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: "helpdesk",
+        key: "helpdesk_sla_policies",
+        valueJson: { tiers: sanitizedTiers },
+        valueType: "json",
+        updatedBy: (req.user as any)?.userId || (req.user as any)?.id || null,
+      },
+    });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: (req.user as any)?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "helpdesk.sla_policies.updated",
+      entityType: "Setting",
+      entityId: "helpdesk_sla_policies",
+      newState: { tiers: sanitizedTiers },
+    }).catch(() => {});
+
+    return res.json({ success: true, tiers: sanitizedTiers, message: "SLA policies saved." });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to save SLA policies." });
+  }
+});

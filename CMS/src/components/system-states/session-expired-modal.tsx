@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { api, setToken, clearToken } from "@/lib/api";
+import { sealPqcAuthPayload } from "@/src/lib/pqc-client";
 
 export function SessionExpiredModal() {
   const [open, setOpen] = useState(false);
@@ -48,9 +49,11 @@ export function SessionExpiredModal() {
 
     setLoading(true);
     try {
-      const data = await api.post("/auth/login", { email, password });
+      const loginPayload = { email, password };
+      const { pqcEnvelope } = await sealPqcAuthPayload(loginPayload);
+      const data = await api.post("/auth/login", pqcEnvelope ? { pqcEnvelope } : loginPayload);
       if (data.token) {
-        setToken(data.token);
+        setToken(data.token, data.pqcProof);
         toast.success("Session re-authenticated successfully!");
         setOpen(false);
         setPassword("");

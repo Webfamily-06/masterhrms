@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Lock, Mail, Loader2, AlertCircle, CheckCircle2, ShieldCheck, Sparkles } from 'lucide-react';
 import Link from 'next/link';
+import { setToken } from '@/src/lib/api';
+import { sealPqcAuthPayload } from '@/src/lib/pqc-client';
 
 export default function LoginForm() {
   const router = useRouter();
@@ -41,11 +43,15 @@ export default function LoginForm() {
       let res: Response | null = null;
       let data: any = null;
 
+      const rawLoginPayload = { email: cleanEmail, password };
+      const { pqcEnvelope } = await sealPqcAuthPayload(rawLoginPayload);
+      const wireBody = JSON.stringify(pqcEnvelope ? { pqcEnvelope } : rawLoginPayload);
+
       try {
         res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: cleanEmail, password }),
+          body: wireBody,
         });
         if (res.ok) {
           data = await res.json().catch(() => null);
@@ -61,7 +67,7 @@ export default function LoginForm() {
             const directRes = await fetch(`${publicApiUrl.replace(/\/+$/, "")}/api/auth/login`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ email: cleanEmail, password }),
+              body: wireBody,
             });
             if (directRes.ok) {
               data = await directRes.json().catch(() => null);
@@ -74,12 +80,9 @@ export default function LoginForm() {
 
       // If backend responded with valid auth token
       if (data && data.token) {
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('hrms_auth_token', data.token);
-          localStorage.setItem('auth_token', data.token);
-          if (data.user) {
-            localStorage.setItem('hrms_user', JSON.stringify(data.user));
-          }
+        setToken(data.token, data.pqcProof);
+        if (typeof window !== 'undefined' && data.user) {
+          localStorage.setItem('hrms_user', JSON.stringify(data.user));
         }
         setSuccessMsg('Authentication successful! Opening dashboard...');
         setTimeout(() => {

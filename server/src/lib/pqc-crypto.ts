@@ -1,0 +1,492 @@
+import crypto from "crypto";
+import { getJwtSecret, timingSafeEqualString } from "./crypto-config";
+
+// Runtime CJS-compatible imports for ESM-packaged @noble/post-quantum subpaths.
+// Using require() avoids CommonJS tsc moduleResolution "node" subpath errors while
+// staying 100% synchronous and portable across Node 20/22/24/26 and Vercel.
+type MlKem768Module = {
+  ml_kem768: {
+    keygen: (seed?: Uint8Array) => { publicKey: Uint8Array; secretKey: Uint8Array };
+    encapsulate: (publicKey: Uint8Array, msg?: Uint8Array) => { cipherText: Uint8Array; sharedSecret: Uint8Array };
+    decapsulate: (cipherText: Uint8Array, secretKey: Uint8Array) => Uint8Array;
+  };
+};
+
+type MlDsa65Module = {
+  ml_dsa65: {
+    keygen: (seed?: Uint8Array) => { publicKey: Uint8Array; secretKey: Uint8Array };
+    sign: (msg: Uint8Array, secretKey: Uint8Array) => Uint8Array;
+    verify: (sig: Uint8Array, msg: Uint8Array, publicKey: Uint8Array) => boolean;
+  };
+};
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { ml_kem768 } = require("@noble/post-quantum/ml-kem.js") as MlKem768Module;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { ml_dsa65 } = require("@noble/post-quantum/ml-dsa.js") as MlDsa65Module;
+
+export const PQC_PROTOCOL_VERSION = "HYBRID-PQC-AUTH-V1" as const;
+export const PQC_KEM_ALGORITHM = "ML-KEM-768" as const;
+export const PQC_SIG_ALGORITHM = "ML-DSA-65" as const;
+export const PQC_KDF_ALGORITHM = "Argon2id" as const;
+export const PQC_ENVELOPE_CIPHER = "AES-256-GCM" as const;
+
+const PQC_ENVELOPE_MAX_SKEW_MS = 10 * 60 * 1000;
+const PQC_REPLAY_CACHE_MAX = 10_000;
+
+export interface PqcKeyRingEntry {
+  keyId: string;
+  kemPublicKey: Uint8Array;
+  kemSecretKey: Uint8Array;
+  dsaPublicKey: Uint8Array;
+  dsaSecretKey: Uint8Array;
+  kemPublicKeyB64: string;
+  dsaPublicKeyB64: string;
+}
+
+export interface PqcHandshakeDescriptor {
+  protocol: typeof PQC_PROTOCOL_VERSION;
+  kem: typeof PQC_KEM_ALGORITHM;
+  sig: typeof PQC_SIG_ALGORITHM;
+  kdf: typeof PQC_KDF_ALGORITHM;
+  cipher: typeof PQC_ENVELOPE_CIPHER;
+  keyId: string;
+  kemPublicKeyB64: string;
+  dsaPublicKeyB64: string;
+  maxSkewSeconds: number;
+  issuedAt: string;
+}
+
+export interface PqcAuthEnvelope {
+  v?: "1" | 1;
+  alg?: "ML-KEM-768-AES-256-GCM";
+  keyId: string;
+  encapsulatedKeyB64: string;
+  ivB64: string;
+  ciphertextB64: string;
+  authTagB64?: string;
+  issuedAt?: number;
+  nonce?: string;
+}
+
+export interface PqcJwtProof {
+  alg: typeof PQC_SIG_ALGORITHM;
+  keyId: string;
+  signatureB64u: string;
+  tokenDigest: string;
+  sigHash: string;
+}
+
+export interface PqcDecryptedEnvelope {
+  payload: Record<string, unknown>;
+  keyId: string;
+  alg: "ML-KEM-768-AES-256-GCM";
+}
+
+const keyRingCache = new Map<string, PqcKeyRingEntry>();
+const seenEnvelopeReplayCache = new Map<string, number>();
+
+function deriveKeyRingEntry(seedMaterial: string): PqcKeyRingEntry {
+  const cached = keyRingCache.get(seedMaterial);
+  if (cached) return cached;
+
+  const masterSeed = Buffer.from(
+    crypto.hkdfSync(
+      "sha512",
+      Buffer.from(seedMaterial, "utf8"),
+      Buffer.from("masterhrms-pqc-root-salt-v1", "utf8"),
+      Buffer.from("masterhrms-pqc-master-seed-v1", "utf8"),
+      64
+    )
+  );
+
+  const kemSeed = Buffer.from(
+    crypto.hkdfSync(
+      "sha512",
+      masterSeed,
+      Buffer.from("ml-kem-768-keygen-salt-v1", "utf8"),
+      Buffer.from("masterhrms-ml-kem-768-v1", "utf8"),
+      64
+    )
+  );
+
+  const dsaSeed = Buffer.from(
+    crypto.hkdfSync(
+      "sha512",
+      masterSeed,
+      Buffer.from("ml-dsa-65-keygen-salt-v1", "utf8"),
+      Buffer.from("masterhrms-ml-dsa-65-v1", "utf8"),
+      32
+    )
+  );
+
+  const kemPair = ml_kem768.keygen(new Uint8Array(kemSeed));
+  const dsaPair = ml_dsa65.keygen(new Uint8Array(dsaSeed));
+
+  const fingerprint = crypto
+    .createHash("sha256")
+    .update(kemPair.publicKey)
+    .update(dsaPair.publicKey)
+    .digest("hex")
+    .slice(0, 12);
+
+  const entry: PqcKeyRingEntry = {
+    keyId: `pqc-v1-${fingerprint}`,
+    kemPublicKey: kemPair.publicKey,
+    kemSecretKey: kemPair.secretKey,
+    dsaPublicKey: dsaPair.publicKey,
+    dsaSecretKey: dsaPair.secretKey,
+    kemPublicKeyB64: Buffer.from(kemPair.publicKey).toString("base64"),
+    dsaPublicKeyB64: Buffer.from(dsaPair.publicKey).toString("base64"),
+  };
+
+  keyRingCache.set(seedMaterial, entry);
+  return entry;
+}
+
+function getAllKeyRingEntries(): PqcKeyRingEntry[] {
+  const primarySeed = process.env.PQC_MASTER_SEED?.trim() || getJwtSecret();
+  const legacySeeds = (process.env.PQC_LEGACY_MASTER_SEEDS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const uniqueSeeds = Array.from(new Set([primarySeed, ...legacySeeds]));
+  return uniqueSeeds.map((seed) => deriveKeyRingEntry(seed));
+}
+
+export function getActivePqcKeyRing(): PqcKeyRingEntry {
+  const primarySeed = process.env.PQC_MASTER_SEED?.trim() || getJwtSecret();
+  return deriveKeyRingEntry(primarySeed);
+}
+
+export function getPqcHandshakeDescriptor(): PqcHandshakeDescriptor {
+  const active = getActivePqcKeyRing();
+  return {
+    protocol: PQC_PROTOCOL_VERSION,
+    kem: PQC_KEM_ALGORITHM,
+    sig: PQC_SIG_ALGORITHM,
+    kdf: PQC_KDF_ALGORITHM,
+    cipher: PQC_ENVELOPE_CIPHER,
+    keyId: active.keyId,
+    kemPublicKeyB64: active.kemPublicKeyB64,
+    dsaPublicKeyB64: active.dsaPublicKeyB64,
+    maxSkewSeconds: Math.floor(PQC_ENVELOPE_MAX_SKEW_MS / 1000),
+    issuedAt: new Date().toISOString(),
+  };
+}
+
+function recordAndCheckReplay(replayDigest: string, nowMs: number): boolean {
+  if (seenEnvelopeReplayCache.has(replayDigest)) {
+    const expiresAt = seenEnvelopeReplayCache.get(replayDigest)!;
+    if (expiresAt > nowMs) {
+      return false;
+    }
+  }
+
+  if (seenEnvelopeReplayCache.size >= PQC_REPLAY_CACHE_MAX) {
+    for (const [k, exp] of seenEnvelopeReplayCache.entries()) {
+      if (exp <= nowMs || seenEnvelopeReplayCache.size >= PQC_REPLAY_CACHE_MAX) {
+        seenEnvelopeReplayCache.delete(k);
+      }
+      if (seenEnvelopeReplayCache.size < PQC_REPLAY_CACHE_MAX * 0.8) break;
+    }
+  }
+
+  seenEnvelopeReplayCache.set(replayDigest, nowMs + PQC_ENVELOPE_MAX_SKEW_MS);
+  return true;
+}
+
+export function isPqcEnvelopeShape(value: unknown): value is PqcAuthEnvelope {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.keyId === "string" &&
+    typeof candidate.encapsulatedKeyB64 === "string" &&
+    typeof candidate.ivB64 === "string" &&
+    typeof candidate.ciphertextB64 === "string"
+  );
+}
+
+export function decryptPqcLoginEnvelope(envelope: PqcAuthEnvelope): PqcDecryptedEnvelope {
+  if (!isPqcEnvelopeShape(envelope)) {
+    throw new Error("Invalid PQC auth envelope structure");
+  }
+
+  const nowMs = Date.now();
+  if (envelope.issuedAt !== undefined) {
+    const issuedMs =
+      envelope.issuedAt < 10_000_000_000 ? envelope.issuedAt * 1000 : envelope.issuedAt;
+    if (!Number.isFinite(issuedMs) || Math.abs(nowMs - issuedMs) > PQC_ENVELOPE_MAX_SKEW_MS) {
+      throw new Error("PQC auth envelope timestamp expired or invalid");
+    }
+  }
+
+  const replayDigest = crypto
+    .createHash("sha256")
+    .update(envelope.keyId)
+    .update(":")
+    .update(envelope.encapsulatedKeyB64)
+    .update(":")
+    .update(envelope.ivB64)
+    .update(":")
+    .update(envelope.ciphertextB64)
+    .update(":")
+    .update(String(envelope.nonce || ""))
+    .digest("hex");
+
+  if (!recordAndCheckReplay(replayDigest, nowMs)) {
+    throw new Error("PQC auth envelope replay detected");
+  }
+
+  const entries = getAllKeyRingEntries();
+  const keyEntry = entries.find((e) => e.keyId === envelope.keyId);
+  if (!keyEntry) {
+    throw new Error("Unknown or rotated PQC handshake keyId");
+  }
+
+  const encapsulatedKey = Buffer.from(envelope.encapsulatedKeyB64, "base64");
+  if (encapsulatedKey.length !== 1088) {
+    throw new Error("Invalid ML-KEM-768 encapsulated key length");
+  }
+
+  const iv = Buffer.from(envelope.ivB64, "base64");
+  if (iv.length !== 12) {
+    throw new Error("Invalid AES-256-GCM IV length");
+  }
+
+  const sharedSecret = ml_kem768.decapsulate(
+    new Uint8Array(encapsulatedKey),
+    keyEntry.kemSecretKey
+  );
+
+  const aesKey = Buffer.from(
+    crypto.hkdfSync(
+      "sha256",
+      Buffer.from(sharedSecret),
+      encapsulatedKey,
+      Buffer.from(`masterhrms-pqc-aes256gcm:${keyEntry.keyId}`, "utf8"),
+      32
+    )
+  );
+
+  const rawCiphertext = Buffer.from(envelope.ciphertextB64, "base64");
+  let ciphertext: Buffer;
+  let authTag: Buffer;
+
+  if (typeof envelope.authTagB64 === "string" && envelope.authTagB64.length > 0) {
+    ciphertext = rawCiphertext;
+    authTag = Buffer.from(envelope.authTagB64, "base64");
+  } else {
+    if (rawCiphertext.length <= 16) {
+      throw new Error("Invalid encrypted PQC payload length");
+    }
+    ciphertext = rawCiphertext.subarray(0, rawCiphertext.length - 16);
+    authTag = rawCiphertext.subarray(rawCiphertext.length - 16);
+  }
+
+  if (authTag.length !== 16) {
+    throw new Error("Invalid AES-256-GCM auth tag length");
+  }
+
+  const decipher = crypto.createDecipheriv("aes-256-gcm", aesKey, iv);
+  decipher.setAAD(Buffer.from(`masterhrms-pqc-v1:${keyEntry.keyId}`, "utf8"));
+  decipher.setAuthTag(authTag);
+
+  const plaintextBuf = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  const parsed = JSON.parse(plaintextBuf.toString("utf8"));
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Decrypted PQC envelope payload must be an object");
+  }
+
+  return {
+    payload: parsed as Record<string, unknown>,
+    keyId: keyEntry.keyId,
+    alg: "ML-KEM-768-AES-256-GCM",
+  };
+}
+
+function computeTokenDigest(token: string): string {
+  return crypto.createHash("sha256").update(token, "utf8").digest("base64url");
+}
+
+function buildDsaTokenMessage(tokenDigest: string): Uint8Array {
+  return new Uint8Array(Buffer.from(`masterhrms-pqc-jwt-v1:${tokenDigest}`, "utf8"));
+}
+
+export function computePqcSignatureHash(signatureB64u: string): string {
+  const sigBuf = Buffer.from(signatureB64u, "base64url");
+  return crypto.createHash("sha256").update(sigBuf).digest("base64url");
+}
+
+export function signJwtWithPqc(token: string): PqcJwtProof {
+  const active = getActivePqcKeyRing();
+  const tokenDigest = computeTokenDigest(token);
+  const msg = buildDsaTokenMessage(tokenDigest);
+  const sig = ml_dsa65.sign(msg, active.dsaSecretKey);
+  const signatureB64u = Buffer.from(sig).toString("base64url");
+  const sigHash = crypto.createHash("sha256").update(sig).digest("base64url");
+
+  return {
+    alg: PQC_SIG_ALGORITHM,
+    keyId: active.keyId,
+    signatureB64u,
+    tokenDigest,
+    sigHash,
+  };
+}
+
+export function verifyJwtWithPqc(
+  token: string,
+  signatureB64u: string,
+  expectedSigHash?: string,
+  preferredKeyId?: string
+): { valid: boolean; keyId?: string } {
+  if (!token || !signatureB64u) {
+    return { valid: false };
+  }
+
+  let sigBuf: Buffer;
+  try {
+    sigBuf = Buffer.from(signatureB64u, "base64url");
+  } catch {
+    return { valid: false };
+  }
+
+  if (sigBuf.length !== 3309) {
+    return { valid: false };
+  }
+
+  if (expectedSigHash) {
+    const actualSigHash = crypto.createHash("sha256").update(sigBuf).digest("base64url");
+    if (!timingSafeEqualString(actualSigHash, expectedSigHash)) {
+      return { valid: false };
+    }
+  }
+
+  const tokenDigest = computeTokenDigest(token);
+  const msg = buildDsaTokenMessage(tokenDigest);
+  const entries = getAllKeyRingEntries();
+  const ordered = preferredKeyId
+    ? [...entries.filter((e) => e.keyId === preferredKeyId), ...entries.filter((e) => e.keyId !== preferredKeyId)]
+    : entries;
+
+  for (const entry of ordered) {
+    try {
+      if (ml_dsa65.verify(new Uint8Array(sigBuf), msg, entry.dsaPublicKey)) {
+        return { valid: true, keyId: entry.keyId };
+      }
+    } catch {
+      // Try next key in ring
+    }
+  }
+
+  return { valid: false };
+}
+
+export function signMonolithicHybridJwt(
+  payload: Record<string, unknown>,
+  expiresInSeconds = 7 * 24 * 60 * 60
+): string {
+  const active = getActivePqcKeyRing();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const fullPayload = {
+    ...payload,
+    iat: typeof payload.iat === "number" ? payload.iat : nowSec,
+    exp: typeof payload.exp === "number" ? payload.exp : nowSec + expiresInSeconds,
+    pqcAlg: PQC_SIG_ALGORITHM,
+    pqcKid: active.keyId,
+  };
+
+  const headerB64u = Buffer.from(
+    JSON.stringify({
+      alg: "PQC-HYBRID-MLDSA65-HS256",
+      typ: "JWT",
+      kid: active.keyId,
+    }),
+    "utf8"
+  ).toString("base64url");
+  const payloadB64u = Buffer.from(JSON.stringify(fullPayload), "utf8").toString("base64url");
+  const signingInput = `${headerB64u}.${payloadB64u}`;
+
+  const hsSig = crypto
+    .createHmac("sha256", getJwtSecret())
+    .update(signingInput, "utf8")
+    .digest("base64url");
+
+  const dsaSig = Buffer.from(
+    ml_dsa65.sign(new Uint8Array(Buffer.from(signingInput, "utf8")), active.dsaSecretKey)
+  ).toString("base64url");
+
+  return `${signingInput}.${hsSig}~${dsaSig}`;
+}
+
+export function verifyMonolithicHybridJwt<T extends Record<string, unknown>>(token: string): T {
+  const parts = token.split(".");
+  if (parts.length !== 3) {
+    throw new Error("Invalid hybrid JWT format");
+  }
+  const [headerB64u, payloadB64u, combinedSig] = parts;
+  const sigParts = combinedSig.split("~");
+  if (sigParts.length !== 2) {
+    throw new Error("Invalid hybrid JWT signature framing");
+  }
+  const [hsSigB64u, dsaSigB64u] = sigParts;
+
+  const header = JSON.parse(Buffer.from(headerB64u, "base64url").toString("utf8")) as {
+    alg?: string;
+    kid?: string;
+  };
+  if (header?.alg !== "PQC-HYBRID-MLDSA65-HS256") {
+    throw new Error("Unsupported hybrid JWT algorithm");
+  }
+
+  const signingInput = `${headerB64u}.${payloadB64u}`;
+  const expectedHsSig = crypto
+    .createHmac("sha256", getJwtSecret())
+    .update(signingInput, "utf8")
+    .digest("base64url");
+
+  if (!timingSafeEqualString(hsSigB64u, expectedHsSig)) {
+    throw new Error("Invalid hybrid JWT classical signature");
+  }
+
+  const dsaSigBuf = Buffer.from(dsaSigB64u, "base64url");
+  if (dsaSigBuf.length !== 3309) {
+    throw new Error("Invalid hybrid JWT ML-DSA-65 signature length");
+  }
+
+  const msg = new Uint8Array(Buffer.from(signingInput, "utf8"));
+  const entries = getAllKeyRingEntries();
+  const ordered = header.kid
+    ? [...entries.filter((e) => e.keyId === header.kid), ...entries.filter((e) => e.keyId !== header.kid)]
+    : entries;
+
+  const pqcOk = ordered.some((entry) => {
+    try {
+      return ml_dsa65.verify(new Uint8Array(dsaSigBuf), msg, entry.dsaPublicKey);
+    } catch {
+      return false;
+    }
+  });
+
+  if (!pqcOk) {
+    throw new Error("Invalid hybrid JWT ML-DSA-65 signature");
+  }
+
+  const decoded = JSON.parse(Buffer.from(payloadB64u, "base64url").toString("utf8")) as T & {
+    exp?: number;
+    nbf?: number;
+  };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (typeof decoded.nbf === "number" && nowSec < decoded.nbf) {
+    throw new Error("Token not active yet");
+  }
+  if (typeof decoded.exp === "number" && nowSec >= decoded.exp) {
+    throw new Error("Token expired");
+  }
+
+  return decoded;
+}

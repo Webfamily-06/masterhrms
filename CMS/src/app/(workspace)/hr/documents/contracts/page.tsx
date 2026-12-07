@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
 import { api, unwrapArray } from "@/lib/api";
@@ -501,13 +502,18 @@ export default function HrEmployeeContractsPage() {
         description="Manage employee contracts and monitor expiry dates."
         actions={
           !isEmployeePortal ? (
-            <Button
-              onClick={openAdd}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
-            >
-              <Plus className="h-4 w-4 mr-1.5" />
-              Add Contract
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button asChild variant="outline" size="sm" className="h-9 text-xs">
+                <Link href="/hr/documents/contract-types">Contract Types</Link>
+              </Button>
+              <Button
+                onClick={openAdd}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
+              >
+                <Plus className="h-4 w-4 mr-1.5" />
+                Add Contract
+              </Button>
+            </div>
           ) : undefined
         }
       />

@@ -1,5 +1,6 @@
 import { Response, NextFunction } from "express";
 import { AuthRequest } from "./auth.js";
+import { hasAnyMappedPermission, matchesPermissionCode } from "../lib/permission-matcher.js";
 
 const HR_ADMIN_ROLE_TOKENS = [
   "super_admin",
@@ -59,9 +60,23 @@ export function isHrOrAdminUser(req: AuthRequest, allowedPermissions: string[] =
   }
   if (allowedPermissions.length > 0) {
     const normalized = allowedPermissions.map((p) => p.toLowerCase());
-    if (perms.some((p) => normalized.some((token) => p.includes(token)))) {
+    if (
+      perms.some((p) => normalized.some((token) => p.includes(token))) ||
+      hasAnyMappedPermission(allowedPermissions, perms)
+    ) {
       return true;
     }
+  }
+  // Custom non-Employee WorkspaceRole mapped with explicit HRM/Tenant dashboard or module permissions
+  if (
+    wsRole &&
+    wsRole !== "employee" &&
+    wsRole !== "client" &&
+    (matchesPermissionCode("hrm.dashboard.view", perms) ||
+      matchesPermissionCode("tenant.dashboard.view", perms) ||
+      perms.some((p) => p.startsWith("hrm.")))
+  ) {
+    return true;
   }
   return false;
 }

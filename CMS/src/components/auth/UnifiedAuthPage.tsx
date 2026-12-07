@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, setToken, API_BASE } from '@/src/lib/api';
+import { sealPqcAuthPayload } from '@/src/lib/pqc-client';
 import { resolveTenantSubdomainOrigin, isTenantSubdomainReachable } from '@/src/lib/platform-domain';
 import { toast } from 'sonner';
 import {
@@ -333,16 +334,23 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
           return;
         }
 
-        const res = await api.post('/auth/register', {
+        const rawSignupPayload = {
           email: cleanEmail,
           password: cleanPassword,
           fullName: fullName.trim() || cleanEmail.split('@')[0],
           companyName: companyName.trim() || undefined,
-          turnstileToken: turnstileToken || undefined,
-        });
+        };
+        const { pqcEnvelope } = await sealPqcAuthPayload(rawSignupPayload);
+
+        const res = await api.post(
+          '/auth/register',
+          pqcEnvelope
+            ? { pqcEnvelope, turnstileToken: turnstileToken || undefined }
+            : { ...rawSignupPayload, turnstileToken: turnstileToken || undefined }
+        );
 
         if (res.token) {
-          setToken(res.token);
+          setToken(res.token, res.pqcProof);
           qc.invalidateQueries({ queryKey: ['current-session-user'] });
           toast.success("Account created successfully! Let's set up your workspace.");
           router.push('/onboarding');
@@ -351,11 +359,18 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
           setMode('verify');
         }
       } else {
-        const res = await api.post('/auth/login', {
+        const rawLoginPayload = {
           email: cleanEmail,
           password: cleanPassword,
-          turnstileToken: turnstileToken || undefined,
-        });
+        };
+        const { pqcEnvelope } = await sealPqcAuthPayload(rawLoginPayload);
+
+        const res = await api.post(
+          '/auth/login',
+          pqcEnvelope
+            ? { pqcEnvelope, turnstileToken: turnstileToken || undefined }
+            : { ...rawLoginPayload, turnstileToken: turnstileToken || undefined }
+        );
 
         if (res.requires2FA) {
           sessionStorage.setItem('mfa_temp_token', res.mfaToken);
@@ -369,7 +384,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
         }
 
         if (res.token) {
-          setToken(res.token);
+          setToken(res.token, res.pqcProof);
           qc.invalidateQueries({ queryKey: ['current-session-user'] });
           toast.success('Signed in successfully!');
 
@@ -534,13 +549,15 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
 
     setLoading(true);
     try {
-      const res = await api.post('/auth/2fa/verify-login', {
+      const mfaPayload = {
         mfaToken,
         code: cleanCode,
-      });
+      };
+      const { pqcEnvelope } = await sealPqcAuthPayload(mfaPayload);
+      const res = await api.post('/auth/2fa/verify-login', pqcEnvelope ? { pqcEnvelope } : mfaPayload);
 
       if (res.token) {
-        setToken(res.token);
+        setToken(res.token, res.pqcProof);
         qc.invalidateQueries({ queryKey: ['current-session-user'] });
         toast.success('Identity verified! Signed in successfully.');
 

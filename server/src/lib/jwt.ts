@@ -1,48 +1,120 @@
 import jwt from "jsonwebtoken";
+import crypto from "crypto";
 import { getJwtSecret } from "./crypto-config";
-
-const getJwtExpiresIn = () => process.env.JWT_EXPIRES_IN || "7d";
+import {
+  getActivePqcKeyRing,
+  signJwtWithPqc,
+  signMonolithicHybridJwt,
+  verifyMonolithicHybridJwt,
+  type PqcJwtProof,
+} from "./pqc-crypto";
 
 export interface JwtPayload {
   userId: string;
   email: string;
-  tenantId?: string | null;
+  tenantId?: string;
   roles: string[];
-  permissions?: string[];
   sessionId?: string;
-  isImpersonating?: boolean;
-  impersonatorUserId?: string;
-  impersonatorEmail?: string;
+  jti?: string;
+  pqcAlg?: "ML-DSA-65";
+  pqcKid?: string;
+  pqcSigHash?: string;
 }
 
-export interface MfaPendingPayload {
-  userId: string;
-  email: string;
-  mfaPending: true;
+export interface HybridSessionTokenResult {
+  token: string;
+  pqcProof: PqcJwtProof;
+  protocol: "HYBRID-PQC-AUTH-V1";
+}
+
+function getJwtExpiresIn(): string {
+  return process.env.JWT_EXPIRES_IN || "7d";
+}
+
+function parseExpiresInSeconds(spec: string): number {
+  const match = /^(\d+)([smhd])?$/i.exec(spec.trim());
+  if (!match) return 7 * 24 * 60 * 60;
+  const val = Number(match[1]);
+  const unit = (match[2] || "s").toLowerCase();
+  switch (unit) {
+    case "m":
+      return val * 60;
+    case "h":
+      return val * 3600;
+    case "d":
+      return val * 86400;
+    default:
+      return val;
+  }
 }
 
 export function generateToken(payload: JwtPayload): string {
-  return jwt.sign(payload, getJwtSecret(), {
+  const activePqc = getActivePqcKeyRing();
+  const enrichedPayload: JwtPayload = {
+    ...payload,
+    jti: payload.jti || crypto.randomUUID(),
+    pqcAlg: payload.pqcAlg || "ML-DSA-65",
+    pqcKid: payload.pqcKid || activePqc.keyId,
+  };
+
+  return jwt.sign(enrichedPayload, getJwtSecret(), {
     algorithm: "HS256",
     expiresIn: getJwtExpiresIn() as any,
   });
 }
 
+export function issueHybridSessionToken(payload: JwtPayload): HybridSessionTokenResult {
+  const token = generateToken(payload);
+  const pqcProof = signJwtWithPqc(token);
+  return {
+    token,
+    pqcProof,
+    protocol: "HYBRID-PQC-AUTH-V1",
+  };
+}
+
+export function generateMonolithicPqcToken(payload: JwtPayload): string {
+  const ttlSeconds = parseExpiresInSeconds(getJwtExpiresIn());
+  return signMonolithicHybridJwt(
+    {
+      ...payload,
+      jti: payload.jti || crypto.randomUUID(),
+    },
+    ttlSeconds
+  );
+}
+
 export function verifyToken(token: string): JwtPayload {
+  if (token.includes("~")) {
+    return verifyMonolithicHybridJwt<JwtPayload & Record<string, unknown>>(token);
+  }
   return jwt.verify(token, getJwtSecret(), {
     algorithms: ["HS256"],
   }) as JwtPayload;
 }
 
-export function generateMfaToken(payload: { userId: string; email: string }): string {
-  return jwt.sign({ ...payload, mfaPending: true }, getJwtSecret(), {
+export interface MfaChallengePayload {
+  purpose: "2fa-login";
+  userId: string;
+  email: string;
+  tenantId?: string;
+  method: "totp" | "email";
+  trustDevice?: boolean;
+}
+
+export function generateMfaToken(payload: MfaChallengePayload): string {
+  return jwt.sign(payload, getJwtSecret(), {
     algorithm: "HS256",
-    expiresIn: "5m",
+    expiresIn: "10m",
   });
 }
 
-export function verifyMfaToken(token: string): MfaPendingPayload {
-  return jwt.verify(token, getJwtSecret(), {
+export function verifyMfaToken(token: string): MfaChallengePayload {
+  const decoded = jwt.verify(token, getJwtSecret(), {
     algorithms: ["HS256"],
-  }) as MfaPendingPayload;
+  }) as MfaChallengePayload;
+  if (decoded.purpose !== "2fa-login" || !decoded.userId) {
+    throw new Error("Invalid MFA verification token");
+  }
+  return decoded;
 }

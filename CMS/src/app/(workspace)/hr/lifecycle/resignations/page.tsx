@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo } from "react";
+import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
 import { format } from "date-fns";
@@ -353,13 +354,20 @@ export default function HrResignationsPage() {
           { label: "Resignations" },
         ]}
         actions={
-          <Button
-            onClick={handleOpenCreate}
-            className="bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 h-9"
-          >
-            <Plus className="h-4 w-4" />
-            {isEmployeePortal ? "Submit Resignation" : "Add Resignation"}
-          </Button>
+          <div className="flex items-center gap-2 flex-wrap">
+            {!isEmployeePortal && (
+              <Button asChild variant="outline" size="sm" className="h-9 text-xs">
+                <Link href="/hr/lifecycle/notice-period">Notice Period Tracker</Link>
+              </Button>
+            )}
+            <Button
+              onClick={handleOpenCreate}
+              className="bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 h-9"
+            >
+              <Plus className="h-4 w-4" />
+              {isEmployeePortal ? "Submit Resignation" : "Add Resignation"}
+            </Button>
+          </div>
         }
       />
 

@@ -31,10 +31,12 @@ export function invalidateAuthCache(userId?: string, tenantId?: string) {
 }
 import { Request, Response, NextFunction } from "express";
 import { verifyToken, JwtPayload } from "../lib/jwt";
+import { verifyJwtWithPqc } from "../lib/pqc-crypto";
 import { prisma, rawPrisma } from "../prisma";
 import { getWorkspacePolicy, assertWorkspaceActive } from "../services/workspace-policy.service";
 import { touchSession } from "../services/device-session.service";
 import { checkTenantIpAccess } from "../services/tenant-ip-restriction.service";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 
 export interface AuthRequest extends Request {
   tenantId?: string;
@@ -42,6 +44,8 @@ export interface AuthRequest extends Request {
     id?: string;
     workspaceRole?: string;
     permissions?: string[];
+    pqcVerified?: boolean;
+    pqcAuthProtocol?: string;
     profile?: { fullName?: string | null; avatarUrl?: string | null } | null;
   };
 }
@@ -68,6 +72,25 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
   try {
     const decoded = verifyToken(token);
     if ((decoded as any).mfaPending) return res.status(401).json({ error: "Complete two-factor verification first." });
+
+    let pqcVerified = token.includes("~");
+    const rawPqcSig = req.headers["x-pqc-signature"];
+    const pqcSigHeader = Array.isArray(rawPqcSig) ? rawPqcSig[0] : rawPqcSig;
+    if (!pqcVerified && typeof pqcSigHeader === "string" && pqcSigHeader.trim().length > 0) {
+      const pqcCheck = verifyJwtWithPqc(
+        token,
+        pqcSigHeader.trim(),
+        decoded.pqcSigHash,
+        decoded.pqcKid
+      );
+      if (!pqcCheck.valid) {
+        return res.status(401).json({
+          error: "Unauthorized: Invalid post-quantum session signature",
+          code: "INVALID_PQC_SIGNATURE",
+        });
+      }
+      pqcVerified = true;
+    }
 
     // Authoritative session verification
     if (!decoded.sessionId || typeof decoded.sessionId !== "string") {
@@ -278,9 +301,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
           if (!roles.includes(r)) roles.push(r);
         }
       } else if (
-        ["hr manager", "hr admin", "hr administrator", "human resources"].includes(wsName) ||
-        userPermissions.includes("hrm.employees.create") ||
-        userPermissions.includes("hrm.leave.approve")
+        ["hr manager", "hr admin", "hr administrator", "human resources"].includes(wsName)
       ) {
         for (const r of ["hr_admin", "hr_manager"]) {
           if (!roles.includes(r)) roles.push(r);
@@ -334,6 +355,8 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       userId,
       tenantId: tenantId ?? null,
       roles,
+      pqcVerified,
+      pqcAuthProtocol: pqcVerified ? "HYBRID-PQC-AUTH-V1" : "HS256-COMPAT",
       workspaceRole:
         isSuper && isImpersonating && tenantId
           ? "Workspace Admin"
@@ -396,29 +419,32 @@ export function requirePermission(permissionCode: string) {
 
     try {
       // 2. Check if Module is enabled in this workspace (cached 60s per tenant, cleared by invalidateAuthCache)
-      const moduleKey = permissionCode.split(".")[0];
+      const moduleKey = permissionCode.split(".")[0]?.toLowerCase() || "";
+      const platformBuckets = new Set(["tenant", "general", "analytics", "core", "system"]);
       const db = rawPrisma || prisma;
-      let modEntry = tenantModuleCache.get(tenantId);
-      if (!modEntry || modEntry.expiresAt <= Date.now()) {
-        try {
-          const mods = await db.tenantModule.findMany({
-            where: { tenantId, isEnabled: false },
-            select: { moduleKey: true },
-          });
-          modEntry = {
-            disabledModules: new Set(mods.map((m: any) => m.moduleKey)),
-            expiresAt: Date.now() + 60000,
-          };
-          tenantModuleCache.set(tenantId, modEntry);
-        } catch {
-          modEntry = { disabledModules: new Set(), expiresAt: Date.now() + 15000 };
+      if (moduleKey && !platformBuckets.has(moduleKey)) {
+        let modEntry = tenantModuleCache.get(tenantId);
+        if (!modEntry || modEntry.expiresAt <= Date.now()) {
+          try {
+            const mods = await db.tenantModule.findMany({
+              where: { tenantId, isEnabled: false },
+              select: { moduleKey: true },
+            });
+            modEntry = {
+              disabledModules: new Set(mods.map((m: any) => m.moduleKey)),
+              expiresAt: Date.now() + 60000,
+            };
+            tenantModuleCache.set(tenantId, modEntry);
+          } catch {
+            modEntry = { disabledModules: new Set(), expiresAt: Date.now() + 15000 };
+          }
         }
-      }
 
-      if (modEntry.disabledModules.has(moduleKey)) {
-        return res.status(403).json({
-          error: "Forbidden: The " + moduleKey.toUpperCase() + " module is currently disabled for this workspace",
-        });
+        if (modEntry.disabledModules.has(moduleKey)) {
+          return res.status(403).json({
+            error: "Forbidden: The " + moduleKey.toUpperCase() + " module is currently disabled for this workspace",
+          });
+        }
       }
 
       // Super Admin actively impersonating a verified tenant acts with full Workspace Admin authority
@@ -481,10 +507,11 @@ export function requirePermission(permissionCode: string) {
         return next();
       }
 
-      // 4. Verify permission exists on role
-      const hasPerm = Array.isArray(assignment.role.permissions) && assignment.role.permissions.some(
-        (rp: any) => rp.permission?.code === permissionCode
-      );
+      // 4. Verify permission exists on role (including normalized resource & action aliases)
+      const rolePermCodes: string[] = Array.isArray(assignment.role.permissions)
+        ? assignment.role.permissions.map((rp: any) => rp.permission?.code).filter(Boolean)
+        : [];
+      const hasPerm = matchesPermissionCode(permissionCode, rolePermCodes);
 
       if (!hasPerm) {
         return res.status(403).json({

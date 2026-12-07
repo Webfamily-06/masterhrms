@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { api, setToken } from "@/lib/api";
+import { sealPqcAuthPayload } from "@/src/lib/pqc-client";
 
 export interface SessionExpiredViewProps {
   redirectPath?: string;
@@ -32,9 +33,11 @@ export function SessionExpiredView({ redirectPath }: SessionExpiredViewProps) {
 
     setLoading(true);
     try {
-      const data = await api.post("/auth/login", { email, password });
+      const loginPayload = { email, password };
+      const { pqcEnvelope } = await sealPqcAuthPayload(loginPayload);
+      const data = await api.post("/auth/login", pqcEnvelope ? { pqcEnvelope } : loginPayload);
       if (data.token) {
-        setToken(data.token);
+        setToken(data.token, data.pqcProof);
         toast.success("Session restored successfully! Redirecting...");
         setTimeout(() => {
           window.location.href = targetRedirect;

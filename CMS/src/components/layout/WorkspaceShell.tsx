@@ -47,7 +47,7 @@ import { WorkspaceUnavailableView } from "@/components/workspace-unavailable-vie
 import { useAppConfig } from "@/lib/useAppConfig";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { AccessDenied } from "@/components/access-denied";
-import { isSuperAdminUser, isSharedRoute, isPlatformOnlyRoute, isWorkspaceAdminUser, isHrAdminUser, isModuleAllowed, hasPermission } from "@/lib/permissions";
+import { isSuperAdminUser, isSharedRoute, isPlatformOnlyRoute, isWorkspaceAdminUser, isHrAdminUser, isModuleAllowed, hasPermission, hasMappedManagementAccess } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SuspendedAccountView } from "@/components/subscription/suspended-account-view";
@@ -137,66 +137,80 @@ function isPathMatchingPrefixes(pathname: string, prefixes: string[]) {
 }
 
 const EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS = [
-  { title: "Dashboard", url: "/me/dashboard", group: "Overview", icon: Home },
-  { title: "Calendar", url: "/me/calendar", group: "Overview", icon: CalendarDays },
-  { title: "Todo", url: "/me/todo", group: "Overview", icon: Kanban },
-  { title: "Gantt", url: "/me/todo/gantt", group: "Overview", icon: BarChart3 },
+  { title: "My Dashboard", url: "/me/dashboard", group: "Overview", icon: Home },
+  { title: "My Calendar", url: "/me/calendar", group: "Overview", icon: CalendarDays },
+  { title: "My Todo List", url: "/me/todo", group: "Overview", icon: Kanban },
+  { title: "My Task Timeline", url: "/me/todo/gantt", group: "Overview", icon: BarChart3 },
   { title: "My Notes", url: "/me/notes", group: "Overview", icon: FileText },
-  { title: "Chat", url: "/me/chat", group: "Overview", icon: MessageSquare },
+  { title: "Team Chat", url: "/me/chat", group: "Overview", icon: MessageSquare },
   { title: "My Reminders", url: "/me/notifications/reminders", group: "Overview", icon: Bell },
-  { title: "Notifications", url: "/me/notifications", group: "Overview", icon: Bell },
-  { title: "Employees", url: "/me/employees", group: "Workforce Management", icon: Users },
-  { title: "Holiday", url: "/me/organization/holidays", group: "Workforce Management", icon: CalendarDays },
-  { title: "Announcements", url: "/me/organization/announcements", group: "Workforce Management", icon: Megaphone },
-  { title: "Smart Selfie & Field Punch", url: "/me/attendance/smart", group: "Workforce Management", icon: Fingerprint },
-  { title: "Attendance Records", url: "/me/attendance/records", group: "Workforce Management", icon: Clock },
-  { title: "Timesheet", url: "/me/attendance/timesheet", group: "Workforce Management", icon: Clock },
-  { title: "Attendance Regularizations", url: "/me/attendance/regularizations", group: "Workforce Management", icon: Clock },
-  { title: "Shift", url: "/me/attendance/shifts", group: "Workforce Management", icon: Layers },
-  { title: "Attendance Policies", url: "/me/attendance/policies", group: "Workforce Management", icon: FileText },
-  { title: "Leave Applications", url: "/me/leave/applications", group: "Workforce Management", icon: CalendarCheck },
-  { title: "Leave Balance", url: "/me/leave/balance", group: "Workforce Management", icon: CalendarCheck },
-  { title: "Leave Policy", url: "/me/leave/policies", group: "Workforce Management", icon: ShieldCheck },
-  { title: "Job Postings", url: "/me/recruitment/job-postings", group: "Talent & Growth", icon: Briefcase },
-  { title: "Interviews", url: "/me/recruitment/interviews", group: "Talent & Growth", icon: MessageSquare },
-  { title: "Candidate Onboarding", url: "/me/recruitment/onboarding", group: "Talent & Growth", icon: UserCheck },
-  { title: "Candidate Assessments", url: "/me/recruitment/assessments", group: "Talent & Growth", icon: FileSpreadsheet },
-  { title: "Career", url: "/me/recruitment/career", group: "Talent & Growth", icon: Sparkles },
-  { title: "Awards", url: "/me/awards", group: "Talent & Growth", icon: Trophy },
-  { title: "Promotion", url: "/me/lifecycle/promotions", group: "Talent & Growth", icon: TrendingUp },
-  { title: "Transfers", url: "/me/lifecycle/transfers", group: "Talent & Growth", icon: ArrowRightLeft },
-  { title: "Warnings", url: "/me/lifecycle/warnings", group: "Talent & Growth", icon: ShieldAlert },
-  { title: "Resignations", url: "/me/lifecycle/resignation", group: "Talent & Growth", icon: LogOut },
-  { title: "Trips", url: "/me/lifecycle/trips", group: "Talent & Growth", icon: Globe },
-  { title: "Complaints", url: "/me/lifecycle/complaints", group: "Talent & Growth", icon: MessageSquare },
-  { title: "My Appraisals & 360°", url: "/me/performance/appraisals", group: "Talent & Growth", icon: Award },
-  { title: "Employee Review", url: "/me/performance/reviews", group: "Talent & Growth", icon: Target },
-  { title: "Employee Goals", url: "/me/performance/goals", group: "Talent & Growth", icon: Target },
-  { title: "Employee Trainings", url: "/me/training/trainings", group: "Talent & Growth", icon: GraduationCap },
-  { title: "Training Sessions", url: "/me/training/sessions", group: "Talent & Growth", icon: GraduationCap },
-  { title: "Training Programs", url: "/me/training/programs", group: "Talent & Growth", icon: GraduationCap },
-  { title: "Payslips", url: "/me/payroll/payslips", group: "Finance & Assets", icon: Receipt },
-  { title: "Employee Salaries", url: "/me/payroll/salary", group: "Finance & Assets", icon: Wallet },
-  { title: "Salary Revisions & Arrears", url: "/me/payroll/revisions", group: "Finance & Assets", icon: TrendingUp },
-  { title: "Assets", url: "/me/assets", group: "Finance & Assets", icon: HardDrive },
-  { title: "Asset Requests", url: "/me/assets/requests", group: "Finance & Assets", icon: Package },
-  { title: "Meetings", url: "/me/meetings", group: "Communication & Content", icon: CalendarDays },
-  { title: "Action Items", url: "/me/meetings/action-items", group: "Communication & Content", icon: Kanban },
-  { title: "Zoom Meeting", url: "/me/zoom-meetings", group: "Communication & Content", icon: Phone },
-  { title: "HR Documents", url: "/me/documents", group: "Communication & Content", icon: FolderLock },
-  { title: "Employee Contracts", url: "/me/documents/contracts", group: "Communication & Content", icon: FileText },
-  { title: "Acknowledgements", url: "/me/documents/acknowledgements", group: "Communication & Content", icon: ShieldCheck },
-  { title: "Helpdesk & Tickets", url: "/me/helpdesk", group: "Communication & Content", icon: HelpCircle },
-  { title: "WhatsApp HR Assistant", url: "/me/whatsapp-assistant", group: "Communication & Content", icon: MessageSquare },
-  { title: "Engagement, Social Wall & Kudos", url: "/me/engagement", group: "Talent & Growth", icon: Sparkles },
-  { title: "My Benefits, Insurance & ESOPs", url: "/me/benefits", group: "Finance & Assets", icon: ShieldCheck },
-  { title: "POSH Safe Workplace Portal", url: "/me/posh", group: "Communication & Content", icon: ShieldAlert },
-  { title: "My Skills & Career Growth", url: "/me/career-skills", group: "Talent & Growth", icon: Award },
-  { title: "Earned Wage Access (EWA)", url: "/me/payroll/ewa", group: "Finance & Assets", icon: Wallet },
+  { title: "My Notifications", url: "/me/notifications", group: "Overview", icon: Bell },
+  { title: "My Feedback & Suggestions", url: "/me/feedback", group: "Overview", icon: MessageSquare },
+  { title: "My Profile Requests", url: "/me/profile/change-requests", group: "Overview", icon: UserCheck },
+  { title: "Colleague Directory", url: "/me/employees", group: "My Work & Time", icon: Users },
+  { title: "Organization Chart", url: "/me/organization/structure", group: "My Work & Time", icon: Building2 },
+  { title: "Company Holidays", url: "/me/organization/holidays", group: "My Work & Time", icon: CalendarDays },
+  { title: "Company Announcements", url: "/me/organization/announcements", group: "My Work & Time", icon: Megaphone },
+  { title: "My Selfie & Field Punch", url: "/me/attendance/smart", group: "My Work & Time", icon: Fingerprint },
+  { title: "My Attendance", url: "/me/attendance/records", group: "My Work & Time", icon: Clock },
+  { title: "My Daily Report", url: "/me/attendance/daily-report", group: "My Work & Time", icon: FileText },
+  { title: "My Timesheet", url: "/me/attendance/timesheet", group: "My Work & Time", icon: Clock },
+  { title: "My Regularizations", url: "/me/attendance/regularizations", group: "My Work & Time", icon: Clock },
+  { title: "My WFH Requests", url: "/me/attendance/wfh", group: "My Work & Time", icon: Home },
+  { title: "My Shift", url: "/me/attendance/shifts", group: "My Work & Time", icon: Layers },
+  { title: "My Shift Swaps", url: "/me/attendance/shift-swaps", group: "My Work & Time", icon: ArrowRightLeft },
+  { title: "Attendance Policy", url: "/me/attendance/policies", group: "My Work & Time", icon: FileText },
+  { title: "My Leave", url: "/me/leave/applications", group: "My Work & Time", icon: CalendarCheck },
+  { title: "My Leave Balance", url: "/me/leave/balance", group: "My Work & Time", icon: CalendarCheck },
+  { title: "Team Leave Calendar", url: "/me/leave/team-calendar", group: "My Work & Time", icon: CalendarDays },
+  { title: "My Comp-Off & Encashment", url: "/me/leave/encashment-compoff", group: "My Work & Time", icon: Coins },
+  { title: "Leave Policy", url: "/me/leave/policies", group: "My Work & Time", icon: ShieldCheck },
+  { title: "Internal Job Openings", url: "/me/recruitment/job-postings", group: "My Career & Growth", icon: Briefcase },
+  { title: "My Interviews", url: "/me/recruitment/interviews", group: "My Career & Growth", icon: MessageSquare },
+  { title: "My Onboarding", url: "/me/recruitment/onboarding", group: "My Career & Growth", icon: UserCheck },
+  { title: "My Assessments", url: "/me/recruitment/assessments", group: "My Career & Growth", icon: FileSpreadsheet },
+  { title: "My Career & Referrals", url: "/me/recruitment/career", group: "My Career & Growth", icon: Sparkles },
+  { title: "My Awards", url: "/me/awards", group: "My Career & Growth", icon: Trophy },
+  { title: "My Promotions", url: "/me/lifecycle/promotions", group: "My Career & Growth", icon: TrendingUp },
+  { title: "My Transfers", url: "/me/lifecycle/transfers", group: "My Career & Growth", icon: ArrowRightLeft },
+  { title: "My Warnings & Notices", url: "/me/lifecycle/warnings", group: "My Career & Growth", icon: ShieldAlert },
+  { title: "My Resignation", url: "/me/lifecycle/resignation", group: "My Career & Growth", icon: LogOut },
+  { title: "My Business Trips", url: "/me/lifecycle/trips", group: "My Career & Growth", icon: Globe },
+  { title: "My Grievances & Complaints", url: "/me/lifecycle/complaints", group: "My Career & Growth", icon: MessageSquare },
+  { title: "My Appraisals & 360°", url: "/me/performance/appraisals", group: "My Career & Growth", icon: Award },
+  { title: "My Performance Reviews", url: "/me/performance/reviews", group: "My Career & Growth", icon: Target },
+  { title: "My Goals & OKRs", url: "/me/performance/goals", group: "My Career & Growth", icon: Target },
+  { title: "My Trainings", url: "/me/training/trainings", group: "My Career & Growth", icon: GraduationCap },
+  { title: "My Training Sessions", url: "/me/training/sessions", group: "My Career & Growth", icon: GraduationCap },
+  { title: "Training Catalog", url: "/me/training/programs", group: "My Career & Growth", icon: GraduationCap },
+  { title: "My Certifications", url: "/me/training/certifications", group: "My Career & Growth", icon: Award },
+  { title: "My Payslips", url: "/me/payroll/payslips", group: "My Pay & Assets", icon: Receipt },
+  { title: "My Salary Structure", url: "/me/payroll/salary", group: "My Pay & Assets", icon: Wallet },
+  { title: "My Salary Revisions", url: "/me/payroll/revisions", group: "My Pay & Assets", icon: TrendingUp },
+  { title: "My Claims & Loans", url: "/me/payroll/reimbursements-loans", group: "My Pay & Assets", icon: Wallet },
+  { title: "My Tax Declarations", url: "/me/payroll/tax", group: "My Pay & Assets", icon: Percent },
+  { title: "My Form 16 & Statutory", url: "/me/payroll/statutory-forms", group: "My Pay & Assets", icon: FileText },
+  { title: "My Assigned Assets", url: "/me/assets", group: "My Pay & Assets", icon: HardDrive },
+  { title: "My Asset Requests", url: "/me/assets/requests", group: "My Pay & Assets", icon: Package },
+  { title: "My Meetings", url: "/me/meetings", group: "My Communication & Docs", icon: CalendarDays },
+  { title: "My Action Items", url: "/me/meetings/action-items", group: "My Communication & Docs", icon: Kanban },
+  { title: "My Video Meetings", url: "/me/zoom-meetings", group: "My Communication & Docs", icon: Phone },
+  { title: "My Documents Vault", url: "/me/documents", group: "My Communication & Docs", icon: FolderLock },
+  { title: "My Letter Requests", url: "/me/documents/requests", group: "My Communication & Docs", icon: FileText },
+  { title: "My Contracts", url: "/me/documents/contracts", group: "My Communication & Docs", icon: FileText },
+  { title: "My Policy Acknowledgements", url: "/me/documents/acknowledgements", group: "My Communication & Docs", icon: ShieldCheck },
+  { title: "My Support Tickets", url: "/me/helpdesk", group: "My Communication & Docs", icon: HelpCircle },
+  { title: "WhatsApp HR Assistant", url: "/me/whatsapp-assistant", group: "My Communication & Docs", icon: MessageSquare },
+  { title: "Social Wall & Kudos", url: "/me/engagement", group: "My Career & Growth", icon: Sparkles },
+  { title: "My Benefits & ESOPs", url: "/me/benefits", group: "My Pay & Assets", icon: ShieldCheck },
+  { title: "Safe Workplace (POSH)", url: "/me/posh", group: "My Communication & Docs", icon: ShieldAlert },
+  { title: "My Skills & Career", url: "/me/career-skills", group: "My Career & Growth", icon: Award },
+  { title: "My Earned Wage Access", url: "/me/payroll/ewa", group: "My Pay & Assets", icon: Wallet },
   { title: "Worker Mode (6 Languages)", url: "/me/vernacular", group: "Overview", icon: Globe },
-  { title: "File Manager", url: "/me/files", group: "File Manager", icon: FolderLock },
+  { title: "My Files", url: "/me/files", group: "My Files & Account", icon: FolderLock },
+  { title: "My Profile & Account", url: "/me/account", group: "My Files & Account", icon: User },
   { title: "My Profile, Password & 2FA", url: "/profile", group: "Account", icon: User },
-  { title: "My Settings", url: "/me/settings", group: "Account", icon: Settings },
+  { title: "My Preferences", url: "/me/settings", group: "My Files & Account", icon: Settings },
 ];
 
 const ALL_SEARCH_ITEMS = [
@@ -380,14 +394,15 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const isHrAdmin = isHrAdminUser(profile);
   const normalizedUserRoles = userRoles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
   const isTenantAdmin = isWorkspaceAdmin || normalizedUserRoles.some((r) => ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r));
+  const hasManagementAccess = hasMappedManagementAccess(profile);
   const isAdminOrSuper = isSuperAdmin || isWorkspaceAdmin || isHrAdmin || userRoles.some((r) =>
     ["admin", "super_admin", "tenant_admin", "hr_admin", "hr_manager", "hr"].includes(r)
   );
   const isManager = userRoles.includes("manager");
   const isRecruiter = normalizedUserRoles.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
   const isPayrollRole = normalizedUserRoles.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
-  const isClientOnly = userRoles.includes("client") && !isAdminOrSuper;
-  const isEmployeeOnly = (userRoles.includes("employee") || isManager) && !isAdminOrSuper && !isRecruiter && !isPayrollRole;
+  const isClientOnly = userRoles.includes("client") && !isAdminOrSuper && !hasManagementAccess;
+  const isEmployeeOnly = (userRoles.includes("employee") || isManager) && !isAdminOrSuper && !isRecruiter && !isPayrollRole && !hasManagementAccess;
 
   const enabledModules = profile?.enabledModules || (profile as any)?.tenant?.enabledModules || [];
   const coreModulesList: ResolvedCoreModuleState[] = (profile as any)?.coreModules || [];
@@ -445,19 +460,21 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         ? "/client-dashboard"
         : isEmployeeOnly
           ? "/me/dashboard"
-          : isRecruiter && !isHrAdmin && !isTenantAdmin
+          : isRecruiter && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
             ? "/hr/recruitment/dashboard"
-            : isPayrollRole && !isHrAdmin && !isTenantAdmin
+            : isPayrollRole && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
               ? "/hr/payroll/dashboard"
-              : isHrmsEntitled
-                ? (isHrAdmin ? "/hr/dashboard" : "/hrm-dashboard")
-            : isPosEntitled
-              ? "/pos-dashboard"
-              : isCrmEntitled
-                ? "/crm-dashboard"
-                : isFinanceEntitled
-                  ? "/finance-dashboard"
-                  : "/hrm-dashboard";
+              : hasPermission("tenant.dashboard.view", profile)
+                ? "/tenant/dashboard"
+                : isHrmsEntitled
+                  ? ((isHrAdmin || hasManagementAccess) ? "/hr/dashboard" : "/hrm-dashboard")
+                  : isPosEntitled
+                    ? "/pos-dashboard"
+                    : isCrmEntitled
+                      ? "/crm-dashboard"
+                      : isFinanceEntitled
+                        ? "/finance-dashboard"
+                        : "/hrm-dashboard";
   const isPlatformOrShared = isPlatformOnlyRoute(path) || isSharedRoute(path);
 
   const { data: subscription, isLoading: isSubLoading, refetch: reloadSubscription } = useQuery({

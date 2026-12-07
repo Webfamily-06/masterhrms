@@ -7,6 +7,7 @@ import { format } from "date-fns";
 import { api } from "@/lib/api";
 import { Link } from "@/src/lib/router-compat";
 import { useCurrentProfile } from "@/lib/session";
+import { usePermissions } from "@/lib/permissions";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { OrganizationAnnouncementsWidget } from "@/components/dashboard/organization-announcements-widget";
 import { Button } from "@/components/ui/button";
@@ -55,7 +56,22 @@ export default function TenantDashboardPage() {
   const [dateRange, setDateRange] = useState<HzDateRangeValue>("this_month");
   const primaryHex = useRootPrimaryHex();
   const { data: profile } = useCurrentProfile();
+  const { can, canAny, isWorkspaceAdmin, isSuperAdmin } = usePermissions();
   const { formatCurrency, tenant: settingsTenant } = useWorkspaceSettings();
+
+  const canViewEmployees = isWorkspaceAdmin || isSuperAdmin || canAny("hrm.employees.view", "hrm.departments.view");
+  const canCreateEmployees = isWorkspaceAdmin || isSuperAdmin || can("hrm.employees.create");
+  const canViewAttendance =
+    isWorkspaceAdmin || isSuperAdmin || canAny("hrm.attendance.view", "hrm.attendances.view", "hrm.timesheets.view", "hrm.shifts.view");
+  const canViewLeave =
+    isWorkspaceAdmin || isSuperAdmin || canAny("hrm.leave.view", "hrm.leave-applications.view", "hrm.leave-balance.view", "hrm.approvals.view");
+  const canViewRecruitment = isWorkspaceAdmin || isSuperAdmin || can("hrm.recruitment.view");
+  const canViewPayroll =
+    isWorkspaceAdmin || isSuperAdmin || canAny("hrm.payroll.view", "hrm.payrolls.view", "hrm.payslip.view", "hrm.set-salary.view");
+  const canAccessHrTelemetry =
+    isWorkspaceAdmin ||
+    isSuperAdmin ||
+    canAny("hrm.dashboard.view", "hrm.employees.view", "hrm.attendance.view", "hrm.leave.view", "hrm.payroll.view");
 
   useEffect(() => {
     setIsMounted(true);
@@ -69,9 +85,14 @@ export default function TenantDashboardPage() {
   } = useQuery<any>({
     queryKey: ["tenant-admin-dashboard-live"],
     queryFn: async () => {
-      const res = await api.get<any>("/hr/dashboard");
-      return res?.data || res || {};
+      try {
+        const res = await api.get<any>("/hr/dashboard");
+        return res?.data || res || {};
+      } catch {
+        return {};
+      }
     },
+    enabled: canAccessHrTelemetry,
     staleTime: 30 * 1000,
   });
 
@@ -244,13 +265,14 @@ export default function TenantDashboardPage() {
     [leaveDist]
   );
 
-  const workspaceShortcuts = [
+  const allWorkspaceShortcuts = [
     {
       title: "App Marketplace & Add-ons",
       description: "Activate enterprise add-ons including AI Analytics, Biometric Sync, WhatsApp Bot, and Agile PM.",
       href: "/tenant/addons",
       icon: <Blocks className="size-4" />,
       tone: "brand" as HzTone,
+      perm: "tenant.modules.manage",
     },
     {
       title: "Integrations Hub",
@@ -258,6 +280,7 @@ export default function TenantDashboardPage() {
       href: "/tenant/integrations",
       icon: <Plug className="size-4" />,
       tone: "info" as HzTone,
+      perm: "tenant.integrations.manage",
     },
     {
       title: "Users & Roles (RBAC)",
@@ -265,6 +288,7 @@ export default function TenantDashboardPage() {
       href: "/tenant/roles",
       icon: <ShieldCheck className="size-4" />,
       tone: "success" as HzTone,
+      perm: "tenant.roles.manage",
     },
     {
       title: "Subscription & Billing",
@@ -273,6 +297,7 @@ export default function TenantDashboardPage() {
       icon: <Crown className="size-4" />,
       tone: "warning" as HzTone,
       badge: subscription?.planName || "Active",
+      perm: "tenant.billing.manage",
     },
     {
       title: "Custom Domain & Branding",
@@ -280,6 +305,7 @@ export default function TenantDashboardPage() {
       href: "/tenant/domain",
       icon: <Globe className="size-4" />,
       tone: "brand" as HzTone,
+      perm: "tenant.settings.manage",
     },
     {
       title: "Audit Logs & Security",
@@ -287,8 +313,12 @@ export default function TenantDashboardPage() {
       href: "/tenant/audit-logs",
       icon: <FileSearch className="size-4" />,
       tone: "neutral" as HzTone,
+      perm: "tenant.audit-logs.view",
     },
   ];
+  const workspaceShortcuts = allWorkspaceShortcuts.filter(
+    (item) => isWorkspaceAdmin || isSuperAdmin || can(item.perm)
+  );
 
   return (
     <HzPageShell>
@@ -309,20 +339,24 @@ export default function TenantDashboardPage() {
               <RefreshCw className={`size-3.5 mr-1.5 ${isDashFetching ? "animate-spin" : ""}`} />
               Refresh
             </Button>
-            <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
-              <Link to="/tenant/integrations">
-                <Plug className="size-3.5 mr-1.5 text-primary" /> Integrations
-              </Link>
-            </Button>
-            <Button
-              asChild
-              size="sm"
-              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
-            >
-              <Link to="/hr/employees/new">
-                <UserPlus className="size-3.5 mr-1.5" /> Add Employee
-              </Link>
-            </Button>
+            {(isWorkspaceAdmin || isSuperAdmin || can("tenant.integrations.manage")) && (
+              <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
+                <Link to="/tenant/integrations">
+                  <Plug className="size-3.5 mr-1.5 text-primary" /> Integrations
+                </Link>
+              </Button>
+            )}
+            {canCreateEmployees && (
+              <Button
+                asChild
+                size="sm"
+                className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
+              >
+                <Link to="/hr/employees/new">
+                  <UserPlus className="size-3.5 mr-1.5" /> Add Employee
+                </Link>
+              </Button>
+            )}
           </>
         }
       />
@@ -403,50 +437,58 @@ export default function TenantDashboardPage() {
 
       {/* Primary KPI Strip */}
       <HzKpiStrip>
-        <HzKpiCard
-          label="Total Workforce"
-          value={headcount.total}
-          delta={`${activePct}% Active`}
-          deltaTone="success"
-          subtitle={`${seatSummary} · ${headcount.onLeave} on leave`}
-          tone="brand"
-          icon={<Users className="size-5" />}
-          href="/hr/employees"
-          isLoading={isDashLoading}
-        />
-        <HzKpiCard
-          label="Attendance Today"
-          value={`${headcount.presentToday} / ${headcount.active}`}
-          delta={`${presentPct}% Present`}
-          deltaTone={presentPct >= 80 ? "success" : "warning"}
-          subtitle={`${lateArrivals.length} late arrival(s) logged`}
-          tone="success"
-          icon={<Clock className="size-5" />}
-          href="/hr/attendance/records"
-          isLoading={isDashLoading}
-        />
-        <HzKpiCard
-          label="Pending Leaves"
-          value={leaveSummary.pendingCount}
-          delta={leaveSummary.pendingCount > 0 ? "Review" : "All Clear"}
-          deltaTone={leaveSummary.pendingCount > 0 ? "warning" : "success"}
-          subtitle={`${leaveSummary.approvedCount} approved · ${leaveSummary.totalRequests} total`}
-          tone="warning"
-          icon={<CalendarCheck className="size-5" />}
-          href="/hr/leave/applications"
-          isLoading={isDashLoading}
-        />
-        <HzKpiCard
-          label="Latest Net Payroll"
-          value={formatCurrency(payroll.latestNet || 0)}
-          delta={`${payroll.runsCount || 0} Runs`}
-          deltaTone="info"
-          subtitle={`${recruitment.openJobs} open job postings`}
-          tone="info"
-          icon={<Wallet className="size-5" />}
-          href="/hr/payroll/runs"
-          isLoading={isDashLoading}
-        />
+        {canViewEmployees && (
+          <HzKpiCard
+            label="Total Workforce"
+            value={headcount.total}
+            delta={`${activePct}% Active`}
+            deltaTone="success"
+            subtitle={`${seatSummary} · ${headcount.onLeave} on leave`}
+            tone="brand"
+            icon={<Users className="size-5" />}
+            href="/hr/employees"
+            isLoading={isDashLoading}
+          />
+        )}
+        {canViewAttendance && (
+          <HzKpiCard
+            label="Attendance Today"
+            value={`${headcount.presentToday} / ${headcount.active}`}
+            delta={`${presentPct}% Present`}
+            deltaTone={presentPct >= 80 ? "success" : "warning"}
+            subtitle={`${lateArrivals.length} late arrival(s) logged`}
+            tone="success"
+            icon={<Clock className="size-5" />}
+            href="/hr/attendance/records"
+            isLoading={isDashLoading}
+          />
+        )}
+        {canViewLeave && (
+          <HzKpiCard
+            label="Pending Leaves"
+            value={leaveSummary.pendingCount}
+            delta={leaveSummary.pendingCount > 0 ? "Review" : "All Clear"}
+            deltaTone={leaveSummary.pendingCount > 0 ? "warning" : "success"}
+            subtitle={`${leaveSummary.approvedCount} approved · ${leaveSummary.totalRequests} total`}
+            tone="warning"
+            icon={<CalendarCheck className="size-5" />}
+            href="/hr/leave/applications"
+            isLoading={isDashLoading}
+          />
+        )}
+        {canViewPayroll && (
+          <HzKpiCard
+            label="Latest Net Payroll"
+            value={formatCurrency(payroll.latestNet || 0)}
+            delta={`${payroll.runsCount || 0} Runs`}
+            deltaTone="info"
+            subtitle={canViewRecruitment ? `${recruitment.openJobs} open job postings` : `${payroll.runsCount || 0} completed runs`}
+            tone="info"
+            icon={<Wallet className="size-5" />}
+            href="/hr/payroll/runs"
+            isLoading={isDashLoading}
+          />
+        )}
       </HzKpiStrip>
 
       {/* TAB 1: OVERVIEW */}

@@ -1,4 +1,4 @@
-import bcrypt from "bcryptjs";
+import { hashPasswordQueued } from "../lib/password-worker-pool";
 import { getTenantDb } from "../context/tenant-context";
 import { provisionEmployeeUser } from "../lib/auth-helpers";
 import { AuditService } from "./audit.service";
@@ -1256,7 +1256,7 @@ export class EmployeeService {
       // Update User password and avatar if user exists
       if (existing.userId) {
         if (input.password && input.password.trim().length > 0) {
-          const passwordHash = await bcrypt.hash(input.password.trim(), 10);
+          const passwordHash = await hashPasswordQueued(input.password.trim());
           await tx.user.update({
             where: { id: existing.userId },
             data: { passwordHash },
@@ -1479,8 +1479,8 @@ export class EmployeeService {
       throw err;
     }
 
-    // 5. Hash password with bcrypt (10 rounds)
-    const passwordHash = await bcrypt.hash(newPassword.trim(), 10);
+    // 5. Hash password with Argon2id via worker pool
+    const passwordHash = await hashPasswordQueued(newPassword.trim());
 
     // 6. Transactional update or provisioning
     await db.$transaction(async (tx: any) => {

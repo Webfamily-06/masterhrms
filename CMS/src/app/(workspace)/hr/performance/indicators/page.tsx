@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -242,13 +243,18 @@ export default function HrPerformanceIndicatorsPage() {
         title="Indicators"
         description="Manage performance indicators used in employee evaluations."
         actions={
-          <Button
-            onClick={openAdd}
-            className="bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs"
-          >
-            <Plus className="h-4 w-4 mr-1.5" />
-            Add Indicator
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button asChild variant="outline" size="sm" className="h-9 text-xs">
+              <Link href="/hr/performance/indicator-categories">Indicator Categories</Link>
+            </Button>
+            <Button
+              onClick={openAdd}
+              className="bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs"
+            >
+              <Plus className="h-4 w-4 mr-1.5" />
+              Add Indicator
+            </Button>
+          </div>
         }
       />
 
