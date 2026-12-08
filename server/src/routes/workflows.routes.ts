@@ -4,8 +4,60 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { broadcastToTenant } from "../socket";
+import {
+  IPAAS_CONNECTOR_CATALOG,
+  WorkflowDagError,
+  WorkflowDagService,
+  validateDagGraph,
+} from "../services/workflow-dag.service";
+import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 
 export const workflowsRouter = Router();
+
+function sendWorkflowDagError(res: Response, err: unknown, fallbackMessage: string) {
+  if (err instanceof WorkflowDagError) {
+    return res.status(err.statusCode).json({
+      error: err.message,
+      code: err.code,
+      ...(err.details ? { details: err.details } : {}),
+    });
+  }
+  if (err instanceof SsrfGuardError) {
+    return res.status(err.statusCode).json({
+      error: err.message,
+      code: err.code,
+    });
+  }
+  const anyErr = err as any;
+  const status =
+    typeof anyErr?.statusCode === "number"
+      ? anyErr.statusCode
+      : typeof anyErr?.status === "number"
+        ? anyErr.status
+        : 500;
+  return res.status(status).json({
+    error: anyErr?.message || fallbackMessage,
+    ...(anyErr?.code ? { code: anyErr.code } : {}),
+  });
+}
+
+function extractTriggerPayload(body: unknown): Record<string, unknown> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return {};
+  }
+  const obj = body as Record<string, unknown>;
+  if (
+    obj.triggerPayload &&
+    typeof obj.triggerPayload === "object" &&
+    !Array.isArray(obj.triggerPayload)
+  ) {
+    return obj.triggerPayload as Record<string, unknown>;
+  }
+  if (obj.payload && typeof obj.payload === "object" && !Array.isArray(obj.payload)) {
+    return obj.payload as Record<string, unknown>;
+  }
+  return obj;
+}
 
 // GET /api/workflows/rules - List all automation rules for tenant
 workflowsRouter.get("/rules", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
@@ -222,5 +274,259 @@ workflowsRouter.post("/rules/:id/trigger", requireAuth, resolveTenantContext, as
   } catch (err: any) {
     console.error("[POST /api/workflows/rules/:id/trigger] error:", err);
     return res.status(500).json({ error: err.message || "Failed to trigger rule" });
+  }
+});
+
+// ═════════════════════════════════════════════════════════════════════
+// VISUAL WORKFLOW DAG ENGINE (/api/workflows/dags/*)
+// ═════════════════════════════════════════════════════════════════════
+
+// GET /api/workflows/dags - List tenant DAG definitions
+workflowsRouter.get("/dags", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const dags = await WorkflowDagService.getDefaultInstance().listDags(tenantId);
+    return res.json({
+      success: true,
+      dags,
+      count: dags.length,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to list workflow DAGs.");
+  }
+});
+
+// POST /api/workflows/dags/validate - Topological validation & Kahn's cycle detection
+workflowsRouter.post("/dags/validate", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const { nodes, edges } = req.body || {};
+    const result = validateDagGraph(nodes, edges);
+    return res.json(result);
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to validate workflow DAG.");
+  }
+});
+
+// POST /api/workflows/dags - Create (or upsert by id) a validated workflow DAG
+workflowsRouter.post("/dags", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const dag = await WorkflowDagService.getDefaultInstance().saveDag(
+      tenantId,
+      req.body || {},
+      req.user?.userId
+    );
+    broadcastToTenant(tenantId, "workflow:dag:saved", { id: dag.id, name: dag.name });
+    return res.status(201).json({
+      success: true,
+      dag,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to save workflow DAG.");
+  }
+});
+
+// GET /api/workflows/dags/:id - Fetch a single tenant DAG
+workflowsRouter.get("/dags/:id", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const dag = await WorkflowDagService.getDefaultInstance().getDag(tenantId, req.params.id);
+    if (!dag) {
+      return res.status(404).json({
+        error: `Workflow DAG '${req.params.id}' not found.`,
+        code: "WORKFLOW_DAG_NOT_FOUND",
+      });
+    }
+    return res.json({
+      success: true,
+      dag,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to fetch workflow DAG.");
+  }
+});
+
+// PUT /api/workflows/dags/:id - Update a tenant DAG (re-runs Kahn's cycle detection)
+workflowsRouter.put("/dags/:id", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const dag = await WorkflowDagService.getDefaultInstance().updateDag(
+      tenantId,
+      req.params.id,
+      req.body || {},
+      req.user?.userId
+    );
+    broadcastToTenant(tenantId, "workflow:dag:updated", { id: dag.id, version: dag.version });
+    return res.json({
+      success: true,
+      dag,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to update workflow DAG.");
+  }
+});
+
+// DELETE /api/workflows/dags/:id - Delete a tenant DAG
+workflowsRouter.delete("/dags/:id", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const deleted = await WorkflowDagService.getDefaultInstance().deleteDag(
+      tenantId,
+      req.params.id,
+      req.user?.userId
+    );
+    if (!deleted) {
+      return res.status(404).json({
+        error: `Workflow DAG '${req.params.id}' not found.`,
+        code: "WORKFLOW_DAG_NOT_FOUND",
+      });
+    }
+    broadcastToTenant(tenantId, "workflow:dag:deleted", { id: req.params.id });
+    return res.json({
+      success: true,
+      id: req.params.id,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to delete workflow DAG.");
+  }
+});
+
+// POST /api/workflows/dags/:id/simulate - Dry-run simulation with full step trace & HMAC preview
+workflowsRouter.post("/dags/:id/simulate", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const triggerPayload = extractTriggerPayload(req.body);
+    const run = await WorkflowDagService.getDefaultInstance().executeDag(
+      tenantId,
+      req.params.id,
+      triggerPayload,
+      {
+        dryRun: true,
+        actorId: req.user?.userId,
+      }
+    );
+    return res.json({
+      success: true,
+      dryRun: true,
+      run,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to simulate workflow DAG.");
+  }
+});
+
+// POST /api/workflows/dags/:id/execute - Live DAG execution with recorded step trace
+workflowsRouter.post("/dags/:id/execute", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const triggerPayload = extractTriggerPayload(req.body);
+    const run = await WorkflowDagService.getDefaultInstance().executeDag(
+      tenantId,
+      req.params.id,
+      triggerPayload,
+      {
+        dryRun: false,
+        actorId: req.user?.userId,
+      }
+    );
+    broadcastToTenant(tenantId, "workflow:dag:executed", {
+      dagId: req.params.id,
+      runId: run.id,
+      status: run.status,
+    });
+    return res.json({
+      success: true,
+      dryRun: false,
+      run,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to execute workflow DAG.");
+  }
+});
+
+// GET /api/workflows/dags/:id/runs - List execution trace history for a DAG
+workflowsRouter.get("/dags/:id/runs", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const limit = req.query.limit ? Number(req.query.limit) : 50;
+    const runs = await WorkflowDagService.getDefaultInstance().listRuns(
+      tenantId,
+      req.params.id,
+      limit
+    );
+    return res.json({
+      success: true,
+      dagId: req.params.id,
+      runs,
+      count: runs.length,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to fetch workflow DAG runs.");
+  }
+});
+
+// ═════════════════════════════════════════════════════════════════════
+// UNIFIED iPaaS CONNECTOR HUB (/api/workflows/ipaas/*)
+// ═════════════════════════════════════════════════════════════════════
+
+// GET /api/workflows/ipaas/connectors - List unified iPaaS connectors (masked secrets only)
+workflowsRouter.get("/ipaas/connectors", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const connectors = await WorkflowDagService.getDefaultInstance().listIpaasConnectors(tenantId);
+    return res.json({
+      success: true,
+      catalog: IPAAS_CONNECTOR_CATALOG,
+      connectors,
+      count: connectors.length,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to list iPaaS connectors.");
+  }
+});
+
+// PUT /api/workflows/ipaas/connectors/:providerKey - SSRF-validated & Vault-encrypted connector config
+workflowsRouter.put("/ipaas/connectors/:providerKey", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const connector = await WorkflowDagService.getDefaultInstance().saveIpaasConnector(
+      tenantId,
+      req.params.providerKey,
+      req.body || {},
+      req.user?.userId
+    );
+    broadcastToTenant(tenantId, "workflow:ipaas:updated", {
+      providerKey: connector.providerKey,
+      enabled: connector.enabled,
+    });
+    return res.json({
+      success: true,
+      connector,
+    });
+  } catch (err) {
+    return sendWorkflowDagError(res, err, "Failed to save iPaaS connector configuration.");
   }
 });

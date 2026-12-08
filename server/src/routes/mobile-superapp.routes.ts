@@ -1,0 +1,294 @@
+import { Router, Response } from "express";
+import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { resolveBranding } from "../services/branding/branding-resolver.service";
+import { prisma as proxiedPrisma, rawPrisma } from "../prisma";
+import {
+  MobileApprovalStatus,
+  MobileSuperappError,
+  MobileSuperappService,
+} from "../services/mobile-superapp.service";
+import { CredentialVaultError } from "../services/security/credential-vault.service";
+
+export const mobileSuperappRouter = Router();
+
+// Guard every Mobile Super-App endpoint with JWT auth and strict tenant context isolation
+mobileSuperappRouter.use(requireAuth, resolveTenantContext);
+
+function extractCallerContext(req: AuthRequest): {
+  tenantId: string | null;
+  userId: string | null;
+  roles: string[];
+  permissions: string[];
+} {
+  const tenantId = req.user?.tenantId || req.tenantId || null;
+  const userId = req.user?.userId || req.user?.id || null;
+  const rawRoles: string[] = Array.isArray(req.user?.roles) ? [...req.user.roles] : [];
+  if (req.user?.workspaceRole && !rawRoles.includes(req.user.workspaceRole)) {
+    rawRoles.push(req.user.workspaceRole);
+  }
+  const permissions: string[] = Array.isArray(req.user?.permissions)
+    ? [...req.user.permissions]
+    : [];
+
+  return { tenantId, userId, roles: rawRoles, permissions };
+}
+
+function handleRouteError(res: Response, err: unknown, fallbackMessage: string) {
+  if (err instanceof MobileSuperappError) {
+    return res.status(err.statusCode).json({
+      error: err.message,
+      code: err.code,
+    });
+  }
+  if (err instanceof CredentialVaultError) {
+    return res.status(400).json({
+      error: err.message,
+      code: err.code,
+    });
+  }
+  console.error("[MobileSuperappRoutes Error]:", err);
+  return res.status(500).json({
+    error: fallbackMessage,
+    code: "INTERNAL_ERROR",
+  });
+}
+
+async function resolveSafeTenantBranding(tenantId: string): Promise<{
+  tenantName?: string;
+  primaryColor?: string;
+  timezone?: string;
+}> {
+  const db: any = rawPrisma || proxiedPrisma;
+  if (typeof db?.tenant?.findUnique !== "function") {
+    return {};
+  }
+  try {
+    const resolved = await resolveBranding({ scope: "TENANT", tenantId });
+    return {
+      tenantName: resolved?.appName || undefined,
+      primaryColor: resolved?.primaryColor || undefined,
+      timezone: resolved?.locale?.timezone || undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * GET /api/v1/mobile/bootstrap (and /api/mobile/bootstrap)
+ * Computes the user's dynamic RBAC + tenant-entitled Super-App module manifest.
+ */
+mobileSuperappRouter.get("/bootstrap", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId, roles, permissions } = extractCallerContext(req);
+    if (!tenantId || !userId) {
+      return res.status(403).json({
+        error: "Forbidden: Valid authenticated tenant and user context required.",
+        code: "MISSING_CONTEXT",
+      });
+    }
+
+    const [entitledSlugs, branding] = await Promise.all([
+      MobileSuperappService.resolveTenantEntitlements(tenantId),
+      resolveSafeTenantBranding(tenantId),
+    ]);
+
+    const manifest = await MobileSuperappService.buildBootstrapManifest({
+      tenantId,
+      userId,
+      roles,
+      permissions,
+      entitledSlugs,
+      tenantName: branding.tenantName,
+      primaryColor: branding.primaryColor,
+      timezone: branding.timezone,
+    });
+
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    return res.status(200).json(manifest);
+  } catch (err) {
+    return handleRouteError(res, err, "Failed to compute mobile Super-App bootstrap manifest.");
+  }
+});
+
+/**
+ * POST /api/v1/mobile/sync-offline-punches
+ * GPS-validated, idempotently deduplicated offline attendance punch synchronization.
+ */
+mobileSuperappRouter.post("/sync-offline-punches", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId } = extractCallerContext(req);
+    if (!tenantId || !userId) {
+      return res.status(403).json({
+        error: "Forbidden: Valid authenticated tenant and user context required.",
+        code: "MISSING_CONTEXT",
+      });
+    }
+
+    const punches = Array.isArray(req.body) ? req.body : req.body?.punches;
+    if (!Array.isArray(punches)) {
+      return res.status(400).json({
+        error: "Request body must provide a 'punches' array.",
+        code: "INVALID_INPUT",
+      });
+    }
+
+    const summary = await MobileSuperappService.syncOfflinePunches(tenantId, userId, punches);
+    return res.status(200).json(summary);
+  } catch (err) {
+    return handleRouteError(res, err, "Failed to synchronize offline attendance punches.");
+  }
+});
+
+/**
+ * GET /api/v1/mobile/push/devices
+ * Lists the authenticated user's registered push devices with strictly masked tokens.
+ */
+mobileSuperappRouter.get("/push/devices", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId } = extractCallerContext(req);
+    if (!tenantId || !userId) {
+      return res.status(403).json({
+        error: "Forbidden: Valid authenticated tenant and user context required.",
+        code: "MISSING_CONTEXT",
+      });
+    }
+
+    const devices = await MobileSuperappService.listPushDevices(tenantId, userId);
+    return res.status(200).json({ devices, total: devices.length });
+  } catch (err) {
+    return handleRouteError(res, err, "Failed to list registered push devices.");
+  }
+});
+
+/**
+ * POST /api/v1/mobile/push/register
+ * Validates Expo/FCM/APNs push token, encrypts via CredentialVaultService (tenant AAD),
+ * and returns a strictly masked device registration.
+ */
+mobileSuperappRouter.post("/push/register", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId } = extractCallerContext(req);
+    if (!tenantId || !userId) {
+      return res.status(403).json({
+        error: "Forbidden: Valid authenticated tenant and user context required.",
+        code: "MISSING_CONTEXT",
+      });
+    }
+
+    const { deviceId, platform, pushToken, appVersion, deviceName } = req.body || {};
+    const registration = await MobileSuperappService.registerPushDevice(tenantId, userId, {
+      deviceId,
+      platform,
+      pushToken,
+      appVersion,
+      deviceName,
+    });
+    return res.status(201).json(registration);
+  } catch (err) {
+    return handleRouteError(res, err, "Failed to register mobile push device.");
+  }
+});
+
+/**
+ * DELETE /api/v1/mobile/push/:deviceId
+ * Unregisters a push device belonging strictly to the authenticated tenant & user.
+ */
+mobileSuperappRouter.delete("/push/:deviceId", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId } = extractCallerContext(req);
+    if (!tenantId || !userId) {
+      return res.status(403).json({
+        error: "Forbidden: Valid authenticated tenant and user context required.",
+        code: "MISSING_CONTEXT",
+      });
+    }
+
+    const result = await MobileSuperappService.unregisterPushDevice(
+      tenantId,
+      userId,
+      req.params.deviceId
+    );
+    return res.status(200).json(result);
+  } catch (err) {
+    return handleRouteError(res, err, "Failed to unregister mobile push device.");
+  }
+});
+
+/**
+ * GET /api/v1/mobile/approvals/unified
+ * Returns cross-module pending (or status-filtered) approvals scoped to tenant & approver RBAC.
+ */
+mobileSuperappRouter.get("/approvals/unified", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId, roles, permissions } = extractCallerContext(req);
+    if (!tenantId || !userId) {
+      return res.status(403).json({
+        error: "Forbidden: Valid authenticated tenant and user context required.",
+        code: "MISSING_CONTEXT",
+      });
+    }
+
+    const rawStatus =
+      typeof req.query.status === "string" ? req.query.status.trim().toLowerCase() : undefined;
+    let status: MobileApprovalStatus | "all" | undefined;
+    if (rawStatus !== undefined && rawStatus !== "") {
+      if (
+        rawStatus !== "pending" &&
+        rawStatus !== "approved" &&
+        rawStatus !== "rejected" &&
+        rawStatus !== "all"
+      ) {
+        return res.status(400).json({
+          error: "Invalid status filter. Expected 'pending', 'approved', 'rejected', or 'all'.",
+          code: "INVALID_INPUT",
+        });
+      }
+      status = rawStatus;
+    }
+
+    const result = await MobileSuperappService.listUnifiedApprovals(tenantId, userId, {
+      roles,
+      permissions,
+      status,
+    });
+    return res.status(200).json({
+      items: result.items,
+      approvals: result.items,
+      summary: result.summary,
+      canApprove: result.canApprove,
+    });
+  } catch (err) {
+    return handleRouteError(res, err, "Failed to load unified mobile approvals.");
+  }
+});
+
+/**
+ * POST /api/v1/mobile/approvals/:id/decision
+ * Processes an idempotent approve/reject decision (HTTP 409 ALREADY_DECIDED on double decision)
+ * with strict cross-tenant isolation.
+ */
+mobileSuperappRouter.post("/approvals/:id/decision", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId, roles, permissions } = extractCallerContext(req);
+    if (!tenantId || !userId) {
+      return res.status(403).json({
+        error: "Forbidden: Valid authenticated tenant and user context required.",
+        code: "MISSING_CONTEXT",
+      });
+    }
+
+    const { decision, comment } = req.body || {};
+    const updated = await MobileSuperappService.decideApproval(tenantId, req.params.id, {
+      actorId: userId,
+      decision,
+      comment,
+      roles,
+      permissions,
+    });
+    return res.status(200).json(updated);
+  } catch (err) {
+    return handleRouteError(res, err, "Failed to process mobile approval decision.");
+  }
+});

@@ -1,4 +1,4 @@
-import { Router, Response } from "express";
+import { Router, Request, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
@@ -17,9 +17,103 @@ import { CalendarRecurrenceService } from "../services/calendar-recurrence.servi
 import { CalendarConflictService } from "../services/calendar-conflict.service";
 import { CalendarAuditService } from "../services/calendar-audit.service";
 import { CalendarExportService } from "../services/calendar-export.service";
+import {
+  BookingConferencingError,
+  BookingConferencingService,
+  SsrfGuardError,
+} from "../services/booking-conferencing.service";
 import { parseTodoMeta } from "./todos.routes";
 
 export const calendarRouter = Router();
+
+function handleBookingConferencingError(res: Response, error: unknown, fallbackMessage: string) {
+  if (error instanceof BookingConferencingError) {
+    return res.status(error.statusCode).json({
+      success: false,
+      error: error.message,
+      code: error.code,
+      ...(error.details ? { details: error.details } : {}),
+    });
+  }
+  if (error instanceof SsrfGuardError) {
+    return res.status(error.statusCode).json({
+      success: false,
+      error: error.message,
+      code: error.code,
+    });
+  }
+  console.error(fallbackMessage, error);
+  return res.status(500).json({
+    success: false,
+    error: (error as any)?.message || fallbackMessage,
+  });
+}
+
+// ==========================================
+// PUBLIC APPOINTMENT BOOKING PAGES (Unauthenticated — Mounted BEFORE requireAuth)
+// ==========================================
+
+// GET /api/calendar/public/bookings/:tenantId/:slug - Public booking page metadata (zero internal PII/secrets)
+calendarRouter.get("/public/bookings/:tenantId/:slug", async (req: Request, res: Response) => {
+  try {
+    const { tenantId, slug } = req.params;
+    const data = await BookingConferencingService.getPublicBookingType(tenantId, slug);
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to fetch public booking page");
+  }
+});
+
+// GET /api/calendar/public/bookings/:tenantId/:slug/slots?date=YYYY-MM-DD - Compute open booking slots
+calendarRouter.get("/public/bookings/:tenantId/:slug/slots", async (req: Request, res: Response) => {
+  try {
+    const { tenantId, slug } = req.params;
+    const date = typeof req.query.date === "string" ? req.query.date.trim() : "";
+    const data = await BookingConferencingService.computeAvailableSlots(tenantId, slug, date, {
+      publicOnly: true,
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to compute available booking slots");
+  }
+});
+
+// POST /api/calendar/public/bookings/:tenantId/:slug/book - Book appointment slot (201 or 409 conflict)
+calendarRouter.post("/public/bookings/:tenantId/:slug/book", async (req: Request, res: Response) => {
+  try {
+    const { tenantId, slug } = req.params;
+    const body = req.body || {};
+    const data = await BookingConferencingService.bookAppointment(
+      tenantId,
+      slug,
+      {
+        dateYmd: body.dateYmd ?? body.date,
+        startTime: body.startTime,
+        inviteeName: body.inviteeName,
+        inviteeEmail: body.inviteeEmail,
+        notes: body.notes,
+      },
+      { publicOnly: true }
+    );
+    return res.status(201).json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to book appointment");
+  }
+});
+
+// POST /api/calendar/public/bookings/:tenantId/cancel/:cancelToken - Cancel appointment via opaque cancelToken
+calendarRouter.post("/public/bookings/:tenantId/cancel/:cancelToken", async (req: Request, res: Response) => {
+  try {
+    const { tenantId, cancelToken } = req.params;
+    const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
+    const data = await BookingConferencingService.cancelAppointment(tenantId, cancelToken, reason, {
+      tokenOnly: true,
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to cancel appointment");
+  }
+});
 
 calendarRouter.use(requireAuth, resolveTenantContext);
 
@@ -3010,5 +3104,140 @@ calendarRouter.post("/google-sync", requireEntitlement("google-workspace"), asyn
 
 calendarRouter.get("/google-sync/status", requireEntitlement("google-workspace"), async (req: AuthRequest, res: Response) => {
   res.json({ success: true, status: "idle", lastSyncedAt: null });
+});
+
+// ==========================================
+// AUTHENTICATED APPOINTMENT BOOKING TYPES & APPOINTMENTS (Plan 4.3)
+// ==========================================
+
+// GET /api/calendar/bookings/types - List tenant booking types
+calendarRouter.get("/bookings/types", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const activeOnly = req.query.activeOnly === "true";
+    const data = await BookingConferencingService.listBookingTypes(tenantId, { activeOnly });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to list booking types");
+  }
+});
+
+// POST /api/calendar/bookings/types - Create booking type
+calendarRouter.post("/bookings/types", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const actorId = req.user!.userId || (req.user as any).id || null;
+    const { id: _ignoredId, ...payload } = req.body || {};
+    const data = await BookingConferencingService.saveBookingType(tenantId, payload, actorId);
+    return res.status(201).json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to create booking type");
+  }
+});
+
+// PUT /api/calendar/bookings/types/:id - Update booking type
+calendarRouter.put("/bookings/types/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const actorId = req.user!.userId || (req.user as any).id || null;
+    const data = await BookingConferencingService.saveBookingType(
+      tenantId,
+      { ...(req.body || {}), id: req.params.id },
+      actorId
+    );
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to update booking type");
+  }
+});
+
+// DELETE /api/calendar/bookings/types/:id - Delete booking type
+calendarRouter.delete("/bookings/types/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const actorId = req.user!.userId || (req.user as any).id || null;
+    const data = await BookingConferencingService.deleteBookingType(tenantId, req.params.id, actorId);
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to delete booking type");
+  }
+});
+
+// GET /api/calendar/bookings/appointments - List tenant booked appointments
+calendarRouter.get("/bookings/appointments", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const status = typeof req.query.status === "string" ? (req.query.status as any) : undefined;
+    const dateYmd = typeof req.query.date === "string" ? req.query.date : typeof req.query.dateYmd === "string" ? req.query.dateYmd : undefined;
+    const bookingTypeId = typeof req.query.bookingTypeId === "string" ? req.query.bookingTypeId : undefined;
+    const bookingTypeSlug = typeof req.query.slug === "string" ? req.query.slug : undefined;
+    const data = await BookingConferencingService.listBookings(tenantId, {
+      status,
+      dateYmd,
+      bookingTypeId,
+      bookingTypeSlug,
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to list booking appointments");
+  }
+});
+
+// POST /api/calendar/bookings/appointments/:id/cancel - Cancel tenant appointment by ID (frees slot)
+calendarRouter.post("/bookings/appointments/:id/cancel", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const actorId = req.user!.userId || (req.user as any).id || null;
+    const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
+    const data = await BookingConferencingService.cancelAppointment(tenantId, req.params.id, reason, {
+      actor: actorId,
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to cancel booking appointment");
+  }
+});
+
+// ==========================================
+// AUTHENTICATED 6-PROVIDER VIDEO CONFERENCING HUB (Plan 4.3)
+// ==========================================
+
+// GET /api/calendar/conferencing/providers - List all 6 WorkDo video providers with masked secrets
+calendarRouter.get("/conferencing/providers", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const data = await BookingConferencingService.listProviders(tenantId);
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to list video conferencing providers");
+  }
+});
+
+// PUT /api/calendar/conferencing/providers/:providerId - Configure provider with Vault encryption & SSRF check
+calendarRouter.put("/conferencing/providers/:providerId", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const actorId = req.user!.userId || (req.user as any).id || null;
+    const data = await BookingConferencingService.saveProviderConfig(
+      tenantId,
+      req.params.providerId,
+      req.body || {},
+      actorId
+    );
+    return res.json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to save video conferencing provider config");
+  }
+});
+
+// POST /api/calendar/conferencing/rooms - Provision instant meeting room + RFC-5545 .ics
+calendarRouter.post("/conferencing/rooms", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const data = await BookingConferencingService.provisionMeetingRoom(tenantId, req.body || {});
+    return res.status(201).json({ success: true, data });
+  } catch (error) {
+    return handleBookingConferencingError(res, error, "Failed to provision video meeting room");
+  }
 });
 

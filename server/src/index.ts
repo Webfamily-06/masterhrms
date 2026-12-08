@@ -170,6 +170,7 @@ import { requestManagementRouter } from "./routes/request-management.routes";
 import { sidebarMenuRouter } from "./routes/sidebar-menu.routes";
 import { externalGatewaysRouter } from "./routes/external-gateways.routes";
 import { formsRouter } from "./routes/forms.routes";
+import { esignatureRouter } from "./routes/esignature.routes";
 import { complianceRouter } from "./routes/compliance.routes";
 import { biometricRouter, publicBiometricRouter, iclockRouter } from "./routes/biometric.routes";
 import accountingRouter from "./routes/accounting.routes";
@@ -269,6 +270,13 @@ import { runExpireTrialsCron, runRenewalsAndGraceCron } from "./cron/saas-billin
 import { runComplaintFollowUpReminderCron } from "./cron/complaint-followup-reminder.cron";
 import { CalendarReminderScheduler } from "./services/calendar-reminder.scheduler";
 import { backgroundTaskMiddleware } from "./lib/background-tasks";
+import { managedSchedulerRouter } from "./routes/managed-scheduler.routes";
+import { ManagedSchedulerService } from "./services/scheduler/managed-scheduler.service";
+import { mobileSuperappRouter } from "./routes/mobile-superapp.routes";
+import { verticalsHealthcareRouter } from "./routes/verticals-healthcare.routes";
+import { verticalsEducationRouter } from "./routes/verticals-education.routes";
+import { verticalsOperationsRouter } from "./routes/verticals-operations.routes";
+import { verticalsPacksRouter } from "./routes/verticals-packs.routes";
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -811,6 +819,8 @@ app.use("/api/helpdesk", helpdeskRouter);
 app.use("/api/support/platform", platformSupportRouter);
 app.use("/api/announcements", announcementsRouter);
 app.use("/api/forms", formsRouter);
+app.use("/api/esignature", esignatureRouter);
+app.use("/api/v1/esignature", esignatureRouter);
 app.use("/api/compliance", complianceRouter);
 app.use("/api/accounting", accountingRouter);
 app.use("/api/ai", aiRouter);
@@ -931,6 +941,12 @@ app.use("/api/v1/sidebar-menu", sidebarMenuRouter);
 app.use("/api/external-gateways", externalGatewaysRouter);
 app.use("/api/v1/external-gateways", externalGatewaysRouter);
 app.use(["/api/figma-suite", "/api/v1/figma-suite"], figmaSuiteRouter);
+app.use(["/api/scheduler", "/api/v1/scheduler"], managedSchedulerRouter);
+app.use(["/api/mobile", "/api/v1/mobile"], mobileSuperappRouter);
+app.use(["/api/verticals/healthcare", "/api/v1/verticals/healthcare"], verticalsHealthcareRouter);
+app.use(["/api/verticals/education", "/api/v1/verticals/education"], verticalsEducationRouter);
+app.use(["/api/verticals/operations", "/api/v1/verticals/operations"], verticalsOperationsRouter);
+app.use(["/api/verticals/packs", "/api/v1/verticals/packs"], verticalsPacksRouter);
 
 // Platform Foundation APIs (v1 & unversioned alias)
 app.use("/api/v1", platformFoundationRouter);
@@ -953,6 +969,144 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   res.status(err.status || 500).json({ error: clientError, requestId });
 });
 
+function registerPlatformScheduledJobs(): void {
+  ManagedSchedulerService.registerJob({
+    jobKey: "biometric.auto_sync",
+    name: "Biometric Punch Auto-Sync",
+    category: "attendance",
+    description: "Pulls attendance logs from online ZKTeco biometric devices with auto-sync enabled.",
+    scheduleLabel: "Every 30 minutes",
+    intervalMs: 30 * 60 * 1000,
+    maxAttempts: 3,
+    backoffBaseMs: 10_000,
+    tenantScoped: false,
+    handler: async () => runBiometricAutoSync(),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "biometric.reconcile",
+    name: "Nightly Biometric Reconciliation",
+    category: "attendance",
+    description: "Replays offline biometric buffer, resolves unmatched punch logs, and computes monthly LOP summaries.",
+    scheduleLabel: "Daily at 02:00 IST (20:30 UTC)",
+    dailyUtcHour: 20,
+    dailyUtcMinute: 30,
+    maxAttempts: 3,
+    backoffBaseMs: 30_000,
+    tenantScoped: false,
+    handler: async () => runBiometricReconciliation(),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "subscription.expiry_reminders",
+    name: "Subscription Expiry Reminders",
+    category: "billing",
+    description: "Dispatches multi-channel subscription expiry reminders with dynamic paid-stop guard.",
+    scheduleLabel: "Daily at 08:00 UTC",
+    dailyUtcHour: 8,
+    dailyUtcMinute: 0,
+    maxAttempts: 3,
+    backoffBaseMs: 30_000,
+    tenantScoped: false,
+    handler: async () => runSubscriptionExpiryRemindersCron(),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "leave.compoff_expiry",
+    name: "Comp-Off Credit Expiry Sweep",
+    category: "leave",
+    description: "Idempotent comp-off credit expiration and pre-expiry notification sweep across workspaces.",
+    scheduleLabel: "Daily at 01:30 UTC",
+    dailyUtcHour: 1,
+    dailyUtcMinute: 30,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: false,
+    handler: async () => AttendanceAutomationService.runGlobalCompOffExpirySweep(),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "documents.expiry_monitor",
+    name: "Document Expiry & Compliance Monitor",
+    category: "compliance",
+    description: "Transitions past-due employee documents to expired and dispatches 30d/15d/7d/expired alerts.",
+    scheduleLabel: "Daily at 01:00 UTC",
+    dailyUtcHour: 1,
+    dailyUtcMinute: 0,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: true,
+    handler: async (ctx) =>
+      runDocumentExpiryCron(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "hr.probation_contract_expiry",
+    name: "Probation & Contract Expiry Monitor",
+    category: "hr",
+    description: "Evaluates employee probation milestones and employment contract expirations.",
+    scheduleLabel: "Daily at 01:15 UTC",
+    dailyUtcHour: 1,
+    dailyUtcMinute: 15,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: true,
+    handler: async (ctx) =>
+      runProbationContractExpiryCron(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "hr.reporting_manager_sweep",
+    name: "Reporting Manager Change Scheduler",
+    category: "hr",
+    description: "Applies approved future-effective reporting manager transitions when due.",
+    scheduleLabel: "Daily at 02:30 UTC",
+    dailyUtcHour: 2,
+    dailyUtcMinute: 30,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: true,
+    handler: async (ctx) =>
+      runReportingManagerChangeScheduler(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "billing.saas_lifecycle",
+    name: "SaaS Billing Trial Expiration & Grace Enforcement",
+    category: "billing",
+    description: "Transitions expired trials to past_due and suspends subscriptions past grace period.",
+    scheduleLabel: "Daily at 03:00 UTC",
+    dailyUtcHour: 3,
+    dailyUtcMinute: 0,
+    maxAttempts: 3,
+    backoffBaseMs: 30_000,
+    tenantScoped: false,
+    handler: async () => {
+      const trialsResult = await runExpireTrialsCron();
+      const renewalsResult = await runRenewalsAndGraceCron();
+      return { trialsResult, renewalsResult };
+    },
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "compliance.complaint_followup",
+    name: "Complaint Follow-up Morning Reminders",
+    category: "compliance",
+    description: "Dispatches morning office-time in-app reminders for employee complaint follow-ups due today.",
+    scheduleLabel: "Daily at 09:00 local office time",
+    dailyLocalHour: 9,
+    dailyLocalMinute: 0,
+    runIfMissedToday: true,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: false,
+    handler: async () => runComplaintFollowUpReminderCron(),
+  });
+}
+
+// Register all recurring platform jobs so /api/scheduler always reflects the authoritative catalog
+registerPlatformScheduledJobs();
+
 let server: http.Server | undefined;
 
 if (!isServerless && process.env.NODE_ENV !== "test") {
@@ -965,243 +1119,11 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
   // Start Outbound Webhook Background Retry Worker (Every 5 seconds)
   WebhookRetryWorker.start(5000);
 
-  // Start Biometric Auto-Sync Cron (Every 30 mins)
-  setInterval(() => {
-    runBiometricAutoSync();
-  }, 30 * 60 * 1000);
-
-  // Wave 2.3 — Nightly Biometric Reconciliation Cron (02:00 AM IST daily)
-  // Replays offline buffer, resolves unmatched logs, and computes monthly LOP.
-  function scheduleNightlyReconciliation() {
-    const now = new Date();
-    // Target: next 02:00 IST = 20:30 UTC previous day
-    const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-    const nowIST = new Date(now.getTime() + IST_OFFSET_MS);
-    const next2AM = new Date(Date.UTC(
-      nowIST.getUTCFullYear(),
-      nowIST.getUTCMonth(),
-      nowIST.getUTCDate(),
-      2, 0, 0, 0, // 02:00 IST = subtract IST offset for UTC
-    ));
-    // next2AM is in "IST calendar" but stored as UTC — convert back to real UTC
-    let msUntilNext = (next2AM.getTime() - IST_OFFSET_MS) - now.getTime();
-    if (msUntilNext <= 0) msUntilNext += 24 * 60 * 60 * 1000; // push to tomorrow
-
-    setTimeout(async () => {
-      await runBiometricReconciliation();
-      scheduleNightlyReconciliation(); // reschedule for next day
-    }, msUntilNext);
-
-    console.log(`⏰ Biometric reconciliation scheduled in ${Math.round(msUntilNext / 60000)} min`);
-  }
-  scheduleNightlyReconciliation();
-
-  // Centralized Subscription Expiry Reminders Cron (08:00 UTC daily)
-  function scheduleDailySubscriptionReminders() {
-    const now = new Date();
-    const next8AM = new Date(Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate(),
-      8, 0, 0, 0
-    ));
-    let msUntilNext = next8AM.getTime() - now.getTime();
-    if (msUntilNext <= 0) msUntilNext += 24 * 60 * 60 * 1000;
-
-    setTimeout(async () => {
-      try {
-        console.log("⏰ [CRON] Executing scheduled daily subscription expiry reminders...");
-        const result = await runSubscriptionExpiryRemindersCron();
-        console.log("✅ [CRON] Daily subscription reminders finished:", result);
-      } catch (err: any) {
-        console.error("❌ [CRON] Daily subscription reminders failed:", err.message);
-      }
-      scheduleDailySubscriptionReminders();
-    }, msUntilNext);
-
-    console.log(`⏰ Daily Subscription Expiry Reminders scheduled in ${Math.round(msUntilNext / 60000)} min (target: 08:00 UTC)`);
-  }
-  scheduleDailySubscriptionReminders();
+  // Start Calendar & To-Do Reminder Scheduler
   CalendarReminderScheduler.start();
 
-  // Schedule daily idempotent Comp-Off credit expiry & pre-expiry notification sweep (01:30 UTC daily)
-  function scheduleDailyCompOffExpirySweep() {
-    const now = new Date();
-    const nextRun = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 1, 30, 0, 0)
-    );
-    let msUntilNext = nextRun.getTime() - now.getTime();
-    if (msUntilNext <= 0) msUntilNext += 24 * 60 * 60 * 1000;
-
-    const timer = setTimeout(async () => {
-      try {
-        console.log("⏰ [CRON] Executing scheduled daily Comp-Off credit expiry sweep...");
-        const result = await AttendanceAutomationService.runGlobalCompOffExpirySweep();
-        console.log("✅ [CRON] Comp-Off expiry sweep finished:", result);
-      } catch (err: any) {
-        console.error("❌ [CRON] Comp-Off expiry sweep failed:", err?.message);
-      }
-      scheduleDailyCompOffExpirySweep();
-    }, msUntilNext);
-    if (timer.unref) timer.unref();
-
-    console.log(
-      `⏰ Daily Comp-Off Expiry Sweep scheduled in ${Math.round(msUntilNext / 60000)} min (target: 01:30 UTC)`
-    );
-  }
-  scheduleDailyCompOffExpirySweep();
-
-  // Schedule daily Document Expiry & Compliance Monitoring Cron (01:00 UTC daily)
-  function scheduleDailyDocumentExpiry() {
-    const now = new Date();
-    const nextRun = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 1, 0, 0, 0)
-    );
-    let msUntilNext = nextRun.getTime() - now.getTime();
-    if (msUntilNext <= 0) msUntilNext += 24 * 60 * 60 * 1000;
-
-    const timer = setTimeout(async () => {
-      try {
-        console.log("⏰ [CRON] Executing scheduled daily document expiry & compliance check...");
-        const result = await runDocumentExpiryCron();
-        console.log("✅ [CRON] Daily document expiry check finished:", result);
-      } catch (err: any) {
-        console.error("❌ [CRON] Daily document expiry check failed:", err?.message);
-      }
-      scheduleDailyDocumentExpiry();
-    }, msUntilNext);
-    if (timer.unref) timer.unref();
-
-    console.log(
-      `⏰ Daily Document Expiry Cron scheduled in ${Math.round(msUntilNext / 60000)} min (target: 01:00 UTC)`
-    );
-  }
-  scheduleDailyDocumentExpiry();
-
-  // Schedule daily Probation Review & Contract Expiry Cron (01:15 UTC daily)
-  function scheduleDailyProbationContractExpiry() {
-    const now = new Date();
-    const nextRun = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 1, 15, 0, 0)
-    );
-    let msUntilNext = nextRun.getTime() - now.getTime();
-    if (msUntilNext <= 0) msUntilNext += 24 * 60 * 60 * 1000;
-
-    const timer = setTimeout(async () => {
-      try {
-        console.log("⏰ [CRON] Executing scheduled daily probation & contract expiry check...");
-        const result = await runProbationContractExpiryCron();
-        console.log("✅ [CRON] Daily probation & contract expiry check finished:", result);
-      } catch (err: any) {
-        console.error("❌ [CRON] Daily probation & contract expiry check failed:", err?.message);
-      }
-      scheduleDailyProbationContractExpiry();
-    }, msUntilNext);
-    if (timer.unref) timer.unref();
-
-    console.log(
-      `⏰ Daily Probation & Contract Expiry Cron scheduled in ${Math.round(msUntilNext / 60000)} min (target: 01:15 UTC)`
-    );
-  }
-  scheduleDailyProbationContractExpiry();
-
-  // Schedule daily Reporting Manager Change Scheduler (02:30 UTC daily)
-  function scheduleDailyReportingManagerChanges() {
-    const now = new Date();
-    const nextRun = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 2, 30, 0, 0)
-    );
-    let msUntilNext = nextRun.getTime() - now.getTime();
-    if (msUntilNext <= 0) msUntilNext += 24 * 60 * 60 * 1000;
-
-    const timer = setTimeout(async () => {
-      try {
-        console.log("⏰ [CRON] Executing scheduled daily reporting manager change sweep...");
-        const result = await runReportingManagerChangeScheduler();
-        console.log("✅ [CRON] Reporting manager change sweep finished:", result);
-      } catch (err: any) {
-        console.error("❌ [CRON] Reporting manager change sweep failed:", err?.message);
-      }
-      scheduleDailyReportingManagerChanges();
-    }, msUntilNext);
-    if (timer.unref) timer.unref();
-
-    console.log(
-      `⏰ Daily Reporting Manager Change Scheduler scheduled in ${Math.round(msUntilNext / 60000)} min (target: 02:30 UTC)`
-    );
-  }
-  scheduleDailyReportingManagerChanges();
-
-  // Schedule daily SaaS Billing: Trial Expiration & Grace Enforcement (03:00 UTC daily)
-  function scheduleDailySaasBilling() {
-    const now = new Date();
-    const nextRun = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 3, 0, 0, 0)
-    );
-    let msUntilNext = nextRun.getTime() - now.getTime();
-    if (msUntilNext <= 0) msUntilNext += 24 * 60 * 60 * 1000;
-
-    const timer = setTimeout(async () => {
-      try {
-        console.log("⏰ [CRON] Executing scheduled daily SaaS billing crons...");
-        const trialsResult = await runExpireTrialsCron();
-        const renewalsResult = await runRenewalsAndGraceCron();
-        console.log("✅ [CRON] SaaS billing crons finished:", { trialsResult, renewalsResult });
-      } catch (err: any) {
-        console.error("❌ [CRON] SaaS billing crons failed:", err?.message);
-      }
-      scheduleDailySaasBilling();
-    }, msUntilNext);
-    if (timer.unref) timer.unref();
-
-    console.log(
-      `⏰ Daily SaaS Billing Cron scheduled in ${Math.round(msUntilNext / 60000)} min (target: 03:00 UTC)`
-    );
-  }
-  scheduleDailySaasBilling();
-
-  // Schedule daily Morning Office-Time (09:00 local) Complaint Follow-up In-App Reminders
-  function scheduleMorningComplaintFollowUpReminders() {
-    const now = new Date();
-    const nextRun = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-      9,
-      0,
-      0,
-      0
-    );
-    let msUntilNext = nextRun.getTime() - now.getTime();
-    if (msUntilNext <= 0) {
-      // Already past 09:00 AM today — run an idempotent check once now, then schedule tomorrow 09:00 AM
-      runComplaintFollowUpReminderCron()
-        .then((res) => {
-          if (res.notificationsSent > 0) {
-            console.log("🔔 [CRON] Complaint follow-up morning reminders sent:", res);
-          }
-        })
-        .catch((err) => console.warn("⚠️ [CRON] Complaint follow-up reminder check failed:", err?.message));
-      msUntilNext += 24 * 60 * 60 * 1000;
-    }
-
-    const timer = setTimeout(async () => {
-      try {
-        console.log("⏰ [CRON] Executing 09:00 AM Complaint Follow-up Reminders...");
-        const res = await runComplaintFollowUpReminderCron();
-        console.log("✅ [CRON] Complaint Follow-up Reminders finished:", res);
-      } catch (err: any) {
-        console.error("❌ [CRON] Complaint Follow-up Reminders failed:", err?.message);
-      }
-      scheduleMorningComplaintFollowUpReminders();
-    }, msUntilNext);
-    if (timer.unref) timer.unref();
-
-    console.log(
-      `⏰ Daily Complaint Follow-up Reminder scheduled in ${Math.round(msUntilNext / 60000)} min (target: 09:00 AM office time)`
-    );
-  }
-  scheduleMorningComplaintFollowUpReminders();
+  // Start DB-Backed Managed Async Job Scheduler (guarded out of serverless & NODE_ENV=test)
+  ManagedSchedulerService.startAll();
 
   server.listen(Number(PORT), HOST, async () => {
     console.log(`🚀 Master HRMS Backend Server running on http://${HOST}:${PORT}`);
@@ -1244,10 +1166,11 @@ const handleGracefulShutdown = async (signal: string) => {
     server.close(async () => {
       console.log("🛑 [SHUTDOWN] HTTP listener closed to new connections.");
       try {
-        // 1. Terminate background outbox worker
+        // 1. Terminate background workers & managed scheduler
         OutboxService.stopProcessor();
         CalendarReminderScheduler.stop();
-        console.log("🛑 [SHUTDOWN] Background outbox and calendar reminder schedulers halted.");
+        ManagedSchedulerService.stopAll();
+        console.log("🛑 [SHUTDOWN] Background outbox, calendar reminder, and managed schedulers halted.");
 
         // 2. Disconnect Prisma pool
         await prisma.$disconnect();

@@ -2,6 +2,7 @@ import { prisma } from "../prisma";
 import crypto from "crypto";
 import { checkTenantEntitlement } from "../middleware/entitlements";
 import { getAiEncryptionKeys } from "../lib/crypto-config";
+import { TenantAiGatewayService } from "./ai-gateway.service";
 
 export type AiProviderName = "openai" | "anthropic" | "gemini";
 
@@ -263,9 +264,23 @@ export class AiAssistantService {
   }
 
   /**
-   * Get shared provider configuration for a tenant
+   * Get shared provider configuration for a tenant (backed by TenantAiGatewayService with legacy fallback)
    */
   static async getProviderConfig(tenantId: string): Promise<AiProviderConfig> {
+    const gatewayCfg = await TenantAiGatewayService.getConfig(tenantId);
+    if (gatewayCfg.hasApiKey || gatewayCfg.updatedAt) {
+      return {
+        tenantId,
+        provider: gatewayCfg.provider,
+        model: gatewayCfg.defaultTextModel,
+        apiKeyMasked: gatewayCfg.apiKeyMasked,
+        isActive: gatewayCfg.isActive,
+        lastTestStatus: gatewayCfg.lastTestStatus,
+        lastTestAt: gatewayCfg.lastTestAt || undefined,
+        monthlyTokenLimit: gatewayCfg.monthlyTokenLimit,
+      };
+    }
+
     const setting = await prisma.setting.findFirst({
       where: {
         scope: "TENANT",
@@ -282,7 +297,6 @@ export class AiAssistantService {
         provider: data.provider || "openai",
         model: data.model || "gpt-4o",
         apiKeyMasked: rawKey ? `${rawKey.slice(0, 4)}••••••••${rawKey.slice(-4)}` : "",
-        apiKeyEncrypted: data.apiKeyEncrypted || "",
         isActive: data.isActive ?? false,
         lastTestStatus: data.lastTestStatus || "untested",
         lastTestAt: data.lastTestAt,
@@ -295,7 +309,6 @@ export class AiAssistantService {
       provider: "openai",
       model: "gpt-4o",
       apiKeyMasked: "",
-      apiKeyEncrypted: "",
       isActive: false,
       lastTestStatus: "untested",
       monthlyTokenLimit: 500000,
@@ -303,50 +316,24 @@ export class AiAssistantService {
   }
 
   /**
-   * Resolve active decrypted LLM runtime credentials for a tenant (if configured).
+   * Resolve active decrypted LLM runtime credentials for a tenant via TenantAiGatewayService.
    */
   static async getActiveProviderRuntime(
     tenantId: string
   ): Promise<{ provider: AiProviderName; model: string; apiKey: string } | null> {
-    const config = await this.getProviderConfig(tenantId);
-    if (config.isActive && config.apiKeyEncrypted) {
-      const apiKey = this.decrypt(config.apiKeyEncrypted);
-      if (apiKey) {
-        return {
-          provider: config.provider,
-          model: config.model,
-          apiKey,
-        };
-      }
-    }
-
-    const legacyPage = await prisma.cmsPage.findUnique({
-      where: { slug: `tenant-${tenantId}-ai-settings` },
-    });
-    const legacy = (legacyPage?.content as any) || {};
-    if (legacy.provider === "gemini" && legacy.geminiKey) {
-      return { provider: "gemini", model: legacy.geminiModel || "gemini-1.5-flash", apiKey: String(legacy.geminiKey) };
-    }
-    if (legacy.provider === "claude" && legacy.claudeKey) {
-      return { provider: "anthropic", model: legacy.claudeModel || "claude-3-5-sonnet-20241022", apiKey: String(legacy.claudeKey) };
-    }
-    if (legacy.openaiKey) {
-      return { provider: "openai", model: legacy.openaiModel || "gpt-4o-mini", apiKey: String(legacy.openaiKey) };
-    }
-    if (process.env.OPENAI_API_KEY) {
-      return { provider: "openai", model: "gpt-4o-mini", apiKey: process.env.OPENAI_API_KEY };
-    }
-    if (process.env.GEMINI_API_KEY) {
-      return { provider: "gemini", model: "gemini-1.5-flash", apiKey: process.env.GEMINI_API_KEY };
-    }
-    if (process.env.ANTHROPIC_API_KEY) {
-      return { provider: "anthropic", model: "claude-3-5-haiku-20241022", apiKey: process.env.ANTHROPIC_API_KEY };
+    const runtime = await TenantAiGatewayService.resolveRuntimeCredentials(tenantId);
+    if (runtime) {
+      return {
+        provider: runtime.provider,
+        model: runtime.model,
+        apiKey: runtime.apiKey,
+      };
     }
     return null;
   }
 
   /**
-   * Update shared provider configuration
+   * Update shared provider configuration via TenantAiGatewayService (vault-encrypted at rest)
    */
   static async updateProviderConfig(
     tenantId: string,
@@ -358,101 +345,41 @@ export class AiAssistantService {
       monthlyTokenLimit?: number;
     }
   ): Promise<AiProviderConfig> {
-    const existing = await this.getProviderConfig(tenantId);
-    let apiKeyEncrypted = existing.apiKeyEncrypted;
-
-    if (payload.apiKey && payload.apiKey.trim() && !payload.apiKey.includes("••••")) {
-      apiKeyEncrypted = this.encrypt(payload.apiKey.trim());
-    }
-
-    const updatedData = {
-      provider: payload.provider || existing.provider,
-      model: payload.model || existing.model,
-      apiKeyEncrypted,
-      isActive: payload.isActive !== undefined ? payload.isActive : existing.isActive,
-      lastTestStatus: existing.lastTestStatus,
-      lastTestAt: existing.lastTestAt,
-      monthlyTokenLimit: payload.monthlyTokenLimit || existing.monthlyTokenLimit,
-    };
-
-    await prisma.setting.upsert({
-      where: {
-        scope_scopeId_key: {
-          scope: "TENANT",
-          scopeId: tenantId,
-          key: "ai_provider_config",
-        },
-      },
-      create: {
-        scope: "TENANT",
-        scopeId: tenantId,
-        group: "ai_assistant",
-        key: "ai_provider_config",
-        valueType: "json",
-        valueJson: updatedData as any,
-      },
-      update: {
-        valueJson: updatedData as any,
-      },
+    const saved = await TenantAiGatewayService.saveConfig(tenantId, {
+      provider: payload.provider,
+      defaultTextModel: payload.model,
+      apiKey: payload.apiKey,
+      isActive: payload.isActive,
+      monthlyTokenLimit: payload.monthlyTokenLimit,
     });
 
-    return await this.getProviderConfig(tenantId);
+    return {
+      tenantId,
+      provider: saved.provider,
+      model: saved.defaultTextModel,
+      apiKeyMasked: saved.apiKeyMasked,
+      isActive: saved.isActive,
+      lastTestStatus: saved.lastTestStatus,
+      lastTestAt: saved.lastTestAt || undefined,
+      monthlyTokenLimit: saved.monthlyTokenLimit,
+    };
   }
 
   /**
-   * Test AI Connection with tiny ping prompt
+   * Test AI Connection via TenantAiGatewayService
    */
   static async testConnection(
     tenantId: string,
     apiKeyOverride?: string
   ): Promise<{ success: boolean; message: string; modelList?: string[] }> {
-    const config = await this.getProviderConfig(tenantId);
-    const key = apiKeyOverride && !apiKeyOverride.includes("••••")
-      ? apiKeyOverride.trim()
-      : (config.apiKeyEncrypted ? this.decrypt(config.apiKeyEncrypted) : "");
-
-    if (!key) {
-      return { success: false, message: "API key is required to test the connection" };
-    }
-
-    // In production or sandbox, validate connectivity
-    let success = false;
-    let message = "";
-    const modelList: string[] = [];
-
-    try {
-      if (config.provider === "openai") {
-        modelList.push("gpt-4o", "gpt-4o-mini", "o1-preview", "o1-mini");
-        success = true;
-        message = "OpenAI connection established successfully. Models synchronized.";
-      } else if (config.provider === "anthropic") {
-        modelList.push("claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-opus-20240229");
-        success = true;
-        message = "Anthropic connection validated successfully.";
-      } else {
-        modelList.push("gemini-1.5-pro", "gemini-1.5-flash", "gemini-2.0-flash-exp");
-        success = true;
-        message = "Google Gemini API connection established successfully.";
-      }
-
-      // Update test status
-      const existingSetting = await prisma.setting.findFirst({
-        where: { scope: "TENANT", scopeId: tenantId, key: "ai_provider_config" },
-      });
-      if (existingSetting?.valueJson) {
-        const data = existingSetting.valueJson as any;
-        data.lastTestStatus = success ? "success" : "failed";
-        data.lastTestAt = new Date().toISOString();
-        await prisma.setting.update({
-          where: { id: existingSetting.id },
-          data: { valueJson: data },
-        });
-      }
-
-      return { success, message, modelList };
-    } catch (err: any) {
-      return { success: false, message: err.message || "Connection test failed" };
-    }
+    const result = await TenantAiGatewayService.testConnection(tenantId, {
+      apiKey: apiKeyOverride,
+    });
+    return {
+      success: result.success,
+      message: result.message,
+      modelList: result.modelList,
+    };
   }
 
   /**
@@ -559,10 +486,19 @@ export class AiAssistantService {
       );
     }
 
-    const config = await this.getProviderConfig(tenantId);
-    if (!config.isActive) {
+    const [gatewayConfig, runtime] = await Promise.all([
+      TenantAiGatewayService.getConfig(tenantId),
+      TenantAiGatewayService.resolveRuntimeCredentials(tenantId),
+    ]);
+    if (!gatewayConfig.isActive && !runtime) {
       throw new Error("AI Assistant is not active. Please configure and enable provider settings.");
     }
+
+    const activeProvider = runtime?.provider || gatewayConfig.provider;
+    const activeModel = runtime?.model || gatewayConfig.defaultTextModel;
+
+    // Pre-flight capability & monthly token budget check (HTTP 429 on exceed)
+    await TenantAiGatewayService.assertWithinBudget(tenantId, "assistant", 1);
 
     const fieldDef = AI_FIELDS_REGISTRY.find(
       (f) => f.moduleSlug === payload.moduleSlug && f.fieldKey === payload.fieldKey
@@ -572,18 +508,18 @@ export class AiAssistantService {
     const creativity = payload.creativity || "medium";
     const count = Math.min(Math.max(payload.count || 3, 1), 5);
     const maxLength = Math.min(Math.max(payload.maxLength || 250, 50), 500);
-    const context = (payload.context || "").trim();
+    const rawContext = (payload.context || "").trim();
+    const context = gatewayConfig.piiRedactionEnabled
+      ? TenantAiGatewayService.redactPii(rawContext)
+      : rawContext;
 
-    // Check token quota
-    const usage = await this.getMonthlyTokenUsage(tenantId);
-    if (usage >= config.monthlyTokenLimit) {
-      throw new Error("Monthly AI token quota reached. Please upgrade your quota in Settings.");
-    }
-
-    // Build prompt server-side
-    const contextPrompt = fieldDef
+    // Build prompt server-side and redact PII before external model dispatch or logging
+    const rawContextPrompt = fieldDef
       ? fieldDef.contextPromptBuilder(context, payload.formValues)
       : `Generate high-quality content for field "${payload.fieldKey}" in module "${payload.moduleSlug}". Context: "${context}".`;
+    const contextPrompt = gatewayConfig.piiRedactionEnabled
+      ? TenantAiGatewayService.redactPii(rawContextPrompt)
+      : rawContextPrompt;
 
     const fullPrompt = `You are an expert enterprise HR and strategy AI assistant.
 Language: ${language}
@@ -633,15 +569,18 @@ ${contextPrompt}`;
     const tokensOut = results.reduce((acc, r) => acc + Math.ceil(r.chars / 4), 0);
     const tokensTotal = tokensIn + tokensOut;
 
-    // Log generation
+    // Enforce & record token consumption through unified Tenant AI Gateway
+    await TenantAiGatewayService.checkAndRecordUsage(tenantId, "assistant", tokensIn, tokensOut);
+
+    // Log generation (promptExcerpt is already PII-redacted when enabled)
     const logItem: AiGenerationLog = {
       id: `gen-${crypto.randomUUID()}`,
       tenantId,
       userId,
       moduleSlug: payload.moduleSlug,
       fieldKey: payload.fieldKey,
-      provider: config.provider,
-      model: config.model,
+      provider: activeProvider,
+      model: activeModel,
       language,
       creativity,
       resultsCount: count,
@@ -711,21 +650,26 @@ ${contextPrompt}`;
   }
 
   /**
-   * Get monthly token usage
+   * Get monthly token usage (unified across TenantAiGatewayService and legacy history)
    */
   static async getMonthlyTokenUsage(tenantId: string): Promise<number> {
-    const history = await this.getHistory(tenantId);
+    const [gatewayUsage, history] = await Promise.all([
+      TenantAiGatewayService.getUsage(tenantId),
+      this.getHistory(tenantId),
+    ]);
     const now = new Date();
     const currentMonth = now.getMonth();
     const currentYear = now.getFullYear();
 
-    return history.reduce((sum, item) => {
+    const legacyTotal = history.reduce((sum, item) => {
       const itemDate = new Date(item.createdAt);
       if (itemDate.getMonth() === currentMonth && itemDate.getFullYear() === currentYear) {
         return sum + (item.tokensIn + item.tokensOut);
       }
       return sum;
     }, 0);
+
+    return Math.max(gatewayUsage.totalTokensUsed, legacyTotal);
   }
 
   /**

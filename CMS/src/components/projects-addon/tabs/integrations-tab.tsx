@@ -4,8 +4,22 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import { ExternalLink, GitBranch, Layers, CheckSquare, Compass, MessageSquare, Send, MessageCircle } from "lucide-react";
+import {
+  ExternalLink,
+  GitBranch,
+  Layers,
+  CheckSquare,
+  Compass,
+  Kanban,
+  ListChecks,
+  MessageSquare,
+  Send,
+  MessageCircle,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { type ProjectIntegrationItem } from "../types";
 import { ConnectIntegrationDrawer } from "../drawers/connect-integration-drawer";
@@ -20,6 +34,10 @@ function getAppBadge(providerKey: string) {
       return { icon: <Compass className="size-5 text-white" />, bg: "bg-rose-500" };
     case "jira":
       return { icon: <CheckSquare className="size-5 text-white" />, bg: "bg-blue-600" };
+    case "trello":
+      return { icon: <Kanban className="size-5 text-white" />, bg: "bg-sky-600" };
+    case "microsoft_todo":
+      return { icon: <ListChecks className="size-5 text-white" />, bg: "bg-indigo-600" };
     case "wrike":
       return { icon: <CheckSquare className="size-5 text-white" />, bg: "bg-emerald-500" };
     case "slack":
@@ -31,6 +49,18 @@ function getAppBadge(providerKey: string) {
   }
 }
 
+function formatSyncTimestamp(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 interface IntegrationsTabProps {
   projectId: string;
   workspaceName: string;
@@ -40,6 +70,7 @@ interface IntegrationsTabProps {
 export function IntegrationsTab({ projectId, workspaceName, canManage }: IntegrationsTabProps) {
   const queryClient = useQueryClient();
   const [drawerItem, setDrawerItem] = useState<ProjectIntegrationItem | null>(null);
+  const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
 
   const { data: integrations = [], isLoading } = useQuery<ProjectIntegrationItem[]>({
     queryKey: ["project-integrations", projectId],
@@ -60,6 +91,31 @@ export function IntegrationsTab({ projectId, workspaceName, canManage }: Integra
       queryClient.invalidateQueries({ queryKey: ["project-integrations", projectId] });
     },
     onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to update"),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: async ({ providerKey }: { providerKey: string; name: string }) => {
+      setSyncingProvider(providerKey);
+      return api.post(`/projects/${projectId}/integrations/${providerKey}/sync`, {});
+    },
+    onSuccess: (res: any, vars) => {
+      const payload = res?.data || res || {};
+      const created = Number(payload.created || 0);
+      const updated = Number(payload.updated || 0);
+      const summary =
+        created > 0 || updated > 0
+          ? `${vars.name} synced: ${created} created, ${updated} updated`
+          : `${vars.name} sync completed`;
+      toast.success(summary);
+      queryClient.invalidateQueries({ queryKey: ["project-integrations", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["project-workspace-detail", projectId] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Sync failed");
+    },
+    onSettled: () => {
+      setSyncingProvider(null);
+    },
   });
 
   const management = integrations.filter((i) => i.category === "management");
@@ -117,6 +173,49 @@ export function IntegrationsTab({ projectId, workspaceName, canManage }: Integra
               </div>
 
               <p className="text-xs text-muted-foreground leading-relaxed">{app.description}</p>
+
+              {app.category === "management" && app.isEnabled && (
+                <div className="pt-3 border-t border-border/60 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex flex-col gap-0.5">
+                    {app.lastSyncedAt ? (
+                      <span className="text-[11px] text-muted-foreground truncate">
+                        Last synced {formatSyncTimestamp(app.lastSyncedAt)}
+                        {typeof app.syncedCount === "number" && app.syncedCount > 0
+                          ? ` (${app.syncedCount} synced)`
+                          : ""}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
+                        <ShieldCheck className="size-3.5 shrink-0" />
+                        <span>{app.hasApiToken ? "Vault Secured" : "Connected"}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={!canManage || syncingProvider === app.providerKey}
+                    data-testid={`btn-sync-integration-${app.providerKey}`}
+                    onClick={() =>
+                      syncMutation.mutate({
+                        providerKey: app.providerKey,
+                        name: app.name,
+                      })
+                    }
+                    className="shrink-0 gap-1.5 rounded-lg"
+                  >
+                    <RefreshCw
+                      className={cn(
+                        "size-3.5",
+                        syncingProvider === app.providerKey && "animate-spin"
+                      )}
+                    />
+                    <span>{syncingProvider === app.providerKey ? "Syncing..." : "Sync Now"}</span>
+                  </Button>
+                </div>
+              )}
             </div>
           );
         })}

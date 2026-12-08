@@ -45,7 +45,10 @@ export default function RootLayout() {
 
   const hydrate = useAppStore((s) => s.hydrate);
   const hydrated = useAppStore((s) => s.hydrated);
+  const token = useAppStore((s) => s.token);
+  const isOnline = useAppStore((s) => s.isOnline);
   const setOnline = useAppStore((s) => s.setOnline);
+  const setMobileBootstrap = useAppStore((s) => s.setMobileBootstrap);
   const clearOfflineQueue = useAppStore((s) => s.clearOfflineQueue);
   const themeMode = useAppStore((s) => s.themeMode);
   const systemScheme = useColorScheme();
@@ -55,13 +58,35 @@ export default function RootLayout() {
   }, [hydrate]);
 
   useEffect(() => {
+    if (!hydrated || !token || !isOnline) return;
+    let active = true;
+    void hrmsApi
+      .getMobileBootstrap()
+      .then((manifest) => {
+        if (!active) return;
+        queryClient.setQueryData(['mobile-bootstrap'], manifest);
+        return setMobileBootstrap(manifest);
+      })
+      .catch(() => {
+        // Fail softly when offline or temporarily unreachable so cached mobileBootstrap stays intact.
+      });
+    return () => {
+      active = false;
+    };
+  }, [hydrated, token, isOnline, setMobileBootstrap]);
+
+  useEffect(() => {
     const unsub = NetInfo.addEventListener((state) => {
       if (typeof state.isConnected === 'boolean') {
         setOnline(state.isConnected);
         if (state.isConnected) {
           const pending = useAppStore.getState().offlineQueue;
           if (pending.length > 0 && useAppStore.getState().token) {
-            void hrmsApi.syncOfflinePunches(pending).then(() => clearOfflineQueue()).catch(() => {});
+            void hrmsApi
+              .syncOfflinePunchesV2(pending)
+              .catch(() => hrmsApi.syncOfflinePunches(pending))
+              .then(() => clearOfflineQueue())
+              .catch(() => {});
           }
         }
       }
@@ -117,6 +142,10 @@ export default function RootLayout() {
             <Stack.Screen name="apps/tasks" />
             <Stack.Screen name="apps/reminders" />
             <Stack.Screen name="apps/todo" />
+            <Stack.Screen name="apps/projects" />
+            <Stack.Screen name="apps/sales" />
+            <Stack.Screen name="apps/leads" />
+            <Stack.Screen name="apps/tickets" />
             <Stack.Screen name="ess/[module]" />
             <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
           </Stack>

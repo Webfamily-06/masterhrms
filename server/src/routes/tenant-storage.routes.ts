@@ -1,4 +1,4 @@
-import { Router, Response } from "express";
+import { Router, Request, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { StorageAdminService } from "../services/files/storage-admin.service";
 import { StorageReconciliationService } from "../services/files/storage-reconciliation.service";
@@ -7,6 +7,11 @@ import { QuotaGovernanceService } from "../services/files/quota-governance.servi
 import { StorageForecastService } from "../services/files/storage-forecast.service";
 import { StorageRetentionService } from "../services/files/storage-retention.service";
 import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
+import {
+  CloudDriveVaultError,
+  CloudDriveVaultService,
+} from "../services/cloud-drive-vault.service";
+import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 
 const prisma = rawPrisma || proxiedPrisma;
@@ -729,5 +734,242 @@ tenantStorageRouter.get("/r2/objects/signed-url", requireAuth, async (req: AuthR
   } catch (err: any) {
     console.error("[Tenant Storage R2 Signed URL Error]:", err);
     return res.status(400).json({ error: err.message || "Failed to generate signed R2 object URL." });
+  }
+});
+
+// ============================================================================
+// UNIFIED 4-PROVIDER CLOUD STORAGE OAUTH VAULT & EXPIRING PUBLIC FILE SHARES
+// ============================================================================
+
+function handleCloudDriveRouteError(res: Response, err: any, fallbackMessage: string) {
+  if (err instanceof SsrfGuardError) {
+    return res.status(err.statusCode).json({
+      success: false,
+      code: err.code,
+      error: err.message,
+    });
+  }
+  if (err instanceof CloudDriveVaultError) {
+    return res.status(err.statusCode).json({
+      success: false,
+      code: err.code,
+      error: err.message,
+    });
+  }
+  return res.status(500).json({
+    success: false,
+    error: err?.message || fallbackMessage,
+  });
+}
+
+/**
+ * GET /api/v1/tenant/storage/public/shares/:token
+ * Unauthenticated inspection of an expiring public file share (non-sensitive metadata only).
+ */
+tenantStorageRouter.get("/public/shares/:token", async (req: Request, res: Response) => {
+  try {
+    const share = await CloudDriveVaultService.inspectPublicShare(req.params.token);
+    return res.json({ success: true, share });
+  } catch (err: any) {
+    return handleCloudDriveRouteError(res, err, "Failed to inspect public file share.");
+  }
+});
+
+/**
+ * POST /api/v1/tenant/storage/public/shares/:token/access
+ * Unauthenticated password-verified access/download grant for an expiring public file share.
+ */
+tenantStorageRouter.post("/public/shares/:token/access", async (req: Request, res: Response) => {
+  try {
+    const password =
+      typeof req.body?.password === "string" ? req.body.password : undefined;
+    const ipAddress =
+      (typeof req.headers["x-forwarded-for"] === "string"
+        ? req.headers["x-forwarded-for"].split(",")[0].trim()
+        : undefined) ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      undefined;
+    const userAgent =
+      typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined;
+
+    const result = await CloudDriveVaultService.accessPublicShare(req.params.token, {
+      password,
+      ipAddress,
+      userAgent,
+    });
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    return handleCloudDriveRouteError(res, err, "Failed to access public file share.");
+  }
+});
+
+/**
+ * GET /api/v1/tenant/storage/cloud-drives
+ * Lists all 4 Cloud Storage OAuth Vault providers (Google Drive, OneDrive, Dropbox, Box) with masked secrets.
+ */
+tenantStorageRouter.get("/cloud-drives", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, isAdmin } = getTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    if (!isAdmin) return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+
+    const providers = await CloudDriveVaultService.listCloudDrives(tenantId);
+    return res.json({ success: true, providers });
+  } catch (err: any) {
+    return handleCloudDriveRouteError(res, err, "Failed to list cloud drive configurations.");
+  }
+});
+
+/**
+ * GET /api/v1/tenant/storage/cloud-drives/files
+ * Unified cross-cloud indexed file search across connected providers.
+ */
+tenantStorageRouter.get("/cloud-drives/files", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, isAdmin } = getTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    if (!isAdmin) return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+
+    const providerKey = req.query.providerKey ? String(req.query.providerKey) : undefined;
+    const search = req.query.search ? String(req.query.search) : undefined;
+    const files = await CloudDriveVaultService.listIndexedFiles(tenantId, providerKey, { search });
+    return res.json({ success: true, files });
+  } catch (err: any) {
+    return handleCloudDriveRouteError(res, err, "Failed to list indexed cloud files.");
+  }
+});
+
+/**
+ * PUT /api/v1/tenant/storage/cloud-drives/:providerKey
+ * Saves Vault-encrypted cloud storage OAuth config with SSRF validation on customEndpointUrl.
+ */
+tenantStorageRouter.put("/cloud-drives/:providerKey", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, isAdmin, userId } = getTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    if (!isAdmin) return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+
+    const provider = await CloudDriveVaultService.saveCloudDriveConfig(
+      tenantId,
+      req.params.providerKey,
+      req.body || {},
+      userId
+    );
+    return res.json({ success: true, provider });
+  } catch (err: any) {
+    return handleCloudDriveRouteError(res, err, "Failed to save cloud drive configuration.");
+  }
+});
+
+/**
+ * POST /api/v1/tenant/storage/cloud-drives/:providerKey/oauth-start
+ * Generates PKCE S256 OAuth authorization URL and signed anti-CSRF state.
+ */
+tenantStorageRouter.post(
+  "/cloud-drives/:providerKey/oauth-start",
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { tenantId, isAdmin } = getTenantContext(req);
+      if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+      if (!isAdmin) return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+
+      const redirectUri = typeof req.body?.redirectUri === "string" ? req.body.redirectUri : "";
+      if (!redirectUri) {
+        return res.status(400).json({ success: false, error: "redirectUri is required." });
+      }
+
+      const scopes = Array.isArray(req.body?.scopes) ? req.body.scopes : undefined;
+      const pkce = await CloudDriveVaultService.generateOAuthPkceStart(
+        tenantId,
+        req.params.providerKey,
+        redirectUri,
+        { scopes }
+      );
+      return res.json({ success: true, ...pkce });
+    } catch (err: any) {
+      return handleCloudDriveRouteError(res, err, "Failed to initiate cloud drive OAuth flow.");
+    }
+  }
+);
+
+/**
+ * POST /api/v1/tenant/storage/cloud-drives/:providerKey/files
+ * Indexes a cloud file link after SSRF validation for unified cross-cloud search.
+ */
+tenantStorageRouter.post(
+  "/cloud-drives/:providerKey/files",
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { tenantId, isAdmin, userId } = getTenantContext(req);
+      if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+      if (!isAdmin) return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+
+      const file = await CloudDriveVaultService.indexCloudFileLink(
+        tenantId,
+        req.params.providerKey,
+        req.body || {},
+        { actor: userId }
+      );
+      return res.status(201).json({ success: true, file });
+    } catch (err: any) {
+      return handleCloudDriveRouteError(res, err, "Failed to index cloud file link.");
+    }
+  }
+);
+
+/**
+ * GET /api/v1/tenant/storage/shares
+ * Lists all public shares created by this tenant (never exposing raw tokens or password hashes).
+ */
+tenantStorageRouter.get("/shares", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, isAdmin } = getTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    if (!isAdmin) return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+
+    const shares = await CloudDriveVaultService.listShares(tenantId);
+    return res.json({ success: true, shares });
+  } catch (err: any) {
+    return handleCloudDriveRouteError(res, err, "Failed to list public file shares.");
+  }
+});
+
+/**
+ * POST /api/v1/tenant/storage/shares
+ * Creates a new expiring, optionally password-protected public file share (token returned ONCE).
+ */
+tenantStorageRouter.post("/shares", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, isAdmin, userId } = getTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    if (!isAdmin) return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+
+    const created = await CloudDriveVaultService.createSecureShare(tenantId, {
+      ...(req.body || {}),
+      createdBy: userId || null,
+    });
+    return res.status(201).json({ success: true, ...created });
+  } catch (err: any) {
+    return handleCloudDriveRouteError(res, err, "Failed to create public file share.");
+  }
+});
+
+/**
+ * POST /api/v1/tenant/storage/shares/:shareId/revoke
+ * Instantly revokes a tenant-owned public file share link.
+ */
+tenantStorageRouter.post("/shares/:shareId/revoke", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, isAdmin, userId } = getTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    if (!isAdmin) return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+
+    const share = await CloudDriveVaultService.revokeShare(tenantId, req.params.shareId, userId);
+    return res.json({ success: true, share });
+  } catch (err: any) {
+    return handleCloudDriveRouteError(res, err, "Failed to revoke public file share.");
   }
 });

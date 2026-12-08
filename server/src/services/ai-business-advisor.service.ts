@@ -1,5 +1,10 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
+import { TenantAiGatewayService } from "./ai-gateway.service";
+import { ManagedScheduler, ManagedSchedulerService } from "./scheduler/managed-scheduler.service";
+
 const prisma = rawPrisma || proxiedPrisma;
+
+export const AI_ADVISOR_DAILY_JOB_KEY = "ai.business_advisor.daily";
 
 export interface HealthScores {
   overall: number;
@@ -193,17 +198,25 @@ export class AiBusinessAdvisorService {
       }
     }
 
-    // 2. Check AI Configuration status
-    const aiConfigSetting = await prisma.setting.findFirst({
-      where: {
-        scope: "TENANT",
-        scopeId: tenantId,
-        group: "ai_business_advisor",
-        key: "config",
-      },
-      include: { secret: true },
-    });
-    const setupRequired = !aiConfigSetting?.valueJson;
+    // 2. Check Unified AI Gateway configuration, credentials, and token budget
+    const [gatewayConfig, runtime, aiConfigSetting] = await Promise.all([
+      TenantAiGatewayService.getConfig(tenantId),
+      TenantAiGatewayService.resolveRuntimeCredentials(tenantId),
+      prisma.setting.findFirst({
+        where: {
+          scope: "TENANT",
+          scopeId: tenantId,
+          group: "ai_business_advisor",
+          key: "config",
+        },
+        include: { secret: true },
+      }),
+    ]);
+
+    // Pre-flight capability & monthly token budget check (HTTP 429 on exceed)
+    await TenantAiGatewayService.assertWithinBudget(tenantId, "advisor", 1);
+
+    const setupRequired = !runtime && !gatewayConfig.hasApiKey && !aiConfigSetting?.valueJson;
 
     // 3. Compute Scores
     const scores = await this.calculateHealthScores(tenantId);
@@ -342,6 +355,28 @@ export class AiBusinessAdvisorService {
       dismissed: false,
       createdAt: nowIso,
     });
+
+    // Apply PII redaction guardrail to narrative text before persisting or dispatching externally
+    if (gatewayConfig.piiRedactionEnabled) {
+      for (const item of alerts) {
+        item.title = TenantAiGatewayService.redactPii(item.title);
+        item.description = TenantAiGatewayService.redactPii(item.description);
+      }
+      for (const item of insights) {
+        item.title = TenantAiGatewayService.redactPii(item.title);
+        item.description = TenantAiGatewayService.redactPii(item.description);
+      }
+      for (const item of recommendations) {
+        item.title = TenantAiGatewayService.redactPii(item.title);
+        item.description = TenantAiGatewayService.redactPii(item.description);
+      }
+    }
+
+    const promptSnapshot = JSON.stringify({ date: dateStr, scores, trend });
+    const outputSnapshot = JSON.stringify({ alerts, insights, recommendations });
+    const tokensIn = Math.max(1, Math.ceil(promptSnapshot.length / 4));
+    const tokensOut = Math.max(1, Math.ceil(outputSnapshot.length / 4));
+    await TenantAiGatewayService.checkAndRecordUsage(tenantId, "advisor", tokensIn, tokensOut);
 
     const analysisData: DailyAnalysis = {
       tenantId,
@@ -496,9 +531,19 @@ export class AiBusinessAdvisorService {
   }
 
   /**
-   * Config: Save or retrieve AI Provider Configuration
+   * Config: Save or retrieve AI Provider Configuration (unified via TenantAiGatewayService)
    */
   static async getConfig(tenantId: string) {
+    const gatewayCfg = await TenantAiGatewayService.getConfig(tenantId);
+    if (gatewayCfg.hasApiKey || gatewayCfg.updatedAt) {
+      return {
+        provider: gatewayCfg.provider,
+        model: gatewayCfg.defaultTextModel,
+        hasApiKey: gatewayCfg.hasApiKey,
+        retentionDays: gatewayCfg.retentionDays,
+      };
+    }
+
     const setting = await prisma.setting.findFirst({
       where: {
         scope: "TENANT",
@@ -527,21 +572,24 @@ export class AiBusinessAdvisorService {
     };
   }
 
-  static async saveConfig(tenantId: string, data: { provider: string; model: string; apiKey?: string; retentionDays?: number }) {
-    const existing = await prisma.setting.findFirst({
-      where: {
-        scope: "TENANT",
-        scopeId: tenantId,
-        group: "ai_business_advisor",
-        key: "config",
-      },
+  static async saveConfig(
+    tenantId: string,
+    data: { provider: string; model: string; apiKey?: string; retentionDays?: number }
+  ) {
+    const saved = await TenantAiGatewayService.saveConfig(tenantId, {
+      provider: data.provider,
+      defaultTextModel: data.model,
+      apiKey: data.apiKey,
+      retentionDays: data.retentionDays,
+      isActive: data.apiKey ? true : undefined,
     });
 
+    // Keep legacy non-secret metadata synchronized for backward compatibility (never stores plaintext secrets)
     const configVal = {
-      provider: data.provider,
-      model: data.model,
-      retentionDays: Math.min(365, Math.max(1, data.retentionDays || 90)),
-      hasApiKey: !!data.apiKey || !!existing?.isSecret,
+      provider: saved.provider,
+      model: saved.defaultTextModel,
+      retentionDays: saved.retentionDays,
+      hasApiKey: saved.hasApiKey,
     };
 
     await prisma.setting.upsert({
@@ -559,14 +607,85 @@ export class AiBusinessAdvisorService {
         key: "config",
         valueType: "json",
         valueJson: configVal,
-        isSecret: !!data.apiKey,
+        isSecret: saved.hasApiKey,
       },
       update: {
         valueJson: configVal,
-        isSecret: !!data.apiKey,
+        isSecret: saved.hasApiKey,
       },
     });
 
     return { success: true };
   }
+
+  /**
+   * Managed Scheduler handler: generates daily cross-module Health Score digest
+   * for a single workspace (manual/tenant-scoped run) or across all active workspaces.
+   */
+  static async runScheduledDailyDigest(tenantId?: string | null) {
+    const today = this.getTodayStr();
+
+    if (tenantId) {
+      const analysis = await this.getOrGenerateDailyAnalysis(tenantId, today, true);
+      return {
+        date: today,
+        tenantId,
+        tenantsEvaluated: 1,
+        succeeded: 1,
+        failed: 0,
+        overallScore: analysis.scores.overall,
+      };
+    }
+
+    const tenants = await prisma.tenant.findMany({
+      where: { status: { in: ["active", "trial", "trialing"] } },
+      select: { id: true },
+    });
+
+    let succeeded = 0;
+    let failed = 0;
+    for (const tenant of tenants) {
+      try {
+        await this.getOrGenerateDailyAnalysis(tenant.id, today, false);
+        succeeded += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+
+    return {
+      date: today,
+      tenantsEvaluated: tenants.length,
+      succeeded,
+      failed,
+    };
+  }
+}
+
+/**
+ * Registers the daily AI Business Advisor digest with ManagedSchedulerService
+ * so cross-module Health Score generation runs with overlap protection, retries, and DLQ tracking.
+ */
+export function registerDailyAdvisorSchedule(
+  scheduler: ManagedScheduler = ManagedSchedulerService
+): void {
+  scheduler.registerJob({
+    jobKey: AI_ADVISOR_DAILY_JOB_KEY,
+    name: "AI Business Advisor Daily Digest",
+    category: "ai",
+    description:
+      "Computes daily cross-module Health Scores, executive alerts, insights, and strategic recommendations for active workspaces.",
+    scheduleLabel: "Daily at 06:00 UTC",
+    dailyUtcHour: 6,
+    dailyUtcMinute: 0,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: true,
+    handler: async (ctx) => AiBusinessAdvisorService.runScheduledDailyDigest(ctx.tenantId),
+  });
+}
+
+// Lazy registration in non-test environments so /api/scheduler always exposes ai.business_advisor.daily
+if (process.env.NODE_ENV !== "test" && !ManagedSchedulerService.hasJob(AI_ADVISOR_DAILY_JOB_KEY)) {
+  registerDailyAdvisorSchedule(ManagedSchedulerService);
 }

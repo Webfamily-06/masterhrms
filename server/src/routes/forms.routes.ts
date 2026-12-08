@@ -1,12 +1,718 @@
-import { Router, Response, NextFunction } from "express";
-import { prisma } from "../prisma";
+import { Router, Request, Response, NextFunction } from "express";
+import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import crypto from "crypto";
 import { calculateAnnualTDS } from "../services/payroll-engine.service";
 import { getStatutoryFormData } from "../services/statutory-form-data.service";
+import { HtmlSanitizerService } from "../services/security/html-sanitizer.service";
+
+export const FORM_SHARE_SETTING_GROUP = "form_share_tokens";
+
+const PUBLIC_FORM_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
+const PUBLIC_FORM_EVENT_HANDLER_REGEX =
+  /\b(?:onerror|onload|onclick|ondblclick|onmouseover|onmouseenter|onmouseleave|onmousemove|onmousedown|onmouseup|onfocus|onblur|onsubmit|onchange|oninput|onkeydown|onkeyup|onkeypress|ontoggle|onanimationstart|onanimationend|ontransitionend|onpointerover|onpointerenter|onwheel|onscroll|onauxclick|oncontextmenu)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
+const PUBLIC_FORM_DANGEROUS_SCHEME_REGEX = /\b(?:javascript|vbscript)\s*:/gi;
+
+function getPublicDb() {
+  return rawPrisma || prisma;
+}
+
+function sha256FormTokenHex(raw: string): string {
+  return crypto.createHash("sha256").update(raw, "utf8").digest("hex");
+}
+
+function timingSafeEqualFormHex(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b || typeof a !== "string" || typeof b !== "string") return false;
+  if (a.length !== b.length || a.length % 2 !== 0) return false;
+  if (!/^[0-9a-f]+$/i.test(a) || !/^[0-9a-f]+$/i.test(b)) return false;
+  const bufA = Buffer.from(a, "hex");
+  const bufB = Buffer.from(b, "hex");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Sanitizes untrusted public form text/textarea inputs via HtmlSanitizerService
+ * and strips all HTML markup, inline DOM event handlers (e.g. onerror=), and scriptable URIs.
+ */
+export function sanitizeFormPlainText(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const sanitizedHtml = HtmlSanitizerService.sanitizeTemplateHtml(raw, {
+    allowIframes: false,
+  });
+  return sanitizedHtml
+    .replace(/<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/gi, " ")
+    .replace(/&lt;\s*\/?\s*[a-z][^&]*$/gi, "")
+    .replace(PUBLIC_FORM_EVENT_HANDLER_REGEX, "")
+    .replace(PUBLIC_FORM_DANGEROUS_SCHEME_REGEX, "")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/[<>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export interface ParsedFormFieldConfig {
+  choices: string[];
+  min?: number;
+  max?: number;
+  maxLength?: number;
+}
+
+export function parseFormFieldConfig(field: any): ParsedFormFieldConfig {
+  const result: ParsedFormFieldConfig = { choices: [] };
+  const rawOptions = field?.options;
+
+  if (Array.isArray(rawOptions)) {
+    result.choices = rawOptions.map((item) => String(item).trim()).filter(Boolean);
+  } else if (typeof rawOptions === "string" && rawOptions.trim().length > 0) {
+    const trimmed = rawOptions.trim();
+    if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          result.choices = parsed.map((item) => String(item).trim()).filter(Boolean);
+        } else if (parsed && typeof parsed === "object") {
+          const list = Array.isArray(parsed.choices)
+            ? parsed.choices
+            : Array.isArray(parsed.options)
+              ? parsed.options
+              : [];
+          result.choices = list.map((item: any) => String(item).trim()).filter(Boolean);
+          if (typeof parsed.min === "number" && Number.isFinite(parsed.min)) {
+            result.min = parsed.min;
+          }
+          if (typeof parsed.max === "number" && Number.isFinite(parsed.max)) {
+            result.max = parsed.max;
+          }
+          if (typeof parsed.maxLength === "number" && Number.isFinite(parsed.maxLength)) {
+            result.maxLength = parsed.maxLength;
+          }
+        }
+      } catch {
+        result.choices = trimmed
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+      }
+    } else {
+      result.choices = trimmed
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+  }
+
+  if (typeof field?.min === "number" && Number.isFinite(field.min)) {
+    result.min = field.min;
+  }
+  if (typeof field?.max === "number" && Number.isFinite(field.max)) {
+    result.max = field.max;
+  }
+  if (typeof field?.maxLength === "number" && Number.isFinite(field.maxLength)) {
+    result.maxLength = field.maxLength;
+  }
+
+  return result;
+}
+
+export interface PublicFormValidationError {
+  fieldId: string;
+  label: string;
+  code:
+    | "REQUIRED_FIELD"
+    | "INVALID_TYPE"
+    | "INVALID_EMAIL"
+    | "INVALID_NUMBER"
+    | "NUMBER_OUT_OF_RANGE"
+    | "INVALID_OPTION"
+    | "INVALID_BOOLEAN"
+    | "INVALID_DATE"
+    | "INVALID_URL"
+    | "MAX_LENGTH_EXCEEDED";
+  message: string;
+}
+
+export interface SanitizedPublicFormResult {
+  valid: boolean;
+  errors: PublicFormValidationError[];
+  entries: Array<{ fieldId: string; fieldLabel: string; value: string }>;
+  sanitizedMap: Record<string, string>;
+}
+
+/**
+ * Validates and sanitizes public form responses against defined FormField schemas.
+ * Enforces required checks, email format, number range, select option allowlists,
+ * and strips XSS payloads from text/textarea values via HtmlSanitizerService.
+ */
+export function validateAndSanitizePublicAnswers(
+  fields: any[],
+  rawAnswers: unknown
+): SanitizedPublicFormResult {
+  const answersMap: Record<string, unknown> = {};
+  if (Array.isArray(rawAnswers)) {
+    for (const item of rawAnswers) {
+      if (item && typeof item === "object" && typeof (item as any).fieldId === "string") {
+        answersMap[(item as any).fieldId] = (item as any).value;
+      }
+    }
+  } else if (rawAnswers && typeof rawAnswers === "object") {
+    Object.assign(answersMap, rawAnswers as Record<string, unknown>);
+  }
+
+  const errors: PublicFormValidationError[] = [];
+  const entries: Array<{ fieldId: string; fieldLabel: string; value: string }> = [];
+  const sanitizedMap: Record<string, string> = {};
+
+  for (const field of fields) {
+    const fieldId = String(field.id);
+    const label = sanitizeFormPlainText(field.label) || "Field";
+    const fieldType = String(field.fieldType || "short_text").toLowerCase().trim();
+    const isRequired = Boolean(field.isRequired);
+    const config = parseFormFieldConfig(field);
+    const rawVal = answersMap[fieldId];
+
+    const isMissingRaw =
+      rawVal === undefined ||
+      rawVal === null ||
+      (typeof rawVal === "string" && rawVal.trim().length === 0) ||
+      (Array.isArray(rawVal) && rawVal.length === 0);
+
+    if (fieldType === "email") {
+      if (isMissingRaw) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      if (typeof rawVal !== "string") {
+        errors.push({ fieldId, label, code: "INVALID_TYPE", message: `${label} must be a string.` });
+        continue;
+      }
+      const cleanEmail = sanitizeFormPlainText(rawVal).toLowerCase();
+      if (!cleanEmail) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      if (!PUBLIC_FORM_EMAIL_REGEX.test(cleanEmail)) {
+        errors.push({
+          fieldId,
+          label,
+          code: "INVALID_EMAIL",
+          message: `${label} must be a valid email address.`,
+        });
+        continue;
+      }
+      entries.push({ fieldId, fieldLabel: label, value: cleanEmail });
+      sanitizedMap[fieldId] = cleanEmail;
+      continue;
+    }
+
+    if (
+      fieldType === "number" ||
+      fieldType === "numeric" ||
+      fieldType === "integer" ||
+      fieldType === "decimal" ||
+      fieldType === "currency" ||
+      fieldType === "rating" ||
+      fieldType === "scale"
+    ) {
+      if (isMissingRaw) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      if (typeof rawVal === "boolean" || typeof rawVal === "object") {
+        errors.push({
+          fieldId,
+          label,
+          code: "INVALID_NUMBER",
+          message: `${label} must be a valid number.`,
+        });
+        continue;
+      }
+      const parsedNum = Number(rawVal);
+      if (!Number.isFinite(parsedNum)) {
+        errors.push({
+          fieldId,
+          label,
+          code: "INVALID_NUMBER",
+          message: `${label} must be a valid number.`,
+        });
+        continue;
+      }
+      if (fieldType === "integer" && !Number.isInteger(parsedNum)) {
+        errors.push({
+          fieldId,
+          label,
+          code: "INVALID_NUMBER",
+          message: `${label} must be a whole integer.`,
+        });
+        continue;
+      }
+
+      const minVal =
+        config.min !== undefined
+          ? config.min
+          : fieldType === "rating" || fieldType === "scale"
+            ? 1
+            : undefined;
+      const maxVal =
+        config.max !== undefined
+          ? config.max
+          : fieldType === "rating" || fieldType === "scale"
+            ? 5
+            : undefined;
+
+      if (minVal !== undefined && parsedNum < minVal) {
+        errors.push({
+          fieldId,
+          label,
+          code: "NUMBER_OUT_OF_RANGE",
+          message: `${label} must be at least ${minVal}.`,
+        });
+        continue;
+      }
+      if (maxVal !== undefined && parsedNum > maxVal) {
+        errors.push({
+          fieldId,
+          label,
+          code: "NUMBER_OUT_OF_RANGE",
+          message: `${label} must be at most ${maxVal}.`,
+        });
+        continue;
+      }
+
+      const valueStr = String(parsedNum);
+      entries.push({ fieldId, fieldLabel: label, value: valueStr });
+      sanitizedMap[fieldId] = valueStr;
+      continue;
+    }
+
+    if (
+      fieldType === "select" ||
+      fieldType === "dropdown" ||
+      fieldType === "radio" ||
+      fieldType === "single_choice" ||
+      fieldType === "choice"
+    ) {
+      if (isMissingRaw) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      if (typeof rawVal !== "string" && typeof rawVal !== "number") {
+        errors.push({ fieldId, label, code: "INVALID_TYPE", message: `${label} must be a single option.` });
+        continue;
+      }
+      const cleanChoice = sanitizeFormPlainText(String(rawVal));
+      if (!cleanChoice) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      if (config.choices.length > 0 && !config.choices.includes(cleanChoice)) {
+        errors.push({
+          fieldId,
+          label,
+          code: "INVALID_OPTION",
+          message: `${label} must be one of the allowed options.`,
+        });
+        continue;
+      }
+      entries.push({ fieldId, fieldLabel: label, value: cleanChoice });
+      sanitizedMap[fieldId] = cleanChoice;
+      continue;
+    }
+
+    if (
+      fieldType === "multiselect" ||
+      fieldType === "multi_select" ||
+      fieldType === "multiple_choice" ||
+      fieldType === "checkboxes" ||
+      fieldType === "checkbox_group"
+    ) {
+      if (isMissingRaw) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      const rawItems = Array.isArray(rawVal)
+        ? rawVal
+        : typeof rawVal === "string"
+          ? rawVal.split(",")
+          : null;
+      if (!rawItems) {
+        errors.push({ fieldId, label, code: "INVALID_TYPE", message: `${label} must be a list of options.` });
+        continue;
+      }
+      const cleanItems = rawItems
+        .map((item) => sanitizeFormPlainText(String(item)))
+        .filter(Boolean);
+      if (cleanItems.length === 0) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      if (config.choices.length > 0) {
+        const disallowed = cleanItems.filter((item) => !config.choices.includes(item));
+        if (disallowed.length > 0) {
+          errors.push({
+            fieldId,
+            label,
+            code: "INVALID_OPTION",
+            message: `${label} contains an option outside the allowed list.`,
+          });
+          continue;
+        }
+      }
+      const joined = cleanItems.join(", ");
+      entries.push({ fieldId, fieldLabel: label, value: joined });
+      sanitizedMap[fieldId] = joined;
+      continue;
+    }
+
+    if (
+      fieldType === "boolean" ||
+      fieldType === "checkbox" ||
+      fieldType === "yes_no" ||
+      fieldType === "toggle"
+    ) {
+      if (isMissingRaw) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      const normalized =
+        typeof rawVal === "boolean"
+          ? rawVal
+          : typeof rawVal === "string"
+            ? (() => {
+                const lower = rawVal.trim().toLowerCase();
+                if (lower === "true" || lower === "yes" || lower === "1") return true;
+                if (lower === "false" || lower === "no" || lower === "0") return false;
+                return null;
+              })()
+            : null;
+      if (normalized === null) {
+        errors.push({
+          fieldId,
+          label,
+          code: "INVALID_BOOLEAN",
+          message: `${label} must be a boolean value.`,
+        });
+        continue;
+      }
+      const valueStr = normalized ? "true" : "false";
+      entries.push({ fieldId, fieldLabel: label, value: valueStr });
+      sanitizedMap[fieldId] = valueStr;
+      continue;
+    }
+
+    if (fieldType === "date" || fieldType === "datetime" || fieldType === "datetime-local") {
+      if (isMissingRaw) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      if (typeof rawVal !== "string") {
+        errors.push({ fieldId, label, code: "INVALID_DATE", message: `${label} must be a valid date string.` });
+        continue;
+      }
+      const cleanDate = sanitizeFormPlainText(rawVal);
+      if (!cleanDate || Number.isNaN(Date.parse(cleanDate))) {
+        errors.push({ fieldId, label, code: "INVALID_DATE", message: `${label} must be a valid date.` });
+        continue;
+      }
+      entries.push({ fieldId, fieldLabel: label, value: cleanDate });
+      sanitizedMap[fieldId] = cleanDate;
+      continue;
+    }
+
+    if (fieldType === "url") {
+      if (isMissingRaw) {
+        if (isRequired) {
+          errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+        }
+        continue;
+      }
+      if (typeof rawVal !== "string") {
+        errors.push({ fieldId, label, code: "INVALID_URL", message: `${label} must be a valid URL.` });
+        continue;
+      }
+      const cleanUrl = sanitizeFormPlainText(rawVal);
+      let validUrl = false;
+      try {
+        const parsed = new URL(cleanUrl);
+        validUrl = parsed.protocol === "https:" || parsed.protocol === "http:";
+      } catch {
+        validUrl = false;
+      }
+      if (!validUrl) {
+        errors.push({
+          fieldId,
+          label,
+          code: "INVALID_URL",
+          message: `${label} must be a valid http(s) URL.`,
+        });
+        continue;
+      }
+      entries.push({ fieldId, fieldLabel: label, value: cleanUrl });
+      sanitizedMap[fieldId] = cleanUrl;
+      continue;
+    }
+
+    // Text / short_text / long_text / textarea / fallback
+    if (isMissingRaw) {
+      if (isRequired) {
+        errors.push({ fieldId, label, code: "REQUIRED_FIELD", message: `${label} is required.` });
+      }
+      continue;
+    }
+    if (typeof rawVal === "object") {
+      errors.push({ fieldId, label, code: "INVALID_TYPE", message: `${label} must be plain text.` });
+      continue;
+    }
+    const cleanText = sanitizeFormPlainText(String(rawVal));
+    if (isRequired && cleanText.length === 0) {
+      errors.push({
+        fieldId,
+        label,
+        code: "REQUIRED_FIELD",
+        message: `${label} is required.`,
+      });
+      continue;
+    }
+    if (config.maxLength !== undefined && cleanText.length > config.maxLength) {
+      errors.push({
+        fieldId,
+        label,
+        code: "MAX_LENGTH_EXCEEDED",
+        message: `${label} exceeds maximum length of ${config.maxLength} characters.`,
+      });
+      continue;
+    }
+    entries.push({ fieldId, fieldLabel: label, value: cleanText });
+    sanitizedMap[fieldId] = cleanText;
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    entries,
+    sanitizedMap,
+  };
+}
+
+async function resolvePublicFormByShareToken(shareToken: string): Promise<{
+  form: any;
+  tenantId: string;
+} | null> {
+  const cleaned = typeof shareToken === "string" ? shareToken.trim() : "";
+  if (!cleaned || cleaned.length < 16) return null;
+
+  const tokenHash = sha256FormTokenHex(cleaned);
+  const db = getPublicDb();
+
+  const rows = await db.setting.findMany({
+    where: {
+      scope: "TENANT",
+      group: FORM_SHARE_SETTING_GROUP,
+    },
+  });
+
+  for (const row of rows) {
+    const val = row.valueJson as any;
+    const storedHash = typeof val?.tokenHash === "string" ? val.tokenHash : null;
+    if (storedHash && timingSafeEqualFormHex(storedHash, tokenHash)) {
+      const formId = typeof val.formId === "string" ? val.formId : null;
+      const tenantId = typeof val.tenantId === "string" ? val.tenantId : row.scopeId;
+      if (!formId || !tenantId) return null;
+
+      const form = await db.customForm.findFirst({
+        where: { id: formId, tenantId },
+        include: {
+          fields: {
+            orderBy: { orderIndex: "asc" },
+          },
+        },
+      });
+      if (!form) return null;
+      return { form, tenantId };
+    }
+  }
+
+  return null;
+}
 
 export const formsRouter = Router();
+
+// =========================================================================
+// PUBLIC FORM SHARE ROUTES (Unauthenticated; gated by SHA-256 hashed shareToken)
+// MUST remain mounted BEFORE formsRouter.use(requireAuth, resolveTenantContext).
+// =========================================================================
+
+/**
+ * GET /api/forms/public/:shareToken
+ * Retrieve public-safe form definition and field schema for external respondents.
+ */
+formsRouter.get("/public/:shareToken", async (req: Request, res: Response) => {
+  res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const resolved = await resolvePublicFormByShareToken(req.params.shareToken);
+    if (!resolved) {
+      return res.status(404).json({
+        error: "Public form link not found or revoked.",
+        code: "PUBLIC_FORM_NOT_FOUND",
+      });
+    }
+
+    const { form } = resolved;
+    if (form.status !== "published") {
+      return res.status(400).json({
+        error: "This form is not currently accepting public submissions.",
+        code: "FORM_NOT_ACCEPTING_RESPONSES",
+      });
+    }
+    if (form.deadline && new Date(form.deadline).getTime() < Date.now()) {
+      return res.status(400).json({
+        error: "The submission deadline for this form has passed.",
+        code: "FORM_DEADLINE_PASSED",
+      });
+    }
+
+    return res.json({
+      id: form.id,
+      title: sanitizeFormPlainText(form.title),
+      description: form.description ? sanitizeFormPlainText(form.description) : null,
+      category: form.category,
+      status: form.status,
+      isAnonymous: Boolean(form.isAnonymous),
+      allowMultipleSubmissions: Boolean(form.allowMultipleSubmissions),
+      deadline: form.deadline || null,
+      fields: Array.isArray(form.fields)
+        ? form.fields.map((f: any) => ({
+            id: f.id,
+            label: sanitizeFormPlainText(f.label),
+            description: f.description ? sanitizeFormPlainText(f.description) : null,
+            fieldType: f.fieldType,
+            options: parseFormFieldConfig(f).choices,
+            isRequired: Boolean(f.isRequired),
+            orderIndex: f.orderIndex,
+            placeholder: f.placeholder ? sanitizeFormPlainText(f.placeholder) : null,
+            defaultValue: f.defaultValue ? sanitizeFormPlainText(f.defaultValue) : null,
+          }))
+        : [],
+    });
+  } catch (err: any) {
+    console.error("[GET /api/forms/public/:shareToken] error:", err);
+    return res.status(500).json({ error: err.message || "Failed to load public form." });
+  }
+});
+
+/**
+ * POST /api/forms/public/:shareToken/submit
+ * Accept unauthenticated external submission for a published form with strict
+ * field validation and HtmlSanitizerService XSS stripping before persistence.
+ */
+formsRouter.post("/public/:shareToken/submit", async (req: Request, res: Response) => {
+  res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const resolved = await resolvePublicFormByShareToken(req.params.shareToken);
+    if (!resolved) {
+      return res.status(404).json({
+        error: "Public form link not found or revoked.",
+        code: "PUBLIC_FORM_NOT_FOUND",
+      });
+    }
+
+    const { form, tenantId } = resolved;
+    if (form.status !== "published") {
+      return res.status(400).json({
+        error: "This form is not currently accepting public submissions.",
+        code: "FORM_NOT_ACCEPTING_RESPONSES",
+      });
+    }
+    if (form.deadline && new Date(form.deadline).getTime() < Date.now()) {
+      return res.status(400).json({
+        error: "The submission deadline for this form has passed.",
+        code: "FORM_DEADLINE_PASSED",
+      });
+    }
+
+    const rawAnswers = req.body?.answers ?? req.body?.values;
+    if (!rawAnswers || (typeof rawAnswers !== "object" && !Array.isArray(rawAnswers))) {
+      return res.status(400).json({
+        error: "Submission payload must include an 'answers' object.",
+        code: "INVALID_SUBMISSION_PAYLOAD",
+      });
+    }
+
+    const validation = validateAndSanitizePublicAnswers(form.fields || [], rawAnswers);
+    if (!validation.valid) {
+      return res.status(400).json({
+        error: "Form submission validation failed.",
+        code: "VALIDATION_ERROR",
+        details: validation.errors,
+      });
+    }
+
+    const db = getPublicDb();
+    const submission = await db.$transaction(async (tx: any) => {
+      const sub = await tx.formSubmission.create({
+        data: {
+          formId: form.id,
+          tenantId,
+          employeeId: null,
+          status: "submitted",
+        },
+      });
+
+      if (validation.entries.length > 0) {
+        await tx.formResponseValue.createMany({
+          data: validation.entries.map((entry) => ({
+            submissionId: sub.id,
+            fieldId: entry.fieldId,
+            fieldLabel: entry.fieldLabel,
+            value: entry.value,
+          })),
+        });
+      }
+
+      await tx.customForm.update({
+        where: { id: form.id },
+        data: { responseCount: { increment: 1 } },
+      });
+
+      return sub;
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Form response submitted successfully!",
+      submission,
+      sanitizedAnswers: validation.sanitizedMap,
+    });
+  } catch (err: any) {
+    console.error("[POST /api/forms/public/:shareToken/submit] error:", err);
+    return res.status(500).json({ error: err.message || "Failed to submit public form response." });
+  }
+});
+
 formsRouter.use(requireAuth, resolveTenantContext);
 /**
  * GET /api/forms
@@ -309,6 +1015,87 @@ formsRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) 
     return res.json({ success: true, message: "Form and responses deleted successfully." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to delete form." });
+  }
+});
+
+/**
+ * POST /api/forms/:id/share-token
+ * Generate or rotate a published form's public shareToken (stored only as SHA-256 hash).
+ */
+formsRouter.post("/:id/share-token", requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const { id } = req.params;
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
+    const form = await prisma.customForm.findFirst({
+      where: { id, tenantId },
+    });
+    if (!form) {
+      return res.status(404).json({ error: "Form not found." });
+    }
+    if (form.status !== "published") {
+      return res.status(400).json({
+        error: "Only published forms can generate or rotate a public share token.",
+        code: "FORM_NOT_PUBLISHED",
+      });
+    }
+
+    const shareToken = crypto.randomBytes(24).toString("base64url");
+    const tokenHash = sha256FormTokenHex(shareToken);
+    const rotatedAt = new Date().toISOString();
+    const settingKey = `form_share:${form.id}`;
+    const actor = req.user?.userId || req.user?.email || "system";
+
+    const db = getPublicDb();
+    await db.setting.upsert({
+      where: {
+        scope_scopeId_key: {
+          scope: "TENANT",
+          scopeId: tenantId,
+          key: settingKey,
+        },
+      },
+      create: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: FORM_SHARE_SETTING_GROUP,
+        key: settingKey,
+        valueType: "json",
+        valueJson: {
+          formId: form.id,
+          tenantId,
+          tokenHash,
+          rotatedAt,
+          rotatedBy: actor,
+        } as any,
+        isSecret: false,
+        updatedBy: actor,
+      },
+      update: {
+        group: FORM_SHARE_SETTING_GROUP,
+        valueJson: {
+          formId: form.id,
+          tenantId,
+          tokenHash,
+          rotatedAt,
+          rotatedBy: actor,
+        } as any,
+        updatedBy: actor,
+      },
+    });
+
+    return res.json({
+      success: true,
+      formId: form.id,
+      shareToken,
+      publicPath: `/api/forms/public/${shareToken}`,
+      rotatedAt,
+    });
+  } catch (err: any) {
+    console.error("[POST /api/forms/:id/share-token] error:", err);
+    return res.status(500).json({ error: err.message || "Failed to generate public share token." });
   }
 });
 

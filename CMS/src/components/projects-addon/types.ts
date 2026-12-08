@@ -3,7 +3,9 @@ export type ProjectTabKey =
   | "tasks"
   | "discussions"
   | "members"
-  | "files";
+  | "notifications"
+  | "files"
+  | "integrations";
 
 export type TasksViewMode = "kanban" | "table" | "timeline" | "calendar" | "sprints";
 export type TimelineScale = "today" | "week" | "month" | "year";
@@ -216,8 +218,16 @@ export interface ProjectIntegrationItem {
   description: string;
   isEnabled: boolean;
   scopes: string[];
+  baseUrl?: string | null;
+  workspaceKey?: string | null;
+  hasApiToken?: boolean;
+  maskedToken?: string;
+  hasWebhookSecret?: boolean;
+  maskedWebhookSecret?: string;
   connectedAt?: string | null;
   connectedBy?: string | null;
+  lastSyncedAt?: string | null;
+  syncedCount?: number;
 }
 
 export const COLOR_PALETTE = [

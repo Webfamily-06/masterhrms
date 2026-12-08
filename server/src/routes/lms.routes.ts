@@ -1,11 +1,83 @@
 import { Router, Response } from "express";
-import { LmsService } from "../services/lms.service";
+import { LmsService, LmsServiceError } from "../services/lms.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 
 export const lmsRouter = Router();
 
 lmsRouter.use(requireAuth, resolveTenantContext as any);
+
+function resolveTenantId(req: AuthRequest): string | null {
+  const tid = req.tenantId || req.user?.tenantId;
+  return typeof tid === "string" && tid.trim().length > 0 ? tid.trim() : null;
+}
+
+function isLmsAdminOrInstructor(req: AuthRequest): boolean {
+  if (isHrOrAdminUser(req, ["hrm.training", "training.manage", "lms.manage"])) {
+    return true;
+  }
+  const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().trim());
+  const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase().trim();
+  return (
+    roles.includes("instructor") ||
+    roles.includes("trainer") ||
+    wsRole === "instructor" ||
+    wsRole === "trainer"
+  );
+}
+
+function handleLmsError(res: Response, err: any, fallbackMessage: string, tag?: string) {
+  if (err instanceof LmsServiceError) {
+    return res.status(err.statusCode).json({
+      error: err.message,
+      code: err.code,
+      ...(err.details ? { details: err.details } : {}),
+    });
+  }
+  if (tag) {
+    console.error(`[${tag}] error:`, err);
+  }
+  return res.status(500).json({ error: err?.message || fallbackMessage });
+}
+
+/**
+ * GET /api/lms/dashboard
+ * Unified LMS dashboard telemetry bridging Courses, Enrollments, Exams & Certificates
+ */
+lmsRouter.get("/dashboard", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
+
+    const metrics = await LmsService.getLmsDashboardMetrics(tenantId);
+    return res.json({ data: metrics, ...metrics });
+  } catch (err: any) {
+    return handleLmsError(res, err, "Failed to load LMS dashboard metrics.", "lms:dashboard");
+  }
+});
+
+/**
+ * GET /api/lms/courses
+ * List tenant course catalog with enrollment counts and safe assessment metadata
+ */
+lmsRouter.get("/courses", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
+
+    const category = typeof req.query.category === "string" ? req.query.category : undefined;
+    const search = typeof req.query.search === "string" ? req.query.search : undefined;
+    const courses = await LmsService.listCourses(tenantId, { category, search });
+    return res.json({ data: courses, courses });
+  } catch (err: any) {
+    return handleLmsError(res, err, "Failed to list courses.", "lms:course:list");
+  }
+});
 
 /**
  * POST /api/lms/courses
@@ -13,8 +85,12 @@ lmsRouter.use(requireAuth, resolveTenantContext as any);
  */
 lmsRouter.post("/courses", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
-    const { title, category, instructor, durationHours, isMandatory, passingScore, description } = req.body;
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
+    const { title, slug, category, instructor, durationHours, isMandatory, passingScore, description } =
+      req.body;
 
     if (!title) {
       return res.status(400).json({ error: "Course title is required." });
@@ -22,6 +98,7 @@ lmsRouter.post("/courses", async (req: AuthRequest, res: Response) => {
 
     const course = await LmsService.createCourse(tenantId, {
       title,
+      slug,
       category,
       instructor,
       durationHours,
@@ -32,8 +109,65 @@ lmsRouter.post("/courses", async (req: AuthRequest, res: Response) => {
 
     return res.status(201).json({ course });
   } catch (err: any) {
-    console.error("[lms:course:create] error:", err);
-    return res.status(500).json({ error: err.message || "Failed to create course." });
+    return handleLmsError(res, err, "Failed to create course.", "lms:course:create");
+  }
+});
+
+/**
+ * GET /api/lms/courses/:courseId/assessment
+ * Fetch course assessment. Strictly strips `correctIndex` for non-admin learners.
+ */
+lmsRouter.get("/courses/:courseId/assessment", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
+
+    const canViewAnswerKey = isLmsAdminOrInstructor(req);
+    const learnerPreviewRequested = String(req.query.mode || "").toLowerCase() === "learner";
+    const includeAnswerKey = canViewAnswerKey && !learnerPreviewRequested;
+
+    const assessment = await LmsService.getCourseAssessment(tenantId, req.params.courseId, {
+      includeAnswerKey,
+    });
+
+    return res.json({ data: assessment, assessment });
+  } catch (err: any) {
+    return handleLmsError(res, err, "Failed to load course assessment.", "lms:assessment:get");
+  }
+});
+
+/**
+ * PUT /api/lms/courses/:courseId/assessment
+ * Save or update course assessment question bank (Admin / HR / Instructor only)
+ */
+lmsRouter.put("/courses/:courseId/assessment", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
+
+    if (!isLmsAdminOrInstructor(req)) {
+      return res.status(403).json({
+        error: "Forbidden: Admin, HR, or Instructor privileges are required to configure course assessments.",
+        code: "LMS_ADMIN_REQUIRED",
+      });
+    }
+
+    const { questions, maxAttempts, passingScoreOverride, title, instructions } = req.body || {};
+    const assessment = await LmsService.saveCourseAssessment(tenantId, req.params.courseId, {
+      questions,
+      maxAttempts,
+      passingScoreOverride,
+      title,
+      instructions,
+    });
+
+    return res.json({ data: assessment, assessment });
+  } catch (err: any) {
+    return handleLmsError(res, err, "Failed to save course assessment.", "lms:assessment:save");
   }
 });
 
@@ -43,7 +177,10 @@ lmsRouter.post("/courses", async (req: AuthRequest, res: Response) => {
  */
 lmsRouter.post("/courses/:courseId/enroll", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
     const { employeeId } = req.body;
 
     if (!employeeId) {
@@ -53,8 +190,7 @@ lmsRouter.post("/courses/:courseId/enroll", async (req: AuthRequest, res: Respon
     const enrollment = await LmsService.enrollEmployee(tenantId, req.params.courseId, employeeId);
     return res.status(201).json({ enrollment });
   } catch (err: any) {
-    console.error("[lms:course:enroll] error:", err);
-    return res.status(500).json({ error: err.message || "Failed to enroll employee." });
+    return handleLmsError(res, err, "Failed to enroll employee.", "lms:course:enroll");
   }
 });
 
@@ -64,7 +200,10 @@ lmsRouter.post("/courses/:courseId/enroll", async (req: AuthRequest, res: Respon
  */
 lmsRouter.post("/enrollments/:enrollmentId/progress", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
     const { progressPercentage, score } = req.body;
 
     const enrollment = await LmsService.updateProgress(
@@ -76,8 +215,43 @@ lmsRouter.post("/enrollments/:enrollmentId/progress", async (req: AuthRequest, r
 
     return res.json({ enrollment });
   } catch (err: any) {
-    console.error("[lms:progress:update] error:", err);
-    return res.status(500).json({ error: err.message || "Failed to update progress." });
+    return handleLmsError(res, err, "Failed to update progress.", "lms:progress:update");
+  }
+});
+
+/**
+ * POST /api/lms/enrollments/:enrollmentId/submit-exam
+ * Submit learner exam answers for strict server-side auto-grading, retry enforcement & certificate issuance
+ */
+lmsRouter.post("/enrollments/:enrollmentId/submit-exam", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
+
+    // Strictly extract ONLY answers — never accept client-supplied score, passed, or certificateCode
+    const answers = req.body?.answers;
+    if (!answers || typeof answers !== "object" || Array.isArray(answers)) {
+      return res.status(400).json({
+        error: "Answers object mapping question IDs to selected option indices is required.",
+        code: "INVALID_ANSWERS",
+      });
+    }
+
+    const result = await LmsService.submitExamAttempt(
+      tenantId,
+      req.params.enrollmentId,
+      answers,
+      {
+        actorUserId: req.user?.userId || req.user?.id,
+        isAdmin: isLmsAdminOrInstructor(req),
+      }
+    );
+
+    return res.json({ data: result, ...result });
+  } catch (err: any) {
+    return handleLmsError(res, err, "Failed to grade exam submission.", "lms:exam:submit");
   }
 });
 
@@ -87,11 +261,40 @@ lmsRouter.post("/enrollments/:enrollmentId/progress", async (req: AuthRequest, r
  */
 lmsRouter.get("/enrollments/:enrollmentId/certificate", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
     const cert = await LmsService.getCertificate(tenantId, req.params.enrollmentId);
     return res.json({ certificate: cert });
   } catch (err: any) {
-    console.error("[lms:certificate] error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch certificate." });
+    return handleLmsError(res, err, "Failed to fetch certificate.", "lms:certificate");
+  }
+});
+
+/**
+ * GET /api/lms/certificates/verify/:code
+ * Verify cryptographic HMAC-signed LMS certificate authenticity within tenant scope
+ */
+lmsRouter.get("/certificates/verify/:code", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
+
+    const verification = await LmsService.verifyCertificateCode(tenantId, req.params.code);
+    if (!verification.valid) {
+      const status = verification.reason === "CERTIFICATE_NOT_FOUND" ? 404 : 400;
+      return res.status(status).json({
+        data: verification,
+        ...verification,
+        error: verification.message || "Certificate verification failed.",
+      });
+    }
+
+    return res.json({ data: verification, ...verification });
+  } catch (err: any) {
+    return handleLmsError(res, err, "Failed to verify certificate code.", "lms:certificate:verify");
   }
 });

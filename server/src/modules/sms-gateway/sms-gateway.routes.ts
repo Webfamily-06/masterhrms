@@ -1,10 +1,39 @@
 import { Router, Response } from "express";
 import { SmsGatewayService } from "./sms-gateway.service";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
+import {
+  OmnichannelBrokerError,
+  OmnichannelBrokerService,
+  SsrfGuardError,
+} from "../../services/omnichannel-broker.service";
 
 export const smsGatewayRouter = Router();
 
 smsGatewayRouter.use(requireAuth as any);
+
+function resolveTenantContext(req: AuthRequest): { tenantId?: string; userId?: string } {
+  const tenantId = req.tenantId || req.user?.tenantId || undefined;
+  const userId = req.user?.userId || req.user?.id || undefined;
+  return { tenantId, userId };
+}
+
+function handleOmnichannelError(res: Response, err: unknown, fallbackMessage: string) {
+  if (err instanceof SsrfGuardError) {
+    return res.status(400).json({
+      error: err.message,
+      code: err.code,
+    });
+  }
+  if (err instanceof OmnichannelBrokerError) {
+    return res.status(err.statusCode).json({
+      error: err.message,
+      code: err.code,
+      ...(err.details ? { details: err.details } : {}),
+    });
+  }
+  const message = err instanceof Error ? err.message : fallbackMessage;
+  return res.status(400).json({ error: message || fallbackMessage });
+}
 
 // 1. Get SMS configuration (credentials masked)
 smsGatewayRouter.get("/config", async (req: AuthRequest, res: Response) => {
@@ -100,3 +129,307 @@ const handleSendSms = async (req: AuthRequest, res: Response) => {
 
 smsGatewayRouter.post("/send", handleSendSms);
 smsGatewayRouter.post("/test-send", handleSendSms);
+
+// ═══════════════════════════════════════════════════════════════════════
+// Phase 5 — Omnichannel Messaging Broker (21 Providers) & Unified Inbox
+// ═══════════════════════════════════════════════════════════════════════
+
+// 5. List all 21 omnichannel providers with tenant config state (strictly masked)
+smsGatewayRouter.get("/omnichannel/providers", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId } = resolveTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+    const category =
+      typeof req.query.category === "string" ? req.query.category : undefined;
+    const enabledOnly =
+      req.query.enabledOnly === "true" || req.query.enabled === "true";
+
+    const providers = await OmnichannelBrokerService.listProviders(tenantId, {
+      category,
+      enabledOnly,
+    });
+
+    const counts = {
+      sms: providers.filter((p) => p.category === "sms").length,
+      chat_social: providers.filter((p) => p.category === "chat_social").length,
+      helpdesk_email: providers.filter((p) => p.category === "helpdesk_email").length,
+    };
+
+    res.json({
+      providers,
+      total: providers.length,
+      counts,
+    });
+  } catch (err: unknown) {
+    return handleOmnichannelError(res, err, "Failed to list omnichannel providers");
+  }
+});
+
+// 6. Save omnichannel provider config (Vault AES-256-GCM encryption + SSRF validation)
+smsGatewayRouter.put(
+  "/omnichannel/providers/:providerKey",
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { tenantId, userId } = resolveTenantContext(req);
+      if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+      const provider = await OmnichannelBrokerService.saveProviderConfig(
+        tenantId,
+        req.params.providerKey,
+        req.body || {},
+        userId || "system"
+      );
+
+      res.json({
+        success: true,
+        provider,
+      });
+    } catch (err: unknown) {
+      return handleOmnichannelError(res, err, "Failed to save omnichannel provider configuration");
+    }
+  }
+);
+
+// 7. Single omnichannel dispatch (E.164, template interpolation, idempotency, rate limit, failover)
+smsGatewayRouter.post("/omnichannel/dispatch", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId } = resolveTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+    const delivery = await OmnichannelBrokerService.dispatchMessage(
+      tenantId,
+      req.body || {},
+      userId || "system"
+    );
+
+    res.json({
+      success: true,
+      delivery,
+      ...delivery,
+    });
+  } catch (err: unknown) {
+    return handleOmnichannelError(res, err, "Failed to dispatch omnichannel message");
+  }
+});
+
+// 8. Bulk omnichannel dispatch with recipient deduplication
+smsGatewayRouter.post("/omnichannel/bulk-dispatch", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId } = resolveTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+    const result = await OmnichannelBrokerService.dispatchBulk(
+      tenantId,
+      req.body || {},
+      userId || "system"
+    );
+
+    res.json({
+      success: true,
+      ...result,
+    });
+  } catch (err: unknown) {
+    return handleOmnichannelError(res, err, "Failed to execute bulk omnichannel dispatch");
+  }
+});
+
+// 9. List PII-masked delivery telemetry logs
+smsGatewayRouter.get("/omnichannel/logs", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId } = resolveTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+    const limit =
+      typeof req.query.limit === "string" && Number.isFinite(Number(req.query.limit))
+        ? Number(req.query.limit)
+        : undefined;
+    const failedOver =
+      req.query.failedOver === "true"
+        ? true
+        : req.query.failedOver === "false"
+          ? false
+          : undefined;
+
+    const logs = await OmnichannelBrokerService.listDeliveryLogs(tenantId, {
+      channel: typeof req.query.channel === "string" ? req.query.channel : undefined,
+      providerKey: typeof req.query.providerKey === "string" ? req.query.providerKey : undefined,
+      status: typeof req.query.status === "string" ? req.query.status : undefined,
+      batchId: typeof req.query.batchId === "string" ? req.query.batchId : undefined,
+      failedOver,
+      limit,
+    });
+
+    res.json({
+      logs,
+      total: logs.length,
+    });
+  } catch (err: unknown) {
+    return handleOmnichannelError(res, err, "Failed to fetch omnichannel delivery logs");
+  }
+});
+
+// 10. Unified Omnichannel Inbox — list multi-channel conversations
+smsGatewayRouter.get("/inbox/conversations", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId } = resolveTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+    const limit =
+      typeof req.query.limit === "string" && Number.isFinite(Number(req.query.limit))
+        ? Number(req.query.limit)
+        : undefined;
+
+    const conversations = await OmnichannelBrokerService.listConversations(tenantId, {
+      status: typeof req.query.status === "string" ? req.query.status : undefined,
+      channel: typeof req.query.channel === "string" ? req.query.channel : undefined,
+      providerKey: typeof req.query.providerKey === "string" ? req.query.providerKey : undefined,
+      assignedAgentId:
+        typeof req.query.assignedAgentId === "string" ? req.query.assignedAgentId : undefined,
+      search: typeof req.query.search === "string" ? req.query.search : undefined,
+      limit,
+    });
+
+    res.json({
+      conversations,
+      total: conversations.length,
+    });
+  } catch (err: unknown) {
+    return handleOmnichannelError(res, err, "Failed to list inbox conversations");
+  }
+});
+
+// 11. Unified Omnichannel Inbox — ingest sanitized inbound message
+smsGatewayRouter.post("/inbox/inbound", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId } = resolveTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+    const result = await OmnichannelBrokerService.ingestInboundMessage(
+      tenantId,
+      req.body || {}
+    );
+
+    res.status(result.created ? 201 : 200).json({
+      success: true,
+      ...result,
+    });
+  } catch (err: unknown) {
+    return handleOmnichannelError(res, err, "Failed to ingest inbound message");
+  }
+});
+
+// 12. Unified Omnichannel Inbox — send sanitized agent reply over channel/provider
+smsGatewayRouter.post(
+  "/inbox/conversations/:id/reply",
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { tenantId, userId } = resolveTenantContext(req);
+      if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+      const bodyText = req.body?.body ?? req.body?.message ?? "";
+      const agentId = req.body?.agentId || userId || "agent";
+      const agentName =
+        req.body?.agentName ||
+        req.user?.profile?.fullName ||
+        req.user?.email ||
+        "Support Agent";
+
+      const result = await OmnichannelBrokerService.replyToConversation(
+        tenantId,
+        req.params.id,
+        {
+          agentId,
+          agentName,
+          body: bodyText,
+          fallbackProviderKey: req.body?.fallbackProviderKey,
+          simulatePrimaryFailure: Boolean(req.body?.simulatePrimaryFailure),
+        }
+      );
+
+      res.json({
+        success: true,
+        ...result,
+      });
+    } catch (err: unknown) {
+      return handleOmnichannelError(res, err, "Failed to send conversation reply");
+    }
+  }
+);
+
+// 13. Unified Omnichannel Inbox — assign agent and/or update status
+smsGatewayRouter.patch("/inbox/conversations/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const { tenantId, userId } = resolveTenantContext(req);
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+    const assignedAgentId = req.body?.assignedAgentId ?? req.body?.agentId;
+    const assignedAgentName = req.body?.assignedAgentName ?? req.body?.agentName;
+    const status = req.body?.status;
+
+    if (assignedAgentId === undefined && status === undefined) {
+      return res.status(400).json({
+        error: "Provide assignedAgentId/agentId and/or status to update conversation.",
+      });
+    }
+
+    let conversation = null;
+    if (assignedAgentId !== undefined) {
+      conversation = await OmnichannelBrokerService.assignConversation(
+        tenantId,
+        req.params.id,
+        {
+          agentId: String(assignedAgentId),
+          agentName: assignedAgentName ? String(assignedAgentName) : undefined,
+          actor: userId || "system",
+        }
+      );
+    }
+
+    if (status !== undefined) {
+      conversation = await OmnichannelBrokerService.updateConversationStatus(
+        tenantId,
+        req.params.id,
+        {
+          status: String(status),
+          actor: userId || "system",
+        }
+      );
+    }
+
+    res.json({
+      success: true,
+      conversation,
+    });
+  } catch (err: unknown) {
+    return handleOmnichannelError(res, err, "Failed to update conversation");
+  }
+});
+
+// 14. Unified Omnichannel Inbox — escalate conversation to Helpdesk Ticket reference
+smsGatewayRouter.post(
+  "/inbox/conversations/:id/escalate",
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { tenantId, userId } = resolveTenantContext(req);
+      if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+      const result = await OmnichannelBrokerService.escalateConversationToTicket(
+        tenantId,
+        req.params.id,
+        {
+          priority: req.body?.priority || "high",
+          summary: req.body?.summary || req.body?.reason || "",
+          actor: req.body?.actor || userId || "system",
+        }
+      );
+
+      res.json({
+        success: true,
+        ...result,
+      });
+    } catch (err: unknown) {
+      return handleOmnichannelError(res, err, "Failed to escalate conversation");
+    }
+  }
+);

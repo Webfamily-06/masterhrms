@@ -33,6 +33,78 @@ teamWorkloadRouter.get("/summary", async (req: AuthRequest, res: Response) => {
 });
 
 /**
+ * GET /api/team-workload/matrix
+ * Leave-adjusted Mon–Sun weekday capacity matrix per employee
+ */
+teamWorkloadRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { weekStartDate, departmentId, standardDailyHours } = req.query;
+
+    let parsedDailyHours: number | undefined;
+    if (standardDailyHours !== undefined && String(standardDailyHours).trim() !== "") {
+      parsedDailyHours = Number(standardDailyHours);
+      if (!Number.isFinite(parsedDailyHours) || parsedDailyHours <= 0 || parsedDailyHours > 24) {
+        return res.status(400).json({
+          error: "standardDailyHours must be a number greater than 0 and at most 24.",
+        });
+      }
+    }
+
+    const matrix = await TeamWorkloadService.getWeekdayCapacityMatrix(tenantId, {
+      weekStartDate: weekStartDate ? String(weekStartDate) : undefined,
+      departmentId: departmentId ? String(departmentId) : undefined,
+      standardDailyHours: parsedDailyHours,
+    });
+
+    return res.json({ matrix });
+  } catch (err: any) {
+    if (err?.message === "Invalid weekStartDate parameter.") {
+      return res.status(400).json({ error: err.message });
+    }
+    console.error("[team-workload:matrix] error:", err);
+    return res.status(500).json({ error: err.message || "Failed to load weekday capacity matrix." });
+  }
+});
+
+/**
+ * GET /api/team-workload/rebalance
+ * Automated rebalancing suggestions pairing overloaded (>100%) and underutilized (<75%) same-department peers
+ */
+teamWorkloadRouter.get("/rebalance", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { weekStartDate, departmentId, standardDailyHours } = req.query;
+
+    let parsedDailyHours: number | undefined;
+    if (standardDailyHours !== undefined && String(standardDailyHours).trim() !== "") {
+      parsedDailyHours = Number(standardDailyHours);
+      if (!Number.isFinite(parsedDailyHours) || parsedDailyHours <= 0 || parsedDailyHours > 24) {
+        return res.status(400).json({
+          error: "standardDailyHours must be a number greater than 0 and at most 24.",
+        });
+      }
+    }
+
+    const rebalance = await TeamWorkloadService.getRebalancingSuggestions(tenantId, {
+      weekStartDate: weekStartDate ? String(weekStartDate) : undefined,
+      departmentId: departmentId ? String(departmentId) : undefined,
+      standardDailyHours: parsedDailyHours,
+    });
+
+    return res.json({ rebalance, suggestions: rebalance.suggestions });
+  } catch (err: any) {
+    if (err?.message === "Invalid weekStartDate parameter.") {
+      return res.status(400).json({ error: err.message });
+    }
+    console.error("[team-workload:rebalance] error:", err);
+    return res.status(500).json({ error: err.message || "Failed to compute rebalancing suggestions." });
+  }
+});
+
+/**
  * GET /api/team-workload/employee/:employeeId
  * Specific employee workload details
  */

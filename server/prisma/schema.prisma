@@ -9100,3 +9100,28 @@ model PpeUniformIssue {
   @@index([tenantId, renewalDueAt])
   @@map("ppe_uniform_issues")
 }
+
+// =========================================================================
+// PHASE 1.3: DB-BACKED MANAGED ASYNC JOB SCHEDULER
+// =========================================================================
+
+model ScheduledJobRun {
+  id           String    @id @default(cuid())
+  jobKey       String    @map("job_key") @db.VarChar(120)
+  tenantId     String?   @map("tenant_id") @db.VarChar(36)
+  triggerType  String    @map("trigger_type") @db.VarChar(20)
+  status       String    @db.VarChar(20)
+  attempt      Int       @default(1)
+  maxAttempts  Int       @default(3) @map("max_attempts")
+  durationMs   Int?      @map("duration_ms")
+  summaryJson  Json?     @map("summary_json")
+  errorMessage String?   @map("error_message") @db.Text
+  nextRetryAt  DateTime? @map("next_retry_at")
+  startedAt    DateTime  @default(now()) @map("started_at")
+  finishedAt   DateTime? @map("finished_at")
+
+  @@index([jobKey, startedAt])
+  @@index([status, nextRetryAt])
+  @@index([tenantId, startedAt])
+  @@map("scheduled_job_runs")
+}

@@ -26,6 +26,154 @@ export interface TeamWorkloadSummary {
   workloads: EmployeeWorkload[];
 }
 
+export type WeekdayKey = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+const WEEKDAY_KEYS: readonly WeekdayKey[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+export interface DailyCapacityCell {
+  date: string;
+  day: WeekdayKey;
+  allocatedHours: number;
+  availableHours: number;
+  onLeave: boolean;
+  isOvertime: boolean;
+}
+
+export interface EmployeeWeekdayCapacityRow {
+  employeeId: string;
+  employeeCode?: string | null;
+  employeeName: string;
+  departmentId?: string | null;
+  department: string | null;
+  openTasksCount: number;
+  leaveDaysCount: number;
+  totalAllocatedHours: number;
+  totalAvailableHours: number;
+  overtimeHours: number;
+  utilizationRate: number;
+  overAllocated: boolean;
+  days: Record<WeekdayKey, DailyCapacityCell>;
+}
+
+export interface WeekdayCapacityMatrixOptions {
+  weekStartDate?: Date | string;
+  departmentId?: string;
+  standardDailyHours?: number;
+}
+
+export interface WeekdayCapacityMatrixResult {
+  tenantId: string;
+  weekStartDate: string;
+  weekEndDate: string;
+  standardDailyHours: number;
+  departmentId?: string;
+  totalEmployees: number;
+  overAllocatedCount: number;
+  totalAllocatedHours: number;
+  totalAvailableHours: number;
+  averageUtilizationRate: number;
+  employees: EmployeeWeekdayCapacityRow[];
+}
+
+export interface RebalancingSuggestion {
+  fromEmployeeId: string;
+  fromEmployeeName: string;
+  fromUtilizationRate: number;
+  toEmployeeId: string;
+  toEmployeeName: string;
+  toUtilizationRate: number;
+  suggestedHoursToShift: number;
+  departmentId?: string | null;
+  department: string;
+}
+
+export interface RebalancingSuggestionsResult {
+  tenantId: string;
+  weekStartDate: string;
+  weekEndDate: string;
+  overloadedCount: number;
+  underutilizedCount: number;
+  suggestions: RebalancingSuggestion[];
+}
+
+function roundHours(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function toUtcDateKey(input: Date | string): string {
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+    return input.trim();
+  }
+  const d = input instanceof Date ? input : new Date(input);
+  return d.toISOString().split("T")[0];
+}
+
+function parseToUtcMidnight(input?: Date | string): Date {
+  if (!input) {
+    const now = new Date();
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  }
+  if (typeof input === "string") {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(input.trim());
+    if (match) {
+      return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+    }
+  }
+  const parsed = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error("Invalid weekStartDate parameter.");
+  }
+  return new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate()));
+}
+
+function resolveIsoWeekBounds(weekStartDate?: Date | string): {
+  weekStart: Date;
+  weekEnd: Date;
+  slots: Array<{ key: WeekdayKey; dateKey: string; isWeekend: boolean }>;
+} {
+  const anchor = parseToUtcMidnight(weekStartDate);
+  const dayOfWeek = anchor.getUTCDay(); // 0 = Sun, 1 = Mon, ... 6 = Sat
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const monday = new Date(
+    Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate() + diffToMonday, 0, 0, 0, 0)
+  );
+  const sundayEnd = new Date(
+    Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate() + 6, 23, 59, 59, 999)
+  );
+
+  const slots = WEEKDAY_KEYS.map((key, idx) => {
+    const d = new Date(Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate() + idx));
+    return {
+      key,
+      dateKey: d.toISOString().split("T")[0],
+      isWeekend: key === "sat" || key === "sun",
+    };
+  });
+
+  return { weekStart: monday, weekEnd: sundayEnd, slots };
+}
+
+function countSpanDays(startDate: Date, endDate: Date, weekdaysOnly: boolean): number {
+  const startUtc = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate()));
+  const endUtc = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate()));
+  if (endUtc.getTime() < startUtc.getTime()) return 0;
+
+  let count = 0;
+  const cursor = new Date(startUtc.getTime());
+  // Cap loop guard at 366 days to stay O(1) on abnormally long tasks
+  const maxDays = 366;
+  let steps = 0;
+  while (cursor.getTime() <= endUtc.getTime() && steps < maxDays) {
+    const dow = cursor.getUTCDay();
+    if (!weekdaysOnly || (dow !== 0 && dow !== 6)) {
+      count += 1;
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+    steps += 1;
+  }
+  return count;
+}
+
 export class TeamWorkloadService {
   /**
    * Get team workload summary aggregating project tasks and timesheets
@@ -142,5 +290,406 @@ export class TeamWorkloadService {
   static async getEmployeeWorkload(tenantId: string, employeeId: string): Promise<EmployeeWorkload | null> {
     const summary = await this.getWorkloadSummary(tenantId);
     return summary.workloads.find((w) => w.employeeId === employeeId) || null;
+  }
+
+  /**
+   * Compute a leave-adjusted Mon–Sun daily weekday capacity matrix per employee.
+   * Approved LeaveRequest overlaps reduce that day's availableHours to 0;
+   * weekdays default to `standardDailyHours` (8h) and Sat/Sun default to 0h.
+   */
+  static async getWeekdayCapacityMatrix(
+    tenantId: string,
+    options: WeekdayCapacityMatrixOptions = {}
+  ): Promise<WeekdayCapacityMatrixResult> {
+    const stdDaily =
+      options.standardDailyHours !== undefined &&
+      Number.isFinite(options.standardDailyHours) &&
+      options.standardDailyHours > 0
+        ? options.standardDailyHours
+        : 8;
+
+    const { weekStart, weekEnd, slots } = resolveIsoWeekBounds(options.weekStartDate);
+    const weekStartStr = slots[0].dateKey;
+    const weekEndStr = slots[6].dateKey;
+    const dateKeyToSlot = new Map(slots.map((s) => [s.dateKey, s]));
+
+    const empWhere: any = { tenantId, status: "active" };
+    if (options.departmentId) {
+      empWhere.departmentId = options.departmentId;
+    }
+
+    const employees = await db.employee.findMany({
+      where: empWhere,
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        employeeCode: true,
+        departmentId: true,
+        department: { select: { id: true, name: true } },
+      },
+    });
+
+    if (employees.length === 0) {
+      return {
+        tenantId,
+        weekStartDate: weekStartStr,
+        weekEndDate: weekEndStr,
+        standardDailyHours: stdDaily,
+        departmentId: options.departmentId,
+        totalEmployees: 0,
+        overAllocatedCount: 0,
+        totalAllocatedHours: 0,
+        totalAvailableHours: 0,
+        averageUtilizationRate: 0,
+        employees: [],
+      };
+    }
+
+    const employeeIds = employees.map((e) => e.id);
+
+    const [approvedLeaves, timesheets, openTasks] = await Promise.all([
+      db.leaveRequest.findMany({
+        where: {
+          tenantId,
+          status: "approved",
+          employeeId: { in: employeeIds },
+          startDate: { lte: weekEnd },
+          endDate: { gte: weekStart },
+        },
+        select: {
+          id: true,
+          employeeId: true,
+          startDate: true,
+          endDate: true,
+          halfDay: true,
+        },
+      }),
+      db.timesheet.findMany({
+        where: {
+          tenantId,
+          employeeId: { in: employeeIds },
+          date: { gte: weekStart, lte: weekEnd },
+          status: { not: "rejected" },
+        },
+        select: {
+          id: true,
+          employeeId: true,
+          date: true,
+          hours: true,
+          status: true,
+        },
+      }),
+      db.projectTask.findMany({
+        where: {
+          tenantId,
+          assignedTo: { in: employeeIds },
+          status: { notIn: ["completed", "done", "cancelled"] },
+        },
+        select: {
+          id: true,
+          assignedTo: true,
+          status: true,
+          estimatedHours: true,
+          dueDate: true,
+          scheduledStart: true,
+          scheduledEnd: true,
+        },
+      }),
+    ]);
+
+    // Map approved leave date keys per employee within the 7-day Mon–Sun window
+    const leaveDatesByEmp = new Map<string, Set<string>>();
+    for (const leave of approvedLeaves) {
+      if (String((leave as any).status || "approved").toLowerCase() !== "approved") continue;
+      const startKey = toUtcDateKey(leave.startDate);
+      const endKey = toUtcDateKey(leave.endDate);
+      let empLeaves = leaveDatesByEmp.get(leave.employeeId);
+      if (!empLeaves) {
+        empLeaves = new Set<string>();
+        leaveDatesByEmp.set(leave.employeeId, empLeaves);
+      }
+      for (const slot of slots) {
+        if (slot.dateKey >= startKey && slot.dateKey <= endKey) {
+          empLeaves.add(slot.dateKey);
+        }
+      }
+    }
+
+    // Aggregate logged timesheet hours per employee per day
+    const timesheetDailyByEmp = new Map<string, Map<WeekdayKey, number>>();
+    for (const ts of timesheets) {
+      if (String(ts.status || "pending").toLowerCase() === "rejected") continue;
+      const dateKey = toUtcDateKey(ts.date);
+      const slot = dateKeyToSlot.get(dateKey);
+      if (!slot) continue;
+      const hours = Number(ts.hours);
+      if (!Number.isFinite(hours) || hours <= 0) continue;
+
+      let empDaily = timesheetDailyByEmp.get(ts.employeeId);
+      if (!empDaily) {
+        empDaily = new Map<WeekdayKey, number>();
+        timesheetDailyByEmp.set(ts.employeeId, empDaily);
+      }
+      empDaily.set(slot.key, (empDaily.get(slot.key) || 0) + hours);
+    }
+
+    // Group open project tasks per employee
+    const tasksByEmp = new Map<string, typeof openTasks>();
+    for (const task of openTasks) {
+      if (!task.assignedTo) continue;
+      const st = String(task.status || "todo").toLowerCase();
+      if (st === "completed" || st === "done" || st === "cancelled") continue;
+      const list = tasksByEmp.get(task.assignedTo) || [];
+      list.push(task);
+      tasksByEmp.set(task.assignedTo, list);
+    }
+
+    const rows: EmployeeWeekdayCapacityRow[] = employees.map((emp) => {
+      const empLeaves = leaveDatesByEmp.get(emp.id) || new Set<string>();
+      const empTimesheets = timesheetDailyByEmp.get(emp.id) || new Map<WeekdayKey, number>();
+      const empTasks = tasksByEmp.get(emp.id) || [];
+
+      const dailyAllocated = new Map<WeekdayKey, number>();
+      for (const slot of slots) {
+        dailyAllocated.set(slot.key, empTimesheets.get(slot.key) || 0);
+      }
+
+      // Allocate open ProjectTask estimatedHours into matching week day buckets
+      const availableWeekdays = slots.filter((s) => !s.isWeekend && !empLeaves.has(s.dateKey));
+      const fallbackWeekdays = slots.filter((s) => !s.isWeekend);
+
+      for (const task of empTasks) {
+        const estHours = Number(task.estimatedHours ?? 0);
+        if (!Number.isFinite(estHours) || estHours <= 0) continue;
+
+        if (task.scheduledStart && task.scheduledEnd) {
+          const sKey = toUtcDateKey(task.scheduledStart);
+          const eKey = toUtcDateKey(task.scheduledEnd);
+          const overlappingAll = slots.filter((s) => s.dateKey >= sKey && s.dateKey <= eKey);
+          if (overlappingAll.length === 0) continue;
+
+          const overlappingWeekdays = overlappingAll.filter((s) => !s.isWeekend);
+          const targetSlots = overlappingWeekdays.length > 0 ? overlappingWeekdays : overlappingAll;
+          const totalSpan = countSpanDays(
+            new Date(task.scheduledStart),
+            new Date(task.scheduledEnd),
+            overlappingWeekdays.length > 0
+          );
+          const denom = Math.max(totalSpan, targetSlots.length);
+          const perDayHours = estHours / denom;
+          for (const slot of targetSlots) {
+            dailyAllocated.set(slot.key, (dailyAllocated.get(slot.key) || 0) + perDayHours);
+          }
+        } else if (task.dueDate || task.scheduledStart) {
+          const anchorKey = toUtcDateKey((task.dueDate || task.scheduledStart) as Date);
+          const slot = dateKeyToSlot.get(anchorKey);
+          if (slot) {
+            dailyAllocated.set(slot.key, (dailyAllocated.get(slot.key) || 0) + estHours);
+          }
+        } else {
+          // Undated open task with estimatedHours: distribute across available working weekdays
+          const targets = availableWeekdays.length > 0 ? availableWeekdays : fallbackWeekdays;
+          const perDayHours = estHours / targets.length;
+          for (const slot of targets) {
+            dailyAllocated.set(slot.key, (dailyAllocated.get(slot.key) || 0) + perDayHours);
+          }
+        }
+      }
+
+      const days = {} as Record<WeekdayKey, DailyCapacityCell>;
+      let totalAllocatedHours = 0;
+      let totalAvailableHours = 0;
+      let overtimeHours = 0;
+      let leaveDaysCount = 0;
+
+      for (const slot of slots) {
+        const onLeave = empLeaves.has(slot.dateKey);
+        if (onLeave && !slot.isWeekend) {
+          leaveDaysCount += 1;
+        }
+        const availableHours = slot.isWeekend || onLeave ? 0 : roundHours(stdDaily);
+        const allocatedHours = roundHours(dailyAllocated.get(slot.key) || 0);
+        const isOvertime = allocatedHours > availableHours;
+
+        totalAllocatedHours += allocatedHours;
+        totalAvailableHours += availableHours;
+        if (allocatedHours > availableHours) {
+          overtimeHours += allocatedHours - availableHours;
+        }
+
+        days[slot.key] = {
+          date: slot.dateKey,
+          day: slot.key,
+          allocatedHours,
+          availableHours,
+          onLeave,
+          isOvertime,
+        };
+      }
+
+      totalAllocatedHours = roundHours(totalAllocatedHours);
+      totalAvailableHours = roundHours(totalAvailableHours);
+      overtimeHours = roundHours(overtimeHours);
+
+      let utilizationRate = 0;
+      if (totalAvailableHours > 0) {
+        const exact = (totalAllocatedHours / totalAvailableHours) * 100;
+        const rounded = Math.round(exact);
+        utilizationRate =
+          totalAllocatedHours > totalAvailableHours && rounded <= 100 ? 101 : rounded;
+      } else if (totalAllocatedHours > 0) {
+        utilizationRate = 100 + Math.max(1, Math.round((totalAllocatedHours / Math.max(stdDaily, 1)) * 100));
+      }
+
+      const overAllocated = utilizationRate > 100;
+
+      return {
+        employeeId: emp.id,
+        employeeCode: emp.employeeCode,
+        employeeName: `${emp.firstName} ${emp.lastName}`.trim(),
+        departmentId: emp.departmentId ?? emp.department?.id ?? null,
+        department: emp.department?.name || null,
+        openTasksCount: empTasks.length,
+        leaveDaysCount,
+        totalAllocatedHours,
+        totalAvailableHours,
+        overtimeHours,
+        utilizationRate,
+        overAllocated,
+        days,
+      };
+    });
+
+    const totalEmployees = rows.length;
+    const overAllocatedCount = rows.filter((r) => r.overAllocated).length;
+    const totalAllocatedHours = roundHours(rows.reduce((sum, r) => sum + r.totalAllocatedHours, 0));
+    const totalAvailableHours = roundHours(rows.reduce((sum, r) => sum + r.totalAvailableHours, 0));
+    const averageUtilizationRate =
+      totalEmployees > 0
+        ? Math.round(rows.reduce((sum, r) => sum + r.utilizationRate, 0) / totalEmployees)
+        : 0;
+
+    return {
+      tenantId,
+      weekStartDate: weekStartStr,
+      weekEndDate: weekEndStr,
+      standardDailyHours: stdDaily,
+      departmentId: options.departmentId,
+      totalEmployees,
+      overAllocatedCount,
+      totalAllocatedHours,
+      totalAvailableHours,
+      averageUtilizationRate,
+      employees: rows,
+    };
+  }
+
+  /**
+   * Generate automated workload rebalancing suggestions pairing overloaded employees
+   * (>100% weekly utilization) with underutilized peers (<75% utilization) in the same department.
+   */
+  static async getRebalancingSuggestions(
+    tenantId: string,
+    options: WeekdayCapacityMatrixOptions = {}
+  ): Promise<RebalancingSuggestionsResult> {
+    const matrix = await this.getWeekdayCapacityMatrix(tenantId, options);
+
+    const byDepartment = new Map<
+      string,
+      { label: string; departmentId: string | null; members: EmployeeWeekdayCapacityRow[] }
+    >();
+
+    for (const emp of matrix.employees) {
+      const deptKey = emp.departmentId
+        ? `id:${emp.departmentId}`
+        : emp.department
+          ? `name:${emp.department.trim().toLowerCase()}`
+          : null;
+      if (!deptKey) continue;
+
+      const group = byDepartment.get(deptKey) || {
+        label: emp.department || emp.departmentId || "Unknown Department",
+        departmentId: emp.departmentId ?? null,
+        members: [],
+      };
+      group.members.push(emp);
+      byDepartment.set(deptKey, group);
+    }
+
+    const suggestions: RebalancingSuggestion[] = [];
+    const overloadedCount = matrix.employees.filter((e) => e.utilizationRate > 100).length;
+    const underutilizedCount = matrix.employees.filter(
+      (e) => e.utilizationRate < 75 && e.totalAvailableHours > 0
+    ).length;
+
+    const TARGET_RECIPIENT_UTILIZATION = 0.85;
+
+    for (const group of byDepartment.values()) {
+      const donors = group.members
+        .filter((m) => m.utilizationRate > 100)
+        .map((m) => ({
+          emp: m,
+          remainingExcess: roundHours(Math.max(0, m.totalAllocatedHours - m.totalAvailableHours)),
+        }))
+        .filter((d) => d.remainingExcess > 0)
+        .sort(
+          (a, b) =>
+            b.remainingExcess - a.remainingExcess ||
+            a.emp.employeeId.localeCompare(b.emp.employeeId)
+        );
+
+      const recipients = group.members
+        .filter((m) => m.utilizationRate < 75 && m.totalAvailableHours > 0)
+        .map((m) => ({
+          emp: m,
+          remainingHeadroom: roundHours(
+            Math.max(0, m.totalAvailableHours * TARGET_RECIPIENT_UTILIZATION - m.totalAllocatedHours)
+          ),
+        }))
+        .filter((r) => r.remainingHeadroom > 0)
+        .sort(
+          (a, b) =>
+            b.remainingHeadroom - a.remainingHeadroom ||
+            a.emp.employeeId.localeCompare(b.emp.employeeId)
+        );
+
+      for (const donor of donors) {
+        for (const recipient of recipients) {
+          if (donor.remainingExcess <= 0) break;
+          if (recipient.remainingHeadroom <= 0) continue;
+          if (donor.emp.employeeId === recipient.emp.employeeId) continue;
+
+          const shiftHours = roundHours(
+            Math.min(donor.remainingExcess, recipient.remainingHeadroom)
+          );
+          if (shiftHours <= 0) continue;
+
+          suggestions.push({
+            fromEmployeeId: donor.emp.employeeId,
+            fromEmployeeName: donor.emp.employeeName,
+            fromUtilizationRate: donor.emp.utilizationRate,
+            toEmployeeId: recipient.emp.employeeId,
+            toEmployeeName: recipient.emp.employeeName,
+            toUtilizationRate: recipient.emp.utilizationRate,
+            suggestedHoursToShift: shiftHours,
+            departmentId: group.departmentId,
+            department: group.label,
+          });
+
+          donor.remainingExcess = roundHours(donor.remainingExcess - shiftHours);
+          recipient.remainingHeadroom = roundHours(recipient.remainingHeadroom - shiftHours);
+        }
+      }
+    }
+
+    return {
+      tenantId,
+      weekStartDate: matrix.weekStartDate,
+      weekEndDate: matrix.weekEndDate,
+      overloadedCount,
+      underutilizedCount,
+      suggestions,
+    };
   }
 }

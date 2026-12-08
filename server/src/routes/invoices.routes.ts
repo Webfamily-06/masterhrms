@@ -16,6 +16,15 @@ import { CompanyProfileService } from "../services/company-profile/company-profi
 import { requireCoreModule } from "../middleware/entitlements";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
+import Decimal from "decimal.js";
+import {
+  FiscalEinvoiceService,
+  FiscalEinvoiceError,
+  FiscalInvoiceInput,
+  EU_EN16931_CUSTOMIZATION_ID,
+  ZATCA_GENESIS_PIH,
+  UUID_REGEX,
+} from "../services/fiscal-einvoice.service";
 
 export const invoicesRouter = Router();
 
@@ -835,6 +844,392 @@ invoicesRouter.post("/recurring/:id/generate", requireAuth, requirePermission("f
 });
 
 // ─── END RECURRING INVOICES ENDPOINTS ──────────────────────────────────────────
+
+// ─── FISCAL E-INVOICING ENDPOINTS (ZATCA PHASE-2 & EU EN-16931) ────────────────
+
+function sanitizeXmlFilename(raw: string): string {
+  const cleaned = String(raw || "invoice").replace(/[^A-Za-z0-9._-]/g, "_");
+  return cleaned.slice(0, 80) || "invoice";
+}
+
+function buildFiscalInputFromSale(
+  sale: any,
+  companyProfile: any,
+  overrides: {
+    defaultCurrency: string;
+    defaultCountry: string;
+    sellerVat?: string;
+    buyerVat?: string;
+    currency?: string;
+    sellerCountry?: string;
+    buyerCountry?: string;
+    sellerEndpointId?: string;
+    sellerEndpointScheme?: string;
+    buyerEndpointId?: string;
+    buyerEndpointScheme?: string;
+    buyerReference?: string;
+  }
+): FiscalInvoiceInput {
+  const gstList: any[] = Array.isArray(companyProfile?.gstRegistrations)
+    ? companyProfile.gstRegistrations
+    : [];
+  const primaryGst =
+    gstList.find((g) => g.isPrimary && g.status === "ACTIVE") ||
+    gstList.find((g) => g.status === "ACTIVE") ||
+    gstList[0];
+
+  const sellerVat = String(
+    overrides.sellerVat ||
+      primaryGst?.gstin ||
+      companyProfile?.taxNumber ||
+      sale.tenant?.taxNumber ||
+      ""
+  ).trim();
+  const buyerVat = String(
+    overrides.buyerVat || sale.customerGstin || sale.customer?.gstin || ""
+  ).trim();
+  const currency = String(
+    overrides.currency || sale.tenant?.currency || overrides.defaultCurrency
+  )
+    .trim()
+    .toUpperCase();
+
+  const allowanceDec = new Decimal((sale.discountAmt ?? 0).toString()).toDecimalPlaces(
+    2,
+    Decimal.ROUND_HALF_UP
+  );
+  const subtotalDec = new Decimal((sale.subtotal ?? 0).toString()).toDecimalPlaces(
+    2,
+    Decimal.ROUND_HALF_UP
+  );
+  const taxTotalDec = new Decimal((sale.totalTax ?? 0).toString()).toDecimalPlaces(
+    2,
+    Decimal.ROUND_HALF_UP
+  );
+  const totalDec = new Decimal((sale.total ?? 0).toString()).toDecimalPlaces(
+    2,
+    Decimal.ROUND_HALF_UP
+  );
+  const taxExclusiveDec = subtotalDec.minus(allowanceDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+  const lines = (Array.isArray(sale.details) ? sale.details : []).map((d: any, idx: number) => {
+    const qty = new Decimal(d.quantity ?? 1);
+    const unitPrice = new Decimal((d.price ?? 0).toString());
+    const discount = new Decimal((d.discount ?? 0).toString());
+    const lineExt = qty.times(unitPrice).minus(discount).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const taxRate = new Decimal((d.taxRate ?? 0).toString());
+
+    return {
+      id: String(idx + 1),
+      name: d.productName || `Item ${idx + 1}`,
+      description: d.productName || `Item ${idx + 1}`,
+      quantity: qty,
+      unitCode: d.unit || "Pcs",
+      unitPrice,
+      discount,
+      taxRate,
+      lineExtensionAmount: lineExt,
+    };
+  });
+
+  return {
+    invoiceNumber: sale.invoiceNo,
+    uuid: UUID_REGEX.test(String(sale.id || "")) ? sale.id : undefined,
+    issueDate: sale.date instanceof Date ? sale.date : new Date(sale.date),
+    dueDate: sale.dueDate ? (sale.dueDate instanceof Date ? sale.dueDate : new Date(sale.dueDate)) : undefined,
+    currency,
+    buyerReference: overrides.buyerReference || sale.invoiceNo,
+    note: sale.notes || undefined,
+    seller: {
+      name:
+        companyProfile?.legalName ||
+        companyProfile?.tradeName ||
+        sale.tenant?.name ||
+        "Establishment",
+      vatId: sellerVat || undefined,
+      registrationId: companyProfile?.cin || companyProfile?.pan || undefined,
+      electronicAddress: overrides.sellerEndpointId || companyProfile?.email || undefined,
+      electronicAddressScheme: overrides.sellerEndpointScheme || undefined,
+      street:
+        companyProfile?.registeredAddressLine1 ||
+        companyProfile?.registeredAddress ||
+        sale.tenant?.address ||
+        undefined,
+      city: companyProfile?.registeredCity || undefined,
+      postalCode: companyProfile?.registeredPostalCode || undefined,
+      countryCode: FiscalEinvoiceService.normalizeCountryCode(
+        overrides.sellerCountry || companyProfile?.registeredCountry,
+        overrides.defaultCountry
+      ),
+      email: companyProfile?.email || undefined,
+    },
+    buyer: {
+      name: sale.customerName || sale.customer?.name || "Customer",
+      vatId: buyerVat || undefined,
+      electronicAddress: overrides.buyerEndpointId || sale.customer?.email || undefined,
+      electronicAddressScheme: overrides.buyerEndpointScheme || undefined,
+      street: sale.customer?.address || undefined,
+      city: sale.customer?.city || undefined,
+      postalCode: sale.customer?.postalCode || undefined,
+      countryCode: FiscalEinvoiceService.normalizeCountryCode(
+        overrides.buyerCountry || sale.customer?.country,
+        overrides.defaultCountry
+      ),
+      email: sale.customer?.email || undefined,
+    },
+    lines,
+    allowanceTotal: allowanceDec,
+    taxExclusiveAmount: taxExclusiveDec,
+    taxTotal: taxTotalDec,
+    taxInclusiveAmount: totalDec,
+    payableAmount: totalDec,
+  };
+}
+
+// POST /api/invoices/einvoice/validate-eu - Validate invoice payload against EU EN-16931 rules (read-only)
+invoicesRouter.post(
+  "/einvoice/validate-eu",
+  requireAuth,
+  requirePermission("finance.invoices.view"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) {
+        return res.status(401).json({ error: "Tenant context is required" });
+      }
+
+      if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+        return res.status(400).json({ error: "Invoice JSON object payload is required" });
+      }
+
+      const validation = FiscalEinvoiceService.validateEuEn16931Invoice(req.body as FiscalInvoiceInput);
+      return res.json({
+        success: true,
+        valid: validation.valid,
+        standard: "EN-16931",
+        customizationId: EU_EN16931_CUSTOMIZATION_ID,
+        errors: validation.errors,
+        warnings: validation.warnings,
+        computedTotals: validation.computedTotals,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to validate EU EN-16931 invoice" });
+    }
+  }
+);
+
+// GET /api/invoices/:id/einvoice/zatca - Generate ZATCA Phase-2 UBL 2.1 XML + TLV QR Base64 + PIH hash
+invoicesRouter.get(
+  "/:id/einvoice/zatca",
+  requireAuth,
+  requirePermission("finance.invoices.view"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) {
+        return res.status(401).json({ error: "Tenant context is required" });
+      }
+
+      const { id } = req.params;
+      const sale = await prisma.sale.findFirst({
+        where: {
+          tenantId,
+          OR: [{ id }, { invoiceNo: id }],
+        },
+        include: {
+          customer: true,
+          details: true,
+          tenant: true,
+        },
+      });
+
+      if (!sale) {
+        return res.status(404).json({ error: "Invoice not found" });
+      }
+
+      let companyProfile: any = null;
+      try {
+        companyProfile = await CompanyProfileService.getProfile(tenantId);
+      } catch {
+        companyProfile = null;
+      }
+
+      const precedingFilter = {
+        tenantId,
+        OR: [
+          { createdAt: { lt: sale.createdAt } },
+          { createdAt: sale.createdAt, id: { lt: sale.id } },
+        ],
+      };
+
+      const requestedIcv = req.query.icv ? Number.parseInt(String(req.query.icv), 10) : NaN;
+      const requestedPih = String(req.query.previousInvoiceHash || req.query.pih || "").trim();
+
+      let icv = Number.isInteger(requestedIcv) && requestedIcv >= 1 ? requestedIcv : 0;
+      let previousInvoiceHash = requestedPih;
+
+      if (icv < 1 || !previousInvoiceHash) {
+        const [precedingCount, previousSale] = await Promise.all([
+          prisma.sale.count({ where: precedingFilter }),
+          prisma.sale.findFirst({
+            where: precedingFilter,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            select: { id: true, invoiceNo: true, date: true, subtotal: true, totalTax: true, total: true },
+          }),
+        ]);
+
+        if (icv < 1) {
+          icv = precedingCount + 1;
+        }
+        if (!previousInvoiceHash) {
+          previousInvoiceHash = previousSale
+            ? FiscalEinvoiceService.computeInvoiceHashBase64(
+                `${tenantId}|${previousSale.id}|${previousSale.invoiceNo}|${previousSale.date.toISOString()}|${previousSale.total.toString()}`
+              )
+            : ZATCA_GENESIS_PIH;
+        }
+      }
+
+      const fiscalInput = buildFiscalInputFromSale(sale, companyProfile, {
+        defaultCurrency: "SAR",
+        defaultCountry: "SA",
+        sellerVat: req.query.sellerVat ? String(req.query.sellerVat) : undefined,
+        buyerVat: req.query.buyerVat ? String(req.query.buyerVat) : undefined,
+        currency: req.query.currency ? String(req.query.currency) : "SAR",
+        sellerCountry: req.query.sellerCountry ? String(req.query.sellerCountry) : undefined,
+        buyerCountry: req.query.buyerCountry ? String(req.query.buyerCountry) : undefined,
+      });
+
+      const result = FiscalEinvoiceService.generateZatcaPhase2UblXml(fiscalInput, {
+        icv,
+        previousInvoiceHash,
+        uuid: fiscalInput.uuid,
+      });
+
+      if (String(req.query.format || "").toLowerCase() === "xml") {
+        res.setHeader("Content-Type", "application/xml; charset=utf-8");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="zatca-${sanitizeXmlFilename(sale.invoiceNo)}.xml"`
+        );
+        return res.status(200).send(result.xml);
+      }
+
+      return res.json({
+        success: true,
+        standard: "ZATCA-PHASE-2",
+        invoiceId: sale.id,
+        invoiceNo: sale.invoiceNo,
+        uuid: result.uuid,
+        icv: result.icv,
+        previousInvoiceHash: result.previousInvoiceHash,
+        invoiceHashBase64: result.invoiceHashBase64,
+        qrTlvBase64: result.qrTlvBase64,
+        xml: result.xml,
+        warnings: result.warnings,
+      });
+    } catch (err: any) {
+      if (err instanceof FiscalEinvoiceError) {
+        return res.status(err.statusCode).json({
+          error: err.message,
+          code: err.code,
+          ...(err.errors ? { errors: err.errors } : {}),
+        });
+      }
+      return res.status(500).json({ error: err.message || "Failed to generate ZATCA Phase-2 e-invoice" });
+    }
+  }
+);
+
+// GET /api/invoices/:id/einvoice/eu-xml - Validate and generate EU EN-16931 / PEPPOL BIS 3.0 UBL XML
+invoicesRouter.get(
+  "/:id/einvoice/eu-xml",
+  requireAuth,
+  requirePermission("finance.invoices.view"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) {
+        return res.status(401).json({ error: "Tenant context is required" });
+      }
+
+      const { id } = req.params;
+      const sale = await prisma.sale.findFirst({
+        where: {
+          tenantId,
+          OR: [{ id }, { invoiceNo: id }],
+        },
+        include: {
+          customer: true,
+          details: true,
+          tenant: true,
+        },
+      });
+
+      if (!sale) {
+        return res.status(404).json({ error: "Invoice not found" });
+      }
+
+      let companyProfile: any = null;
+      try {
+        companyProfile = await CompanyProfileService.getProfile(tenantId);
+      } catch {
+        companyProfile = null;
+      }
+
+      const fiscalInput = buildFiscalInputFromSale(sale, companyProfile, {
+        defaultCurrency: "EUR",
+        defaultCountry: "DE",
+        sellerVat: req.query.sellerVat ? String(req.query.sellerVat) : undefined,
+        buyerVat: req.query.buyerVat ? String(req.query.buyerVat) : undefined,
+        currency: req.query.currency ? String(req.query.currency) : undefined,
+        sellerCountry: req.query.sellerCountry ? String(req.query.sellerCountry) : undefined,
+        buyerCountry: req.query.buyerCountry ? String(req.query.buyerCountry) : undefined,
+        sellerEndpointId: req.query.sellerEndpointId ? String(req.query.sellerEndpointId) : undefined,
+        sellerEndpointScheme: req.query.sellerEndpointScheme ? String(req.query.sellerEndpointScheme) : undefined,
+        buyerEndpointId: req.query.buyerEndpointId ? String(req.query.buyerEndpointId) : undefined,
+        buyerEndpointScheme: req.query.buyerEndpointScheme ? String(req.query.buyerEndpointScheme) : undefined,
+        buyerReference: req.query.buyerReference ? String(req.query.buyerReference) : undefined,
+      });
+
+      const result = FiscalEinvoiceService.generateEuEn16931UblXml(fiscalInput);
+
+      if (String(req.query.format || "").toLowerCase() === "xml") {
+        res.setHeader("Content-Type", "application/xml; charset=utf-8");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="en16931-${sanitizeXmlFilename(sale.invoiceNo)}.xml"`
+        );
+        return res.status(200).send(result.xml);
+      }
+
+      return res.json({
+        success: true,
+        standard: "EN-16931",
+        customizationId: result.customizationId,
+        profileId: result.profileId,
+        invoiceId: sale.id,
+        invoiceNo: sale.invoiceNo,
+        currency: result.currency,
+        totals: result.totals,
+        validation: result.validation,
+        xml: result.xml,
+      });
+    } catch (err: any) {
+      if (err instanceof FiscalEinvoiceError) {
+        return res.status(err.statusCode).json({
+          error: err.message,
+          code: err.code,
+          valid: false,
+          errors: err.errors || [],
+        });
+      }
+      return res.status(500).json({ error: err.message || "Failed to generate EU EN-16931 e-invoice XML" });
+    }
+  }
+);
+
+// ─── END FISCAL E-INVOICING ENDPOINTS ──────────────────────────────────────────
 
 // GET /api/invoices/:id - Retrieve single invoice with details & payments
 invoicesRouter.get("/:id", requireAuth, requirePermission("finance.invoices.view"), async (req: AuthRequest, res: Response) => {

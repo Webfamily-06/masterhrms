@@ -3,6 +3,7 @@ import {
   deleteSecureItem,
   getJsonItem,
   getSecureItem,
+  removeItem,
   setJsonItem,
   setSecureItem,
   STORAGE_KEYS,
@@ -50,6 +51,59 @@ export interface OfflinePunchItem {
   note?: string;
 }
 
+export type MobileSuperAppModuleKey =
+  | 'attendance'
+  | 'projects'
+  | 'sales'
+  | 'leads'
+  | 'tickets'
+  | 'ess'
+  | 'approvals'
+  | 'chat'
+  | 'calendar';
+
+export interface MobileSuperAppModuleDescriptor {
+  key: MobileSuperAppModuleKey;
+  label: string;
+  route: string;
+  enabled: boolean;
+  canCreate: boolean;
+  canApprove: boolean;
+  badgeCount?: number;
+  description?: string;
+  icon?: string;
+  workdoMobileApp?: boolean;
+}
+
+export interface MobileBootstrapBranding {
+  tenantName?: string;
+  name?: string;
+  primaryColor?: string;
+  timezone?: string;
+  logoUrl?: string | null;
+}
+
+export interface MobileBootstrapOfflinePolicy {
+  maxQueueSize: number;
+  requireGpsOnFieldVisit: boolean;
+}
+
+export interface MobileBootstrapCounts {
+  pendingApprovals: number;
+  registeredDevices: number;
+}
+
+export interface MobileBootstrapManifest {
+  tenantId: string;
+  userId: string;
+  generatedAt: string;
+  branding: MobileBootstrapBranding;
+  modules: MobileSuperAppModuleDescriptor[];
+  enabledModuleKeys: MobileSuperAppModuleKey[];
+  offlinePolicy?: MobileBootstrapOfflinePolicy;
+  counts?: MobileBootstrapCounts;
+}
+
 interface AppState {
   hydrated: boolean;
   onboardingDone: boolean;
@@ -60,6 +114,7 @@ interface AppState {
   sessionId: string | null;
   user: UserSession | null;
   tenant: TenantInfo;
+  mobileBootstrap: MobileBootstrapManifest | null;
   isLocked: boolean;
   biometricEnabled: boolean;
   themeMode: ThemeMode;
@@ -79,6 +134,7 @@ interface AppState {
   completePermissions: () => Promise<void>;
   resetPermissions: () => Promise<void>;
   setTenant: (tenant: TenantInfo) => Promise<void>;
+  setMobileBootstrap: (manifest: MobileBootstrapManifest | null) => Promise<void>;
   setMfaPending: (mfa: MfaPendingState | null) => void;
   setSession: (payload: {
     token: string;
@@ -115,6 +171,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   sessionId: null,
   user: null,
   tenant: INITIAL_TENANT,
+  mobileBootstrap: null,
   isLocked: false,
   biometricEnabled: true,
   themeMode: 'system',
@@ -142,6 +199,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         bioRaw,
         themeRaw,
         queue,
+        mobileBootstrap,
       ] = await Promise.all([
         getSecureItem(STORAGE_KEYS.AUTH_TOKEN),
         getSecureItem(STORAGE_KEYS.REFRESH_TOKEN),
@@ -154,10 +212,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         getSecureItem(STORAGE_KEYS.BIOMETRIC_ENABLED),
         getSecureItem(STORAGE_KEYS.THEME_MODE),
         getJsonItem<OfflinePunchItem[]>(STORAGE_KEYS.OFFLINE_PUNCH_QUEUE),
+        getJsonItem<MobileBootstrapManifest>(STORAGE_KEYS.MOBILE_BOOTSTRAP),
       ]);
 
       const biometricEnabled = bioRaw !== 'false';
       const hasSession = Boolean(token && user);
+      const validBootstrap =
+        hasSession &&
+        mobileBootstrap &&
+        Array.isArray(mobileBootstrap.enabledModuleKeys)
+          ? mobileBootstrap
+          : null;
 
       set({
         hydrated: true,
@@ -169,6 +234,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessionId,
         user,
         tenant: tenant || INITIAL_TENANT,
+        mobileBootstrap: validBootstrap,
         biometricEnabled,
         isLocked: hasSession && biometricEnabled,
         themeMode: (themeRaw as ThemeMode) || 'system',
@@ -204,9 +270,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ tenant });
   },
 
+  setMobileBootstrap: async (manifest) => {
+    if (manifest) {
+      await setJsonItem(STORAGE_KEYS.MOBILE_BOOTSTRAP, manifest);
+    } else {
+      await removeItem(STORAGE_KEYS.MOBILE_BOOTSTRAP);
+    }
+    set({ mobileBootstrap: manifest });
+  },
+
   setMfaPending: (mfaPending) => set({ mfaPending }),
 
   setSession: async ({ token, refreshToken, sessionId, user }) => {
+    const prevBootstrap = get().mobileBootstrap;
+    const nextBootstrap =
+      prevBootstrap && prevBootstrap.userId === user.id ? prevBootstrap : null;
     await Promise.all([
       setSecureItem(STORAGE_KEYS.AUTH_TOKEN, token),
       refreshToken ? setSecureItem(STORAGE_KEYS.REFRESH_TOKEN, refreshToken) : Promise.resolve(),
@@ -215,12 +293,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       setSecureItem(STORAGE_KEYS.HAS_LOGGED_IN_BEFORE, 'true'),
       setSecureItem(STORAGE_KEYS.ONBOARDING_DONE, 'true'),
       setSecureItem(STORAGE_KEYS.PERMISSIONS_DONE, 'true'),
+      !nextBootstrap && prevBootstrap
+        ? removeItem(STORAGE_KEYS.MOBILE_BOOTSTRAP)
+        : Promise.resolve(),
     ]);
     set({
       token,
       refreshToken: refreshToken || null,
       sessionId: sessionId || null,
       user,
+      mobileBootstrap: nextBootstrap,
       hasLoggedInBefore: true,
       onboardingDone: true,
       permissionsDone: true,
@@ -266,6 +348,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       deleteSecureItem(STORAGE_KEYS.REFRESH_TOKEN),
       deleteSecureItem(STORAGE_KEYS.SESSION_ID),
       deleteSecureItem(STORAGE_KEYS.USER_PROFILE),
+      removeItem(STORAGE_KEYS.MOBILE_BOOTSTRAP),
       setJsonItem(STORAGE_KEYS.OFFLINE_PUNCH_QUEUE, []),
     ]);
     set({
@@ -273,6 +356,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       refreshToken: null,
       sessionId: null,
       user: null,
+      mobileBootstrap: null,
       mfaPending: null,
       isLocked: false,
       offlineQueue: [],

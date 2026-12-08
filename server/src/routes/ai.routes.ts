@@ -9,6 +9,8 @@ import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
 import { requireEntitlement } from "../middleware/entitlements";
 import { AiAutomationService } from "../services/ai-automation.service";
 import { AiDocumentService } from "../services/ai-document.service";
+import { AiGatewayError, TenantAiGatewayService } from "../services/ai-gateway.service";
+import { isSuperAdminUser, isTenantAdminRole, isWorkspaceAdminUser } from "../lib/super-audit";
 import {
   answerSupportChatbotQuery,
   createChatbotSupportTicket,
@@ -1186,5 +1188,174 @@ aiRouter.post("/attendance/scan", requireAuth, async (req: AuthRequest, res: Res
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to trigger scan" });
+  }
+});
+
+// ==========================================
+// 11. UNIFIED TENANT AI GATEWAY & AI IMAGE GENERATION
+// ==========================================
+
+function requireAiGatewayAdmin(req: AuthRequest, res: Response, next: () => void) {
+  if (!req.user) {
+    return res.status(401).json({ success: false, error: "Unauthorized" });
+  }
+  if (isSuperAdminUser(req) || isWorkspaceAdminUser(req) || isTenantAdminRole(req.user.roles)) {
+    return next();
+  }
+  return res.status(403).json({
+    success: false,
+    error: "Forbidden: Tenant administrator permissions required to manage AI Gateway settings.",
+    code: "TENANT_ADMIN_REQUIRED",
+  });
+}
+
+function handleAiGatewayError(res: Response, err: unknown, fallbackMessage: string) {
+  if (err instanceof AiGatewayError) {
+    return res.status(err.statusCode).json({
+      success: false,
+      error: err.message,
+      code: err.code,
+    });
+  }
+  const anyErr = err as any;
+  const status = typeof anyErr?.statusCode === "number" ? anyErr.statusCode : typeof anyErr?.status === "number" ? anyErr.status : 500;
+  return res.status(status).json({
+    success: false,
+    error: anyErr?.message || fallbackMessage,
+    code: anyErr?.code || "AI_GATEWAY_ERROR",
+  });
+}
+
+/**
+ * GET /api/ai/gateway/config
+ * Returns tenant AI Gateway configuration with strictly masked credentials.
+ */
+aiRouter.get("/gateway/config", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const config = await TenantAiGatewayService.getConfig(tenantId);
+    return res.json({
+      success: true,
+      data: config,
+      config,
+      providers: TenantAiGatewayService.getProviderCatalog(),
+    });
+  } catch (err) {
+    return handleAiGatewayError(res, err, "Failed to load AI Gateway configuration");
+  }
+});
+
+/**
+ * PUT /api/ai/gateway/config
+ * Saves unified tenant AI Gateway configuration (Tenant Admin only).
+ * API keys are encrypted at rest via CredentialVaultService and returned masked.
+ */
+aiRouter.put("/gateway/config", requireAuth, requireAiGatewayAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const body = req.body || {};
+    const config = await TenantAiGatewayService.saveConfig(tenantId, {
+      provider: body.provider,
+      defaultTextModel: body.defaultTextModel,
+      model: body.model,
+      defaultImageModel: body.defaultImageModel,
+      apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+      clearApiKey: body.clearApiKey === true,
+      isActive: body.isActive !== undefined ? Boolean(body.isActive) : undefined,
+      piiRedactionEnabled:
+        body.piiRedactionEnabled !== undefined ? Boolean(body.piiRedactionEnabled) : undefined,
+      monthlyTokenLimit: body.monthlyTokenLimit,
+      retentionDays: body.retentionDays,
+      enabledCapabilities: body.enabledCapabilities,
+    });
+
+    return res.json({
+      success: true,
+      message: "AI Gateway configuration saved securely.",
+      data: config,
+      config,
+    });
+  } catch (err) {
+    return handleAiGatewayError(res, err, "Failed to save AI Gateway configuration");
+  }
+});
+
+/**
+ * POST /api/ai/gateway/test
+ * Runs connection diagnostics for the configured (or supplied) provider credentials.
+ */
+aiRouter.post("/gateway/test", requireAuth, requireAiGatewayAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const body = req.body || {};
+    const result = await TenantAiGatewayService.testConnection(tenantId, {
+      provider: body.provider,
+      model: body.model || body.defaultTextModel,
+      apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+    });
+
+    return res.json({
+      ...result,
+      data: result,
+    });
+  } catch (err) {
+    return handleAiGatewayError(res, err, "Failed to test AI Gateway connection");
+  }
+});
+
+/**
+ * GET /api/ai/gateway/usage
+ * Returns monthly token budget and per-capability usage telemetry.
+ */
+aiRouter.get("/gateway/usage", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const month = typeof req.query.month === "string" ? req.query.month.trim() : undefined;
+    const usage = await TenantAiGatewayService.getUsage(tenantId, month);
+
+    return res.json({
+      success: true,
+      data: usage,
+      usage,
+    });
+  } catch (err) {
+    return handleAiGatewayError(res, err, "Failed to fetch AI Gateway usage");
+  }
+});
+
+/**
+ * POST /api/ai/image/generate
+ * Generates an image via the tenant's configured OpenAI or Gemini AI Gateway provider.
+ * Enforces workspace entitlement, PII redaction, and monthly token budget (HTTP 429 on exceed).
+ */
+aiRouter.post("/image/generate", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const { prompt, size, style, quality } = req.body || {};
+    const result = await TenantAiGatewayService.generateImage(tenantId, {
+      prompt,
+      size,
+      style,
+      quality,
+      userId: req.user?.userId,
+      isSuperAdmin: isSuperAdminUser(req),
+    });
+
+    return res.json({
+      ...result,
+      data: result,
+    });
+  } catch (err) {
+    return handleAiGatewayError(res, err, "Failed to generate AI image");
   }
 });

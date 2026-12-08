@@ -2089,6 +2089,2138 @@ export class UnifiedCatalogService {
     );
     return match || null;
   }
+
+  /**
+   * Computes all 18 Unified Enterprise Platform Suites with live tenant entitlement state,
+   * backward-compatible legacy slug resolution, and per-suite connector toggles.
+   */
+  public static async getUnifiedSuitesForTenant(
+    tenantId: string
+  ): Promise<TenantUnifiedSuitesResponse> {
+    const db = rawPrisma || prisma;
+    const now = new Date();
+
+    let tenantSub: any = null;
+    const tenantActiveModules = new Set<string>();
+    const tenantDisabledModules = new Set<string>();
+    const tenantActiveAddons = new Set<string>();
+    const tenantDisabledAddons = new Set<string>();
+    const savedConnectorOverrides = new Map<string, Record<string, boolean>>();
+
+    if (tenantId) {
+      try {
+        const [sub, mods, addons, connectorSettings] = await Promise.all([
+          db.tenantSubscription?.findFirst
+            ? db.tenantSubscription.findFirst({
+                where: { tenantId, status: { in: ["active", "trial", "trialing"] } },
+                include: { plan: true },
+              })
+            : Promise.resolve(null),
+          db.tenantModule?.findMany
+            ? db.tenantModule.findMany({
+                where: { tenantId },
+                select: { moduleKey: true, isEnabled: true },
+              })
+            : Promise.resolve([]),
+          db.tenantAddon?.findMany
+            ? db.tenantAddon.findMany({
+                where: { tenantId },
+                select: { addonSlug: true, status: true, trialEndsAt: true, renewsAt: true },
+              })
+            : Promise.resolve([]),
+          db.setting?.findMany
+            ? db.setting
+                .findMany({
+                  where: {
+                    scope: "TENANT",
+                    scopeId: tenantId,
+                    group: "suite_connectors",
+                  },
+                  select: { key: true, valueJson: true },
+                })
+                .catch(() => [])
+            : Promise.resolve([]),
+        ]);
+
+        tenantSub = sub;
+
+        (mods || []).forEach((m: any) => {
+          const key = String(m.moduleKey || "").trim().toLowerCase();
+          if (!key) return;
+          if (m.isEnabled) {
+            tenantActiveModules.add(key);
+          } else {
+            tenantDisabledModules.add(key);
+          }
+        });
+
+        (addons || []).forEach((a: any) => {
+          const key = String(a.addonSlug || "").trim().toLowerCase();
+          if (!key) return;
+          const isTrialExpired =
+            a.status === "trial" && a.trialEndsAt && now > new Date(a.trialEndsAt);
+          if (!isTrialExpired && (a.status === "active" || a.status === "trial")) {
+            tenantActiveAddons.add(key);
+          } else if (a.status === "disabled") {
+            tenantDisabledAddons.add(key);
+          }
+        });
+
+        (connectorSettings || []).forEach((row: any) => {
+          if (row?.key && row.valueJson && typeof row.valueJson === "object" && !Array.isArray(row.valueJson)) {
+            const cleaned: Record<string, boolean> = {};
+            for (const [k, v] of Object.entries(row.valueJson as Record<string, unknown>)) {
+              if (typeof v === "boolean") {
+                cleaned[k] = v;
+              }
+            }
+            savedConnectorOverrides.set(String(row.key), cleaned);
+          }
+        });
+      } catch {
+        // Non-fatal fallback: return canonical suite definitions with safe defaults
+      }
+    }
+
+    const planName = String(tenantSub?.plan?.name || "").toLowerCase();
+    const planSlug = String(tenantSub?.plan?.slug || "").toLowerCase();
+    const planFeatures = Array.isArray(tenantSub?.plan?.features) ? tenantSub.plan.features : [];
+    const isSovereignOrGrowth =
+      planName.includes("sovereign") ||
+      planName.includes("growth") ||
+      planSlug.includes("sovereign") ||
+      planSlug.includes("growth") ||
+      planFeatures.some(
+        (f: any) =>
+          typeof f === "string" &&
+          (f.toLowerCase().includes("sovereign") ||
+            f.toLowerCase().includes("integration") ||
+            f.toLowerCase().includes("all add-on") ||
+            f.toLowerCase().includes("all-addon"))
+      );
+
+    const rawIncluded = Array.isArray(tenantSub?.plan?.includedAddonIds)
+      ? tenantSub.plan.includedAddonIds
+      : [];
+    const includedAddonIds = new Set<string>(
+      rawIncluded.map((s: any) => String(s).trim().toLowerCase())
+    );
+
+    const SOVEREIGN_GROWTH_INCLUDED = new Set<string>([
+      "woocommerce-sync",
+      "woocommerce-hub",
+      "shopify-sync",
+      "google-workspace",
+      "google-workspace-integration",
+      "tally-importer",
+      "whatsapp-alerts",
+      "razorpay-gateway",
+      "biometric-sync",
+      "okr-performance",
+      "asset-management",
+      "two-factor-auth",
+      "backup-restore",
+      "activity-logs",
+      "internal-reminders",
+      "public-api",
+      "notice-board",
+      "outbound-webhooks",
+      "sms-gateway",
+      "custom-fields",
+      "smart-dashboard",
+      "smart-reports",
+      "ai-business-advisor",
+      "projects",
+      "swot",
+      "pestel",
+      "learning-lms",
+      "procurement",
+      "contracts",
+      "budget-planner",
+    ]);
+
+    const FREE_SYSTEM_SLUGS = new Set<string>([
+      "two-factor-auth",
+      "backup-restore",
+      "internal-reminders",
+      "public-api",
+      "outbound-webhooks",
+      "notice-board",
+    ]);
+
+    const suites: TenantUnifiedSuite[] = UNIFIED_ENTERPRISE_SUITES.map((suite) => {
+      const candidateSlugs = Array.from(
+        new Set([suite.slug.toLowerCase(), ...suite.consolidatedSlugs.map((s) => s.toLowerCase())])
+      );
+
+      const matchedActiveSlugs = candidateSlugs.filter(
+        (s) => tenantActiveAddons.has(s) || tenantActiveModules.has(s)
+      );
+      const matchedDisabledSlugs = candidateSlugs.filter(
+        (s) =>
+          !matchedActiveSlugs.includes(s) &&
+          (tenantDisabledAddons.has(s) || tenantDisabledModules.has(s))
+      );
+
+      const isCoreIncluded = Boolean(suite.isCoreIncluded);
+      const isEnabled = isCoreIncluded || matchedActiveSlugs.length > 0;
+      const isDisabled = !isEnabled && matchedDisabledSlugs.length > 0;
+      const isInstalled = isEnabled || isDisabled;
+
+      const isPlanIncluded =
+        isCoreIncluded ||
+        candidateSlugs.some((s) => includedAddonIds.has(s)) ||
+        (isSovereignOrGrowth && candidateSlugs.some((s) => SOVEREIGN_GROWTH_INCLUDED.has(s)));
+
+      const isFree =
+        isCoreIncluded || candidateSlugs.some((s) => FREE_SYSTEM_SLUGS.has(s));
+
+      const settingKey = getUnifiedSuiteConnectorSettingKey(suite.slug);
+      const overrides = savedConnectorOverrides.get(settingKey) || {};
+
+      const connectors: TenantUnifiedSuiteConnector[] = suite.connectors.map((connector) => {
+        let enabled = connector.defaultEnabled;
+        const legacy = connector.legacySlug?.toLowerCase();
+        if (typeof overrides[connector.key] === "boolean") {
+          enabled = overrides[connector.key];
+        } else if (legacy && (tenantActiveAddons.has(legacy) || tenantActiveModules.has(legacy))) {
+          enabled = true;
+        } else if (legacy && (tenantDisabledAddons.has(legacy) || tenantDisabledModules.has(legacy))) {
+          enabled = false;
+        }
+        return {
+          ...connector,
+          readiness: connector.readiness || suite.readiness,
+          enabled,
+        };
+      });
+
+      const activeConnectorsCount = connectors.filter((c) => c.enabled).length;
+
+      const lifecycleStatus: TenantUnifiedSuite["lifecycleStatus"] = isEnabled
+        ? "enabled"
+        : isDisabled
+          ? "disabled"
+          : suite.readiness === "planned"
+            ? "planned"
+            : "available";
+
+      const allowedAction: TenantUnifiedSuite["allowedAction"] =
+        suite.readiness === "planned" && !isEnabled
+          ? "planned"
+          : isDisabled
+            ? "enable"
+            : isEnabled
+              ? "open"
+              : isPlanIncluded || isFree
+                ? "install"
+                : "purchase";
+
+      return {
+        ...suite,
+        isCoreIncluded,
+        isInstalled,
+        isEnabled,
+        isDisabled,
+        isPlanIncluded,
+        isFree,
+        canDisable: isEnabled && !isCoreIncluded,
+        canConfigureConnectors: isEnabled,
+        lifecycleStatus,
+        allowedAction,
+        matchedActiveSlugs,
+        connectors,
+        activeConnectorsCount,
+        totalConnectorsCount: connectors.length,
+      };
+    });
+
+    const summary = {
+      totalSuites: suites.length,
+      activeSuites: suites.filter((s) => s.isEnabled).length,
+      disabledSuites: suites.filter((s) => s.isDisabled).length,
+      availableSuites: suites.filter((s) => !s.isInstalled && s.readiness === "live").length,
+      liveSuites: suites.filter((s) => s.readiness === "live").length,
+      plannedSuites: suites.filter((s) => s.readiness === "planned").length,
+      totalConsolidatedCapabilities: suites.reduce((acc, s) => acc + s.consolidatedWorkdoCount, 0),
+      totalConnectors: suites.reduce((acc, s) => acc + s.totalConnectorsCount, 0),
+      activeConnectors: suites
+        .filter((s) => s.isEnabled)
+        .reduce((acc, s) => acc + s.activeConnectorsCount, 0),
+    };
+
+    return {
+      tenantId,
+      domains: UNIFIED_SUITE_DOMAINS,
+      summary,
+      suites,
+    };
+  }
+
+  /**
+   * Resolves a single Unified Enterprise Suite with live tenant entitlement state.
+   */
+  public static async getUnifiedSuiteForTenant(
+    tenantId: string,
+    suiteSlugOrId: string
+  ): Promise<TenantUnifiedSuite | null> {
+    const matched = findUnifiedSuite(suiteSlugOrId);
+    if (!matched) return null;
+    const response = await this.getUnifiedSuitesForTenant(tenantId);
+    return response.suites.find((s) => s.suiteId === matched.suiteId) || null;
+  }
+}
+
+// ─── Unified Enterprise Platform Suites Registry (18 Cohesive Suites) ─────────
+
+export type UnifiedSuiteDomain =
+  | "Platform & AI"
+  | "People & HR"
+  | "Finance & Payments"
+  | "Operations & Projects"
+  | "Comms & Security"
+  | "Industry Verticals";
+
+export const UNIFIED_SUITE_DOMAINS: UnifiedSuiteDomain[] = [
+  "Platform & AI",
+  "People & HR",
+  "Finance & Payments",
+  "Operations & Projects",
+  "Comms & Security",
+  "Industry Verticals",
+];
+
+export type UnifiedSuiteReadiness = "live" | "planned";
+
+export interface UnifiedSuiteConnectorDefinition {
+  key: string;
+  name: string;
+  description: string;
+  category: string;
+  icon: string;
+  defaultEnabled: boolean;
+  legacySlug?: string;
+  readiness?: UnifiedSuiteReadiness;
+  route?: string;
+}
+
+export interface UnifiedEnterpriseSuiteDefinition {
+  suiteId: string;
+  slug: string;
+  name: string;
+  domain: UnifiedSuiteDomain;
+  phase: number;
+  readiness: UnifiedSuiteReadiness;
+  tagline: string;
+  description: string;
+  icon: string;
+  isCoreIncluded?: boolean;
+  installableSlug: string;
+  primaryRoute: string;
+  consolidatedWorkdoCount: number;
+  consolidatedSlugs: string[];
+  connectors: UnifiedSuiteConnectorDefinition[];
+}
+
+export interface TenantUnifiedSuiteConnector extends UnifiedSuiteConnectorDefinition {
+  readiness: UnifiedSuiteReadiness;
+  enabled: boolean;
+}
+
+export interface TenantUnifiedSuite
+  extends Omit<UnifiedEnterpriseSuiteDefinition, "connectors"> {
+  isCoreIncluded: boolean;
+  isInstalled: boolean;
+  isEnabled: boolean;
+  isDisabled: boolean;
+  isPlanIncluded: boolean;
+  isFree: boolean;
+  canDisable: boolean;
+  canConfigureConnectors: boolean;
+  lifecycleStatus: "enabled" | "disabled" | "available" | "planned";
+  allowedAction: "open" | "install" | "purchase" | "enable" | "planned";
+  matchedActiveSlugs: string[];
+  connectors: TenantUnifiedSuiteConnector[];
+  activeConnectorsCount: number;
+  totalConnectorsCount: number;
+}
+
+export interface TenantUnifiedSuitesResponse {
+  tenantId: string;
+  domains: UnifiedSuiteDomain[];
+  summary: {
+    totalSuites: number;
+    activeSuites: number;
+    disabledSuites: number;
+    availableSuites: number;
+    liveSuites: number;
+    plannedSuites: number;
+    totalConsolidatedCapabilities: number;
+    totalConnectors: number;
+    activeConnectors: number;
+  };
+  suites: TenantUnifiedSuite[];
+}
+
+export const UNIFIED_ENTERPRISE_SUITES: UnifiedEnterpriseSuiteDefinition[] = [
+  {
+    suiteId: "suite_01_platform_foundation",
+    slug: "platform-foundation-hub",
+    name: "Platform Foundation & Marketplace Hub",
+    domain: "Platform & AI",
+    phase: 1,
+    readiness: "live",
+    tagline: "Core multi-tenant shell, managed async scheduler, and AES-256-GCM credential vault.",
+    description:
+      "Authoritative multi-tenant foundation unifying the Enterprise Catalog, server-enforced entitlements, dynamic role-based navigation shell, DB-backed async job scheduler, SSRF egress guard, and encrypted credential vault.",
+    icon: "ph-squares-four",
+    isCoreIncluded: true,
+    installableSlug: "core_platform",
+    primaryRoute: "/cronjob",
+    consolidatedWorkdoCount: 5,
+    consolidatedSlugs: [
+      "platform-foundation-hub",
+      "core_platform",
+      "core-platform",
+      "hrm",
+      "hrms",
+      "managed-scheduler",
+      "credential-vault",
+      "marketplace",
+      "starter",
+      "growth",
+      "sovereign",
+      "custom-flex",
+    ],
+    connectors: [
+      {
+        key: "unified-catalog",
+        name: "Unified Enterprise Catalog",
+        description: "Consolidated 18-suite marketplace and backward-compatible alias entitlement resolver.",
+        category: "Platform",
+        icon: "ph-storefront",
+        defaultEnabled: true,
+        readiness: "live",
+      },
+      {
+        key: "managed-scheduler",
+        name: "Managed Async Job Scheduler",
+        description: "DB-backed recurring job runner with retry policies, dead-letter tracking, and /cronjob telemetry.",
+        category: "Automation",
+        icon: "ph-clock-clockwise",
+        defaultEnabled: true,
+        readiness: "live",
+      },
+      {
+        key: "encrypted-credential-vault",
+        name: "AES-256-GCM Credential Vault",
+        description: "Tenant-scoped encryption at rest with masked reads and zero plaintext credential exports.",
+        category: "Security",
+        icon: "ph-vault",
+        defaultEnabled: true,
+        readiness: "live",
+      },
+      {
+        key: "ssrf-egress-guard",
+        name: "SSRF Outbound Egress Guard",
+        description: "DNS-resolved outbound IP filtering blocking RFC-1918, loopback, and cloud metadata endpoints.",
+        category: "Security",
+        icon: "ph-shield-warning",
+        defaultEnabled: true,
+        readiness: "live",
+      },
+      {
+        key: "dynamic-rbac-shell",
+        name: "Dynamic Role-Based Workspace Shell",
+        description: "Fail-closed navigation and route guards driven strictly by server entitlements and RBAC policies.",
+        category: "Platform",
+        icon: "ph-sidebar",
+        defaultEnabled: true,
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_02_ai_studio",
+    slug: "unified-ai-studio",
+    name: "Unified Tenant AI Studio",
+    domain: "Platform & AI",
+    phase: 1,
+    readiness: "live",
+    tagline: "Executive Advisor, Universal Assistant, Document Writer, OCR, and Image generation behind one PII-safe gateway.",
+    description:
+      "Consolidates AI Business Advisor, Universal AI Assistant, AI Document Writer, Neural OCR, and AI Image generation under a single tenant-governed AI Gateway with encrypted BYOK credentials, PII redaction, and token budgets.",
+    icon: "ph-sparkle",
+    installableSlug: "ai-business-advisor",
+    primaryRoute: "/ai-business-advisor",
+    consolidatedWorkdoCount: 4,
+    consolidatedSlugs: [
+      "unified-ai-studio",
+      "ai-studio",
+      "ai-business-advisor",
+      "business-advisor",
+      "ai-advisor",
+      "ai-assistant",
+      "ai-bot",
+      "ai-document",
+      "ai-docs",
+      "ai-template",
+      "ai-image",
+      "ai-ocr",
+      "ocr",
+      "ai-invoice-ocr",
+      "ai-configuration",
+      "people-analytics-ai",
+      "people-analytics",
+      "hr-copilot",
+    ],
+    connectors: [
+      {
+        key: "ai-business-advisor",
+        name: "AI Business Advisor",
+        description: "Automated executive health scoring across Accounting, HRM, CRM, Projects, POS, and Inventory.",
+        category: "Intelligence",
+        icon: "ph-brain",
+        defaultEnabled: true,
+        legacySlug: "ai-business-advisor",
+        readiness: "live",
+      },
+      {
+        key: "ai-assistant",
+        name: "Universal AI Assistant",
+        description: "Conversational copilot for HR policies, employee self-service, and workspace queries.",
+        category: "Copilot",
+        icon: "ph-robot",
+        defaultEnabled: true,
+        legacySlug: "ai-assistant",
+        readiness: "live",
+      },
+      {
+        key: "ai-document",
+        name: "AI Document & Policy Studio",
+        description: "Generative contract drafting, HR policy authoring, and merge-tag templates.",
+        category: "Content",
+        icon: "ph-file-text",
+        defaultEnabled: true,
+        legacySlug: "ai-document",
+        readiness: "live",
+      },
+      {
+        key: "ai-ocr",
+        name: "Neural Invoice & Receipt OCR",
+        description: "Automated optical character recognition for vendor invoices, receipts, and GSTIN extraction.",
+        category: "Extraction",
+        icon: "ph-scan",
+        defaultEnabled: true,
+        legacySlug: "ai-ocr",
+        readiness: "live",
+      },
+      {
+        key: "ai-image",
+        name: "AI Visual & Banner Studio",
+        description: "On-demand corporate visuals, campaign artwork, and employer branding image generation.",
+        category: "Creative",
+        icon: "ph-image",
+        defaultEnabled: false,
+        legacySlug: "ai-image",
+        readiness: "live",
+      },
+      {
+        key: "pii-redaction-guard",
+        name: "PII Redaction & Token Quota Guard",
+        description: "Automatic masking of Aadhaar, PAN, SSN, emails, and phone numbers prior to outbound LLM calls.",
+        category: "Governance",
+        icon: "ph-shield-check",
+        defaultEnabled: true,
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_03_talent_acquisition",
+    slug: "talent-acquisition-suite",
+    name: "Talent Acquisition & Onboarding Suite",
+    domain: "People & HR",
+    phase: 2,
+    readiness: "live",
+    tagline: "End-to-end ATS, Career Portal, Resume Builder, Pre-boarding KYC/BGV, and Headcount Planning.",
+    description:
+      "Unifies Recruitment ATS, Career Job Search, Resume Builder, Pre-boarding KYC/BGV verification, and Workforce Headcount Planning directly on Master HRMS Employee records.",
+    icon: "ph-user-plus",
+    installableSlug: "recruitment-ats",
+    primaryRoute: "/recruitment",
+    consolidatedWorkdoCount: 3,
+    consolidatedSlugs: [
+      "talent-acquisition-suite",
+      "recruitment-ats",
+      "recruitment",
+      "ats",
+      "job-search",
+      "resume-builder",
+      "preboarding-bgv",
+      "preboarding",
+      "candidate-kyc",
+      "bgv",
+      "workforce-planning",
+      "positions",
+      "headcount-budget",
+      "manpower-requisition",
+      "exit-intelligence",
+      "exit-2",
+      "alumni",
+    ],
+    connectors: [
+      {
+        key: "recruitment-ats",
+        name: "Recruitment ATS & Career Portal",
+        description: "Kanban hiring pipeline, interview scorecards, offer management, and public career board.",
+        category: "Hiring",
+        icon: "ph-users-three",
+        defaultEnabled: true,
+        legacySlug: "recruitment-ats",
+        readiness: "live",
+      },
+      {
+        key: "job-search",
+        name: "Internal Mobility & Job Search",
+        description: "Internal employee job postings, referral tracking, and candidate application status portal.",
+        category: "Hiring",
+        icon: "ph-magnifying-glass",
+        defaultEnabled: true,
+        legacySlug: "job-search",
+        readiness: "live",
+      },
+      {
+        key: "resume-builder",
+        name: "Resume Parser & Profile Builder",
+        description: "Structured CV ingestion, skill extraction, and standardized candidate summary sheets.",
+        category: "Hiring",
+        icon: "ph-read-cv-logo",
+        defaultEnabled: false,
+        legacySlug: "resume-builder",
+        readiness: "planned",
+      },
+      {
+        key: "preboarding-bgv",
+        name: "Pre-boarding, India KYC & BGV",
+        description: "Offer-to-day-1 checklists, Aadhaar/PAN verification, and background check orchestration.",
+        category: "Onboarding",
+        icon: "ph-identification-card",
+        defaultEnabled: true,
+        legacySlug: "preboarding-bgv",
+        readiness: "live",
+      },
+      {
+        key: "workforce-planning",
+        name: "Headcount & Position Management",
+        description: "Budgeted department headcount gates and manpower requisition approval workflows.",
+        category: "Planning",
+        icon: "ph-users-four",
+        defaultEnabled: false,
+        legacySlug: "workforce-planning",
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_04_performance_okr",
+    slug: "performance-okr-suite",
+    name: "Performance, OKR & Gamification Suite",
+    domain: "People & HR",
+    phase: 2,
+    readiness: "live",
+    tagline: "Strategic OKRs, 360-degree appraisals, 9-box talent grids, XP gamification, and succession.",
+    description:
+      "Consolidates Performance Reviews, Gamified Performance Indicators, OKR Cycles, Engagement Pulse/Kudos, and Succession Skills Matrix into a single talent optimization hub.",
+    icon: "ph-target",
+    installableSlug: "okr-performance",
+    primaryRoute: "/okr",
+    consolidatedWorkdoCount: 3,
+    consolidatedSlugs: [
+      "performance-okr-suite",
+      "okr-performance",
+      "okr",
+      "performance_okr",
+      "performance",
+      "performance-indicator",
+      "appraisal-cycles",
+      "appraisals",
+      "performance-appraisals",
+      "360-appraisals",
+      "engagement-suite",
+      "engagement",
+      "enps",
+      "peer-kudos",
+      "succession-skills",
+      "succession",
+      "skills-matrix",
+    ],
+    connectors: [
+      {
+        key: "okr-performance",
+        name: "Strategic OKRs & Key Results",
+        description: "Quarterly and annual objective alignment with weighted key result attainment tracking.",
+        category: "Goals",
+        icon: "ph-target",
+        defaultEnabled: true,
+        legacySlug: "okr-performance",
+        readiness: "live",
+      },
+      {
+        key: "appraisal-cycles",
+        name: "360 Appraisal Cycles & 9-Box Grid",
+        description: "Self, peer, and manager evaluations with bell-curve calibration and promotion readiness.",
+        category: "Reviews",
+        icon: "ph-medal",
+        defaultEnabled: true,
+        legacySlug: "appraisal-cycles",
+        readiness: "live",
+      },
+      {
+        key: "performance-gamification",
+        name: "Performance Indicators, XP & Points",
+        description: "Gamified KPI leaderboards, milestone XP awards, and behavioral indicator scorecards.",
+        category: "Gamification",
+        icon: "ph-trophy",
+        defaultEnabled: false,
+        legacySlug: "performance-indicator",
+        readiness: "planned",
+      },
+      {
+        key: "engagement-kudos",
+        name: "Employee Engagement, eNPS & Kudos",
+        description: "Pulse surveys, peer recognition badges, and internal appreciation feeds.",
+        category: "Culture",
+        icon: "ph-heart-half",
+        defaultEnabled: false,
+        legacySlug: "engagement-suite",
+        readiness: "live",
+      },
+      {
+        key: "succession-skills",
+        name: "Succession Planning & Skills Matrix",
+        description: "Critical role bench-strength mapping, competency gaps, and career path progression.",
+        category: "Talent",
+        icon: "ph-crown",
+        defaultEnabled: false,
+        legacySlug: "succession-skills",
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_05_workforce_time",
+    slug: "workforce-time-biometric-suite",
+    name: "Workforce Time, Biometric & Rotas Suite",
+    domain: "People & HR",
+    phase: 2,
+    readiness: "live",
+    tagline: "Biometric ADMS/ZKTeco sync, smart selfie kiosks, shift rotas, timesheets, and workload balancing.",
+    description:
+      "Unifies Biometric Attendance terminals, Smart Selfie/Field Attendance, Multi-Shift Rotas, Time Tracker, Timesheets, Team Workload heatmaps, and Plant/CLRA workforce controls.",
+    icon: "ph-fingerprint",
+    installableSlug: "biometric-sync",
+    primaryRoute: "/biometric-sync",
+    consolidatedWorkdoCount: 5,
+    consolidatedSlugs: [
+      "workforce-time-biometric-suite",
+      "biometric-sync",
+      "biometric",
+      "biometrics",
+      "biometric-attendance",
+      "rotas",
+      "time-tracker",
+      "timesheet",
+      "timesheets",
+      "team-workload",
+      "workload",
+      "smart-attendance",
+      "selfie-attendance",
+      "kiosk-attendance",
+      "field-attendance",
+      "clra-management",
+      "clra",
+      "plant-operations",
+      "plant-ops",
+    ],
+    connectors: [
+      {
+        key: "biometric-sync",
+        name: "Biometric Hardware & ADMS Sync",
+        description: "Push-protocol and ZKTeco/eSSL terminal bridge with automated attendance punch reconciliation.",
+        category: "Hardware",
+        icon: "ph-fingerprint",
+        defaultEnabled: true,
+        legacySlug: "biometric-sync",
+        readiness: "live",
+      },
+      {
+        key: "smart-attendance",
+        name: "Smart Selfie, Face Match & Kiosk",
+        description: "Geo-fenced mobile check-ins, shared tablet kiosks, and field-force visit validation.",
+        category: "Attendance",
+        icon: "ph-scan-smiley",
+        defaultEnabled: true,
+        legacySlug: "smart-attendance",
+        readiness: "live",
+      },
+      {
+        key: "rotas-scheduling",
+        name: "Multi-Shift Rotas & Swap Requests",
+        description: "Visual shift roster builder, open-shift bidding, overtime rules, and fatigue checks.",
+        category: "Scheduling",
+        icon: "ph-calendar-check",
+        defaultEnabled: true,
+        legacySlug: "rotas",
+        readiness: "live",
+      },
+      {
+        key: "time-tracker",
+        name: "Time Tracker & Billable Timesheets",
+        description: "Project task timers, weekly timesheet approvals, and billable hour exports.",
+        category: "Time",
+        icon: "ph-timer",
+        defaultEnabled: true,
+        legacySlug: "time-tracker",
+        readiness: "live",
+      },
+      {
+        key: "team-workload",
+        name: "Team Workload & Capacity Balancer",
+        description: "Real-time utilization heatmaps, overload warnings, and cross-project capacity planning.",
+        category: "Capacity",
+        icon: "ph-users-three",
+        defaultEnabled: false,
+        legacySlug: "team-workload",
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_06_corporate_lms",
+    slug: "corporate-learning-lms-suite",
+    name: "Corporate Learning & LMS Suite",
+    domain: "People & HR",
+    phase: 2,
+    readiness: "live",
+    tagline: "Training programs, self-paced LMS courses, compliance exams, and digital certificates.",
+    description:
+      "Consolidates Employee Training, Corporate LMS course authoring, proctored Exams, and verifiable Digital Certificates into a unified workforce upskilling suite.",
+    icon: "ph-graduation-cap",
+    installableSlug: "learning-lms",
+    primaryRoute: "/training",
+    consolidatedWorkdoCount: 4,
+    consolidatedSlugs: [
+      "corporate-learning-lms-suite",
+      "learning-lms",
+      "lms",
+      "training",
+      "certifications",
+      "employee-training",
+      "exam",
+      "digital-certificate",
+    ],
+    connectors: [
+      {
+        key: "training-programs",
+        name: "Instructor-Led Training Programs",
+        description: "Session scheduling, trainer management, attendance rosters, and mandatory compliance assignments.",
+        category: "Training",
+        icon: "ph-chalkboard-teacher",
+        defaultEnabled: true,
+        legacySlug: "training",
+        readiness: "live",
+      },
+      {
+        key: "learning-lms",
+        name: "Self-Paced LMS Course Builder",
+        description: "Modular video/document curricula, SCORM-style lessons, and employee progress dashboards.",
+        category: "LMS",
+        icon: "ph-graduation-cap",
+        defaultEnabled: true,
+        legacySlug: "learning-lms",
+        readiness: "live",
+      },
+      {
+        key: "assessments-exam",
+        name: "Quizzes & Compliance Exams",
+        description: "Timed assessments, question banks, pass thresholds, and automated retake policies.",
+        category: "Assessment",
+        icon: "ph-exam",
+        defaultEnabled: false,
+        legacySlug: "exam",
+        readiness: "planned",
+      },
+      {
+        key: "digital-certificates",
+        name: "Verifiable Digital Certificates",
+        description: "Branded completion certificates with QR verification and expiry renewal reminders.",
+        category: "Credentials",
+        icon: "ph-certificate",
+        defaultEnabled: true,
+        legacySlug: "digital-certificate",
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_07_strategy_studio",
+    slug: "executive-strategy-studio",
+    name: "Executive Strategy Studio",
+    domain: "People & HR",
+    phase: 2,
+    readiness: "live",
+    tagline: "All 9 strategic planning frameworks (SWOT, PESTEL, Porter's, McKinsey 7-S, BMC, Charters) unified.",
+    description:
+      "Replaces 9 fragmented planning SKUs with a single Executive Strategy Studio combining Strategic Planning Charters, SWOT, PESTEL, PEST, Porter's Five Forces, McKinsey 7-S, Business Model Canvas, Business Plan, and Marketing Plan.",
+    icon: "ph-compass",
+    installableSlug: "swot",
+    primaryRoute: "/strategy-studio",
+    consolidatedWorkdoCount: 9,
+    consolidatedSlugs: [
+      "executive-strategy-studio",
+      "strategy-studio",
+      "strategy",
+      "planning",
+      "strategic-planning",
+      "strategy-planning",
+      "charters",
+      "business-plan",
+      "marketing-plan",
+      "business-model",
+      "swot",
+      "mckinsey-7s",
+      "pestel",
+      "pest",
+      "porters-five-forces",
+    ],
+    connectors: [
+      {
+        key: "planning-charters",
+        name: "Strategic Challenges & Charters",
+        description: "Multi-view initiative charters (List, Grid, Kanban, Tree) with stakeholder KPI scoring.",
+        category: "Execution",
+        icon: "ph-scroll",
+        defaultEnabled: true,
+        legacySlug: "planning",
+        readiness: "live",
+      },
+      {
+        key: "swot-matrix",
+        name: "SWOT Strategic Canvas",
+        description: "4-quadrant Strengths, Weaknesses, Opportunities, and Threats prioritization studio.",
+        category: "Framework",
+        icon: "ph-squares-four",
+        defaultEnabled: true,
+        legacySlug: "swot",
+        readiness: "live",
+      },
+      {
+        key: "pestel-pest",
+        name: "PESTEL & PEST Macro Analysis",
+        description: "Macro-environmental risk heatmaps spanning Political, Economic, Social, Tech, Eco, and Legal.",
+        category: "Framework",
+        icon: "ph-globe-hemisphere-west",
+        defaultEnabled: true,
+        legacySlug: "pestel",
+        readiness: "live",
+      },
+      {
+        key: "porters-five-forces",
+        name: "Porter's Five Forces",
+        description: "Competitive rivalry, supplier/buyer leverage, substitute threat, and barrier scoring.",
+        category: "Framework",
+        icon: "ph-pentagon",
+        defaultEnabled: false,
+        legacySlug: "porters-five-forces",
+        readiness: "live",
+      },
+      {
+        key: "mckinsey-7s",
+        name: "McKinsey 7-S Alignment",
+        description: "Organizational cohesion evaluation across Strategy, Structure, Systems, Shared Values, Style, Staff, and Skills.",
+        category: "Framework",
+        icon: "ph-intersect",
+        defaultEnabled: false,
+        legacySlug: "mckinsey-7s",
+        readiness: "live",
+      },
+      {
+        key: "business-model-canvas",
+        name: "Business Model Canvas & Plans",
+        description: "9-block Business Model Canvas, multi-chapter Business Plan, and Marketing Plan roadmaps.",
+        category: "Modeling",
+        icon: "ph-presentation-chart",
+        defaultEnabled: true,
+        legacySlug: "business-model",
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_08_accounting_tax",
+    slug: "double-entry-accounting-suite",
+    name: "Double Entry Accounting & Tax Suite",
+    domain: "Finance & Payments",
+    phase: 3,
+    readiness: "live",
+    tagline: "General Ledger, Budgets, Assets, ZATCA/EU E-Invoicing, Tally/QuickBooks/Xero, and Smart BI.",
+    description:
+      "Unifies Double Entry Accounting, Budget Planner, Financial Goals, Petty Cash, Enterprise Assets, regional E-Invoicing (ZATCA Phase 2, EU Peppol), Open Banking/Ledger Bridges (Plaid, TallyPrime, QuickBooks, Xero, Sage), and Executive Smart Reports & Dashboards.",
+    icon: "ph-bank",
+    installableSlug: "budget-planner",
+    primaryRoute: "/accounting",
+    consolidatedWorkdoCount: 14,
+    consolidatedSlugs: [
+      "double-entry-accounting-suite",
+      "finance",
+      "product_finance",
+      "accounting",
+      "product_accounting",
+      "double-entry",
+      "budget-planner",
+      "budgeting",
+      "financial-goal",
+      "financial-targets",
+      "petty-cash",
+      "asset-management",
+      "assets",
+      "asset_management",
+      "asset-borrow-rent",
+      "zatca",
+      "zatca-einvoice",
+      "einvoice-eu",
+      "peppol",
+      "plaid",
+      "open-banking",
+      "quickbooks",
+      "quickbooks-online",
+      "xero",
+      "xero-sync",
+      "sage",
+      "tally-importer",
+      "tally",
+      "tally-prime",
+      "multi-currency",
+      "forex",
+      "smart-reports",
+      "smart-dashboard",
+      "compensation-planning",
+      "benefits-admin",
+      "posh-compliance",
+      "earned-wage-access",
+    ],
+    connectors: [
+      {
+        key: "double-entry-ledger",
+        name: "Double Entry Ledger & Financial Statements",
+        description: "Chart of Accounts, Journal Entries, Trial Balance, P&L, Balance Sheet, and Petty Cash.",
+        category: "Accounting",
+        icon: "ph-books",
+        defaultEnabled: true,
+        legacySlug: "finance",
+        readiness: "live",
+      },
+      {
+        key: "budget-planner",
+        name: "Budget Planner & Financial Goals",
+        description: "Departmental budget envelopes, variance alerts, and multi-currency forex revaluation.",
+        category: "FP&A",
+        icon: "ph-piggy-bank",
+        defaultEnabled: true,
+        legacySlug: "budget-planner",
+        readiness: "live",
+      },
+      {
+        key: "asset-management",
+        name: "Enterprise Asset Management & Custody",
+        description: "Hardware/equipment lifecycle, custody sign-off, borrow/rent schedules, and depreciation.",
+        category: "Assets",
+        icon: "ph-cube",
+        defaultEnabled: true,
+        legacySlug: "asset-management",
+        readiness: "live",
+      },
+      {
+        key: "zatca-einvoice",
+        name: "ZATCA Phase-2 E-Invoicing (KSA)",
+        description: "FATOORA UBL XML generation, cryptographic stamps, QR codes, and clearance APIs.",
+        category: "Tax",
+        icon: "ph-seal-check",
+        defaultEnabled: false,
+        legacySlug: "zatca",
+        readiness: "live",
+      },
+      {
+        key: "einvoice-eu-peppol",
+        name: "EU Peppol BIS 3.0 E-Invoicing",
+        description: "Cross-border EU VAT e-invoicing compliant with Peppol Access Point XML standards.",
+        category: "Tax",
+        icon: "ph-globe",
+        defaultEnabled: false,
+        legacySlug: "einvoice-eu",
+        readiness: "live",
+      },
+      {
+        key: "tally-prime-bridge",
+        name: "TallyPrime XML Data Bridge",
+        description: "Two-way XML voucher, ledger master, and payroll journal synchronization with TallyPrime.",
+        category: "Bridge",
+        icon: "ph-arrows-left-right",
+        defaultEnabled: true,
+        legacySlug: "tally-importer",
+        readiness: "live",
+      },
+      {
+        key: "quickbooks-xero-sage",
+        name: "QuickBooks, Xero & Sage Sync",
+        description: "Bi-directional invoice, bill, and general ledger mirroring for global accounting ERPs.",
+        category: "Bridge",
+        icon: "ph-cloud-arrow-up",
+        defaultEnabled: false,
+        legacySlug: "quickbooks",
+        readiness: "live",
+      },
+      {
+        key: "plaid-open-banking",
+        name: "Plaid Open Banking Bank Feeds",
+        description: "OAuth corporate bank feeds and automated ledger statement reconciliation.",
+        category: "Banking",
+        icon: "ph-bank",
+        defaultEnabled: false,
+        legacySlug: "plaid",
+        readiness: "live",
+      },
+      {
+        key: "smart-reports-bi",
+        name: "Smart Reports & Executive BI Dashboards",
+        description: "Customizable multi-dimensional BI dashboards and scheduled executive PDF reports.",
+        category: "Analytics",
+        icon: "ph-chart-pie",
+        defaultEnabled: true,
+        legacySlug: "smart-reports",
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_09_commercial_commerce",
+    slug: "commercial-sales-commerce-suite",
+    name: "Commercial Sales, Contracts & Commerce Suite",
+    domain: "Finance & Payments",
+    phase: 3,
+    readiness: "live",
+    tagline: "CRM Pipelines, Contracts, Quotations, Procurement, POS Inventory, WooCommerce, and Shopify.",
+    description:
+      "Unifies Sales CRM, Commissions, Quotations, Contracts & Retainers, Recurring Invoices, Procurement & Inventory, POS, WooCommerce/Shopify Sync, vCard, Mailchimp, and Lead Connectors.",
+    icon: "ph-shopping-bag",
+    installableSlug: "woocommerce-sync",
+    primaryRoute: "/crm",
+    consolidatedWorkdoCount: 20,
+    consolidatedSlugs: [
+      "commercial-sales-commerce-suite",
+      "crm",
+      "product_crm",
+      "sales",
+      "sales-crm",
+      "sales-agent",
+      "commission",
+      "quotation",
+      "contracts",
+      "contract-management",
+      "contract-template",
+      "retainer",
+      "recurring-invoice",
+      "pos",
+      "product_pos",
+      "commerce",
+      "inventory",
+      "procurement",
+      "purchase-orders",
+      "purchases",
+      "ecommerce",
+      "e-commerce",
+      "woocommerce",
+      "woocommerce-sync",
+      "woocommerce-hub",
+      "shopify",
+      "shopify-sync",
+      "vcard",
+      "facilities",
+      "restaurant-menu",
+      "newsletter",
+      "feedback",
+      "mailchimp",
+      "google-leads",
+      "salesforce",
+    ],
+    connectors: [
+      {
+        key: "sales-crm-pipeline",
+        name: "Sales CRM, Deals & Commissions",
+        description: "Visual Kanban deal pipelines, quotations, sales agent territories, and commission payouts.",
+        category: "CRM",
+        icon: "ph-funnel",
+        defaultEnabled: true,
+        legacySlug: "crm",
+        readiness: "live",
+      },
+      {
+        key: "contracts-lifecycle",
+        name: "Contracts, Templates & Retainers",
+        description: "Contract authoring, digital signatory workflows, renewal alerts, and recurring retainers.",
+        category: "Legal",
+        icon: "ph-file-lock",
+        defaultEnabled: true,
+        legacySlug: "contracts",
+        readiness: "live",
+      },
+      {
+        key: "procurement-inventory",
+        name: "Procurement POs, GRN & Inventory",
+        description: "Vendor RFQs, purchase orders, 3-way matching, warehouse transfers, and retail POS.",
+        category: "Supply Chain",
+        icon: "ph-shopping-cart",
+        defaultEnabled: true,
+        legacySlug: "procurement",
+        readiness: "live",
+      },
+      {
+        key: "woocommerce-sync",
+        name: "WooCommerce Storefront Connector",
+        description: "HMAC-verified webhook ingestion for products, inventory levels, customers, and orders.",
+        category: "E-Commerce",
+        icon: "ph-storefront",
+        defaultEnabled: true,
+        legacySlug: "woocommerce-sync",
+        readiness: "live",
+      },
+      {
+        key: "shopify-sync",
+        name: "Shopify Cloud Sync",
+        description: "Real-time bidirectional Shopify catalog, fulfillment, and POS inventory reconciliation.",
+        category: "E-Commerce",
+        icon: "ph-bag",
+        defaultEnabled: false,
+        legacySlug: "shopify-sync",
+        readiness: "live",
+      },
+      {
+        key: "mailchimp-leads",
+        name: "Mailchimp, Newsletters & Lead Capture",
+        description: "Campaign audience sync, Google Leads discovery, customer feedback, and Salesforce sync.",
+        category: "Growth",
+        icon: "ph-megaphone",
+        defaultEnabled: false,
+        legacySlug: "mailchimp",
+        readiness: "planned",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_10_payment_orchestrator",
+    slug: "unified-payment-orchestrator",
+    name: "Unified Payment & Disbursement Orchestrator",
+    domain: "Finance & Payments",
+    phase: 3,
+    readiness: "live",
+    tagline: "All 60 regional payment gateways & payroll disbursement rails behind one PCI-safe adapter registry.",
+    description:
+      "Consolidates 60 global and regional WorkDo payment gateway SKUs (India, MENA/GCC, Africa, SEA, Europe/NA, LATAM, Crypto) plus Payroll Bank H2H Disbursement into one HMAC-verified, SSRF-safe payment orchestration suite.",
+    icon: "ph-credit-card",
+    installableSlug: "razorpay-gateway",
+    primaryRoute: "/razorpay-gateway",
+    consolidatedWorkdoCount: 60,
+    consolidatedSlugs: [
+      "unified-payment-orchestrator",
+      "payment-orchestrator",
+      "razorpay-gateway",
+      "razorpay",
+      "razorpay_gateway",
+      "stripe",
+      "paypal",
+      "paystack",
+      "flutterwave",
+      "mollie",
+      "mercadopago",
+      "tap-payments",
+      "myfatoorah",
+      "paytabs",
+      "hyperpay",
+      "cashfree",
+      "phonepe",
+      "paytm",
+      "ccavenue",
+      "easebuzz",
+      "instamojo",
+      "xendit",
+      "midtrans",
+      "toyyibpay",
+      "senangpay",
+      "momo",
+      "mpesa",
+      "btcpay",
+      "coinpayments",
+      "powertranz",
+      "uddoktapay",
+      "bank-h2h",
+      "enterprise-integrations",
+    ],
+    connectors: [
+      {
+        key: "razorpay",
+        name: "Razorpay (India UPI, Cards & Auto-Debit)",
+        description: "Native Razorpay checkout, HMAC-SHA256 webhook verification, and automated invoice settlement.",
+        category: "India",
+        icon: "ph-credit-card",
+        defaultEnabled: true,
+        legacySlug: "razorpay-gateway",
+        readiness: "live",
+      },
+      {
+        key: "stripe",
+        name: "Stripe Global Checkout & Billing",
+        description: "Multi-currency global cards, SEPA/ACH, payment intents, and subscription webhooks.",
+        category: "Global",
+        icon: "ph-globe-simple",
+        defaultEnabled: true,
+        legacySlug: "stripe",
+        readiness: "live",
+      },
+      {
+        key: "paypal",
+        name: "PayPal Commerce & Payouts",
+        description: "Server-verified PayPal order capture, multi-currency checkout, and vendor payouts.",
+        category: "Global",
+        icon: "ph-wallet",
+        defaultEnabled: false,
+        legacySlug: "paypal",
+        readiness: "live",
+      },
+      {
+        key: "india-domestic-rails",
+        name: "India Domestic Gateways",
+        description: "Adapter pack for Cashfree, PhonePe, Paytm, CCAvenue, Easebuzz, and Instamojo.",
+        category: "India",
+        icon: "ph-currency-inr",
+        defaultEnabled: false,
+        legacySlug: "cashfree",
+        readiness: "planned",
+      },
+      {
+        key: "mena-gcc-rails",
+        name: "MENA & GCC Payment Rails",
+        description: "Adapter pack for Tap Payments, MyFatoorah, PayTabs, HyperPay, and Mada/Sadad.",
+        category: "MENA/GCC",
+        icon: "ph-buildings",
+        defaultEnabled: false,
+        legacySlug: "tap-payments",
+        readiness: "planned",
+      },
+      {
+        key: "africa-rails",
+        name: "Africa Mobile Money & Cards",
+        description: "Adapter pack for Paystack, Flutterwave, M-Pesa, and MTN MoMo disbursements.",
+        category: "Africa",
+        icon: "ph-device-mobile-camera",
+        defaultEnabled: false,
+        legacySlug: "paystack",
+        readiness: "planned",
+      },
+      {
+        key: "sea-eu-latam-rails",
+        name: "SEA, EU & LATAM Gateways",
+        description: "Adapter pack for Mollie, Xendit, Midtrans, ToyyibPay, MercadoPago, and SSRF-safe custom rails.",
+        category: "International",
+        icon: "ph-airplane-tilt",
+        defaultEnabled: false,
+        legacySlug: "mollie",
+        readiness: "planned",
+      },
+      {
+        key: "bank-h2h-disbursement",
+        name: "Payroll Bank H2H & Payout Rails",
+        description: "Automated salary disbursement files, NEFT/IMPS/RTGS batches, and reconciliation.",
+        category: "Disbursements",
+        icon: "ph-arrows-out-line-horizontal",
+        defaultEnabled: false,
+        legacySlug: "enterprise-integrations",
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_11_workflow_automation",
+    slug: "workflow-automation-dag-suite",
+    name: "Workflow Automation & Event DAG Studio",
+    domain: "Operations & Projects",
+    phase: 4,
+    readiness: "live",
+    tagline: "Visual DAG workflows, HMAC webhooks, iPaaS bridges, Custom Fields, Forms, Requests, and Public API.",
+    description:
+      "Unifies Workflow Automation, Outbound Webhooks, Zapier/n8n/Make/Pabbly iPaaS connectors, Custom Fields, Form Builder, Request Approvals, E-Signatures, Internal Reminders, Notice Board, Suggestion Box, and Scoped Public API Keys.",
+    icon: "ph-git-branch",
+    installableSlug: "outbound-webhooks",
+    primaryRoute: "/workflows",
+    consolidatedWorkdoCount: 19,
+    consolidatedSlugs: [
+      "workflow-automation-dag-suite",
+      "workflow-automation",
+      "workflows",
+      "outbound-webhooks",
+      "webhook",
+      "webhooks",
+      "zapier",
+      "n8n",
+      "pabbly-connect",
+      "make",
+      "custom-fields",
+      "custom_fields",
+      "form-builder",
+      "forms",
+      "request-management",
+      "workflow-requests",
+      "requests",
+      "side-menu-builder",
+      "signature",
+      "internal-reminders",
+      "reminders",
+      "custom-alert",
+      "notice-board",
+      "notices",
+      "suggestion-box",
+      "suggestions",
+      "notes",
+      "roadmap-central",
+      "warranty",
+      "public-api",
+      "api-keys",
+    ],
+    connectors: [
+      {
+        key: "outbound-webhooks",
+        name: "HMAC Outbound Webhooks Gateway",
+        description: "SSRF-validated event delivery with HMAC-SHA256 signatures, exponential retry, and replay logs.",
+        category: "Events",
+        icon: "ph-webhooks-logo",
+        defaultEnabled: true,
+        legacySlug: "outbound-webhooks",
+        readiness: "live",
+      },
+      {
+        key: "ipaas-bridges",
+        name: "Zapier, n8n, Make & Pabbly Connect",
+        description: "Pre-built trigger/action recipes bridging HRMS and ERP events to external automation clouds.",
+        category: "iPaaS",
+        icon: "ph-plugs-connected",
+        defaultEnabled: false,
+        legacySlug: "zapier",
+        readiness: "planned",
+      },
+      {
+        key: "custom-fields-forms",
+        name: "Custom Fields & Dynamic Form Builder",
+        description: "Schema-validated custom attributes across Employees, Invoices, Assets, and intake forms.",
+        category: "Customization",
+        icon: "ph-sliders-horizontal",
+        defaultEnabled: true,
+        legacySlug: "custom-fields",
+        readiness: "live",
+      },
+      {
+        key: "request-approvals",
+        name: "Multi-Stage Requests & E-Signatures",
+        description: "Configurable approval matrices, request queues, and tamper-evident digital signatures.",
+        category: "Approvals",
+        icon: "ph-git-pull-request",
+        defaultEnabled: true,
+        legacySlug: "request-management",
+        readiness: "live",
+      },
+      {
+        key: "reminders-notices",
+        name: "Reminders, Notice Board & Suggestion Box",
+        description: "Scheduled milestone pings, executive broadcasts, read receipts, and employee ideation.",
+        category: "Workspace",
+        icon: "ph-megaphone",
+        defaultEnabled: true,
+        legacySlug: "notice-board",
+        readiness: "live",
+      },
+      {
+        key: "developer-public-api",
+        name: "Developer Public API & Scoped Tokens",
+        description: "Granular read/write API keys with rate limits, IP allowlisting, and audit trails.",
+        category: "Developer",
+        icon: "ph-key",
+        defaultEnabled: true,
+        legacySlug: "public-api",
+        readiness: "live",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_12_projects_workspace",
+    slug: "projects-workspace-suite",
+    name: "Projects Workspace Suite",
+    domain: "Operations & Projects",
+    phase: 4,
+    readiness: "live",
+    tagline: "7-Tab Projects Workspace with Kanban, Timeline, Templates, Portfolio Budgets, and Jira/Asana/Trello sync.",
+    description:
+      "Full-featured Projects Workspace with Kanban, Table, and Timeline views, threaded discussions, RBAC member controls, reusable project templates, portfolio budgeting, and external issue-tracker connectors.",
+    icon: "ph-kanban",
+    installableSlug: "projects",
+    primaryRoute: "/projects",
+    consolidatedWorkdoCount: 6,
+    consolidatedSlugs: [
+      "projects-workspace-suite",
+      "projects",
+      "project",
+      "product_projects",
+      "project-workspace",
+      "project-management",
+      "project-template",
+      "jira",
+      "asana",
+      "trello",
+      "microsoft-todo",
+    ],
+    connectors: [
+      {
+        key: "projects-core-workspace",
+        name: "7-Tab Projects Workspace",
+        description: "Kanban, Table, and Timeline task boards, discussions, files, and member RBAC policies.",
+        category: "Workspace",
+        icon: "ph-kanban",
+        defaultEnabled: true,
+        legacySlug: "projects",
+        readiness: "live",
+      },
+      {
+        key: "project-templates",
+        name: "Project Templates & Automations",
+        description: "One-click blueprint cloning for recurring client engagements and milestone rules.",
+        category: "Templates",
+        icon: "ph-copy",
+        defaultEnabled: true,
+        legacySlug: "project-template",
+        readiness: "live",
+      },
+      {
+        key: "jira-sync",
+        name: "Atlassian Jira Connector",
+        description: "Two-way sprint, epic, and issue status synchronization with Jira Cloud.",
+        category: "Connectors",
+        icon: "ph-arrows-clockwise",
+        defaultEnabled: false,
+        legacySlug: "jira",
+        readiness: "planned",
+      },
+      {
+        key: "asana-trello-sync",
+        name: "Asana, Trello & Microsoft To Do",
+        description: "External task board synchronization into unified employee workload and timesheets.",
+        category: "Connectors",
+        icon: "ph-check-square-offset",
+        defaultEnabled: false,
+        legacySlug: "asana",
+        readiness: "planned",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_13_calendar_bookings",
+    slug: "calendar-bookings-conferencing-suite",
+    name: "Calendar, Bookings & Conferencing Suite",
+    domain: "Operations & Projects",
+    phase: 4,
+    readiness: "live",
+    tagline: "Unified Calendar, Google/Outlook sync, Bookings, Meeting Hub, and Zoom/Meet/Jitsi video bridges.",
+    description:
+      "Consolidates Enterprise Calendar, Google & Outlook 2-way Calendar Sync, Appointments & Room Bookings, Meeting Hub, and abstract Video Conferencing providers (Zoom, Google Meet, Jitsi, Zoho Meeting, Livestorm, Whereby).",
+    icon: "ph-video-camera",
+    installableSlug: "meeting-hub",
+    primaryRoute: "/calendar",
+    consolidatedWorkdoCount: 12,
+    consolidatedSlugs: [
+      "calendar-bookings-conferencing-suite",
+      "calendar",
+      "google-calendar",
+      "outlook-calendar",
+      "appointment",
+      "bookings",
+      "meeting-hub",
+      "meetings",
+      "zoom",
+      "google-meet",
+      "jitsi",
+      "zoho-meeting",
+      "livestorm",
+      "whereby",
+    ],
+    connectors: [
+      {
+        key: "unified-calendar",
+        name: "Enterprise Calendar & Leave Overlay",
+        description: "Shared team schedules, holidays, shift overlays, and milestone timelines.",
+        category: "Calendar",
+        icon: "ph-calendar",
+        defaultEnabled: true,
+        legacySlug: "calendar",
+        readiness: "live",
+      },
+      {
+        key: "google-outlook-cal-sync",
+        name: "Google Calendar & Outlook 2-Way Sync",
+        description: "OAuth bidirectional synchronization of interviews, leaves, and meetings.",
+        category: "Sync",
+        icon: "ph-arrows-clockwise",
+        defaultEnabled: false,
+        legacySlug: "google-calendar",
+        readiness: "planned",
+      },
+      {
+        key: "meeting-hub",
+        name: "Meeting Hub & Appointment Bookings",
+        description: "Structured agendas, minutes, action items, and external booking links.",
+        category: "Meetings",
+        icon: "ph-calendar-plus",
+        defaultEnabled: true,
+        legacySlug: "meeting-hub",
+        readiness: "live",
+      },
+      {
+        key: "zoom-meet-jitsi",
+        name: "Zoom, Google Meet, Jitsi & Whereby",
+        description: "Pluggable video conferencing links generated automatically per meeting or interview.",
+        category: "Video",
+        icon: "ph-video-camera",
+        defaultEnabled: false,
+        legacySlug: "zoom",
+        readiness: "planned",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_14_omnichannel_messaging",
+    slug: "omnichannel-messaging-helpdesk-suite",
+    name: "Omnichannel Messaging, Inbox & Helpdesk Suite",
+    domain: "Comms & Security",
+    phase: 5,
+    readiness: "live",
+    tagline: "Unified SMS Broker (9+ carriers), WhatsApp ESS/Alerts, Chat Ops, Email Box, and Helpdesk Tickets.",
+    description:
+      "Consolidates 43+ WorkDo messaging, alert, and support add-ons: 9+ SMS Gateways, WhatsApp Business/ESS Bot, Telegram/Slack/Discord/Rocket.Chat/Zulip alerts, IMAP/Outlook Mail Box, Call Hub, CSP-sanitized Live Chat, and Internal Helpdesk / Zendesk.",
+    icon: "ph-chat-circle-dots",
+    installableSlug: "whatsapp-alerts",
+    primaryRoute: "/support",
+    consolidatedWorkdoCount: 43,
+    consolidatedSlugs: [
+      "omnichannel-messaging-helpdesk-suite",
+      "sms-gateway",
+      "sms",
+      "bulk-sms",
+      "twilio",
+      "twilio-sms",
+      "vonage",
+      "plivo",
+      "msg91",
+      "fast2sms",
+      "clicksend",
+      "sinch",
+      "telesign",
+      "zita",
+      "africas-talking",
+      "whatsapp-alerts",
+      "whatsapp",
+      "whatsapp_alerts",
+      "whatsapp-ess-bot",
+      "whatsapp-bot",
+      "whatsapp-ess",
+      "whatsapp-chat",
+      "telegram",
+      "slack",
+      "discord",
+      "rocketchat",
+      "zulip",
+      "social-media",
+      "email-box",
+      "outlook-mail",
+      "call-hub",
+      "tawk-to",
+      "wizzchat",
+      "support",
+      "helpdesk",
+      "tickets",
+      "zendesk",
+      "hubspot",
+      "pipedrive",
+      "whmcs",
+      "indiamart",
+      "sendinblue",
+    ],
+    connectors: [
+      {
+        key: "sms-broker",
+        name: "Multi-Carrier SMS Broker",
+        description: "Single routing layer across Twilio, MSG91, Fast2SMS, Vonage, Plivo, Sinch, ClickSend, and Africa's Talking.",
+        category: "SMS",
+        icon: "ph-chats-circle",
+        defaultEnabled: true,
+        legacySlug: "sms-gateway",
+        readiness: "live",
+      },
+      {
+        key: "whatsapp-business",
+        name: "WhatsApp Business Alerts & ESS Bot",
+        description: "Automated PDF payslips, leave approvals, and conversational employee self-service on WhatsApp.",
+        category: "Messaging",
+        icon: "ph-whatsapp-logo",
+        defaultEnabled: true,
+        legacySlug: "whatsapp-alerts",
+        readiness: "live",
+      },
+      {
+        key: "team-chat-alerts",
+        name: "Slack, Telegram, Discord & Rocket.Chat",
+        description: "Event-driven workspace notifications and approval cards delivered to team chat channels.",
+        category: "ChatOps",
+        icon: "ph-paper-plane-tilt",
+        defaultEnabled: false,
+        legacySlug: "slack",
+        readiness: "planned",
+      },
+      {
+        key: "unified-email-callhub",
+        name: "Unified Email Box & Call Hub",
+        description: "Shared IMAP/SMTP/Outlook inbox threading alongside outbound/inbound call logs.",
+        category: "Inbox",
+        icon: "ph-envelope-simple",
+        defaultEnabled: true,
+        legacySlug: "email-box",
+        readiness: "live",
+      },
+      {
+        key: "helpdesk-tickets",
+        name: "Internal Helpdesk, SLA & Zendesk Sync",
+        description: "Priority ticket queues, departmental SLA policies, and external helpdesk mirroring.",
+        category: "Helpdesk",
+        icon: "ph-lifebuoy",
+        defaultEnabled: true,
+        legacySlug: "support",
+        readiness: "live",
+      },
+      {
+        key: "sanitized-live-chat",
+        name: "XSS-Safe Live Chat Embeds",
+        description: "Allowlist-sanitized Tawk.to and WizzChat widget configuration with zero raw script injection.",
+        category: "Support",
+        icon: "ph-chat-centered-text",
+        defaultEnabled: false,
+        legacySlug: "tawk-to",
+        readiness: "planned",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_15_content_storage",
+    slug: "content-knowledge-storage-suite",
+    name: "Content, Knowledge & Cloud Storage Suite",
+    domain: "Comms & Security",
+    phase: 5,
+    readiness: "live",
+    tagline: "Document Vault, Templates, Internal KB, Video Hub, BPM Diagrams, and Google/OneDrive/Dropbox/Box.",
+    description:
+      "Consolidates 22 content, knowledge, and cloud storage add-ons: Workforce Documents, Document Templates, File Sharing, Internal Knowledge Base, Video Hub, BPM Diagrams, and OAuth Cloud Drives (Google Drive/Docs/Sheets/Slides, OneDrive, Dropbox, Box).",
+    icon: "ph-folders",
+    installableSlug: "documents",
+    primaryRoute: "/documents",
+    consolidatedWorkdoCount: 22,
+    consolidatedSlugs: [
+      "content-knowledge-storage-suite",
+      "documents",
+      "docs",
+      "file-storage",
+      "document-template",
+      "file-sharing",
+      "knowledge-base",
+      "kb",
+      "spreadsheet",
+      "video-hub",
+      "innovation-center",
+      "portfolio",
+      "diagram",
+      "bpm",
+      "google-forms",
+      "google-wallet",
+      "google-analytics",
+      "google-workspace",
+      "google-workspace-integration",
+      "google_workspace",
+      "google-drive",
+      "onedrive",
+      "dropbox",
+      "box",
+      "google-docs",
+      "google-sheets",
+      "google-slides",
+      "onenote",
+    ],
+    connectors: [
+      {
+        key: "workforce-documents",
+        name: "Workforce Document Vault & Expiry Alerts",
+        description: "Centralized encrypted employee contracts, policies, and visa/passport expiry notifications.",
+        category: "Documents",
+        icon: "ph-folder-simple",
+        defaultEnabled: true,
+        legacySlug: "documents",
+        readiness: "live",
+      },
+      {
+        key: "google-workspace-drive",
+        name: "Google Workspace & Drive Suite",
+        description: "Directory provisioning, Google Drive/Docs/Sheets/Slides attachment vault, and Calendar sync.",
+        category: "Cloud Storage",
+        icon: "ph-google-logo",
+        defaultEnabled: true,
+        legacySlug: "google-workspace",
+        readiness: "live",
+      },
+      {
+        key: "onedrive-dropbox-box",
+        name: "OneDrive, Dropbox & Box OAuth Vault",
+        description: "Multi-cloud file connector using encrypted tenant OAuth tokens and retention policies.",
+        category: "Cloud Storage",
+        icon: "ph-cloud",
+        defaultEnabled: false,
+        legacySlug: "onedrive",
+        readiness: "planned",
+      },
+      {
+        key: "knowledge-video-hub",
+        name: "Knowledge Base, Video Hub & BPM Diagrams",
+        description: "Internal SOP wiki, company video library, innovation center, and process mapping studio.",
+        category: "Knowledge",
+        icon: "ph-book-open",
+        defaultEnabled: false,
+        legacySlug: "knowledge-base",
+        readiness: "planned",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_16_security_sso_backup",
+    slug: "zero-trust-security-sso-suite",
+    name: "Zero-Trust Security, SSO & Backup Suite",
+    domain: "Comms & Security",
+    phase: 1,
+    readiness: "live",
+    tagline: "Encrypted Private Backups, TOTP 2FA, Append-Only Activity Logs, Turnstile, and 9 OAuth SSO Providers.",
+    description:
+      "Unifies AES-256-GCM Encrypted Tenant Backups with short-lived presigned S3/R2 restore, TOTP Two-Factor Authentication, immutable Activity Audit Logs, Turnstile bot protection, and all 9 OIDC/OAuth Sign-In providers.",
+    icon: "ph-shield-check",
+    installableSlug: "backup-restore",
+    primaryRoute: "/backup-restore",
+    consolidatedWorkdoCount: 13,
+    consolidatedSlugs: [
+      "zero-trust-security-sso-suite",
+      "backup-restore",
+      "backup",
+      "restore",
+      "activity-logs",
+      "activity_logs",
+      "audit-logs",
+      "two-factor-auth",
+      "2fa",
+      "two_factor",
+      "google-auth",
+      "captcha",
+      "turnstile",
+      "sso-scim",
+      "oauth-google",
+      "oauth-microsoft",
+      "oauth-outlook",
+      "oauth-linkedin",
+      "oauth-facebook",
+      "oauth-twitter",
+      "oauth-github",
+      "oauth-slack",
+      "oauth-bitbucket",
+    ],
+    connectors: [
+      {
+        key: "encrypted-backup-restore",
+        name: "Encrypted Private Backup & Restore",
+        description: "AES-256-GCM tenant snapshots stored outside public web roots with presigned download URLs.",
+        category: "Resilience",
+        icon: "ph-database",
+        defaultEnabled: true,
+        legacySlug: "backup-restore",
+        readiness: "live",
+      },
+      {
+        key: "two-factor-totp",
+        name: "TOTP Two-Factor Authentication (2FA)",
+        description: "Authenticator app enforcement, recovery codes, and role-based MFA compliance.",
+        category: "Identity",
+        icon: "ph-shield-check",
+        defaultEnabled: true,
+        legacySlug: "two-factor-auth",
+        readiness: "live",
+      },
+      {
+        key: "immutable-activity-logs",
+        name: "Immutable Audit & Activity Logs",
+        description: "Append-only security trail for sign-ins, privileged mutations, and exportable compliance CSVs.",
+        category: "Compliance",
+        icon: "ph-list-checks",
+        defaultEnabled: true,
+        legacySlug: "activity-logs",
+        readiness: "live",
+      },
+      {
+        key: "sso-oauth-hub",
+        name: "Zero-Trust OAuth/OIDC SSO Hub (9 Providers)",
+        description: "Federated sign-in via Google, Microsoft, Outlook, GitHub, LinkedIn, Slack, Bitbucket, X, and Meta.",
+        category: "SSO",
+        icon: "ph-lock-key",
+        defaultEnabled: false,
+        legacySlug: "sso-scim",
+        readiness: "planned",
+      },
+      {
+        key: "bot-turnstile-guard",
+        name: "Cloudflare Turnstile & Bot Protection",
+        description: "Privacy-first anti-bot verification for login, career portal, and public booking forms.",
+        category: "Defense",
+        icon: "ph-fingerprint-simple",
+        defaultEnabled: false,
+        legacySlug: "turnstile",
+        readiness: "planned",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_17_mobile_superapp",
+    slug: "unified-mobile-superapp",
+    name: "Unified Mobile Super-App",
+    domain: "Operations & Projects",
+    phase: 6,
+    readiness: "planned",
+    tagline: "Single Expo React Native super-app unifying Attendance, Projects, Sales, Leads, Tickets, and ESS.",
+    description:
+      "Consolidates all 5 fragmented WorkDo mobile apps (Attendance, Projects, Sales, Leads, Support Tickets) plus Employee Self-Service, Payslips, and Workflow Approvals into one dynamic RBAC-driven Expo mobile super-app.",
+    icon: "ph-device-mobile",
+    installableSlug: "unified-mobile-superapp",
+    primaryRoute: "/tenant/modules",
+    consolidatedWorkdoCount: 5,
+    consolidatedSlugs: [
+      "unified-mobile-superapp",
+      "mobile-app",
+      "attendance-app",
+      "project-management-app",
+      "sales-app",
+      "lead-management-app",
+      "support-ticket-app",
+    ],
+    connectors: [
+      {
+        key: "mobile-attendance-ess",
+        name: "Geo/Biometric Attendance & ESS",
+        description: "Mobile check-in, leave applications, payslip downloads, and approval push notifications.",
+        category: "Workforce",
+        icon: "ph-map-pin",
+        defaultEnabled: true,
+        readiness: "planned",
+      },
+      {
+        key: "mobile-projects-tasks",
+        name: "Mobile Projects & Task Boards",
+        description: "Pocket Kanban updates, task comments, and mobile time logging.",
+        category: "Projects",
+        icon: "ph-kanban",
+        defaultEnabled: true,
+        readiness: "planned",
+      },
+      {
+        key: "mobile-sales-leads",
+        name: "Field Sales CRM & Lead Capture",
+        description: "On-site customer check-ins, lead capture, and instant mobile quotations.",
+        category: "Sales",
+        icon: "ph-briefcase",
+        defaultEnabled: false,
+        readiness: "planned",
+      },
+      {
+        key: "mobile-support-tickets",
+        name: "Mobile Helpdesk & Ticket Triage",
+        description: "Real-time SLA alerts and rapid ticket resolution from mobile devices.",
+        category: "Support",
+        icon: "ph-lifebuoy",
+        defaultEnabled: false,
+        readiness: "planned",
+      },
+    ],
+  },
+  {
+    suiteId: "suite_18_industrial_verticals",
+    slug: "enterprise-industrial-verticals",
+    name: "Enterprise Industrial Verticals + Vertical Pack Engine",
+    domain: "Industry Verticals",
+    phase: 7,
+    readiness: "live",
+    tagline: "9 Tier-1 Industry Verticals (Healthcare, School, Hotel, Property, Spa, Fleet, Logistics, Construction, Legal) + Composable Builder.",
+    description:
+      "Delivers 9 dedicated Tier-1 Industrial Vertical Packs anchored directly on Master HRMS Employee, Shift, Payroll, Booking, Inventory, and Accounting engines—plus a declarative Composable Vertical Pack Builder covering 75+ specialized industries.",
+    icon: "ph-buildings",
+    installableSlug: "enterprise-industrial-verticals",
+    primaryRoute: "/verticals/pack-builder",
+    consolidatedWorkdoCount: 93,
+    consolidatedSlugs: [
+      "enterprise-industrial-verticals",
+      "vertical-pack-engine",
+      "pack-builder",
+      "healthcare-hospital",
+      "healthcare",
+      "hospital",
+      "pharmacy",
+      "education-school",
+      "education",
+      "school",
+      "hospitality-hotel",
+      "hospitality",
+      "hotel",
+      "real-estate-property",
+      "property",
+      "beauty-spa-wellness",
+      "beauty-spa",
+      "fleet-garage",
+      "fleet-ops",
+      "fleet",
+      "logistics-courier",
+      "courier",
+      "construction",
+      "legal-practice",
+      "legal",
+    ],
+    connectors: [
+      {
+        key: "vertical-healthcare",
+        name: "Healthcare & Hospital Pack",
+        description: "Hospital OPD/IPD, Pharmacy, Pathology Lab, Radiology, and Blood Bank tied to HRMS rosters (/verticals/healthcare).",
+        category: "Tier-1 Vertical",
+        icon: "ph-first-aid-kit",
+        defaultEnabled: true,
+        legacySlug: "healthcare-hospital",
+        route: "/verticals/healthcare",
+        readiness: "live",
+      },
+      {
+        key: "vertical-education",
+        name: "Education & School Pack",
+        description: "Student admissions, timetables, exams, scholarships, and library management (/verticals/education).",
+        category: "Tier-1 Vertical",
+        icon: "ph-student",
+        defaultEnabled: true,
+        legacySlug: "education-school",
+        route: "/verticals/education",
+        readiness: "live",
+      },
+      {
+        key: "vertical-hospitality-property",
+        name: "Hospitality, Property & Coworking Pack",
+        description: "Hotel room reservations, lease agreements, tenant maintenance, and coworking desks (/verticals/hospitality).",
+        category: "Tier-1 Vertical",
+        icon: "ph-bed",
+        defaultEnabled: true,
+        legacySlug: "hospitality-hotel",
+        route: "/verticals/hospitality",
+        readiness: "live",
+      },
+      {
+        key: "vertical-beauty-wellness",
+        name: "Beauty Spa & Wellness Pack",
+        description: "Therapist shift booking, service menus, memberships, and gift cards (/verticals/hospitality).",
+        category: "Tier-1 Vertical",
+        icon: "ph-flower-lotus",
+        defaultEnabled: true,
+        legacySlug: "beauty-spa-wellness",
+        route: "/verticals/hospitality",
+        readiness: "live",
+      },
+      {
+        key: "vertical-fleet-logistics",
+        name: "Fleet, Garage & Logistics Pack",
+        description: "Vehicle maintenance logs, driver assignments, courier waybills, and freight tracking (/verticals/fleet-ops).",
+        category: "Tier-1 Vertical",
+        icon: "ph-truck",
+        defaultEnabled: true,
+        legacySlug: "fleet-garage",
+        route: "/verticals/fleet-ops",
+        readiness: "live",
+      },
+      {
+        key: "vertical-construction-legal",
+        name: "Construction & Legal Practice Pack",
+        description: "Site BOQs, subcontractor compliance, legal case dockets, and billable time ledgers (/verticals/fleet-ops).",
+        category: "Tier-1 Vertical",
+        icon: "ph-scales",
+        defaultEnabled: true,
+        legacySlug: "construction",
+        route: "/verticals/fleet-ops",
+        readiness: "live",
+      },
+      {
+        key: "composable-pack-builder",
+        name: "Composable Vertical Pack Builder",
+        description: "Declarative custom entities, state machines, and QR booking templates for 75+ long-tail verticals (/verticals/pack-builder).",
+        category: "Meta Engine",
+        icon: "ph-puzzle-piece",
+        defaultEnabled: true,
+        legacySlug: "vertical-pack-engine",
+        route: "/verticals/pack-builder",
+        readiness: "live",
+      },
+    ],
+  },
+];
+
+/**
+ * Returns the canonical Setting key used to persist per-suite connector toggles for a tenant.
+ */
+export function getUnifiedSuiteConnectorSettingKey(suiteSlug: string): string {
+  return `suite_connectors_${suiteSlug.trim().toLowerCase()}`;
+}
+
+/**
+ * Resolves a Unified Enterprise Suite by exact suite slug or suiteId.
+ */
+export function getUnifiedSuiteByExactSlug(
+  slugOrId: string
+): UnifiedEnterpriseSuiteDefinition | undefined {
+  if (!slugOrId) return undefined;
+  const target = slugOrId.trim().toLowerCase();
+  return UNIFIED_ENTERPRISE_SUITES.find(
+    (s) => s.slug.toLowerCase() === target || s.suiteId.toLowerCase() === target
+  );
+}
+
+/**
+ * Resolves a Unified Enterprise Suite by suiteId, canonical suite slug, OR any consolidated legacy slug.
+ */
+export function findUnifiedSuite(
+  slugOrId: string
+): UnifiedEnterpriseSuiteDefinition | undefined {
+  if (!slugOrId) return undefined;
+  const target = slugOrId.trim().toLowerCase();
+  return UNIFIED_ENTERPRISE_SUITES.find(
+    (s) =>
+      s.slug.toLowerCase() === target ||
+      s.suiteId.toLowerCase() === target ||
+      s.consolidatedSlugs.some((c) => c.toLowerCase() === target)
+  );
 }
 
 /**

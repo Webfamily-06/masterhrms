@@ -2,9 +2,229 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { parsePagination } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
+
+export const LOCKED_TIMESHEET_ERROR =
+  "Timesheet is locked for payroll and cannot be modified.";
+
+export interface TimesheetSummaryInputEntry {
+  employeeId: string;
+  employeeName?: string;
+  employeeCode?: string | null;
+  date: Date | string;
+  hours: number | string | { toString(): string };
+  status: string;
+}
+
+export interface EmployeeTimesheetPayrollSummary {
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string | null;
+  totalHours: number;
+  regularHours: number;
+  overtimeHours: number;
+  approvedCount: number;
+  lockedCount: number;
+  pendingCount: number;
+  rejectedCount: number;
+  daysWorked: number;
+}
+
+export interface TimesheetPayrollSummaryResult {
+  dailyStandardHours: number;
+  totals: {
+    employeeCount: number;
+    totalHours: number;
+    regularHours: number;
+    overtimeHours: number;
+    approvedCount: number;
+    lockedCount: number;
+    pendingCount: number;
+    rejectedCount: number;
+  };
+  employees: EmployeeTimesheetPayrollSummary[];
+}
+
+function roundHours(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function toUtcDateKey(input: Date | string): string {
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+    return input.trim();
+  }
+  const d = input instanceof Date ? input : new Date(input);
+  return d.toISOString().split("T")[0];
+}
+
+function parseDateBoundary(
+  raw: unknown,
+  boundary: "start" | "end"
+): { date: Date; isoDate: string } | null {
+  if (typeof raw !== "string" && !(raw instanceof Date)) {
+    return null;
+  }
+  const str = raw instanceof Date ? raw.toISOString() : raw.trim();
+  if (!str) return null;
+
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    const dt =
+      boundary === "start"
+        ? new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0))
+        : new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999));
+    if (
+      Number.isNaN(dt.getTime()) ||
+      dt.getUTCFullYear() !== year ||
+      dt.getUTCMonth() !== month - 1 ||
+      dt.getUTCDate() !== day
+    ) {
+      return null;
+    }
+    return { date: dt, isoDate: `${dateOnlyMatch[1]}-${dateOnlyMatch[2]}-${dateOnlyMatch[3]}` };
+  }
+
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  const isoDate = parsed.toISOString().split("T")[0];
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt =
+    boundary === "start"
+      ? new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0))
+      : new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999));
+  return { date: dt, isoDate };
+}
+
+function isTimesheetManagerOrAdmin(req: AuthRequest): boolean {
+  if (
+    isHrOrAdminUser(req, [
+      "hrm.timesheets.manage",
+      "timesheets.lock",
+      "timesheets.approve",
+      "payroll.manage",
+    ])
+  ) {
+    return true;
+  }
+  const wsRole = String(req.user?.workspaceRole || "").toLowerCase().trim();
+  return wsRole.includes("manager") || wsRole.includes("admin");
+}
+
+/**
+ * Pure payroll summary calculator splitting daily timesheet hours into regular
+ * and overtime buckets above `dailyStandardHours` per calendar day.
+ */
+export function computeTimesheetPayrollSummary(
+  entries: TimesheetSummaryInputEntry[],
+  dailyStandardHours = 8
+): TimesheetPayrollSummaryResult {
+  const stdHours =
+    Number.isFinite(dailyStandardHours) && dailyStandardHours > 0
+      ? dailyStandardHours
+      : 8;
+
+  const byEmployee = new Map<
+    string,
+    {
+      employeeId: string;
+      employeeName: string;
+      employeeCode: string | null;
+      approvedCount: number;
+      lockedCount: number;
+      pendingCount: number;
+      rejectedCount: number;
+      dailyHours: Map<string, number>;
+    }
+  >();
+
+  for (const entry of entries) {
+    const existing = byEmployee.get(entry.employeeId) || {
+      employeeId: entry.employeeId,
+      employeeName: entry.employeeName || entry.employeeId,
+      employeeCode: entry.employeeCode ?? null,
+      approvedCount: 0,
+      lockedCount: 0,
+      pendingCount: 0,
+      rejectedCount: 0,
+      dailyHours: new Map<string, number>(),
+    };
+
+    const status = String(entry.status || "pending").toLowerCase();
+    if (status === "approved") existing.approvedCount += 1;
+    else if (status === "locked") existing.lockedCount += 1;
+    else if (status === "rejected") existing.rejectedCount += 1;
+    else existing.pendingCount += 1;
+
+    if (status !== "rejected") {
+      const hours = Number(entry.hours);
+      if (Number.isFinite(hours) && hours > 0) {
+        const dayKey = toUtcDateKey(entry.date);
+        existing.dailyHours.set(dayKey, (existing.dailyHours.get(dayKey) || 0) + hours);
+      }
+    }
+
+    byEmployee.set(entry.employeeId, existing);
+  }
+
+  const employees: EmployeeTimesheetPayrollSummary[] = [];
+  for (const agg of byEmployee.values()) {
+    let totalHours = 0;
+    let regularHours = 0;
+    let overtimeHours = 0;
+
+    for (const dayTotal of agg.dailyHours.values()) {
+      const dayReg = Math.min(dayTotal, stdHours);
+      const dayOt = Math.max(0, dayTotal - stdHours);
+      totalHours += dayTotal;
+      regularHours += dayReg;
+      overtimeHours += dayOt;
+    }
+
+    employees.push({
+      employeeId: agg.employeeId,
+      employeeName: agg.employeeName,
+      employeeCode: agg.employeeCode,
+      totalHours: roundHours(totalHours),
+      regularHours: roundHours(regularHours),
+      overtimeHours: roundHours(overtimeHours),
+      approvedCount: agg.approvedCount,
+      lockedCount: agg.lockedCount,
+      pendingCount: agg.pendingCount,
+      rejectedCount: agg.rejectedCount,
+      daysWorked: agg.dailyHours.size,
+    });
+  }
+
+  employees.sort((a, b) => {
+    const byName = a.employeeName.localeCompare(b.employeeName);
+    return byName !== 0 ? byName : a.employeeId.localeCompare(b.employeeId);
+  });
+
+  const totals = {
+    employeeCount: employees.length,
+    totalHours: roundHours(employees.reduce((sum, e) => sum + e.totalHours, 0)),
+    regularHours: roundHours(employees.reduce((sum, e) => sum + e.regularHours, 0)),
+    overtimeHours: roundHours(employees.reduce((sum, e) => sum + e.overtimeHours, 0)),
+    approvedCount: employees.reduce((sum, e) => sum + e.approvedCount, 0),
+    lockedCount: employees.reduce((sum, e) => sum + e.lockedCount, 0),
+    pendingCount: employees.reduce((sum, e) => sum + e.pendingCount, 0),
+    rejectedCount: employees.reduce((sum, e) => sum + e.rejectedCount, 0),
+  };
+
+  return {
+    dailyStandardHours: stdHours,
+    totals,
+    employees,
+  };
+}
 
 export const timesheetsRouter = Router();
 
@@ -165,6 +385,199 @@ timesheetsRouter.post("/", async (req: AuthRequest, res: Response) => {
 });
 
 /**
+ * POST /api/timesheets/lock-period
+ * Admin/Manager locks all approved timesheets within a payroll date window.
+ */
+timesheetsRouter.post("/lock-period", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    if (!isTimesheetManagerOrAdmin(req)) {
+      return res.status(403).json({
+        error: "Forbidden: Admin or Manager privileges are required to lock a timesheet period.",
+      });
+    }
+
+    const { startDate, endDate, employeeIds, notes } = req.body || {};
+    const parsedStart = parseDateBoundary(startDate, "start");
+    const parsedEnd = parseDateBoundary(endDate, "end");
+    if (!parsedStart || !parsedEnd) {
+      return res.status(400).json({
+        error: "Valid startDate and endDate are required to lock a timesheet period.",
+      });
+    }
+    if (parsedStart.date.getTime() > parsedEnd.date.getTime()) {
+      return res.status(400).json({
+        error: "startDate must be on or before endDate.",
+      });
+    }
+
+    let normalizedEmployeeIds: string[] | undefined;
+    if (employeeIds !== undefined) {
+      if (!Array.isArray(employeeIds)) {
+        return res.status(400).json({ error: "employeeIds must be an array of employee IDs." });
+      }
+      normalizedEmployeeIds = Array.from(
+        new Set(
+          employeeIds
+            .map((id) => (typeof id === "string" ? id.trim() : ""))
+            .filter((id) => id.length > 0)
+        )
+      );
+    }
+
+    const where: any = {
+      tenantId,
+      status: "approved",
+      date: {
+        gte: parsedStart.date,
+        lte: parsedEnd.date,
+      },
+    };
+    if (normalizedEmployeeIds && normalizedEmployeeIds.length > 0) {
+      where.employeeId = { in: normalizedEmployeeIds };
+    }
+
+    const lockedAt = new Date();
+    const actor = req.user?.userId || "admin";
+    const lockNote =
+      typeof notes === "string" && notes.trim().length > 0
+        ? notes.trim()
+        : `Locked for payroll (${parsedStart.isoDate} to ${parsedEnd.isoDate})`;
+
+    const updateResult = await prisma.timesheet.updateMany({
+      where,
+      data: {
+        status: "locked",
+        reviewedBy: actor,
+        reviewedAt: lockedAt,
+        reviewNotes: lockNote,
+      },
+    });
+
+    broadcastToTenant(tenantId, "timesheet:period_locked", {
+      lockedCount: updateResult.count,
+      startDate: parsedStart.isoDate,
+      endDate: parsedEnd.isoDate,
+      employeeIds: normalizedEmployeeIds,
+      lockedBy: actor,
+      lockedAt: lockedAt.toISOString(),
+    });
+
+    return res.json({
+      success: true,
+      lockedCount: updateResult.count,
+      startDate: parsedStart.isoDate,
+      endDate: parsedEnd.isoDate,
+      lockedBy: actor,
+      lockedAt: lockedAt.toISOString(),
+    });
+  } catch (err: any) {
+    console.error("Timesheets lock-period error:", err);
+    return res.status(500).json({ error: err.message || "Failed to lock timesheet period" });
+  }
+});
+
+/**
+ * GET /api/timesheets/payroll-summary
+ * Aggregates regular vs overtime hours per employee for payroll verification.
+ */
+timesheetsRouter.get("/payroll-summary", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const { startDate, endDate, dailyStandardHours, employeeId } = req.query;
+
+    const parsedStart = startDate ? parseDateBoundary(String(startDate), "start") : null;
+    const parsedEnd = endDate ? parseDateBoundary(String(endDate), "end") : null;
+
+    if (startDate && !parsedStart) {
+      return res.status(400).json({ error: "Invalid startDate parameter." });
+    }
+    if (endDate && !parsedEnd) {
+      return res.status(400).json({ error: "Invalid endDate parameter." });
+    }
+    if (parsedStart && parsedEnd && parsedStart.date.getTime() > parsedEnd.date.getTime()) {
+      return res.status(400).json({ error: "startDate must be on or before endDate." });
+    }
+
+    let stdDaily = 8;
+    if (dailyStandardHours !== undefined && String(dailyStandardHours).trim() !== "") {
+      const parsedHours = Number(dailyStandardHours);
+      if (!Number.isFinite(parsedHours) || parsedHours <= 0 || parsedHours > 24) {
+        return res.status(400).json({
+          error: "dailyStandardHours must be a number greater than 0 and at most 24.",
+        });
+      }
+      stdDaily = parsedHours;
+    }
+
+    const where: any = { tenantId };
+    if (parsedStart || parsedEnd) {
+      where.date = {
+        ...(parsedStart ? { gte: parsedStart.date } : {}),
+        ...(parsedEnd ? { lte: parsedEnd.date } : {}),
+      };
+    }
+
+    const isRestrictedEmployee =
+      (req.user?.roles?.includes("employee") || req.user?.workspaceRole === "employee") &&
+      !isTimesheetManagerOrAdmin(req);
+
+    if (isRestrictedEmployee) {
+      const employee = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+      });
+      if (!employee) {
+        return res.json({
+          startDate: parsedStart?.isoDate || null,
+          endDate: parsedEnd?.isoDate || null,
+          ...computeTimesheetPayrollSummary([], stdDaily),
+        });
+      }
+      where.employeeId = employee.id;
+    } else if (employeeId) {
+      where.employeeId = String(employeeId);
+    }
+
+    const timesheets = await prisma.timesheet.findMany({
+      where,
+      include: {
+        employee: {
+          select: { id: true, firstName: true, lastName: true, employeeCode: true },
+        },
+      },
+      orderBy: { date: "asc" },
+    });
+
+    const summary = computeTimesheetPayrollSummary(
+      timesheets.map((t) => ({
+        employeeId: t.employeeId,
+        employeeName: t.employee
+          ? `${t.employee.firstName} ${t.employee.lastName}`.trim()
+          : t.employeeId,
+        employeeCode: t.employee?.employeeCode ?? null,
+        date: t.date,
+        hours: Number(t.hours),
+        status: t.status,
+      })),
+      stdDaily
+    );
+
+    return res.json({
+      startDate: parsedStart?.isoDate || null,
+      endDate: parsedEnd?.isoDate || null,
+      ...summary,
+    });
+  } catch (err: any) {
+    console.error("Timesheets payroll-summary error:", err);
+    return res.status(500).json({ error: err.message || "Failed to generate payroll summary" });
+  }
+});
+
+/**
  * PUT /api/timesheets/:id/approve
  * Manager/HR approves timesheet
  */
@@ -179,6 +592,12 @@ timesheetsRouter.put("/:id/approve", async (req: AuthRequest, res: Response) => 
     });
     if (!timesheet) {
       return res.status(404).json({ error: "Timesheet entry not found" });
+    }
+    if (timesheet.status === "locked") {
+      return res.status(409).json({
+        error: LOCKED_TIMESHEET_ERROR,
+        code: "TIMESHEET_LOCKED",
+      });
     }
 
     const updated = await prisma.timesheet.update({
@@ -217,6 +636,12 @@ timesheetsRouter.put("/:id/reject", async (req: AuthRequest, res: Response) => {
     if (!timesheet) {
       return res.status(404).json({ error: "Timesheet entry not found" });
     }
+    if (timesheet.status === "locked") {
+      return res.status(409).json({
+        error: LOCKED_TIMESHEET_ERROR,
+        code: "TIMESHEET_LOCKED",
+      });
+    }
 
     const updated = await prisma.timesheet.update({
       where: { id },
@@ -252,6 +677,12 @@ timesheetsRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
     });
     if (!timesheet) {
       return res.status(404).json({ error: "Timesheet entry not found" });
+    }
+    if (timesheet.status === "locked") {
+      return res.status(409).json({
+        error: LOCKED_TIMESHEET_ERROR,
+        code: "TIMESHEET_LOCKED",
+      });
     }
 
     const isEmployeeRole = req.user?.roles?.includes("employee") || req.user?.workspaceRole === "employee";

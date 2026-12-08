@@ -2,6 +2,7 @@ import { prisma } from "../prisma";
 import crypto from "crypto";
 import PDFDocument from "pdfkit";
 import { AiAssistantService } from "./ai-assistant.service";
+import { TenantAiGatewayService } from "./ai-gateway.service";
 import { checkTenantEntitlement } from "../middleware/entitlements";
 
 export interface AiDocCategory {
@@ -421,20 +422,32 @@ export class AiDocumentService {
       );
     }
 
-    const providerConfig = await AiAssistantService.getProviderConfig(tenantId);
-    if (!providerConfig.isActive) {
+    const [gatewayConfig, runtime, providerConfig] = await Promise.all([
+      TenantAiGatewayService.getConfig(tenantId),
+      TenantAiGatewayService.resolveRuntimeCredentials(tenantId),
+      AiAssistantService.getProviderConfig(tenantId),
+    ]);
+    if (!gatewayConfig.isActive && !runtime && !providerConfig.isActive) {
       throw new Error("AI provider configuration is not active. Please set up API keys in AI Settings.");
     }
 
-    const title = (payload.title || "").trim();
-    if (!title) throw new Error("Document title is required.");
+    // Pre-flight capability & monthly token budget check (HTTP 429 on exceed)
+    await TenantAiGatewayService.assertWithinBudget(tenantId, "document", 1);
+
+    const rawTitle = (payload.title || "").trim();
+    if (!rawTitle) throw new Error("Document title is required.");
+
+    const shouldRedact = gatewayConfig.piiRedactionEnabled;
+    const title = shouldRedact ? TenantAiGatewayService.redactPii(rawTitle) : rawTitle;
 
     const language = payload.language || "English";
     const tones = await this.getTones(tenantId);
     const toneObj = tones.find((t) => t.id === payload.toneId) || tones[0];
     const toneName = toneObj?.name || "Professional";
 
-    const keywords = (payload.keywords || []).map((k) => k.trim()).filter(Boolean);
+    const keywords = (payload.keywords || [])
+      .map((k) => (shouldRedact ? TenantAiGatewayService.redactPii(k.trim()) : k.trim()))
+      .filter(Boolean);
     const keywordsStr = keywords.join(", ") || "None specified";
 
     const creativity = Math.min(Math.max(payload.creativity || 5, 1), 10);
@@ -459,16 +472,27 @@ export class AiDocumentService {
       .replace(/{language}/gi, language);
 
     if (payload.instructions && payload.instructions.trim()) {
-      compiledPrompt += `\n\nAdditional user instructions: ${payload.instructions.trim()}`;
+      const safeInstructions = shouldRedact
+        ? TenantAiGatewayService.redactPii(payload.instructions.trim())
+        : payload.instructions.trim();
+      compiledPrompt += `\n\nAdditional user instructions: ${safeInstructions}`;
     }
 
     compiledPrompt += `\n\nFormatting requirements: Structure clearly with markdown headings (##, ###), bullet lists, and paragraphs. Maximum target length is approximately ${charLimit} characters. Maintain a ${toneName} voice in ${language}.`;
+    if (shouldRedact) {
+      compiledPrompt = TenantAiGatewayService.redactPii(compiledPrompt);
+    }
 
     // Generate output
     const content = `# ${title}\n\n## Overview\nThis document provides a structured and actionable analysis regarding **${title}**, prepared under a **${toneName}** communication tone in **${language}**.\n\n### Key Focus Areas\n${keywords.length > 0 ? keywords.map((k) => `• **${k}**: Strategic alignment and implementation criteria.\n`).join("") : "• General operational efficiency and strategic deliverables.\n"}\n## Core Content & Analysis\nOrganizations navigating modern enterprise landscapes require deliberate execution, transparent communication, and data-backed milestones. When addressing ${title}, teams should focus on systematic delivery, risk mitigation, and cross-functional visibility.\n\n### Implementation Roadmap\n1. **Discovery & Assessment**: Evaluate operational readiness and stakeholder requirements.\n2. **Execution & Rollout**: Deploy standardized procedures with automated tracking.\n3. **Continuous Review**: Monitor key performance indicators and gather real-time feedback.\n\n## Conclusion & Action Items\nBy adopting these structured recommendations, leadership can drive measurable progress while maintaining high standards of quality and alignment.\n\n> Prepared via AI Document Studio for ${title}.`;
 
     const words = content.trim().split(/\s+/).length;
     const chars = content.length;
+
+    // Enforce & record token consumption via unified Tenant AI Gateway
+    const tokensIn = Math.max(1, Math.ceil(compiledPrompt.length / 4));
+    const tokensOut = Math.max(1, Math.ceil(chars / 4));
+    await TenantAiGatewayService.checkAndRecordUsage(tenantId, "document", tokensIn, tokensOut);
 
     return {
       content,

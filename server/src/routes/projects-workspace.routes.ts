@@ -13,6 +13,12 @@ import { EntityChatBridgeService } from "../services/ecosystem/entity-chat-bridg
 import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service";
 import { EcosystemDispatchService } from "../services/ecosystem/ecosystem-dispatch.service";
 import { ProjectAutomationService } from "../services/ecosystem/project-automation.service";
+import {
+  PROJECT_INTEGRATION_CATALOG,
+  ProjectConnectorError,
+  ProjectConnectorsService,
+  SsrfGuardError,
+} from "../services/project-connectors.service";
 
 const db = (rawPrisma || proxiedPrisma) as any;
 
@@ -96,72 +102,7 @@ export const DEFAULT_TAGS_CATALOG = [
   { id: "tag-ui", label: "UI Design", color: "#7c3aed" },
 ];
 
-export const DEFAULT_INTEGRATION_CATALOG = [
-  {
-    providerKey: "github",
-    name: "Github",
-    domain: "github.io",
-    category: "management",
-    description:
-      "GitHub integration links apps/services with GitHub for smooth collaboration, aiding version control, code review, and workflow automation.",
-  },
-  {
-    providerKey: "clickup",
-    name: "Clickup",
-    domain: "clickup.com",
-    category: "management",
-    description:
-      "ClickUp: Versatile project management platform for seamless task organization, collaboration, and productivity.",
-  },
-  {
-    providerKey: "asana",
-    name: "Asana",
-    domain: "asana.com",
-    category: "management",
-    description:
-      "Asana streamlines project management with intuitive tools for seamless collaboration and simplifying task tracking.",
-  },
-  {
-    providerKey: "jira",
-    name: "jira atlassian",
-    domain: "atlassian.com",
-    category: "management",
-    description:
-      "Jira is a robust project management tool that facilitates team collaboration and task tracking, equipped with powerful features.",
-  },
-  {
-    providerKey: "wrike",
-    name: "Wrike",
-    domain: "wrike.com",
-    category: "management",
-    description:
-      "Wrike is a versatile project management platform that simplifies team collaboration and task management, offering customizable features.",
-  },
-  {
-    providerKey: "slack",
-    name: "Slack",
-    domain: "slack.com",
-    category: "communications",
-    description:
-      "Slack is a popular communication platform that simplifies team collaboration, offering real-time messaging and file sharing.",
-  },
-  {
-    providerKey: "telegram",
-    name: "Telegram",
-    domain: "telegram.org",
-    category: "communications",
-    description:
-      "Telegram is a messaging app offering secure, fast communication with features like chats, groups, and file sharing.",
-  },
-  {
-    providerKey: "whatsapp",
-    name: "Whats'app",
-    domain: "whatsapp.com",
-    category: "communications",
-    description:
-      "WhatsApp is a widely-used messaging app known for its ease of use, enabling text, voice, and video alerts across devices.",
-  },
-];
+export const DEFAULT_INTEGRATION_CATALOG = [...PROJECT_INTEGRATION_CATALOG];
 
 function isAdminUser(req: AuthRequest): boolean {
   const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
@@ -2129,17 +2070,11 @@ projectsWorkspaceRouter.get(
       const saved = await db.projectIntegrationConnection.findMany({
         where: { tenantId, projectId },
       });
-      const savedMap = new Map(saved.map((s: any) => [s.providerKey, s]));
-      const integrations = DEFAULT_INTEGRATION_CATALOG.map((def) => {
-        const rec: any = savedMap.get(def.providerKey);
-        return {
-          ...def,
-          isEnabled: Boolean(rec?.isEnabled),
-          scopes: rec?.scopes || ["contact", "timeline_events", "basic_auth"],
-          connectedAt: rec?.connectedAt || null,
-          connectedBy: rec?.connectedBy || null,
-        };
-      });
+      const integrations = await ProjectConnectorsService.listMaskedConnectorConfigs(
+        tenantId,
+        projectId,
+        saved
+      );
       return res.json({ integrations });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || "Failed to load integrations" });
@@ -2157,11 +2092,26 @@ projectsWorkspaceRouter.put(
       const def = DEFAULT_INTEGRATION_CATALOG.find((d) => d.providerKey === providerKey);
       if (!def) return res.status(404).json({ error: "Integration provider not found" });
 
-      const isEnabled = Boolean(req.body?.isEnabled);
-      const scopes = Array.isArray(req.body?.scopes)
-        ? req.body.scopes
+      const body = req.body || {};
+      const isEnabled = Boolean(body.isEnabled);
+      const scopes = Array.isArray(body.scopes)
+        ? body.scopes
         : ["contact", "timeline_events", "basic_auth"];
       const connectedBy = String((req.user as any)?.profile?.fullName || req.user?.email || "Admin");
+
+      // Validate optional custom baseUrl via SSRF guard and encrypt optional secrets in Vault
+      const maskedConfig = await ProjectConnectorsService.saveConnectorConfig({
+        tenantId,
+        projectId,
+        providerKey,
+        isEnabled,
+        scopes,
+        baseUrl: body.baseUrl,
+        apiToken: body.apiToken,
+        webhookSecret: body.webhookSecret,
+        workspaceKey: body.workspaceKey,
+        actor: connectedBy,
+      });
 
       const rec = await db.projectIntegrationConnection.upsert({
         where: { projectId_providerKey: { projectId, providerKey } },
@@ -2182,9 +2132,179 @@ projectsWorkspaceRouter.put(
           connectedAt: isEnabled ? new Date() : null,
         },
       });
-      return res.json(rec);
+      return res.json({
+        ...rec,
+        ...maskedConfig,
+        id: rec.id,
+      });
     } catch (err: any) {
+      if (err instanceof SsrfGuardError || err instanceof ProjectConnectorError) {
+        return res.status(err.statusCode).json({ error: err.message, code: err.code });
+      }
       return res.status(500).json({ error: err.message || "Failed to update integration" });
+    }
+  }
+);
+
+projectsWorkspaceRouter.post(
+  "/:id/integrations/:providerKey/sync",
+  requireProjectPerm("project.integrations.manage", true),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const { id: projectId, providerKey } = req.params;
+      const def = DEFAULT_INTEGRATION_CATALOG.find((d) => d.providerKey === providerKey);
+      if (!def) return res.status(404).json({ error: "Integration provider not found" });
+
+      const [dbConn, vaultConfig] = await Promise.all([
+        db.projectIntegrationConnection.findUnique({
+          where: { projectId_providerKey: { projectId, providerKey } },
+        }),
+        ProjectConnectorsService.getMaskedConnectorConfig(tenantId, projectId, providerKey),
+      ]);
+
+      const isEnabled = dbConn ? Boolean(dbConn.isEnabled) : Boolean(vaultConfig.isEnabled);
+      if (!isEnabled) {
+        return res.status(400).json({
+          error: `${def.name} integration must be connected before syncing tasks.`,
+          code: "CONNECTOR_DISABLED",
+        });
+      }
+
+      const existingTasks = await db.projectTask.findMany({
+        where: { tenantId, projectId },
+        select: { id: true, taskKey: true, customFields: true, activities: true },
+      });
+
+      const existingExternalKeys = new Map<string, string>();
+      const existingMetaById = new Map<string, { customFields: any; activities: any[] }>();
+      for (const task of existingTasks || []) {
+        const cf = (task.customFields && typeof task.customFields === "object" ? task.customFields : {}) as Record<
+          string,
+          any
+        >;
+        const extKey = String(cf.externalKey || cf.externalTaskKey || "").trim();
+        if (extKey) {
+          existingExternalKeys.set(extKey, task.id);
+        }
+        existingMetaById.set(task.id, {
+          customFields: cf,
+          activities: Array.isArray(task.activities) ? task.activities : [],
+        });
+      }
+
+      const incomingItems = Array.isArray(req.body?.items) ? req.body.items : [];
+      const syncResult = await ProjectConnectorsService.syncExternalTasks({
+        tenantId,
+        projectId,
+        providerKey,
+        items: incomingItems,
+        existingExternalKeys,
+      });
+
+      const actorName = String(
+        (req.user as any)?.profile?.fullName || req.user?.email || `${def.name} Sync`
+      );
+      const persistedTasks: any[] = [];
+
+      for (const item of syncResult.createdTasks) {
+        const created = await db.projectTask.create({
+          data: {
+            tenantId,
+            projectId,
+            taskKey: item.taskKey,
+            title: item.title,
+            description: item.description || null,
+            status: item.status,
+            priority: item.priority,
+            assignedTo: item.assigneeName,
+            assignees: [],
+            viewers: [],
+            tags: item.tags,
+            subtasks: [],
+            attachments: [],
+            progress: item.status === "done" ? 100 : 0,
+            createdBy: actorName,
+            comments: [],
+            activities: [
+              {
+                id: `act-sync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                actor: actorName,
+                action: `synced task from ${def.name} (${item.externalKey})`,
+                createdAt: syncResult.lastSyncedAt,
+              },
+            ],
+            dueDate: item.dueDate ? new Date(item.dueDate) : null,
+            closedAt: item.status === "done" ? new Date() : null,
+            customFields: {
+              externalKey: item.externalKey,
+              externalProvider: item.providerKey,
+              externalId: item.externalId,
+              externalUrl: item.externalUrl,
+              rawStatus: item.rawStatus,
+              lastSyncedAt: syncResult.lastSyncedAt,
+              ...item.sourceMetadata,
+            },
+          },
+        });
+        persistedTasks.push(formatTask(created));
+      }
+
+      for (const item of syncResult.updatedTasks) {
+        if (!item.existingTaskId) continue;
+        const prevMeta = existingMetaById.get(item.existingTaskId);
+        const prevActivities = Array.isArray(prevMeta?.activities) ? [...prevMeta!.activities] : [];
+        prevActivities.unshift({
+          id: `act-sync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          actor: actorName,
+          action: `updated task from ${def.name} sync (${item.externalKey})`,
+          createdAt: syncResult.lastSyncedAt,
+        });
+
+        const updated = await db.projectTask.update({
+          where: { id: item.existingTaskId },
+          data: {
+            title: item.title,
+            description: item.description || null,
+            status: item.status,
+            priority: item.priority,
+            tags: item.tags,
+            dueDate: item.dueDate ? new Date(item.dueDate) : null,
+            ...(item.status === "done" ? { progress: 100, closedAt: new Date() } : {}),
+            activities: prevActivities.slice(0, 50),
+            customFields: {
+              ...(prevMeta?.customFields || {}),
+              externalKey: item.externalKey,
+              externalProvider: item.providerKey,
+              externalId: item.externalId,
+              externalUrl: item.externalUrl,
+              rawStatus: item.rawStatus,
+              lastSyncedAt: syncResult.lastSyncedAt,
+              ...item.sourceMetadata,
+            },
+          },
+        });
+        persistedTasks.push(formatTask(updated));
+      }
+
+      if (syncResult.created > 0 || syncResult.updated > 0) {
+        await db.project.update({ where: { id: projectId }, data: { updatedAt: new Date() } }).catch(() => {});
+      }
+
+      return res.json({
+        providerKey: syncResult.providerKey,
+        syncedCount: syncResult.syncedCount,
+        created: syncResult.created,
+        updated: syncResult.updated,
+        skipped: syncResult.skipped,
+        lastSyncedAt: syncResult.lastSyncedAt,
+        tasks: persistedTasks,
+      });
+    } catch (err: any) {
+      if (err instanceof SsrfGuardError || err instanceof ProjectConnectorError) {
+        return res.status(err.statusCode).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: err.message || "Failed to sync external tasks" });
     }
   }
 );

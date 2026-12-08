@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,7 +27,19 @@ import { OverviewTab } from "./tabs/overview-tab";
 import { TasksTab } from "./tabs/tasks-tab";
 import { DiscussionsTab } from "./tabs/discussions-tab";
 import { TeamMembersTab } from "./tabs/team-members-tab";
+import { NotificationsTab } from "./tabs/notifications-tab";
 import { FilesTab } from "./tabs/files-tab";
+import { IntegrationsTab } from "./tabs/integrations-tab";
+
+const VALID_PROJECT_TABS: readonly ProjectTabKey[] = [
+  "overview",
+  "tasks",
+  "discussions",
+  "members",
+  "notifications",
+  "files",
+  "integrations",
+];
 
 interface ProjectsAddonWorkspaceProps {
   portalMode?: "tenant" | "hr" | "employee";
@@ -52,13 +64,14 @@ export function ProjectsAddonWorkspace({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(initialProjectId);
   const [activeTab, setActiveTab] = useState<ProjectTabKey>(initialTab);
+  const tabButtonRefs = useRef<Partial<Record<ProjectTabKey, HTMLButtonElement | null>>>({});
 
   // Reactively sync URL query params (?project=...&tab=...) when sidebar links change
   const qProjParam = urlSearchParams?.get("project") || urlSearchParams?.get("projectId") || null;
   const qTabParam = urlSearchParams?.get("tab") || null;
   useEffect(() => {
     if (qProjParam) setSelectedProjectId(qProjParam);
-    if (qTabParam && ["overview", "tasks", "discussions", "members", "files"].includes(qTabParam)) {
+    if (qTabParam && VALID_PROJECT_TABS.includes(qTabParam as ProjectTabKey)) {
       setActiveTab(qTabParam as ProjectTabKey);
     } else if (!qTabParam) {
       setActiveTab(initialTab);
@@ -178,7 +191,17 @@ export function ProjectsAddonWorkspace({
       { key: "tasks", label: "Tasks", permitted: allow("project.tasks.view") },
       { key: "discussions", label: "Discussions", permitted: allow("project.discussions.view") },
       { key: "members", label: "Team Members", permitted: allow("project.members.view") },
+      {
+        key: "notifications",
+        label: "Notifications",
+        permitted: allow("project.notifications.view") || allow("project.dashboard.view"),
+      },
       { key: "files", label: "Files", permitted: allow("project.files.view") },
+      {
+        key: "integrations",
+        label: "Integrations",
+        permitted: allow("project.integrations.view") || allow("project.dashboard.view"),
+      },
     ];
     return all.filter((t) => t.permitted);
   }, [isSuperAdmin, isWorkspaceAdmin, hasPermission]);
@@ -188,6 +211,40 @@ export function ProjectsAddonWorkspace({
       setActiveTab(visibleTabs[0].key);
     }
   }, [visibleTabs, activeTab]);
+
+  // Keep the actively selected tab scrolled cleanly into view inside the horizontal tablist
+  useEffect(() => {
+    const activeEl = tabButtonRefs.current[activeTab];
+    if (!activeEl || typeof activeEl.scrollIntoView !== "function") return;
+    try {
+      activeEl.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        ...({ container: "nearest" } as Record<string, string>),
+      });
+    } catch {
+      activeEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [activeTab]);
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    if (visibleTabs.length === 0) return;
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % visibleTabs.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + visibleTabs.length) % visibleTabs.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = visibleTabs.length - 1;
+    }
+    if (nextIndex !== null) {
+      event.preventDefault();
+      const targetKey = visibleTabs[nextIndex].key;
+      tabButtonRefs.current[targetKey]?.focus();
+    }
+  };
 
   if (addonLoading || permLoading) {
     return (
@@ -202,7 +259,7 @@ export function ProjectsAddonWorkspace({
       <AddonNotInstalled
         addonSlug="projects"
         addonName="Projects Workspace"
-        description="Complete multi-view Projects Workspace with Kanban, Table, Timeline, Discussions, Team Members, and Files."
+        description="Complete multi-view Projects Workspace with Kanban, Table, Timeline, Discussions, Team Members, Notifications, Files, and Integrations."
       />
     );
   }
@@ -302,7 +359,7 @@ export function ProjectsAddonWorkspace({
           <div className="bg-card border border-dashed border-border/80 rounded-2xl p-12 text-center space-y-3">
             <h3 className="text-lg font-semibold text-foreground">No Projects Available Yet</h3>
             <p className="text-xs text-muted-foreground max-w-md mx-auto">
-              Create your first project from the left sidebar to unlock Kanban, Table &amp; Timeline boards, threaded discussions, team members, and files.
+              Create your first project from the left sidebar to unlock Kanban, Table &amp; Timeline boards, threaded discussions, team members, notifications, files, and integrations.
             </p>
           </div>
         ) : (
@@ -379,34 +436,45 @@ export function ProjectsAddonWorkspace({
                 </button>
               </div>
 
-              {/* Tree-Connected Diamond Tab Strip */}
+              {/* Tree-Connected Diamond Tab Strip (single-row horizontally scrollable) */}
               <div className="relative pl-5 pt-1">
                 <span
                   aria-hidden="true"
                   className="absolute left-[7px] top-0 h-4 w-3 border-l border-b border-border/80 rounded-bl-md"
                 />
-                <nav
+                <div
+                  role="tablist"
                   aria-label="Project Sections"
-                  className="flex items-center gap-5 flex-wrap text-xs"
+                  {...({ focusgroup: "tablist nomemory" } as Record<string, string>)}
+                  className="flex items-center gap-5 flex-nowrap overflow-x-auto snap-x snap-proximity text-xs pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                  {visibleTabs.map((tab) => {
+                  {visibleTabs.map((tab, index) => {
                     const isActive = activeTab === tab.key;
                     return (
                       <button
                         key={tab.key}
+                        ref={(el) => {
+                          tabButtonRefs.current[tab.key] = el;
+                        }}
+                        id={`project-tab-trigger-${tab.key}`}
                         type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        tabIndex={isActive ? 0 : -1}
+                        {...(isActive ? ({ focusgroupstart: "" } as Record<string, string>) : {})}
                         data-testid={`project-tab-${tab.key}`}
                         onClick={() => setActiveTab(tab.key)}
+                        onKeyDown={(e) => handleTabKeyDown(e, index)}
                         className={cn(
-                          "inline-flex items-center gap-1.5 py-1 transition-colors cursor-pointer",
-                          isActive
-                            ? "text-foreground font-semibold"
-                            : "text-muted-foreground hover:text-foreground font-medium"
+                          "relative flex-none shrink-0 whitespace-nowrap snap-start inline-flex items-center gap-1.5 py-1.5 font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded-sm",
+                          "after:content-[''] after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-transparent",
+                          "text-muted-foreground hover:text-foreground aria-selected:text-foreground aria-selected:after:border-foreground"
                         )}
                       >
                         <span
+                          aria-hidden="true"
                           className={cn(
-                            "size-2 rotate-45 inline-block border transition-colors",
+                            "size-2 rotate-45 inline-block border transition-colors shrink-0",
                             isActive
                               ? "bg-foreground border-foreground"
                               : "border-muted-foreground/60 bg-transparent"
@@ -416,7 +484,7 @@ export function ProjectsAddonWorkspace({
                       </button>
                     );
                   })}
-                </nav>
+                </div>
               </div>
             </div>
 
@@ -426,7 +494,7 @@ export function ProjectsAddonWorkspace({
                 <Loader2 className="size-5 animate-spin text-primary" />
               </div>
             ) : (
-              <div>
+              <div role="tabpanel" aria-labelledby={`project-tab-trigger-${activeTab}`}>
                 {activeTab === "overview" && (
                   <OverviewTab
                     project={activeProject}
@@ -487,12 +555,34 @@ export function ProjectsAddonWorkspace({
                   />
                 )}
 
+                {activeTab === "notifications" && (
+                  <NotificationsTab
+                    projectId={activeProject.id}
+                    settingsRoute={
+                      portalMode === "employee"
+                        ? "/me/projects/settings/notifications"
+                        : "/projects/settings/notifications"
+                    }
+                    canEdit={allow("project.notifications.edit", true)}
+                    canDelete={allow("project.notifications.delete", true)}
+                    canManageSettings={allow("project.notifications.manage", true)}
+                  />
+                )}
+
                 {activeTab === "files" && (
                   <FilesTab
                     projectId={activeProject.id}
                     canCreate={allow("project.files.create", true)}
                     canEdit={allow("project.files.edit", true)}
                     canDelete={allow("project.files.delete", true)}
+                  />
+                )}
+
+                {activeTab === "integrations" && (
+                  <IntegrationsTab
+                    projectId={activeProject.id}
+                    workspaceName={activeProject.name}
+                    canManage={allow("project.integrations.manage", true)}
                   />
                 )}
               </div>

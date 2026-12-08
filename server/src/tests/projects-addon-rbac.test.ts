@@ -60,7 +60,7 @@ describe("Projects Workspace Add-on — RBAC Matrix & Catalog Registration", () 
     expect(related).toContain("project-workspace");
   });
 
-  it("ships default Kanban states, tags, and all 8 Management & Communications integrations", () => {
+  it("ships default Kanban states, tags, and all 10 Management & Communications integrations", () => {
     expect(DEFAULT_TASK_STATES.map((s) => s.key)).toEqual(["todo", "in_progress", "done"]);
     expect(DEFAULT_TAGS_CATALOG.length).toBeGreaterThanOrEqual(5);
     expect(DEFAULT_INTEGRATION_CATALOG.map((i) => i.providerKey)).toEqual([
@@ -68,6 +68,8 @@ describe("Projects Workspace Add-on — RBAC Matrix & Catalog Registration", () 
       "clickup",
       "asana",
       "jira",
+      "trello",
+      "microsoft_todo",
       "wrike",
       "slack",
       "telegram",

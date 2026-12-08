@@ -1,5 +1,11 @@
 import { prisma } from "../prisma";
 import { Prisma } from "@prisma/client";
+import {
+  ManagedScheduler,
+  ManagedSchedulerService,
+} from "./scheduler/managed-scheduler.service";
+
+export const RECURRING_INVOICE_DUE_JOB_KEY = "invoices.recurring.process_due";
 
 export interface RecurrenceResult {
   scheduleId: string;
@@ -289,4 +295,86 @@ export async function processDueRecurringInvoices(tenantId?: string) {
     errorCount,
     results,
   };
+}
+
+/**
+ * Managed Scheduler handler: sweeps due recurring invoice schedules for a single
+ * workspace (manual/tenant-scoped run) or across all active workspaces.
+ */
+export async function runScheduledRecurringInvoiceSweep(tenantId?: string | null) {
+  if (tenantId) {
+    const res = await processDueRecurringInvoices(tenantId);
+    return {
+      tenantId,
+      tenantsEvaluated: 1,
+      scannedCount: res.scannedCount,
+      generatedCount: res.generatedCount,
+      alreadyGeneratedCount: res.alreadyGeneratedCount,
+      errorCount: res.errorCount,
+    };
+  }
+
+  const activeTenants = await prisma.tenant.findMany({
+    where: { status: { in: ["active", "trial", "trialing"] } },
+    select: { id: true },
+  });
+
+  let scannedCount = 0;
+  let generatedCount = 0;
+  let alreadyGeneratedCount = 0;
+  let errorCount = 0;
+  let tenantErrors = 0;
+
+  for (const tenant of activeTenants) {
+    try {
+      const res = await processDueRecurringInvoices(tenant.id);
+      scannedCount += res.scannedCount;
+      generatedCount += res.generatedCount;
+      alreadyGeneratedCount += res.alreadyGeneratedCount;
+      errorCount += res.errorCount;
+    } catch {
+      tenantErrors += 1;
+      errorCount += 1;
+    }
+  }
+
+  return {
+    tenantsEvaluated: activeTenants.length,
+    scannedCount,
+    generatedCount,
+    alreadyGeneratedCount,
+    errorCount,
+    tenantErrors,
+  };
+}
+
+/**
+ * Registers the recurring invoice due-sweep job on ManagedSchedulerService
+ * so recurring billing executes automatically at 02:30 UTC daily with retries and DLQ tracking.
+ */
+export function registerRecurringInvoiceSchedule(
+  scheduler: ManagedScheduler = ManagedSchedulerService
+): void {
+  scheduler.registerJob({
+    jobKey: RECURRING_INVOICE_DUE_JOB_KEY,
+    name: "Recurring Invoices Due Sweep",
+    category: "finance",
+    description:
+      "Scans active recurring billing schedules across active workspaces and idempotently generates due invoices.",
+    scheduleLabel: "Daily at 02:30 UTC",
+    dailyUtcHour: 2,
+    dailyUtcMinute: 30,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: true,
+    handler: async (ctx) => runScheduledRecurringInvoiceSweep(ctx.tenantId),
+  });
+}
+
+// Auto-register in non-test environments so /api/scheduler always exposes invoices.recurring.process_due
+if (
+  process.env.NODE_ENV !== "test" &&
+  !ManagedSchedulerService.hasJob(RECURRING_INVOICE_DUE_JOB_KEY)
+) {
+  registerRecurringInvoiceSchedule(ManagedSchedulerService);
 }

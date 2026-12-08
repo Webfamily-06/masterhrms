@@ -11,11 +11,18 @@ import { AppBadge } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { hrmsApi } from '@/services/hrms-api';
+import { hrmsApi, TeamApprovalItem, TeamApprovalKind } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
 
 function asStr(value: unknown, fallback = ''): string {
   return typeof value === 'string' && value.trim() ? value : fallback;
+}
+
+function asApprovalKind(value: unknown): TeamApprovalKind {
+  if (value === 'regularization' || value === 'profile_change') {
+    return value;
+  }
+  return 'leave';
 }
 
 export default function RequestsTabScreen() {
@@ -43,7 +50,7 @@ export default function RequestsTabScreen() {
     isError: errorTeam,
     error: teamErr,
     refetch: refetchTeam,
-  } = useQuery({
+  } = useQuery<TeamApprovalItem[]>({
     queryKey: ['me-team-approvals'],
     queryFn: () => hrmsApi.getTeamApprovals(),
     enabled: scope === 'team',
@@ -54,7 +61,7 @@ export default function RequestsTabScreen() {
   const handleAction = async (
     id: string,
     action: 'approve' | 'reject',
-    requestKind: 'leave' | 'regularization' | 'profile_change' = 'leave'
+    requestKind: TeamApprovalKind = 'leave'
   ) => {
     setActionError(null);
     try {
@@ -224,7 +231,7 @@ export default function RequestsTabScreen() {
                   asStr(item.employeeName) ||
                   [asStr(empObj.firstName), asStr(empObj.lastName)].filter(Boolean).join(' ') ||
                   'Team Member';
-                const kind = (asStr(item.requestKind, 'leave') as 'leave' | 'regularization' | 'profile_change');
+                const kind = asApprovalKind(item.requestKind);
                 return (
                 <AppCard key={String(item.id || idx)} padding={16} style={styles.reqCard}>
                   <View style={styles.rowBetween}>
@@ -238,14 +245,14 @@ export default function RequestsTabScreen() {
                     <AppButton
                       label="Approve"
                       variant="success"
-                      onPress={() => void handleAction(String(item.id), 'approve', kind)}
+                      onPress={() => void handleAction(String(item.id ?? ''), 'approve', kind)}
                       icon={<Check size={16} color="#FFFFFF" />}
                       style={styles.flex}
                     />
                     <AppButton
                       label="Reject"
                       variant="outline"
-                      onPress={() => void handleAction(String(item.id), 'reject', kind)}
+                      onPress={() => void handleAction(String(item.id ?? ''), 'reject', kind)}
                       icon={<X size={16} color={theme.danger} />}
                       style={styles.flex}
                     />

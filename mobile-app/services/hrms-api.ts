@@ -1,5 +1,12 @@
-import { apiRequest, unwrapData } from './api';
-import { OfflinePunchItem, TenantInfo, UserSession } from '@/store/app-store';
+import { ApiError, apiRequest, unwrapData } from './api';
+import {
+  MobileBootstrapManifest,
+  MobileSuperAppModuleDescriptor,
+  MobileSuperAppModuleKey,
+  OfflinePunchItem,
+  TenantInfo,
+  UserSession,
+} from '@/store/app-store';
 
 export interface DashboardPayload {
   employee?: Record<string, unknown>;
@@ -51,6 +58,341 @@ export interface DashboardPayload {
   nextHoliday?: { id: string; name: string; date?: string } | null;
   announcements?: Array<{ id: string; title: string; content?: string; summary?: string; publishDate?: string }>;
   metrics?: { pendingLeavesCount?: number };
+}
+
+export type TeamApprovalKind = 'leave' | 'regularization' | 'profile_change';
+
+export interface TeamApprovalItem extends Record<string, unknown> {
+  id?: string | number;
+  status?: string;
+  reason?: string;
+  title?: string;
+  fieldCategory?: string;
+  employeeName?: string;
+  employee?: {
+    firstName?: string;
+    lastName?: string;
+    [key: string]: unknown;
+  };
+  requestKind?: TeamApprovalKind;
+}
+
+export interface OfflinePunchSyncItemResult {
+  offlineClientUuid: string;
+  status: 'synced' | 'duplicate' | 'rejected';
+  punchId?: string;
+  dedupeKey?: string;
+  punchType?: 'check_in' | 'check_out';
+  punchTime?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  syncedAt?: string;
+  code?: string;
+  reason?: string;
+  error?: string;
+}
+
+export interface OfflinePunchSyncV2Result {
+  total: number;
+  syncedCount: number;
+  duplicateCount: number;
+  rejectedCount: number;
+  results: OfflinePunchSyncItemResult[];
+}
+
+export interface MobilePushDeviceRegistrationPayload {
+  deviceId: string;
+  platform: 'ios' | 'android' | 'web';
+  pushToken: string;
+  appVersion?: string;
+  deviceName?: string;
+}
+
+export interface MobilePushDeviceRegistration {
+  id?: string;
+  tenantId?: string;
+  userId?: string;
+  deviceId: string;
+  platform: 'ios' | 'android' | 'web';
+  maskedPushToken?: string;
+  maskedToken?: string;
+  hasPushToken?: boolean;
+  appVersion?: string | null;
+  deviceName?: string | null;
+  registeredAt?: string;
+  updatedAt?: string;
+}
+
+export interface UnifiedMobileApprovalItem {
+  id: string;
+  tenantId?: string;
+  category?: string;
+  module?: string;
+  type?: string;
+  requestKind?: string;
+  title: string;
+  summary?: string;
+  description?: string | null;
+  requesterId?: string;
+  requesterName?: string;
+  requesterEmail?: string;
+  assignedApproverId?: string | null;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  priority?: string;
+  amount?: number | null;
+  currency?: string | null;
+  createdAt?: string;
+  decidedAt?: string | null;
+  decidedBy?: string | null;
+  decisionComment?: string | null;
+  comment?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface UnifiedMobileApprovalDecisionResult {
+  success?: boolean;
+  id?: string;
+  status?: string;
+  approval?: UnifiedMobileApprovalItem;
+  message?: string;
+}
+
+export interface MobileProjectSummary {
+  id: string;
+  name: string;
+  description?: string;
+  status?: string;
+  priority?: string;
+  color?: string;
+  section?: string;
+  isFavorite?: boolean;
+  isArchived?: boolean;
+  isDeleted?: boolean;
+  clientName?: string;
+  budget?: number;
+  healthStatus?: string;
+  progress?: number;
+  startDate?: string;
+  dueDate?: string;
+  taskCount?: number;
+  doneCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MobileProjectTask {
+  id: string;
+  projectId: string;
+  taskKey?: string;
+  title: string;
+  description?: string;
+  status: 'todo' | 'in_progress' | 'done' | string;
+  priority: 'low' | 'medium' | 'high' | 'critical' | string;
+  assignee?: string;
+  assignees?: {
+    userId?: string | null;
+    employeeId?: string | null;
+    name: string;
+    email?: string;
+    avatarUrl?: string | null;
+  }[];
+  progress?: number;
+  dueDate?: string;
+  storyPoints?: number;
+  estimatedHours?: number;
+  isFavorite?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MobileProjectDetail {
+  project: MobileProjectSummary | null;
+  tasks: MobileProjectTask[];
+  milestones: Record<string, unknown>[];
+  myAccessLevel?: string;
+}
+
+export interface CreateMobileProjectTaskPayload {
+  title: string;
+  description?: string;
+  status?: 'todo' | 'in_progress' | 'done' | string;
+  priority?: 'low' | 'medium' | 'high' | 'critical' | string;
+  dueDate?: string;
+  assignee?: string;
+}
+
+export interface UpdateMobileProjectTaskPayload {
+  title?: string;
+  description?: string;
+  status?: 'todo' | 'in_progress' | 'done' | string;
+  priority?: 'low' | 'medium' | 'high' | 'critical' | string;
+  dueDate?: string | null;
+  assignee?: string;
+  progress?: number;
+  forceComplete?: boolean;
+}
+
+export interface MobileSaleLineItem {
+  id?: string;
+  productId?: string;
+  name: string;
+  sku?: string;
+  unit?: string;
+  price: number;
+  qty: number;
+  quantity?: number;
+  taxRate?: number;
+  taxAmount?: number;
+  discount?: number;
+  subtotal?: number;
+}
+
+export interface MobileSaleRecord {
+  id: string;
+  receiptNo: string;
+  invoiceNo: string;
+  type?: string;
+  customer: string;
+  customerName: string;
+  customerId?: string | null;
+  warehouseName?: string;
+  cashier?: string;
+  date: string;
+  completedAt?: string;
+  subtotal: number;
+  discountAmt?: number;
+  totalTax?: number;
+  total: number;
+  amount?: number;
+  paidAmount: number;
+  paymentStatus: 'paid' | 'partial' | 'unpaid' | string;
+  paymentMode?: string;
+  notes?: string;
+  items: MobileSaleLineItem[];
+}
+
+export interface GetMobileSalesParams {
+  paymentStatus?: string;
+  type?: string;
+  search?: string;
+  startDate?: string;
+  endDate?: string;
+  customerId?: string;
+  warehouseId?: string;
+}
+
+export interface CreateMobileSalePayload {
+  customerName: string;
+  customer?: string;
+  customerId?: string;
+  type?: 'pos' | 'invoice' | string;
+  paymentStatus?: 'paid' | 'partial' | 'unpaid' | string;
+  paymentMode?: string;
+  paymentMethod?: string;
+  subtotal?: number;
+  discountAmt?: number;
+  total: number;
+  paidAmount?: number;
+  notes?: string;
+  items: {
+    id?: string;
+    productId?: string;
+    name: string;
+    qty: number;
+    quantity?: number;
+    price: number;
+    unitPrice?: number;
+    taxRate?: number;
+  }[];
+}
+
+export interface MobileCrmLead {
+  id: string;
+  name: string;
+  title: string;
+  contactName?: string;
+  company: string;
+  email: string;
+  phone: string;
+  value: number;
+  stage: string;
+  priority?: string;
+  source?: string;
+  notes?: string;
+  assignedTo?: string;
+  createdAt?: string;
+}
+
+export interface CreateMobileLeadPayload {
+  title: string;
+  contactName?: string;
+  name?: string;
+  company?: string;
+  email?: string;
+  phone?: string;
+  value?: number;
+  stage?: string;
+  priority?: 'low' | 'medium' | 'high' | string;
+  source?: string;
+  notes?: string;
+}
+
+export interface MobileTicketComment {
+  id: string;
+  ticketId?: string;
+  authorName: string;
+  message: string;
+  isStaff?: boolean;
+  createdAt?: string;
+}
+
+export interface MobileSupportTicket {
+  id: string;
+  ticketCode?: string;
+  subject: string;
+  category: string;
+  priority: 'low' | 'medium' | 'high' | 'urgent' | string;
+  description: string;
+  status: 'open' | 'in_progress' | 'resolved' | 'closed' | string;
+  assignedAgent?: string;
+  slaHours?: number;
+  resolutionNotes?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  resolvedAt?: string | null;
+  employee?: {
+    id?: string;
+    firstName?: string;
+    lastName?: string;
+    department?: { name?: string } | null;
+  } | null;
+  comments?: MobileTicketComment[];
+}
+
+export interface GetMobileTicketsParams {
+  status?: string;
+  priority?: string;
+  category?: string;
+  search?: string;
+}
+
+export interface CreateMobileTicketPayload {
+  subject: string;
+  category?: string;
+  priority?: 'low' | 'medium' | 'high' | 'urgent' | string;
+  description: string;
+  employeeId?: string;
+}
+
+function buildQueryString(params?: Record<string, string | undefined>): string {
+  if (!params) return '';
+  const pairs: string[] = [];
+  for (const [key, value] of Object.entries(params)) {
+    if (typeof value === 'string' && value.trim() && value.trim().toLowerCase() !== 'all') {
+      pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(value.trim())}`);
+    }
+  }
+  return pairs.length > 0 ? `?${pairs.join('&')}` : '';
 }
 
 function asArray<T>(res: unknown, keys: string[] = []): T[] {
@@ -330,22 +672,28 @@ export const hrmsApi = {
     });
   },
 
-  async getTeamApprovals() {
+  async getTeamApprovals(): Promise<TeamApprovalItem[]> {
     const res = await apiRequest<Record<string, unknown>>('/api/v1/me/team/approvals');
     const data = unwrapData<Record<string, unknown>>(res, {});
     if (data && typeof data === 'object' && !Array.isArray(data)) {
-      const leaves = Array.isArray(data.leaves)
-        ? (data.leaves as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: 'leave' }))
+      const leaves: TeamApprovalItem[] = Array.isArray(data.leaves)
+        ? (data.leaves as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: 'leave' as const }))
         : [];
-      const regularizations = Array.isArray(data.regularizations)
-        ? (data.regularizations as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: 'regularization' }))
+      const regularizations: TeamApprovalItem[] = Array.isArray(data.regularizations)
+        ? (data.regularizations as Record<string, unknown>[]).map((r) => ({
+            ...r,
+            requestKind: 'regularization' as const,
+          }))
         : [];
-      const changeRequests = Array.isArray(data.changeRequests)
-        ? (data.changeRequests as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: 'profile_change' }))
+      const changeRequests: TeamApprovalItem[] = Array.isArray(data.changeRequests)
+        ? (data.changeRequests as Record<string, unknown>[]).map((r) => ({
+            ...r,
+            requestKind: 'profile_change' as const,
+          }))
         : [];
       return [...leaves, ...regularizations, ...changeRequests];
     }
-    return asArray<Record<string, unknown>>(res, ['approvals', 'items', 'leaves']);
+    return asArray<TeamApprovalItem>(res, ['approvals', 'items', 'leaves']);
   },
 
   async actionTeamApproval(
@@ -468,6 +816,407 @@ export const hrmsApi = {
       method: 'POST',
       body: { question },
     });
+  },
+
+  // ── Mobile Super-App Core (RBAC Bootstrap, Sync V2, Push Vault, Unified Approvals) ──
+  async getMobileBootstrap(): Promise<MobileBootstrapManifest> {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/mobile/bootstrap');
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    const modules = Array.isArray(data.modules)
+      ? (data.modules as MobileSuperAppModuleDescriptor[])
+      : [];
+    const enabledModuleKeys = Array.isArray(data.enabledModuleKeys)
+      ? (data.enabledModuleKeys as MobileSuperAppModuleKey[])
+      : modules.filter((m) => m.enabled).map((m) => m.key);
+    const rawBranding =
+      data.branding && typeof data.branding === 'object'
+        ? (data.branding as Record<string, unknown>)
+        : {};
+    const rawOfflinePolicy =
+      data.offlinePolicy && typeof data.offlinePolicy === 'object'
+        ? (data.offlinePolicy as Record<string, unknown>)
+        : {};
+    const rawCounts =
+      data.counts && typeof data.counts === 'object'
+        ? (data.counts as Record<string, unknown>)
+        : {};
+
+    const resolvedName =
+      typeof rawBranding.tenantName === 'string'
+        ? rawBranding.tenantName
+        : typeof rawBranding.name === 'string'
+          ? rawBranding.name
+          : 'Master HRMS';
+
+    return {
+      tenantId: typeof data.tenantId === 'string' ? data.tenantId : '',
+      userId: typeof data.userId === 'string' ? data.userId : '',
+      generatedAt:
+        typeof data.generatedAt === 'string' ? data.generatedAt : new Date().toISOString(),
+      branding: {
+        tenantName: resolvedName,
+        name: resolvedName,
+        primaryColor:
+          typeof rawBranding.primaryColor === 'string' ? rawBranding.primaryColor : '#FF6B00',
+        timezone:
+          typeof rawBranding.timezone === 'string' ? rawBranding.timezone : 'Asia/Kolkata',
+        logoUrl: typeof rawBranding.logoUrl === 'string' ? rawBranding.logoUrl : null,
+      },
+      modules,
+      enabledModuleKeys,
+      offlinePolicy: {
+        maxQueueSize:
+          typeof rawOfflinePolicy.maxQueueSize === 'number'
+            ? rawOfflinePolicy.maxQueueSize
+            : 50,
+        requireGpsOnFieldVisit:
+          typeof rawOfflinePolicy.requireGpsOnFieldVisit === 'boolean'
+            ? rawOfflinePolicy.requireGpsOnFieldVisit
+            : true,
+      },
+      counts: {
+        pendingApprovals:
+          typeof rawCounts.pendingApprovals === 'number' ? rawCounts.pendingApprovals : 0,
+        registeredDevices:
+          typeof rawCounts.registeredDevices === 'number' ? rawCounts.registeredDevices : 0,
+      },
+    };
+  },
+
+  async syncOfflinePunchesV2(punches: OfflinePunchItem[]): Promise<OfflinePunchSyncV2Result> {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/mobile/sync-offline-punches', {
+      method: 'POST',
+      body: { punches },
+    });
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    const results = Array.isArray(data.results)
+      ? (data.results as OfflinePunchSyncItemResult[])
+      : [];
+    return {
+      total: typeof data.total === 'number' ? data.total : punches.length,
+      syncedCount: typeof data.syncedCount === 'number' ? data.syncedCount : 0,
+      duplicateCount: typeof data.duplicateCount === 'number' ? data.duplicateCount : 0,
+      rejectedCount: typeof data.rejectedCount === 'number' ? data.rejectedCount : 0,
+      results,
+    };
+  },
+
+  async registerMobilePushDevice(
+    payload: MobilePushDeviceRegistrationPayload
+  ): Promise<MobilePushDeviceRegistration> {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/mobile/push/register', {
+      method: 'POST',
+      body: payload,
+    });
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    const device =
+      data.device && typeof data.device === 'object'
+        ? (data.device as Record<string, unknown>)
+        : data;
+    const maskedPushToken =
+      typeof device.maskedPushToken === 'string'
+        ? device.maskedPushToken
+        : typeof device.maskedToken === 'string'
+          ? device.maskedToken
+          : undefined;
+    return {
+      id: typeof device.id === 'string' ? device.id : undefined,
+      tenantId: typeof device.tenantId === 'string' ? device.tenantId : undefined,
+      userId: typeof device.userId === 'string' ? device.userId : undefined,
+      deviceId: typeof device.deviceId === 'string' ? device.deviceId : payload.deviceId,
+      platform:
+        device.platform === 'ios' || device.platform === 'android' || device.platform === 'web'
+          ? device.platform
+          : payload.platform,
+      maskedPushToken,
+      maskedToken: maskedPushToken,
+      hasPushToken: typeof device.hasPushToken === 'boolean' ? device.hasPushToken : true,
+      appVersion:
+        typeof device.appVersion === 'string' ? device.appVersion : (payload.appVersion ?? null),
+      deviceName:
+        typeof device.deviceName === 'string' ? device.deviceName : (payload.deviceName ?? null),
+      registeredAt:
+        typeof device.registeredAt === 'string' ? device.registeredAt : undefined,
+      updatedAt: typeof device.updatedAt === 'string' ? device.updatedAt : undefined,
+    };
+  },
+
+  async listMobilePushDevices(): Promise<MobilePushDeviceRegistration[]> {
+    const res = await apiRequest<unknown>('/api/v1/mobile/push/devices');
+    return asArray<MobilePushDeviceRegistration>(res, ['devices', 'items']);
+  },
+
+  async unregisterMobilePushDevice(deviceId: string): Promise<Record<string, unknown>> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/mobile/push/${encodeURIComponent(deviceId)}`,
+      { method: 'DELETE' }
+    );
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getUnifiedMobileApprovals(params?: {
+    status?: string;
+  }): Promise<UnifiedMobileApprovalItem[]> {
+    const qs = buildQueryString(params ? { status: params.status } : undefined);
+    const res = await apiRequest<unknown>(`/api/v1/mobile/approvals/unified${qs}`);
+    return asArray<UnifiedMobileApprovalItem>(res, ['approvals', 'items']);
+  },
+
+  async decideUnifiedMobileApproval(
+    id: string,
+    decision: 'approved' | 'rejected',
+    comment?: string
+  ): Promise<UnifiedMobileApprovalDecisionResult> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/mobile/approvals/${encodeURIComponent(id)}/decision`,
+      {
+        method: 'POST',
+        body: comment ? { decision, comment } : { decision },
+      }
+    );
+    return unwrapData<UnifiedMobileApprovalDecisionResult>(res, {});
+  },
+
+  // ── WorkDo Super-App Vertical 2: Projects Management ───────────
+  async getMobileProjects(search?: string): Promise<MobileProjectSummary[]> {
+    const qs = buildQueryString(search ? { search } : undefined);
+    const res = await apiRequest<unknown>(`/api/projects/workspace${qs}`);
+    if (Array.isArray(res)) return res as MobileProjectSummary[];
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    if (Array.isArray(data)) return data as MobileProjectSummary[];
+
+    const combined: MobileProjectSummary[] = [];
+    const seen = new Set<string>();
+    const buckets = [
+      ...(Array.isArray(data.favorites) ? data.favorites : []),
+      ...(Array.isArray(data.allProjects) ? data.allProjects : []),
+      ...(Array.isArray(data.companyStuff) ? data.companyStuff : []),
+      ...(Array.isArray(data.projects) ? data.projects : []),
+    ] as MobileProjectSummary[];
+
+    for (const item of buckets) {
+      if (item && typeof item.id === 'string' && !seen.has(item.id)) {
+        seen.add(item.id);
+        combined.push(item);
+      }
+    }
+
+    if (combined.length > 0) return combined;
+    return asArray<MobileProjectSummary>(res, ['projects', 'allProjects', 'items']);
+  },
+
+  async getMobileProjectDetail(projectId: string): Promise<MobileProjectDetail> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/workspace-detail`
+    );
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    return {
+      project:
+        data.project && typeof data.project === 'object'
+          ? (data.project as MobileProjectSummary)
+          : null,
+      tasks: Array.isArray(data.tasks) ? (data.tasks as MobileProjectTask[]) : [],
+      milestones: Array.isArray(data.milestones)
+        ? (data.milestones as Record<string, unknown>[])
+        : [],
+      myAccessLevel:
+        typeof data.myAccessLevel === 'string' ? data.myAccessLevel : undefined,
+    };
+  },
+
+  async createMobileProjectTask(
+    projectId: string,
+    payload: CreateMobileProjectTaskPayload
+  ): Promise<MobileProjectTask> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/tasks`,
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
+    return unwrapData<MobileProjectTask>(res, {
+      id: '',
+      projectId,
+      title: payload.title,
+      status: payload.status || 'todo',
+      priority: payload.priority || 'medium',
+    });
+  },
+
+  async updateMobileProjectTask(
+    projectId: string,
+    taskId: string,
+    patch: UpdateMobileProjectTaskPayload
+  ): Promise<MobileProjectTask> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+      {
+        method: 'PUT',
+        body: patch,
+      }
+    );
+    return unwrapData<MobileProjectTask>(res, {
+      id: taskId,
+      projectId,
+      title: patch.title || '',
+      status: patch.status || 'todo',
+      priority: patch.priority || 'medium',
+    });
+  },
+
+  // ── WorkDo Super-App Vertical 3: Field Sales & Orders ──────────
+  async getMobileSales(params?: GetMobileSalesParams): Promise<MobileSaleRecord[]> {
+    const qs = buildQueryString(
+      params
+        ? {
+            paymentStatus: params.paymentStatus,
+            type: params.type,
+            search: params.search,
+            startDate: params.startDate,
+            endDate: params.endDate,
+            customerId: params.customerId,
+            warehouseId: params.warehouseId,
+          }
+        : undefined
+    );
+    const res = await apiRequest<unknown>(`/api/sales${qs}`);
+    return asArray<MobileSaleRecord>(res, ['sales', 'items']);
+  },
+
+  async createMobileSale(payload: CreateMobileSalePayload): Promise<Record<string, unknown>> {
+    const computedSubtotal =
+      payload.subtotal !== undefined
+        ? payload.subtotal
+        : payload.items.reduce((sum, item) => sum + item.price * item.qty, 0);
+    const res = await apiRequest<Record<string, unknown>>('/api/sales', {
+      method: 'POST',
+      body: {
+        ...payload,
+        customer: payload.customer || payload.customerName,
+        customerName: payload.customerName,
+        subtotal: computedSubtotal,
+        paidAmount:
+          payload.paidAmount !== undefined
+            ? payload.paidAmount
+            : payload.paymentStatus === 'unpaid'
+              ? 0
+              : payload.total,
+      },
+    });
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  // ── WorkDo Super-App Vertical 4: CRM Leads Pipeline ────────────
+  async getMobileLeads(): Promise<MobileCrmLead[]> {
+    const res = await apiRequest<unknown>('/api/crm/leads');
+    return asArray<MobileCrmLead>(res, ['leads', 'items']);
+  },
+
+  async createMobileLead(payload: CreateMobileLeadPayload): Promise<MobileCrmLead> {
+    const res = await apiRequest<Record<string, unknown>>('/api/crm/leads', {
+      method: 'POST',
+      body: {
+        ...payload,
+        name: payload.name || payload.contactName || payload.title,
+      },
+    });
+    return unwrapData<MobileCrmLead>(res, {
+      id: '',
+      name: payload.contactName || payload.title,
+      title: payload.title,
+      company: payload.company || '',
+      email: payload.email || '',
+      phone: payload.phone || '',
+      value: payload.value ?? 0,
+      stage: payload.stage || 'lead',
+    });
+  },
+
+  async updateMobileLeadStage(
+    leadId: string,
+    stage: string
+  ): Promise<Record<string, unknown>> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/crm/leads/${encodeURIComponent(leadId)}`,
+      {
+        method: 'PUT',
+        body: { stage },
+      }
+    );
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  // ── WorkDo Super-App Vertical 5: Support Tickets & Helpdesk ────
+  async getMobileTickets(params?: GetMobileTicketsParams): Promise<MobileSupportTicket[]> {
+    const qs = buildQueryString(
+      params
+        ? {
+            status: params.status,
+            priority: params.priority,
+            category: params.category,
+            search: params.search,
+          }
+        : undefined
+    );
+    const res = await apiRequest<unknown>(`/api/helpdesk/tickets${qs}`);
+    return asArray<MobileSupportTicket>(res, ['tickets', 'items']);
+  },
+
+  async createMobileTicket(
+    payload: CreateMobileTicketPayload
+  ): Promise<MobileSupportTicket> {
+    const res = await apiRequest<Record<string, unknown>>('/api/helpdesk/tickets', {
+      method: 'POST',
+      body: payload,
+    });
+    return unwrapData<MobileSupportTicket>(res, {
+      id: '',
+      subject: payload.subject,
+      category: payload.category || 'IT & Hardware',
+      priority: payload.priority || 'medium',
+      description: payload.description,
+      status: 'open',
+    });
+  },
+
+  async replyMobileTicket(
+    ticketId: string,
+    message: string
+  ): Promise<MobileTicketComment> {
+    const encodedId = encodeURIComponent(ticketId);
+    try {
+      const res = await apiRequest<Record<string, unknown>>(
+        `/api/helpdesk/tickets/${encodedId}/comments`,
+        {
+          method: 'POST',
+          body: { message },
+        }
+      );
+      return unwrapData<MobileTicketComment>(res, {
+        id: '',
+        ticketId,
+        authorName: 'You',
+        message,
+      });
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 404) {
+        const res = await apiRequest<Record<string, unknown>>(
+          `/api/helpdesk/tickets/${encodedId}/reply`,
+          {
+            method: 'POST',
+            body: { message },
+          }
+        );
+        return unwrapData<MobileTicketComment>(res, {
+          id: '',
+          ticketId,
+          authorName: 'You',
+          message,
+        });
+      }
+      throw err;
+    }
   },
 
   mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {

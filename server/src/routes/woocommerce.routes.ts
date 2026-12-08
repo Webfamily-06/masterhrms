@@ -1,4 +1,4 @@
-import { Router, Response } from "express";
+import { Router, Request, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import {
   getWooCommerceSettings,
@@ -10,13 +10,159 @@ import {
   syncWooCommerceOrders,
   getWooLogs,
   clearWooLogs,
+  addWooLog,
   SYNC_OPTIONS_META,
 } from "../services/woocommerce-sync.service";
+import {
+  CommerceWebhookError,
+  CommerceWebhookService,
+} from "../services/commerce-webhook.service";
+import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 import { prisma } from "../prisma";
 import { requireEntitlement } from "../middleware/entitlements";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 
 export const woocommerceRouter = Router();
+
+function extractHeader(req: Request, name: string): string {
+  const val = req.headers[name.toLowerCase()];
+  if (Array.isArray(val)) return String(val[0] || "").trim();
+  return typeof val === "string" ? val.trim() : "";
+}
+
+function extractRawBody(req: Request): Buffer {
+  if (Buffer.isBuffer((req as any).rawBody)) {
+    return (req as any).rawBody;
+  }
+  if (Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
+  return Buffer.from(
+    typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}),
+    "utf8"
+  );
+}
+
+function resolveWebhookTenantId(req: Request): string {
+  const candidate = String(
+    req.query.tenantId ||
+      extractHeader(req, "x-tenant-id") ||
+      (req as AuthRequest).user?.tenantId ||
+      ""
+  ).trim();
+  if (!candidate || candidate === "default") {
+    return "";
+  }
+  return candidate;
+}
+
+async function resolveWooCommerceWebhookSecret(
+  tenantId: string
+): Promise<{ secret: string; storeDomain?: string }> {
+  let rawSaved: Record<string, any> | null = null;
+  try {
+    const pageSlug = "tenant-" + tenantId + "-woocommerce-settings";
+    const page = await prisma.cmsPage.findUnique({ where: { slug: pageSlug } });
+    if (page && page.content && typeof page.content === "object") {
+      rawSaved = page.content as Record<string, any>;
+    }
+  } catch {
+    rawSaved = null;
+  }
+
+  let settings: Awaited<ReturnType<typeof getWooCommerceSettings>> | null = null;
+  try {
+    settings = await getWooCommerceSettings(tenantId);
+  } catch {
+    settings = null;
+  }
+
+  const secret = String(
+    rawSaved?.webhook_secret ||
+      rawSaved?.webhookSecret ||
+      settings?.sync_options?.webhook_secret ||
+      settings?.sync_options?.webhookSecret ||
+      settings?.consumer_secret ||
+      process.env.WOOCOMMERCE_WEBHOOK_SECRET ||
+      ""
+  ).trim();
+
+  const storeDomain = String(rawSaved?.store_url || settings?.store_url || "").trim() || undefined;
+  return { secret, storeDomain };
+}
+
+// -------------------------------------------------------------
+// INBOUND WOOCOMMERCE WEBHOOK (HMAC-SHA256 verified, unauthenticated ingress)
+// Mounted BEFORE requireAuth so external WooCommerce servers can deliver
+// cryptographically signed Base64 HMAC-SHA256 webhooks directly.
+// -------------------------------------------------------------
+woocommerceRouter.post("/webhooks/orders", async (req: Request, res: Response) => {
+  try {
+    const tenantId = resolveWebhookTenantId(req);
+    if (!tenantId) {
+      return res.status(400).json({
+        ok: false,
+        error: "Webhook request is missing tenantId routing context.",
+        code: "MISSING_TENANT_ROUTING",
+      });
+    }
+
+    const signatureHeader = extractHeader(req, "x-wc-webhook-signature");
+    const deliveryId =
+      extractHeader(req, "x-wc-webhook-delivery-id") ||
+      extractHeader(req, "x-wc-webhook-id");
+    const topic = extractHeader(req, "x-wc-webhook-topic") || "order.created";
+    const sourceHeader = extractHeader(req, "x-wc-webhook-source");
+
+    const rawBody = extractRawBody(req);
+    const parsedPayload =
+      req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)
+        ? (req.body as Record<string, unknown>)
+        : undefined;
+
+    const { secret, storeDomain } = await resolveWooCommerceWebhookSecret(tenantId);
+
+    const result = await CommerceWebhookService.ingestWebhookEvent({
+      provider: "woocommerce",
+      tenantId,
+      deliveryId,
+      topic,
+      rawBody,
+      signatureHeader,
+      webhookSecret: secret,
+      payload: parsedPayload,
+      storeDomain: sourceHeader || storeDomain,
+    });
+
+    addWooLog(
+      "webhook.orders",
+      result.duplicate ? "info" : "success",
+      result.duplicate
+        ? `Deduplicated replayed WooCommerce webhook (${result.deliveryId})`
+        : `Accepted signed WooCommerce webhook ${result.topic} (${result.event.orderNumber || result.event.externalId || result.deliveryId})`,
+      {
+        deliveryId: result.deliveryId,
+        topic: result.topic,
+        duplicate: result.duplicate,
+        externalId: result.event.externalId,
+      }
+    );
+
+    return res.status(200).json({ ok: true, ...result });
+  } catch (err: any) {
+    if (err instanceof CommerceWebhookError) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.message,
+        code: err.code,
+      });
+    }
+    return res.status(500).json({
+      ok: false,
+      error: err?.message || "Failed to process WooCommerce webhook",
+    });
+  }
+});
 
 // Enforce authentication, tenant context, and WooCommerce Sync entitlement
 woocommerceRouter.use(requireAuth, resolveTenantContext, requireEntitlement("woocommerce-sync"));
@@ -53,13 +199,41 @@ woocommerceRouter.post("/settings", requireAuth, async (req: AuthRequest, res: R
   try {
     const tenantId = getTenantId(req, res);
     if (!tenantId) return;
-    const updated = await saveWooCommerceSettings(tenantId, req.body);
+
+    const payload: Record<string, any> = { ...(req.body || {}) };
+    const hasStoreUrl =
+      payload.store_url !== undefined || payload.storeUrl !== undefined;
+
+    if (hasStoreUrl) {
+      const rawStoreUrl =
+        payload.store_url !== undefined ? payload.store_url : payload.storeUrl;
+      const validated = await CommerceWebhookService.validateStoreUrl(
+        String(rawStoreUrl ?? ""),
+        { provider: "woocommerce" }
+      );
+      payload.store_url = validated.normalizedUrl;
+      delete payload.storeUrl;
+    }
+
+    if (payload.webhookSecret !== undefined && payload.webhook_secret === undefined) {
+      payload.webhook_secret = String(payload.webhookSecret).trim();
+      delete payload.webhookSecret;
+    }
+
+    const updated = await saveWooCommerceSettings(tenantId, payload);
     res.json({
       ok: true,
       message: "WooCommerce settings successfully updated",
       settings: updated,
     });
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.message,
+        code: err.code,
+      });
+    }
     res.status(500).json({ ok: false, error: err.message });
   }
 });
@@ -69,9 +243,39 @@ woocommerceRouter.post("/test-connection", requireAuth, async (req: AuthRequest,
   try {
     const tenantId = getTenantId(req, res);
     if (!tenantId) return;
-    const result = await testWooCommerceConnection(tenantId, req.body);
+
+    const payload: Record<string, any> = { ...(req.body || {}) };
+    const hasStoreUrl =
+      payload.store_url !== undefined || payload.storeUrl !== undefined;
+
+    if (hasStoreUrl) {
+      const rawStoreUrl =
+        payload.store_url !== undefined ? payload.store_url : payload.storeUrl;
+      const validated = await CommerceWebhookService.validateStoreUrl(
+        String(rawStoreUrl ?? ""),
+        { provider: "woocommerce" }
+      );
+      payload.store_url = validated.normalizedUrl;
+      delete payload.storeUrl;
+    } else {
+      const saved = await getWooCommerceSettings(tenantId);
+      if (saved.store_url) {
+        await CommerceWebhookService.validateStoreUrl(saved.store_url, {
+          provider: "woocommerce",
+        });
+      }
+    }
+
+    const result = await testWooCommerceConnection(tenantId, payload);
     res.json(result);
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.message,
+        code: err.code,
+      });
+    }
     res.status(500).json({ ok: false, error: err.message });
   }
 });
@@ -255,5 +459,21 @@ woocommerceRouter.post("/reset-sync", requireAuth, async (req: AuthRequest, res:
     res.json({ ok: true, message: "WooCommerce sync cache and status reset" });
   } catch (err: any) {
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// GET /api/woocommerce/webhooks/logs
+woocommerceRouter.get("/webhooks/logs", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = getTenantId(req, res);
+    if (!tenantId) return;
+    const rawLimit = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
+    const logs = await CommerceWebhookService.listDeliveryLogs(tenantId, "woocommerce", rawLimit);
+    res.json({ ok: true, provider: "woocommerce", count: logs.length, logs });
+  } catch (err: any) {
+    if (err instanceof CommerceWebhookError) {
+      return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+    }
+    res.status(500).json({ ok: false, error: err.message || "Failed to load webhook delivery logs" });
   }
 });

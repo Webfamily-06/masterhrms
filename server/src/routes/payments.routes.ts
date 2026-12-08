@@ -1,4 +1,4 @@
-import { Router, Request, Response } from "express";
+import { Router, Request, Response, NextFunction } from "express";
 import crypto from "crypto";
 import { prisma, rawPrisma } from "../prisma";
 const db = rawPrisma || prisma;
@@ -9,6 +9,20 @@ import { requireEntitlement } from "../middleware/entitlements";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { SettingsService } from "../services/settings/settings.service";
 import { resolveBranding } from "../services/branding/branding-resolver.service";
+import {
+  PAYMENT_GATEWAY_CATALOG,
+  PaymentOrchestratorError,
+  PaymentOrchestratorService,
+  SsrfGuardError,
+  getGatewayDefinition,
+  type PaymentConfigScope,
+  type PaymentGatewayMode,
+} from "../services/payment-orchestrator.service";
+import {
+  isSuperAdminUser,
+  isTenantAdminRole,
+  isWorkspaceAdminUser,
+} from "../lib/super-audit";
 
 export const paymentsRouter = Router();
 
@@ -46,6 +60,170 @@ async function resolveTenantGatewayDefaults(tenantId: string) {
     ),
   };
 }
+
+function requirePaymentOrchestratorAdmin(req: AuthRequest, res: Response, next: NextFunction) {
+  if (!req.user) {
+    return res.status(401).json({ success: false, error: "Unauthorized" });
+  }
+  if (isSuperAdminUser(req) || isWorkspaceAdminUser(req) || isTenantAdminRole(req.user.roles)) {
+    return next();
+  }
+  return res.status(403).json({
+    success: false,
+    error: "Forbidden: Workspace administrator permissions are required to manage payment gateways.",
+    code: "PAYMENT_ADMIN_REQUIRED",
+  });
+}
+
+function handleOrchestratorError(res: Response, err: unknown, fallbackMessage: string) {
+  if (err instanceof SsrfGuardError) {
+    return res.status(err.statusCode).json({
+      success: false,
+      error: err.message,
+      code: err.code,
+    });
+  }
+  if (err instanceof PaymentOrchestratorError) {
+    return res.status(err.statusCode).json({
+      success: false,
+      error: err.message,
+      code: err.code,
+      ...(err.details ? { details: err.details } : {}),
+    });
+  }
+  const anyErr = err as any;
+  const status =
+    typeof anyErr?.statusCode === "number"
+      ? anyErr.statusCode
+      : typeof anyErr?.status === "number"
+      ? anyErr.status
+      : 500;
+  return res.status(status).json({
+    success: false,
+    error: anyErr?.message || fallbackMessage,
+    code: anyErr?.code || "PAYMENT_ORCHESTRATOR_ERROR",
+  });
+}
+
+function extractHeaderString(req: Request, headerName: string): string {
+  const raw = req.headers[headerName.toLowerCase()];
+  if (Array.isArray(raw)) return String(raw[0] || "").trim();
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
+function extractWebhookSignature(req: Request, gatewayId: string): string {
+  const gateway = getGatewayDefinition(gatewayId);
+  const candidateHeaders = [
+    ...(gateway ? [gateway.webhookSignatureHeader] : []),
+    "x-webhook-signature",
+    "x-signature",
+    "x-hmac-signature",
+    "x-razorpay-signature",
+    "x-paystack-signature",
+    "x-adyen-hmac-signature",
+    "btcpay-sig",
+    "cko-signature",
+    "monnify-signature",
+    "hmac",
+    "signature",
+    "verif-hash",
+    "hashstring",
+    "x-token",
+    "x-verify",
+    "webhook-signature",
+  ];
+  for (const name of candidateHeaders) {
+    const val = extractHeaderString(req, name);
+    if (val) return val;
+  }
+  return "";
+}
+
+// -------------------------------------------------------------
+// ORCHESTRATOR INBOUND WEBHOOK (HMAC-verified, unauthenticated ingress)
+// Mounted before JWT auth middleware so external payment providers can
+// deliver cryptographically signed webhooks directly.
+// -------------------------------------------------------------
+paymentsRouter.post("/orchestrator/webhook/:gatewayId", async (req: Request, res: Response) => {
+  try {
+    const gatewayId = String(req.params.gatewayId || "").trim().toLowerCase();
+    const rawScope = String(
+      req.query.scope || extractHeaderString(req, "x-payment-scope") || "TENANT"
+    )
+      .trim()
+      .toUpperCase();
+    const scope: PaymentConfigScope = rawScope === "PLATFORM" ? "PLATFORM" : "TENANT";
+
+    const parsedBody =
+      req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)
+        ? (req.body as Record<string, any>)
+        : undefined;
+
+    const rawBody: Buffer = Buffer.isBuffer((req as any).rawBody)
+      ? (req as any).rawBody
+      : Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(
+          typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}),
+          "utf8"
+        );
+
+    const tenantIdCandidate =
+      scope === "PLATFORM"
+        ? "platform"
+        : String(
+            req.query.tenantId ||
+              extractHeaderString(req, "x-tenant-id") ||
+              parsedBody?.tenantId ||
+              parsedBody?.metadata?.tenantId ||
+              parsedBody?.data?.metadata?.tenantId ||
+              parsedBody?.payload?.payment?.entity?.notes?.tenantId ||
+              parsedBody?.payload?.order?.entity?.notes?.tenantId ||
+              ""
+          ).trim();
+
+    if (!tenantIdCandidate) {
+      return res.status(400).json({
+        success: false,
+        error: "Webhook request is missing tenantId routing context.",
+        code: "MISSING_TENANT_ROUTING",
+      });
+    }
+
+    const signature = extractWebhookSignature(req, gatewayId);
+    const idempotencyKey =
+      extractHeaderString(req, "x-idempotency-key") ||
+      extractHeaderString(req, "idempotency-key") ||
+      extractHeaderString(req, "x-webhook-id") ||
+      extractHeaderString(req, "x-delivery-id") ||
+      undefined;
+
+    const rawMode = String(req.query.mode || extractHeaderString(req, "x-payment-mode") || "")
+      .trim()
+      .toLowerCase();
+    const mode: PaymentGatewayMode | undefined =
+      rawMode === "sandbox" || rawMode === "live" ? rawMode : undefined;
+
+    const result = await PaymentOrchestratorService.processInboundWebhook({
+      tenantId: tenantIdCandidate,
+      scope,
+      gatewayId,
+      rawBody,
+      signature,
+      parsedPayload: parsedBody,
+      idempotencyKey,
+      mode,
+    });
+
+    return res.status(200).json({
+      success: true,
+      ...result,
+      data: result,
+    });
+  } catch (err) {
+    return handleOrchestratorError(res, err, "Failed to process payment gateway webhook");
+  }
+});
 
 // Enforce authentication, tenant context, and Razorpay Gateway entitlement
 paymentsRouter.use(requireAuth, resolveTenantContext, requireEntitlement("razorpay-gateway"));
@@ -626,6 +804,262 @@ paymentsRouter.get("/razorpay/transactions", requireAuth, async (req: AuthReques
     return res.status(500).json({ error: err.message || "Failed to fetch transactions" });
   }
 });
+
+// =============================================================
+// UNIFIED 60-GATEWAY PAYMENT & DISBURSEMENT ORCHESTRATOR ROUTES
+// =============================================================
+
+// -------------------------------------------------------------
+// 7. GET /api/payments/orchestrator/gateways
+// Lists all 60 regional gateways merged with masked config status.
+// -------------------------------------------------------------
+paymentsRouter.get("/orchestrator/gateways", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawScope = String(req.query.scope || "TENANT").trim().toUpperCase();
+    const scope: PaymentConfigScope = rawScope === "PLATFORM" ? "PLATFORM" : "TENANT";
+
+    if (scope === "PLATFORM" && !isSuperAdminUser(req)) {
+      return res.status(403).json({
+        success: false,
+        error: "Forbidden: Super Admin permissions required to view platform payment gateway configs.",
+        code: "SUPER_ADMIN_REQUIRED",
+      });
+    }
+
+    const tenantId = scope === "PLATFORM" ? null : req.user!.tenantId!;
+    const gateways = await PaymentOrchestratorService.listGatewaysForScope({
+      scope,
+      tenantId,
+      region: typeof req.query.region === "string" ? req.query.region : undefined,
+      currency: typeof req.query.currency === "string" ? req.query.currency : undefined,
+      flow: typeof req.query.flow === "string" ? req.query.flow : undefined,
+      search: typeof req.query.search === "string" ? req.query.search : undefined,
+    });
+
+    const regions = PaymentOrchestratorService.getRegionSummary();
+    return res.json({
+      success: true,
+      scope,
+      total: gateways.length,
+      catalogTotal: PAYMENT_GATEWAY_CATALOG.length,
+      regions,
+      gateways,
+      data: {
+        scope,
+        total: gateways.length,
+        catalogTotal: PAYMENT_GATEWAY_CATALOG.length,
+        regions,
+        gateways,
+      },
+    });
+  } catch (err) {
+    return handleOrchestratorError(res, err, "Failed to list payment gateways");
+  }
+});
+
+// -------------------------------------------------------------
+// 8. GET /api/payments/orchestrator/config/:gatewayId
+// Returns masked configuration for a single gateway.
+// -------------------------------------------------------------
+paymentsRouter.get(
+  "/orchestrator/config/:gatewayId",
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const rawScope = String(req.query.scope || "TENANT").trim().toUpperCase();
+      const scope: PaymentConfigScope = rawScope === "PLATFORM" ? "PLATFORM" : "TENANT";
+      if (scope === "PLATFORM" && !isSuperAdminUser(req)) {
+        return res.status(403).json({
+          success: false,
+          error: "Forbidden: Super Admin permissions required to view platform gateway configuration.",
+          code: "SUPER_ADMIN_REQUIRED",
+        });
+      }
+
+      const tenantId = scope === "PLATFORM" ? null : req.user!.tenantId!;
+      const config = await PaymentOrchestratorService.getGatewayConfig({
+        scope,
+        tenantId,
+        gatewayId: req.params.gatewayId,
+      });
+
+      return res.json({
+        success: true,
+        config,
+        data: config,
+      });
+    } catch (err) {
+      return handleOrchestratorError(res, err, "Failed to load payment gateway configuration");
+    }
+  }
+);
+
+// -------------------------------------------------------------
+// 9. PUT /api/payments/orchestrator/config/:gatewayId
+// Admin-gated: validates SSRF custom URLs & encrypts secrets via Vault.
+// -------------------------------------------------------------
+paymentsRouter.put(
+  "/orchestrator/config/:gatewayId",
+  requireAuth,
+  requirePaymentOrchestratorAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const body = req.body || {};
+      const rawScope = String(body.scope || req.query.scope || "TENANT")
+        .trim()
+        .toUpperCase();
+      const scope: PaymentConfigScope = rawScope === "PLATFORM" ? "PLATFORM" : "TENANT";
+
+      if (scope === "PLATFORM" && !isSuperAdminUser(req)) {
+        return res.status(403).json({
+          success: false,
+          error: "Forbidden: Super Admin permissions required to configure platform payment gateways.",
+          code: "SUPER_ADMIN_REQUIRED",
+        });
+      }
+
+      const tenantId = scope === "PLATFORM" ? null : req.user!.tenantId!;
+      const credentials =
+        body.credentials && typeof body.credentials === "object"
+          ? body.credentials
+          : body.config && typeof body.config === "object"
+          ? body.config
+          : {};
+
+      const config = await PaymentOrchestratorService.saveGatewayConfig({
+        scope,
+        tenantId,
+        gatewayId: req.params.gatewayId,
+        mode: body.mode,
+        enabled: body.enabled !== undefined ? Boolean(body.enabled) : undefined,
+        defaultCurrency: body.defaultCurrency,
+        credentials,
+        clearSecrets: body.clearSecrets === true,
+        updatedBy: req.user?.userId,
+      });
+
+      return res.json({
+        success: true,
+        message: "Payment gateway configuration saved securely with AES-256-GCM vault encryption.",
+        config,
+        data: config,
+      });
+    } catch (err) {
+      return handleOrchestratorError(res, err, "Failed to save payment gateway configuration");
+    }
+  }
+);
+
+// -------------------------------------------------------------
+// 10. POST /api/payments/orchestrator/checkout
+// Creates an idempotent checkout intent with ISO-4217 Decimal.js precision.
+// -------------------------------------------------------------
+paymentsRouter.post("/orchestrator/checkout", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const body = req.body || {};
+    const headerIdempotencyKey =
+      extractHeaderString(req, "idempotency-key") ||
+      extractHeaderString(req, "x-idempotency-key") ||
+      undefined;
+
+    const intent = await PaymentOrchestratorService.createCheckoutIntent({
+      tenantId,
+      scope: body.scope === "PLATFORM" && isSuperAdminUser(req) ? "PLATFORM" : "TENANT",
+      gatewayId: body.gatewayId,
+      amount: body.amount,
+      currency: body.currency,
+      flow: body.flow,
+      referenceId: body.referenceId,
+      idempotencyKey: body.idempotencyKey || headerIdempotencyKey,
+      customerEmail: body.customerEmail,
+      customerName: body.customerName,
+      description: body.description,
+      returnUrl: body.returnUrl,
+      cancelUrl: body.cancelUrl,
+      callbackUrl: body.callbackUrl,
+      simulate: body.simulate === true,
+      roundCinetPayXof: body.roundCinetPayXof === true,
+      metadata: body.metadata && typeof body.metadata === "object" ? body.metadata : undefined,
+    });
+
+    return res.status(intent.idempotentReplay ? 200 : 201).json({
+      success: true,
+      intent,
+      data: intent,
+    });
+  } catch (err) {
+    return handleOrchestratorError(res, err, "Failed to create checkout intent");
+  }
+});
+
+// -------------------------------------------------------------
+// 11. POST /api/payments/orchestrator/refunds
+// Admin-gated idempotent full/partial refund execution.
+// -------------------------------------------------------------
+paymentsRouter.post(
+  "/orchestrator/refunds",
+  requireAuth,
+  requirePaymentOrchestratorAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const body = req.body || {};
+      const headerIdempotencyKey =
+        extractHeaderString(req, "idempotency-key") ||
+        extractHeaderString(req, "x-idempotency-key") ||
+        undefined;
+
+      const result = await PaymentOrchestratorService.createRefund({
+        tenantId,
+        transactionId: body.transactionId,
+        amount: body.amount,
+        reason: body.reason,
+        idempotencyKey: body.idempotencyKey || headerIdempotencyKey,
+        requestedBy: req.user?.userId,
+      });
+
+      return res.status(result.duplicate ? 200 : 201).json({
+        success: true,
+        ...result,
+        data: result,
+      });
+    } catch (err) {
+      return handleOrchestratorError(res, err, "Failed to process payment refund");
+    }
+  }
+);
+
+// -------------------------------------------------------------
+// 12. GET /api/payments/orchestrator/transactions
+// Lists orchestrated transactions with per-currency Decimal.js totals.
+// -------------------------------------------------------------
+paymentsRouter.get(
+  "/orchestrator/transactions",
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const result = await PaymentOrchestratorService.listTransactions(tenantId, {
+        gatewayId: typeof req.query.gatewayId === "string" ? req.query.gatewayId : undefined,
+        region: typeof req.query.region === "string" ? req.query.region : undefined,
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        flow: typeof req.query.flow === "string" ? req.query.flow : undefined,
+        currency: typeof req.query.currency === "string" ? req.query.currency : undefined,
+        mode: typeof req.query.mode === "string" ? req.query.mode : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : undefined,
+      });
+
+      return res.json({
+        success: true,
+        ...result,
+        data: result,
+      });
+    } catch (err) {
+      return handleOrchestratorError(res, err, "Failed to list payment orchestrator transactions");
+    }
+  }
+);
 
 // Mounted before the JSON parser in index.ts, preserving the signed bytes.
 export async function razorpayWebhookHandler(req: Request, res: Response) {

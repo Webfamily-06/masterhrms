@@ -17,6 +17,7 @@ export const STORAGE_KEYS = {
   THEME_MODE: 'mhrms_theme_mode',
   OFFLINE_PUNCH_QUEUE: 'mhrms_offline_punch_queue',
   DASHBOARD_CACHE: 'mhrms_dashboard_cache',
+  MOBILE_BOOTSTRAP: 'mhrms_mobile_bootstrap',
 } as const;
 
 export async function setSecureItem(key: string, value: string): Promise<void> {

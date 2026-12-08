@@ -1,5 +1,5 @@
 'use client';
-import {  createFileRoute  } from "@/src/lib/router-compat";
+import { createFileRoute } from "@/src/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useMemo } from "react";
 import { api } from "@/lib/api";
@@ -65,9 +65,16 @@ import {
   MapPin,
   MessageSquare,
   Receipt,
+  ShieldCheck,
+  ShieldAlert,
+  ClipboardCheck,
+  FileQuestion,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
-import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 
 
 
@@ -105,6 +112,77 @@ function TrainingPage() {
   const [selectedCertificate, setSelectedCertificate] = useState<any>(null);
   const [isUpdateProgressOpen, setIsUpdateProgressOpen] = useState(false);
   const [enrollmentToUpdate, setEnrollmentToUpdate] = useState<any>(null);
+
+  // LMS Bridge (Assessments, Server-Graded Exams & Verifiable Certificates)
+  const [isVerifyCertOpen, setIsVerifyCertOpen] = useState(false);
+  const [verifyCodeInput, setVerifyCodeInput] = useState("");
+  const [certVerificationResult, setCertVerificationResult] = useState<any>(null);
+
+  const [assessmentBuilderCourse, setAssessmentBuilderCourse] = useState<any>(null);
+  const [assessmentForm, setAssessmentForm] = useState<{
+    title: string;
+    maxAttempts: string;
+    passingScoreOverride: string;
+    questions: Array<{
+      id: string;
+      prompt: string;
+      options: string[];
+      correctIndex: number;
+      points: number;
+    }>;
+  }>({
+    title: "",
+    maxAttempts: "3",
+    passingScoreOverride: "",
+    questions: [
+      {
+        id: "q-1",
+        prompt: "",
+        options: ["", "", "", ""],
+        correctIndex: 0,
+        points: 1,
+      },
+    ],
+  });
+  const [isLoadingAssessmentEditor, setIsLoadingAssessmentEditor] = useState(false);
+
+  const [examCourse, setExamCourse] = useState<any>(null);
+  const [examEnrollmentId, setExamEnrollmentId] = useState<string>("");
+  const [examData, setExamData] = useState<any>(null);
+  const [examAnswers, setExamAnswers] = useState<Record<string, number>>({});
+  const [examResult, setExamResult] = useState<any>(null);
+  const [examError, setExamError] = useState<string | null>(null);
+  const [isLoadingExam, setIsLoadingExam] = useState(false);
+
+  const isLmsAdmin = useMemo(() => {
+    const roles = (profile?.roles || []).map((r) => String(r).toLowerCase().trim());
+    const wsRole = String(profile?.workspaceRole?.name || "").toLowerCase().trim();
+    const allowed = [
+      "super_admin",
+      "tenant_admin",
+      "workspace_admin",
+      "admin",
+      "owner",
+      "hr_admin",
+      "hr_manager",
+      "hr",
+      "manager",
+      "instructor",
+      "trainer",
+    ];
+    const allowedWs = [
+      "workspace admin",
+      "tenant admin",
+      "hr admin",
+      "hr manager",
+      "administrator",
+      "super admin",
+      "owner",
+      "instructor",
+      "trainer",
+    ];
+    return roles.some((r) => allowed.includes(r)) || allowedWs.includes(wsRole);
+  }, [profile]);
 
   // ─── FORMS ──────────────────────────────────────────────────
   const [sessionForm, setSessionForm] = useState({
@@ -333,6 +411,38 @@ function TrainingPage() {
     },
   });
 
+  // 11. Unified LMS Dashboard Telemetry (/api/lms/dashboard)
+  const { data: lmsDashboard, isLoading: isLmsDashboardLoading } = useQuery({
+    queryKey: ["lms-dashboard", tenantId],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/lms/dashboard");
+        return res?.data || res || {};
+      } catch {
+        return {};
+      }
+    },
+  });
+
+  // 12. LMS Courses Catalog with Enrollment & Assessment Metadata (/api/lms/courses)
+  const { data: lmsCourses = [], isLoading: isLmsCoursesLoading } = useQuery({
+    queryKey: ["lms-courses", tenantId, searchQuery],
+    queryFn: async () => {
+      try {
+        const url = searchQuery
+          ? `/lms/courses?search=${encodeURIComponent(searchQuery)}`
+          : "/lms/courses";
+        const res: any = await api.get(url);
+        const unwrapped = res?.data || res || {};
+        if (Array.isArray(unwrapped)) return unwrapped;
+        if (Array.isArray(unwrapped.courses)) return unwrapped.courses;
+        return Array.isArray(res?.courses) ? res.courses : [];
+      } catch {
+        return [];
+      }
+    },
+  });
+
   // ─── MUTATIONS ──────────────────────────────────────────────
   // Sessions
   const sessionMutation = useMutation({
@@ -485,6 +595,8 @@ function TrainingPage() {
     onSuccess: () => {
       toast.success("Course published");
       qc.invalidateQueries({ queryKey: ["training-courses"] });
+      qc.invalidateQueries({ queryKey: ["lms-courses"] });
+      qc.invalidateQueries({ queryKey: ["lms-dashboard"] });
       setIsAddCourseOpen(false);
     },
     onError: (e: any) => toast.error(e.message || "Failed to create course"),
@@ -495,6 +607,8 @@ function TrainingPage() {
     onSuccess: (res: any) => {
       toast.success(res.message || "Staff enrolled successfully!");
       qc.invalidateQueries({ queryKey: ["training-enrollments"] });
+      qc.invalidateQueries({ queryKey: ["lms-courses"] });
+      qc.invalidateQueries({ queryKey: ["lms-dashboard"] });
       setIsEnrollOpen(false);
     },
     onError: (e: any) => toast.error(e.message || "Failed to enroll staff"),
@@ -505,10 +619,152 @@ function TrainingPage() {
     onSuccess: (res: any) => {
       toast.success(res.message || "Learning progress updated!");
       qc.invalidateQueries({ queryKey: ["training-enrollments"] });
+      qc.invalidateQueries({ queryKey: ["lms-dashboard"] });
       setIsUpdateProgressOpen(false);
     },
     onError: (e: any) => toast.error(e.message || "Failed to update progress"),
   });
+
+  // LMS Bridge Mutations & Handlers (Assessment Builder, Server-Graded Exam, HMAC Certificate Verifier)
+  const saveAssessmentMut = useMutation({
+    mutationFn: async ({ courseId, payload }: { courseId: string; payload: any }) =>
+      api.put(`/lms/courses/${courseId}/assessment`, payload),
+    onSuccess: () => {
+      toast.success("Course assessment saved successfully");
+      qc.invalidateQueries({ queryKey: ["lms-courses"] });
+      qc.invalidateQueries({ queryKey: ["lms-dashboard"] });
+      setAssessmentBuilderCourse(null);
+    },
+    onError: (e: any) => toast.error(e.message || "Failed to save course assessment"),
+  });
+
+  const submitExamMut = useMutation({
+    mutationFn: async ({ enrollmentId, answers }: { enrollmentId: string; answers: Record<string, number> }) =>
+      api.post(`/lms/enrollments/${enrollmentId}/submit-exam`, { answers }),
+    onSuccess: (res: any) => {
+      const graded = res?.data || res || {};
+      setExamResult(graded);
+      setExamError(null);
+      qc.invalidateQueries({ queryKey: ["training-enrollments"] });
+      qc.invalidateQueries({ queryKey: ["lms-dashboard"] });
+      qc.invalidateQueries({ queryKey: ["lms-courses"] });
+      if (graded.passed) {
+        toast.success(`Assessment passed (${graded.scorePercent}%). Certificate issued!`);
+      } else {
+        toast.warning(`Score: ${graded.scorePercent}%. ${graded.attemptsRemaining ?? 0} attempt(s) remaining.`);
+      }
+    },
+    onError: (e: any) => {
+      setExamError(e.message || "Exam submission failed");
+      toast.error(e.message || "Exam submission failed");
+    },
+  });
+
+  const verifyCertMut = useMutation({
+    mutationFn: async (code: string) => {
+      const cleaned = code.trim();
+      if (!cleaned) {
+        throw new Error("Enter a certificate verification code first.");
+      }
+      return api.get(`/lms/certificates/verify/${encodeURIComponent(cleaned)}`);
+    },
+    onSuccess: (res: any) => {
+      const unwrapped = res?.data || res || {};
+      setCertVerificationResult(unwrapped);
+    },
+    onError: (err: any) => {
+      const details = err?.details || {};
+      setCertVerificationResult({
+        valid: false,
+        code: verifyCodeInput.trim().toUpperCase(),
+        reason: details?.reason || "VERIFICATION_FAILED",
+        message: err?.message || "Certificate code could not be verified.",
+      });
+    },
+  });
+
+  const openAssessmentBuilder = async (course: any) => {
+    setAssessmentBuilderCourse(course);
+    setIsLoadingAssessmentEditor(true);
+    try {
+      const res: any = await api.get(`/lms/courses/${course.id}/assessment`);
+      const data = res?.data || res?.assessment || res || {};
+      if (data?.configured && Array.isArray(data.questions) && data.questions.length > 0) {
+        setAssessmentForm({
+          title: data.title || `${course.title} Assessment`,
+          maxAttempts: String(data.maxAttempts ?? 3),
+          passingScoreOverride:
+            data.passingScoreOverride !== null && data.passingScoreOverride !== undefined
+              ? String(data.passingScoreOverride)
+              : "",
+          questions: data.questions.map((q: any, idx: number) => ({
+            id: q.id || `q-${idx + 1}`,
+            prompt: q.prompt || "",
+            options: Array.isArray(q.options) && q.options.length >= 2 ? q.options : ["", ""],
+            correctIndex: typeof q.correctIndex === "number" ? q.correctIndex : 0,
+            points: typeof q.points === "number" && q.points > 0 ? q.points : 1,
+          })),
+        });
+      } else {
+        setAssessmentForm({
+          title: `${course.title} Final Exam`,
+          maxAttempts: "3",
+          passingScoreOverride: "",
+          questions: [
+            {
+              id: "q-1",
+              prompt: "",
+              options: ["", "", "", ""],
+              correctIndex: 0,
+              points: 1,
+            },
+          ],
+        });
+      }
+    } catch (e: any) {
+      toast.error(e.message || "Failed to load assessment configuration");
+    } finally {
+      setIsLoadingAssessmentEditor(false);
+    }
+  };
+
+  const openExamRunner = async (course: any) => {
+    setExamCourse(course);
+    setExamAnswers({});
+    setExamResult(null);
+    setExamError(null);
+    setExamData(null);
+    const matchingEnrollments = enrollments.filter((e: any) => e.courseId === course.id);
+    setExamEnrollmentId(matchingEnrollments[0]?.id || "");
+    setIsLoadingExam(true);
+    try {
+      const res: any = await api.get(`/lms/courses/${course.id}/assessment?mode=learner`);
+      const data = res?.data || res?.assessment || res || {};
+      setExamData(data);
+    } catch (e: any) {
+      setExamError(e.message || "Failed to load course assessment");
+    } finally {
+      setIsLoadingExam(false);
+    }
+  };
+
+  const openCertVerifierWithCode = (code = "") => {
+    setVerifyCodeInput(code);
+    setCertVerificationResult(null);
+    setIsVerifyCertOpen(true);
+    if (code.trim()) {
+      verifyCertMut.mutate(code.trim());
+    }
+  };
+
+  const certifiedEnrollments = useMemo(() => {
+    return enrollments.filter((enr: any) => Boolean(enr.certificateId));
+  }, [enrollments]);
+
+  const examMatchingEnrollments = useMemo(() => {
+    if (!examCourse) return [];
+    return enrollments.filter((enr: any) => enr.courseId === examCourse.id);
+  }, [enrollments, examCourse]);
 
   // ─── FILTERED DATA ──────────────────────────────────────────
   const filteredSessions = useMemo(() => {
@@ -549,138 +805,143 @@ function TrainingPage() {
   }, [trainingTypes, searchQuery, selectedBranchFilter]);
 
   return (
-    <div className="space-y-6 max-w-full pb-12">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-black tracking-tight"> Training Academy & Learning LMS
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Plan, monitor, and coordinate training programs, internal/external trainers, session tasks, and accounting expense tracking.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {activeTab === "sessions" && (
-            <Button
-              size="sm"
-              onClick={() => {
-                setSessionForm({
-                  title: "",
-                  trainingTypeId: trainingTypes[0]?.id || "",
-                  trainerId: trainers[0]?.id || "",
-                  trainer: trainers[0]?.name || "",
-                  branchId: branches[0]?.id || "",
-                  departmentId: departments[0]?.id || "",
-                  startDate: new Date().toISOString().split("T")[0],
-                  endDate: new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0],
-                  startTime: "09:00",
-                  endTime: "17:00",
-                  capacity: "25",
-                  location: "Main HQ Training Room & Virtual Classroom",
-                  cost: "0",
-                  description: "",
-                  status: "scheduled",
-                });
-                setSelectedSessionToEdit(null);
-                setIsAddSessionOpen(true);
-              }}
-              className="text-xs font-bold h-8 shadow-sm gap-1.5 bg-primary text-primary-foreground"
-            >
-              <Plus className="size-3.5" />
-              <span>Create Training</span>
-            </Button>
-          )}
-
-          {activeTab === "trainers" && (
-            <Button
-              size="sm"
-              onClick={() => {
-                setTrainerForm({
-                  name: "",
-                  contactNumber: "",
-                  email: "",
-                  experience: "5",
-                  expertise: "",
-                  qualifications: "",
-                  branchId: branches[0]?.id || "",
-                  departmentId: departments[0]?.id || "",
-                  trainerType: "internal",
-                  bio: "",
-                });
-                setSelectedTrainerToEdit(null);
-                setIsAddTrainerOpen(true);
-              }}
-              className="text-xs font-bold h-8 shadow-sm gap-1.5 bg-primary text-primary-foreground"
-            >
-              <Plus className="size-3.5" />
-              <span>Create Trainer</span>
-            </Button>
-          )}
-
-          {activeTab === "types" && (
-            <Button
-              size="sm"
-              onClick={() => {
-                setTypeForm({
-                  name: "",
-                  description: "",
-                  branchId: branches[0]?.id || "",
-                  departmentId: departments[0]?.id || "",
-                });
-                setSelectedTypeToEdit(null);
-                setIsAddTypeOpen(true);
-              }}
-              className="text-xs font-bold h-8 shadow-sm gap-1.5 bg-primary text-primary-foreground"
-            >
-              <Plus className="size-3.5" />
-              <span>Create Training Type</span>
-            </Button>
-          )}
-
-          {activeTab === "courses" && (
-            <>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setEnrollForm({
-                    courseId: courses[0]?.id || "",
-                    departmentId: "all",
-                    employeeIds: [],
-                  });
-                  setIsEnrollOpen(true);
-                }}
-                className="text-xs font-semibold h-8 shadow-2xs gap-1.5"
-              >
-                <UserPlus className="size-3.5 text-primary" />
-                <span>Enroll Staff</span>
-              </Button>
-
+    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto pb-12">
+      {/* Top Header (Root UI PageHeader Standard) */}
+      <PageHeader
+        title="Training Academy & Learning LMS"
+        description="Plan, monitor, and coordinate ILT training programs, self-paced LMS courses, server-graded assessments, verifiable certificates, and accounting expense tracking."
+        icon={GraduationCap}
+        actions={
+          <div className="flex items-center gap-2 flex-wrap">
+            {activeTab === "sessions" && (
               <Button
                 size="sm"
                 onClick={() => {
-                  setCourseForm({
+                  setSessionForm({
                     title: "",
-                    category: "Compliance & Security",
-                    instructor: "",
-                    durationHours: "4.0",
-                    isMandatory: false,
-                    passingScore: "80",
+                    trainingTypeId: trainingTypes[0]?.id || "",
+                    trainerId: trainers[0]?.id || "",
+                    trainer: trainers[0]?.name || "",
+                    branchId: branches[0]?.id || "",
+                    departmentId: departments[0]?.id || "",
+                    startDate: new Date().toISOString().split("T")[0],
+                    endDate: new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0],
+                    startTime: "09:00",
+                    endTime: "17:00",
+                    capacity: "25",
+                    location: "Main HQ Training Room & Virtual Classroom",
+                    cost: "0",
                     description: "",
+                    status: "scheduled",
                   });
-                  setIsAddCourseOpen(true);
+                  setSelectedSessionToEdit(null);
+                  setIsAddSessionOpen(true);
                 }}
                 className="text-xs font-bold h-8 shadow-sm gap-1.5 bg-primary text-primary-foreground"
               >
                 <Plus className="size-3.5" />
-                <span>Publish Course</span>
+                <span>Create Training</span>
               </Button>
-            </>
-          )}
-        </div>
-      </div>
+            )}
+
+            {activeTab === "trainers" && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setTrainerForm({
+                    name: "",
+                    contactNumber: "",
+                    email: "",
+                    experience: "5",
+                    expertise: "",
+                    qualifications: "",
+                    branchId: branches[0]?.id || "",
+                    departmentId: departments[0]?.id || "",
+                    trainerType: "internal",
+                    bio: "",
+                  });
+                  setSelectedTrainerToEdit(null);
+                  setIsAddTrainerOpen(true);
+                }}
+                className="text-xs font-bold h-8 shadow-sm gap-1.5 bg-primary text-primary-foreground"
+              >
+                <Plus className="size-3.5" />
+                <span>Create Trainer</span>
+              </Button>
+            )}
+
+            {activeTab === "types" && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setTypeForm({
+                    name: "",
+                    description: "",
+                    branchId: branches[0]?.id || "",
+                    departmentId: departments[0]?.id || "",
+                  });
+                  setSelectedTypeToEdit(null);
+                  setIsAddTypeOpen(true);
+                }}
+                className="text-xs font-bold h-8 shadow-sm gap-1.5 bg-primary text-primary-foreground"
+              >
+                <Plus className="size-3.5" />
+                <span>Create Training Type</span>
+              </Button>
+            )}
+
+            {(activeTab === "courses" || activeTab === "lms-bridge") && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openCertVerifierWithCode("")}
+                  className="text-xs font-semibold h-8 shadow-2xs gap-1.5"
+                >
+                  <ShieldCheck className="size-3.5 text-emerald-600" />
+                  <span>Verify Certificate</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setEnrollForm({
+                      courseId: courses[0]?.id || "",
+                      departmentId: "all",
+                      employeeIds: [],
+                    });
+                    setIsEnrollOpen(true);
+                  }}
+                  className="text-xs font-semibold h-8 shadow-2xs gap-1.5"
+                >
+                  <UserPlus className="size-3.5 text-primary" />
+                  <span>Enroll Staff</span>
+                </Button>
+
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setCourseForm({
+                      title: "",
+                      category: "Compliance & Security",
+                      instructor: "",
+                      durationHours: "4.0",
+                      isMandatory: false,
+                      passingScore: "80",
+                      description: "",
+                    });
+                    setIsAddCourseOpen(true);
+                  }}
+                  className="text-xs font-bold h-8 shadow-sm gap-1.5 bg-primary text-primary-foreground"
+                >
+                  <Plus className="size-3.5" />
+                  <span>Publish Course</span>
+                </Button>
+              </>
+            )}
+          </div>
+        }
+      />
 
       {/* Main Tabs Navigation */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
@@ -705,6 +966,10 @@ function TrainingPage() {
             <TabsTrigger value="enrollments" className="text-xs font-bold h-7 gap-1.5">
               <Award className="size-3.5" />
               <span>Enrollments & Certs ({enrollments.length})</span>
+            </TabsTrigger>
+            <TabsTrigger value="lms-bridge" className="text-xs font-bold h-7 gap-1.5">
+              <ShieldCheck className="size-3.5 text-primary" />
+              <span>LMS & Certifications ({lmsCourses.length})</span>
             </TabsTrigger>
             <TabsTrigger value="analytics" className="text-xs font-bold h-7 gap-1.5">
               <Receipt className="size-3.5 text-emerald-600" />
@@ -834,15 +1099,14 @@ function TrainingPage() {
                           <TableCell>
                             <Badge
                               variant="outline"
-                              className={`text-[10px] font-bold ${
-                                isComplete
-                                  ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30"
-                                  : isOngoing
+                              className={`text-[10px] font-bold ${isComplete
+                                ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30"
+                                : isOngoing
                                   ? "bg-blue-500/10 text-blue-600 border-blue-500/30"
                                   : isCancelled
-                                  ? "bg-rose-500/10 text-rose-600 border-rose-500/30"
-                                  : "bg-amber-500/10 text-amber-600 border-amber-500/30"
-                              }`}
+                                    ? "bg-rose-500/10 text-rose-600 border-rose-500/30"
+                                    : "bg-amber-500/10 text-amber-600 border-amber-500/30"
+                                }`}
                             >
                               {s.status?.toUpperCase()}
                             </Badge>
@@ -1294,11 +1558,10 @@ function TrainingPage() {
                           <TableCell>
                             <Badge
                               variant="outline"
-                              className={`text-[10px] font-bold ${
-                                isDone
-                                  ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30"
-                                  : "bg-blue-500/10 text-blue-600 border-blue-500/30"
-                              }`}
+                              className={`text-[10px] font-bold ${isDone
+                                ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30"
+                                : "bg-blue-500/10 text-blue-600 border-blue-500/30"
+                                }`}
                             >
                               {isDone ? "Completed" : "In Progress"}
                             </Badge>
@@ -1344,7 +1607,259 @@ function TrainingPage() {
           </Card>
         </TabsContent>
 
-        {/* ===================== TAB 6: ACCOUNTING & ANALYTICS ===================== */}
+        {/* ===================== TAB 6: LMS & CERTIFICATIONS BRIDGE ===================== */}
+        <TabsContent value="lms-bridge" className="space-y-6 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              title="LMS Courses"
+              value={lmsDashboard?.totalCourses ?? lmsCourses.length}
+              description={`${lmsDashboard?.publishedCourses ?? 0} published · ${lmsDashboard?.configuredAssessments ?? 0} with exams`}
+              icon={BookOpen}
+              variant="primary"
+              isLoading={isLmsDashboardLoading}
+            />
+            <StatCard
+              title="Active Enrollments"
+              value={lmsDashboard?.totalEnrollments ?? enrollments.length}
+              description={`${lmsDashboard?.completedEnrollments ?? 0} completed · ${lmsDashboard?.inProgressEnrollments ?? 0} in progress`}
+              icon={Users}
+              variant="info"
+              isLoading={isLmsDashboardLoading}
+            />
+            <StatCard
+              title="Completion & Pass Rate"
+              value={`${lmsDashboard?.completionRate ?? 0}%`}
+              description={`Exam pass rate: ${lmsDashboard?.examPassRate ?? 0}%`}
+              icon={ClipboardCheck}
+              variant="success"
+              isLoading={isLmsDashboardLoading}
+            />
+            <StatCard
+              title="Verifiable Certificates"
+              value={lmsDashboard?.certificatesIssued ?? certifiedEnrollments.length}
+              description={`Average exam score: ${lmsDashboard?.averageScore ?? 0}%`}
+              icon={ShieldCheck}
+              variant="purple"
+              isLoading={isLmsDashboardLoading}
+            />
+          </div>
+
+          <Alert
+            variant="ghost-info"
+            icon={<ShieldCheck className="size-4 text-sky-600" />}
+          >
+            <AlertTitle>Server-Graded Assessments & HMAC-Signed Certificates</AlertTitle>
+            <AlertDescription className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span>
+                All course exams are graded strictly on the server with retry limits enforced. Passing learners receive tamper-evident HMAC-SHA256 certificate codes verifiable across your organization.
+              </span>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => openCertVerifierWithCode("")}
+                className="shrink-0 gap-1.5"
+              >
+                <ShieldCheck className="size-3.5 text-emerald-600" />
+                <span>Verify Certificate Code</span>
+              </Button>
+            </AlertDescription>
+          </Alert>
+
+          <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-4 border-b border-border/70">
+              <div>
+                <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
+                  <FileQuestion className="size-4 text-primary" />
+                  <span>LMS Course Catalog & Exam Assessments</span>
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Configure assessment question banks, attempt limits, and launch server-graded certification exams.
+                </p>
+              </div>
+              <Badge variant="soft" className="w-fit font-mono text-[11px]">
+                {lmsCourses.length} Courses
+              </Badge>
+            </div>
+            <CardContent className="p-0 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/50">
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground">Course & Category</TableHead>
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground">Instructor</TableHead>
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground">Enrollments</TableHead>
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground">Assessment Policy</TableHead>
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {isLmsCoursesLoading ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="text-center text-muted-foreground py-10 text-xs">
+                        Loading LMS course catalog...
+                      </TableCell>
+                    </TableRow>
+                  ) : lmsCourses.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="text-center text-muted-foreground py-10 text-xs">
+                        No LMS courses published yet. Click Publish Course to create your first self-paced course.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    lmsCourses.map((course: any) => (
+                      <TableRow key={course.id} className="hover:bg-muted/40 transition-colors text-xs">
+                        <TableCell>
+                          <div className="space-y-1">
+                            <div className="font-semibold text-foreground flex items-center gap-2 flex-wrap">
+                              <span>{course.title}</span>
+                              {course.isMandatory && (
+                                <Badge variant="warning" className="text-[10px]">
+                                  Mandatory
+                                </Badge>
+                              )}
+                            </div>
+                            <Badge variant="outline" className="text-[10px] font-mono">
+                              {course.category || "General"}
+                            </Badge>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-muted-foreground">
+                          <div className="space-y-0.5">
+                            <span className="text-foreground font-medium block">
+                              {course.instructor || "Academy Lead"}
+                            </span>
+                            <span className="font-mono text-[11px]">{course.durationHours || 4} hrs</span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="font-mono font-semibold">
+                          {course.enrollmentCount ?? course._count?.enrollments ?? 0}
+                        </TableCell>
+                        <TableCell>
+                          {course.hasAssessment ? (
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <Badge variant="success" className="text-[10px]">
+                                {course.questionCount} Questions
+                              </Badge>
+                              <Badge variant="soft" className="text-[10px] font-mono">
+                                Pass {course.passingScoreEffective ?? course.passingScore ?? 80}%
+                              </Badge>
+                              <Badge variant="outline" className="text-[10px] font-mono">
+                                Max {course.maxAttempts ?? 3} Tries
+                              </Badge>
+                            </div>
+                          ) : (
+                            <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                              Not Configured
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                            {isLmsAdmin && (
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => openAssessmentBuilder(course)}
+                                className="gap-1"
+                              >
+                                <ClipboardCheck className="size-3.5 text-primary" />
+                                <span>{course.hasAssessment ? "Edit Exam" : "Build Exam"}</span>
+                              </Button>
+                            )}
+                            <Button
+                              size="xs"
+                              variant={course.hasAssessment ? "primary" : "secondary"}
+                              disabled={!course.hasAssessment}
+                              onClick={() => openExamRunner(course)}
+                              className="gap-1"
+                            >
+                              <PlayCircle className="size-3.5" />
+                              <span>Take Exam</span>
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+
+          <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-4 border-b border-border/70">
+              <div>
+                <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
+                  <Award className="size-4 text-emerald-600" />
+                  <span>Issued Digital Certificates Registry</span>
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Verify HMAC-signed completion credentials issued through MasterHRMS Academy.
+                </p>
+              </div>
+              <Button
+                size="xs"
+                variant="soft"
+                onClick={() => openCertVerifierWithCode("")}
+                className="w-fit gap-1.5"
+              >
+                <ShieldCheck className="size-3.5" />
+                <span>Check Any Code</span>
+              </Button>
+            </div>
+            <CardContent className="p-0 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/50">
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground">Recipient</TableHead>
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground">Course</TableHead>
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground">Certificate Code</TableHead>
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground">Score</TableHead>
+                    <TableHead className="text-[11px] uppercase tracking-wider text-muted-foreground text-right">Verification</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {certifiedEnrollments.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="text-center text-muted-foreground py-8 text-xs">
+                        No certificates issued yet. Complete an assessment to generate a verifiable MH-CERT credential.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    certifiedEnrollments.map((enr: any) => (
+                      <TableRow key={enr.id} className="hover:bg-muted/40 transition-colors text-xs">
+                        <TableCell className="font-semibold text-foreground">
+                          {enr.employee ? `${enr.employee.firstName} ${enr.employee.lastName}` : "Learner"}
+                        </TableCell>
+                        <TableCell className="text-muted-foreground">{enr.course?.title || "Course"}</TableCell>
+                        <TableCell>
+                          <code className="text-[11px] font-mono bg-muted px-2 py-0.5 rounded border border-border/60">
+                            {enr.certificateId}
+                          </code>
+                        </TableCell>
+                        <TableCell className="font-mono font-semibold text-emerald-600">
+                          {enr.score !== null && enr.score !== undefined ? `${enr.score}%` : "-"}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => openCertVerifierWithCode(enr.certificateId)}
+                            className="gap-1 text-emerald-600 border-emerald-500/30"
+                          >
+                            <ShieldCheck className="size-3.5" />
+                            <span>Verify HMAC</span>
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* ===================== TAB 7: ACCOUNTING & ANALYTICS ===================== */}
         <TabsContent value="analytics" className="space-y-4 pt-1">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <Card className="p-4 border shadow-2xs bg-card space-y-1">
@@ -1710,11 +2225,10 @@ function TrainingPage() {
                             <TableCell>
                               <Badge
                                 variant="outline"
-                                className={`text-[10px] font-bold ${
-                                  isDone
-                                    ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30"
-                                    : "bg-amber-500/10 text-amber-600 border-amber-500/30"
-                                }`}
+                                className={`text-[10px] font-bold ${isDone
+                                  ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30"
+                                  : "bg-amber-500/10 text-amber-600 border-amber-500/30"
+                                  }`}
                               >
                                 {isDone ? "Completed" : "Pending"}
                               </Badge>
@@ -1965,9 +2479,8 @@ function TrainingPage() {
                     className="p-1 hover:scale-110 transition-transform"
                   >
                     <Star
-                      className={`size-6 ${
-                        star <= feedbackForm.rating ? "fill-amber-500 text-amber-500" : "text-muted-foreground/30"
-                      }`}
+                      className={`size-6 ${star <= feedbackForm.rating ? "fill-amber-500 text-amber-500" : "text-muted-foreground/30"
+                        }`}
                     />
                   </button>
                 ))}
@@ -2541,6 +3054,597 @@ function TrainingPage() {
                 Done
               </Button>
             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* ─── MODAL: CRYPTOGRAPHIC CERTIFICATE CODE VERIFIER ─── */}
+      <Dialog open={isVerifyCertOpen} onOpenChange={setIsVerifyCertOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2">
+              <ShieldCheck className="size-5 text-emerald-600" />
+              <span>Verify Digital Certificate Code</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Validate HMAC-SHA256 certificate authenticity and enrollment completion against your workspace ledger.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!verifyCodeInput.trim()) return;
+              verifyCertMut.mutate(verifyCodeInput);
+            }}
+            className="space-y-4 py-2 text-xs"
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="lms-cert-code-input" className="text-xs font-semibold">
+                Certificate Verification Code *
+              </Label>
+              <div className="flex gap-2">
+                <Input
+                  id="lms-cert-code-input"
+                  autoFocus
+                  required
+                  placeholder="MH-CERT-2026-A1B2C3D4-E5F60718"
+                  value={verifyCodeInput}
+                  onChange={(e) => setVerifyCodeInput(e.target.value.toUpperCase())}
+                  className="h-9 text-xs font-mono"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  disabled={verifyCertMut.isPending || !verifyCodeInput.trim()}
+                  className="shrink-0 gap-1.5"
+                >
+                  {verifyCertMut.isPending ? (
+                    <RefreshCw className="size-3.5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="size-3.5" />
+                  )}
+                  <span>Verify</span>
+                </Button>
+              </div>
+            </div>
+
+            {certVerificationResult && (
+              certVerificationResult.valid ? (
+                <Alert
+                  variant="ghost-success"
+                  icon={<ShieldCheck className="size-5 text-emerald-600" />}
+                >
+                  <AlertTitle className="flex items-center gap-2">
+                    <span>Authentic Certificate Verified</span>
+                    <Badge variant="success" className="text-[10px] font-mono">
+                      HMAC VALID
+                    </Badge>
+                  </AlertTitle>
+                  <AlertDescription className="mt-2 space-y-1.5 text-xs">
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <span className="text-muted-foreground">Recipient:</span>
+                      <span className="font-semibold text-foreground">{certVerificationResult.recipientName}</span>
+                      <span className="text-muted-foreground">Course:</span>
+                      <span className="font-semibold text-foreground">{certVerificationResult.courseTitle}</span>
+                      <span className="text-muted-foreground">Score:</span>
+                      <span className="font-mono font-semibold text-emerald-600">
+                        {certVerificationResult.score !== null && certVerificationResult.score !== undefined
+                          ? `${certVerificationResult.score}%`
+                          : "Passed"}
+                      </span>
+                      <span className="text-muted-foreground">Issued At:</span>
+                      <span className="font-mono">
+                        {certVerificationResult.issuedAt
+                          ? new Date(certVerificationResult.issuedAt).toLocaleString()
+                          : "-"}
+                      </span>
+                      <span className="text-muted-foreground">Issuer:</span>
+                      <span>{certVerificationResult.issuer || "MasterHRMS Academy"}</span>
+                    </div>
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <Alert
+                  variant="ghost-danger"
+                  icon={<ShieldAlert className="size-5 text-rose-600" />}
+                >
+                  <AlertTitle>Certificate Verification Failed</AlertTitle>
+                  <AlertDescription className="space-y-1">
+                    <p>{certVerificationResult.message || "The provided certificate code is invalid or forged."}</p>
+                    {certVerificationResult.reason && (
+                      <Badge variant="outline" className="text-[10px] font-mono border-rose-500/30 text-rose-600">
+                        {certVerificationResult.reason}
+                      </Badge>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )
+            )}
+
+            <DialogFooter className="pt-2 border-t">
+              <Button type="button" size="sm" variant="outline" onClick={() => setIsVerifyCertOpen(false)}>
+                Close
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ─── MODAL: COURSE ASSESSMENT BUILDER (ADMIN / HR) ─── */}
+      {assessmentBuilderCourse && (
+        <Dialog
+          open={!!assessmentBuilderCourse}
+          onOpenChange={(o) => !o && setAssessmentBuilderCourse(null)}
+        >
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold flex items-center gap-2">
+                <ClipboardCheck className="size-5 text-primary" />
+                <span>Assessment Builder: {assessmentBuilderCourse.title}</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Answer keys are stored securely on the server and strictly stripped from learner assessment responses.
+              </DialogDescription>
+            </DialogHeader>
+
+            {isLoadingAssessmentEditor ? (
+              <div className="py-10 text-center text-xs text-muted-foreground">
+                Loading course assessment configuration...
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const mappedQuestions: Array<{
+                    id: string;
+                    prompt: string;
+                    options: string[];
+                    correctIndex: number;
+                    points: number;
+                  }> = [];
+                  for (let idx = 0; idx < assessmentForm.questions.length; idx += 1) {
+                    const q = assessmentForm.questions[idx];
+                    const indexedNonEmpty = q.options
+                      .map((opt, origIdx) => ({ text: opt.trim(), origIdx }))
+                      .filter((entry) => entry.text.length > 0);
+                    if (indexedNonEmpty.length < 2) {
+                      toast.error(`Question ${idx + 1} needs at least 2 non-empty options.`);
+                      return;
+                    }
+                    const remappedCorrectIdx = indexedNonEmpty.findIndex(
+                      (entry) => entry.origIdx === q.correctIndex
+                    );
+                    if (remappedCorrectIdx < 0) {
+                      toast.error(`Select a non-empty correct answer for Question ${idx + 1}.`);
+                      return;
+                    }
+                    mappedQuestions.push({
+                      id: q.id || `q-${idx + 1}`,
+                      prompt: q.prompt.trim(),
+                      options: indexedNonEmpty.map((entry) => entry.text),
+                      correctIndex: remappedCorrectIdx,
+                      points: Number(q.points) || 1,
+                    });
+                  }
+                  saveAssessmentMut.mutate({
+                    courseId: assessmentBuilderCourse.id,
+                    payload: {
+                      title: assessmentForm.title.trim() || undefined,
+                      maxAttempts: Math.max(1, Number(assessmentForm.maxAttempts) || 3),
+                      passingScoreOverride: assessmentForm.passingScoreOverride.trim()
+                        ? Number(assessmentForm.passingScoreOverride)
+                        : null,
+                      questions: mappedQuestions,
+                    },
+                  });
+                }}
+                className="space-y-4 py-2 text-xs"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1 sm:col-span-1">
+                    <Label className="text-xs font-semibold">Exam Title</Label>
+                    <Input
+                      value={assessmentForm.title}
+                      onChange={(e) => setAssessmentForm({ ...assessmentForm, title: e.target.value })}
+                      placeholder="Final Certification Exam"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Max Attempts *</Label>
+                    <Input
+                      type="number"
+                      min="1"
+                      max="20"
+                      required
+                      value={assessmentForm.maxAttempts}
+                      onChange={(e) => setAssessmentForm({ ...assessmentForm, maxAttempts: e.target.value })}
+                      className="h-8 text-xs font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Passing Score Override (%)</Label>
+                    <Input
+                      type="number"
+                      min="1"
+                      max="100"
+                      placeholder={`Default (${assessmentBuilderCourse.passingScore ?? 80}%)`}
+                      value={assessmentForm.passingScoreOverride}
+                      onChange={(e) =>
+                        setAssessmentForm({ ...assessmentForm, passingScoreOverride: e.target.value })
+                      }
+                      className="h-8 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-foreground">
+                      Question Bank ({assessmentForm.questions.length})
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="soft"
+                      onClick={() =>
+                        setAssessmentForm((prev) => ({
+                          ...prev,
+                          questions: [
+                            ...prev.questions,
+                            {
+                              id: `q-${prev.questions.length + 1}-${Date.now().toString(36).slice(-3)}`,
+                              prompt: "",
+                              options: ["", "", "", ""],
+                              correctIndex: 0,
+                              points: 1,
+                            },
+                          ],
+                        }))
+                      }
+                      className="gap-1"
+                    >
+                      <Plus className="size-3.5" />
+                      <span>Add Question</span>
+                    </Button>
+                  </div>
+
+                  {assessmentForm.questions.map((q, qIdx) => (
+                    <Card key={q.id} className="p-3.5 border border-border/80 rounded-xl space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge variant="soft" className="font-mono text-[10px]">
+                          Question {qIdx + 1}
+                        </Badge>
+                        <div className="flex items-center gap-2">
+                          <Label className="text-[11px] text-muted-foreground">Points:</Label>
+                          <Input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={q.points}
+                            onChange={(e) => {
+                              const pts = Math.max(1, Number(e.target.value) || 1);
+                              setAssessmentForm((prev) => ({
+                                ...prev,
+                                questions: prev.questions.map((item, idx) =>
+                                  idx === qIdx ? { ...item, points: pts } : item
+                                ),
+                              }));
+                            }}
+                            className="h-7 w-16 text-xs font-mono"
+                          />
+                          {assessmentForm.questions.length > 1 && (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              aria-label={`Remove question ${qIdx + 1}`}
+                              onClick={() =>
+                                setAssessmentForm((prev) => ({
+                                  ...prev,
+                                  questions: prev.questions.filter((_, idx) => idx !== qIdx),
+                                }))
+                              }
+                              className="size-7 text-rose-600 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <Label className="text-[11px] font-semibold">Prompt *</Label>
+                        <Input
+                          required
+                          placeholder="Enter the assessment question prompt..."
+                          value={q.prompt}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAssessmentForm((prev) => ({
+                              ...prev,
+                              questions: prev.questions.map((item, idx) =>
+                                idx === qIdx ? { ...item, prompt: val } : item
+                              ),
+                            }));
+                          }}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-[11px] font-semibold">
+                          Answer Options (select the single correct answer) *
+                        </Label>
+                        <div className="space-y-1.5">
+                          {q.options.map((opt, optIdx) => (
+                            <div key={`${q.id}-opt-${optIdx}`} className="flex items-center gap-2">
+                              <input
+                                type="radio"
+                                name={`correct-${q.id}`}
+                                checked={q.correctIndex === optIdx}
+                                onChange={() =>
+                                  setAssessmentForm((prev) => ({
+                                    ...prev,
+                                    questions: prev.questions.map((item, idx) =>
+                                      idx === qIdx ? { ...item, correctIndex: optIdx } : item
+                                    ),
+                                  }))
+                                }
+                                aria-label={`Mark option ${optIdx + 1} as correct`}
+                                className="accent-primary cursor-pointer"
+                              />
+                              <Input
+                                required={optIdx < 2}
+                                placeholder={`Option ${optIdx + 1}`}
+                                value={opt}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setAssessmentForm((prev) => ({
+                                    ...prev,
+                                    questions: prev.questions.map((item, idx) =>
+                                      idx === qIdx
+                                        ? {
+                                          ...item,
+                                          options: item.options.map((o, oIdx) =>
+                                            oIdx === optIdx ? val : o
+                                          ),
+                                        }
+                                        : item
+                                    ),
+                                  }));
+                                }}
+                                className="h-8 text-xs flex-1"
+                              />
+                              {q.correctIndex === optIdx && (
+                                <Badge variant="success" className="text-[10px] shrink-0">
+                                  Correct
+                                </Badge>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+
+                <DialogFooter className="pt-2 border-t">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setAssessmentBuilderCourse(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="primary"
+                    disabled={saveAssessmentMut.isPending}
+                    className="font-bold"
+                  >
+                    {saveAssessmentMut.isPending ? "Saving..." : "Save Assessment"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* ─── MODAL: SERVER-GRADED COURSE EXAM RUNNER ─── */}
+      {examCourse && (
+        <Dialog open={!!examCourse} onOpenChange={(o) => !o && setExamCourse(null)}>
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold flex items-center gap-2">
+                <GraduationCap className="size-5 text-primary" />
+                <span>{examData?.title || `${examCourse.title} Assessment`}</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Pass threshold: {examData?.passingScore ?? examCourse.passingScore ?? 80}% · Max attempts: {examData?.maxAttempts ?? examCourse.maxAttempts ?? 3} · Graded strictly server-side.
+              </DialogDescription>
+            </DialogHeader>
+
+            {isLoadingExam ? (
+              <div className="py-10 text-center text-xs text-muted-foreground">
+                Loading secure exam questions...
+              </div>
+            ) : !examData?.configured || !Array.isArray(examData?.questions) || examData.questions.length === 0 ? (
+              <Alert variant="ghost-warning" icon={<FileQuestion className="size-4" />}>
+                <AlertTitle>No Assessment Configured</AlertTitle>
+                <AlertDescription>
+                  This course does not yet have an assessment configured.
+                </AlertDescription>
+              </Alert>
+            ) : (
+              <div className="space-y-4 py-2 text-xs">
+                {examMatchingEnrollments.length === 0 ? (
+                  <Alert variant="ghost-warning" icon={<Users className="size-4" />}>
+                    <AlertTitle>Enrollment Required</AlertTitle>
+                    <AlertDescription className="flex items-center justify-between gap-2">
+                      <span>Enroll an employee in this course before submitting an exam attempt.</span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          const cid = examCourse.id;
+                          setExamCourse(null);
+                          setEnrollForm({ courseId: cid, departmentId: "all", employeeIds: [] });
+                          setIsEnrollOpen(true);
+                        }}
+                      >
+                        Enroll Staff
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                ) : (
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Learner Enrollment *</Label>
+                    <Select value={examEnrollmentId} onValueChange={setExamEnrollmentId}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder="Select Enrolled Learner" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {examMatchingEnrollments.map((enr: any) => (
+                          <SelectItem key={enr.id} value={enr.id}>
+                            {enr.employee
+                              ? `${enr.employee.firstName} ${enr.employee.lastName}`
+                              : enr.id}{" "}
+                            ({enr.status})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {examError && (
+                  <Alert variant="ghost-danger" icon={<ShieldAlert className="size-4 text-rose-600" />}>
+                    <AlertTitle>Submission Rejected</AlertTitle>
+                    <AlertDescription>{examError}</AlertDescription>
+                  </Alert>
+                )}
+
+                {examResult && (
+                  examResult.passed ? (
+                    <Alert
+                      variant="ghost-success"
+                      icon={<CheckCircle2 className="size-5 text-emerald-600" />}
+                    >
+                      <AlertTitle>
+                        Assessment Passed — {examResult.scorePercent}% ({examResult.earnedPoints}/{examResult.totalPoints} pts)
+                      </AlertTitle>
+                      <AlertDescription className="space-y-2 pt-1">
+                        <p>
+                          Enrollment marked completed (100%) and HMAC-signed certificate issued:
+                        </p>
+                        {examResult.certificateCode && (
+                          <div className="flex items-center justify-between gap-2 bg-background/80 p-2 rounded border border-emerald-500/30">
+                            <code className="font-mono font-bold text-foreground">
+                              {examResult.certificateCode}
+                            </code>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                const code = examResult.certificateCode;
+                                setExamCourse(null);
+                                openCertVerifierWithCode(code);
+                              }}
+                              className="gap-1"
+                            >
+                              <ShieldCheck className="size-3.5 text-emerald-600" />
+                              <span>Verify Now</span>
+                            </Button>
+                          </div>
+                        )}
+                      </AlertDescription>
+                    </Alert>
+                  ) : (
+                    <Alert variant="ghost-warning" icon={<ShieldAlert className="size-5 text-amber-600" />}>
+                      <AlertTitle>
+                        Not Passed — {examResult.scorePercent}% (Required: {examResult.passingScore}%)
+                      </AlertTitle>
+                      <AlertDescription>
+                        Attempt {examResult.attemptNumber} of {examResult.maxAttempts} recorded ({examResult.correctCount}/{examResult.totalQuestions} correct). {examResult.attemptsRemaining} attempt(s) remaining.
+                      </AlertDescription>
+                    </Alert>
+                  )
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!examEnrollmentId) return;
+                    submitExamMut.mutate({
+                      enrollmentId: examEnrollmentId,
+                      answers: examAnswers,
+                    });
+                  }}
+                  className="space-y-3"
+                >
+                  {examData.questions.map((q: any, idx: number) => (
+                    <Card key={q.id} className="p-3.5 border border-border/80 rounded-xl space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-semibold text-foreground">
+                          {idx + 1}. {q.prompt}
+                        </p>
+                        <Badge variant="outline" className="text-[10px] font-mono shrink-0">
+                          {q.points} pt{q.points > 1 ? "s" : ""}
+                        </Badge>
+                      </div>
+                      <div className="space-y-1.5">
+                        {(q.options || []).map((opt: string, optIdx: number) => (
+                          <label
+                            key={`${q.id}-${optIdx}`}
+                            className={`flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition-colors ${examAnswers[q.id] === optIdx
+                              ? "border-primary bg-primary/5"
+                              : "border-border/70 hover:bg-muted/40"
+                              }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`exam-q-${q.id}`}
+                              checked={examAnswers[q.id] === optIdx}
+                              onChange={() =>
+                                setExamAnswers((prev) => ({
+                                  ...prev,
+                                  [q.id]: optIdx,
+                                }))
+                              }
+                              className="accent-primary"
+                            />
+                            <span className="text-xs text-foreground">{opt}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </Card>
+                  ))}
+
+                  <DialogFooter className="pt-2 border-t">
+                    <Button type="button" size="sm" variant="outline" onClick={() => setExamCourse(null)}>
+                      Close
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="primary"
+                      disabled={submitExamMut.isPending || !examEnrollmentId}
+                      className="font-bold gap-1.5"
+                    >
+                      <ClipboardCheck className="size-3.5" />
+                      <span>{submitExamMut.isPending ? "Grading..." : "Submit Exam for Grading"}</span>
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </div>
+            )}
           </DialogContent>
         </Dialog>
       )}

@@ -21,6 +21,239 @@ import { useMemo } from "react";
 import { useNavigationResolver, ADDON_ALIASES } from "@/lib/navigation-resolver";
 import { useRouterState } from "@/lib/router-compat";
 
+export { ADDON_ALIASES };
+
+/**
+ * Authoritative mapping from the 18 Unified Enterprise Suite slugs to their consolidated legacy slugs.
+ * Preserves 100% backward compatibility with ADDON_ALIASES and existing tenant entitlements.
+ */
+export const UNIFIED_SUITE_SLUG_MAP: Record<string, string[]> = {
+  "platform-foundation-hub": ["platform-foundation-hub", "core_platform", "core-platform", "hrm", "hrms", "marketplace"],
+  "unified-ai-studio": [
+    "unified-ai-studio",
+    "ai-studio",
+    "ai-business-advisor",
+    "business-advisor",
+    "ai-advisor",
+    "ai-assistant",
+    "ai-bot",
+    "ai-document",
+    "ai-docs",
+    "ai-template",
+    "ai-image",
+    "ai-ocr",
+    "ocr",
+    "ai-invoice-ocr",
+    "ai-configuration",
+    "people-analytics-ai",
+  ],
+  "talent-acquisition-suite": [
+    "talent-acquisition-suite",
+    "recruitment-ats",
+    "recruitment",
+    "ats",
+    "job-search",
+    "resume-builder",
+    "preboarding-bgv",
+    "workforce-planning",
+    "exit-intelligence",
+  ],
+  "performance-okr-suite": [
+    "performance-okr-suite",
+    "okr-performance",
+    "okr",
+    "performance",
+    "performance-indicator",
+    "appraisal-cycles",
+    "engagement-suite",
+    "succession-skills",
+  ],
+  "workforce-time-biometric-suite": [
+    "workforce-time-biometric-suite",
+    "biometric-sync",
+    "biometric",
+    "rotas",
+    "time-tracker",
+    "timesheets",
+    "team-workload",
+    "smart-attendance",
+    "clra-management",
+    "plant-operations",
+  ],
+  "corporate-learning-lms-suite": [
+    "corporate-learning-lms-suite",
+    "learning-lms",
+    "lms",
+    "training",
+    "exam",
+    "digital-certificate",
+  ],
+  "executive-strategy-studio": [
+    "executive-strategy-studio",
+    "strategy-studio",
+    "strategy",
+    "planning",
+    "strategic-planning",
+    "strategy-planning",
+    "charters",
+    "business-plan",
+    "marketing-plan",
+    "business-model",
+    "swot",
+    "mckinsey-7s",
+    "pestel",
+    "pest",
+    "porters-five-forces",
+  ],
+  "double-entry-accounting-suite": [
+    "double-entry-accounting-suite",
+    "finance",
+    "accounting",
+    "double-entry",
+    "budget-planner",
+    "financial-goal",
+    "petty-cash",
+    "asset-management",
+    "assets",
+    "zatca",
+    "einvoice-eu",
+    "plaid",
+    "quickbooks",
+    "xero",
+    "sage",
+    "tally-importer",
+    "multi-currency",
+    "smart-reports",
+    "smart-dashboard",
+    "compensation-planning",
+    "benefits-admin",
+    "posh-compliance",
+    "earned-wage-access",
+  ],
+  "commercial-sales-commerce-suite": [
+    "commercial-sales-commerce-suite",
+    "crm",
+    "sales",
+    "contracts",
+    "pos",
+    "commerce",
+    "ecommerce",
+    "procurement",
+    "woocommerce-sync",
+    "woocommerce-hub",
+    "shopify-sync",
+    "mailchimp",
+  ],
+  "unified-payment-orchestrator": [
+    "unified-payment-orchestrator",
+    "payment-orchestrator",
+    "razorpay-gateway",
+    "razorpay",
+    "stripe",
+    "paypal",
+    "enterprise-integrations",
+  ],
+  "workflow-automation-dag-suite": [
+    "workflow-automation-dag-suite",
+    "workflow-automation",
+    "outbound-webhooks",
+    "webhook",
+    "custom-fields",
+    "request-management",
+    "internal-reminders",
+    "notice-board",
+    "suggestion-box",
+    "public-api",
+  ],
+  "projects-workspace-suite": [
+    "projects-workspace-suite",
+    "projects",
+    "project",
+    "project-workspace",
+    "project-management",
+    "project-template",
+    "jira",
+    "asana",
+    "trello",
+  ],
+  "calendar-bookings-conferencing-suite": [
+    "calendar-bookings-conferencing-suite",
+    "calendar",
+    "meeting-hub",
+    "meetings",
+    "bookings",
+    "zoom",
+    "google-meet",
+    "jitsi",
+  ],
+  "omnichannel-messaging-helpdesk-suite": [
+    "omnichannel-messaging-helpdesk-suite",
+    "sms-gateway",
+    "sms",
+    "twilio-sms",
+    "whatsapp-alerts",
+    "whatsapp-ess-bot",
+    "support",
+    "helpdesk",
+    "zendesk",
+  ],
+  "content-knowledge-storage-suite": [
+    "content-knowledge-storage-suite",
+    "documents",
+    "google-workspace",
+    "google-workspace-integration",
+    "knowledge-base",
+    "onedrive",
+    "dropbox",
+    "box",
+  ],
+  "zero-trust-security-sso-suite": [
+    "zero-trust-security-sso-suite",
+    "backup-restore",
+    "two-factor-auth",
+    "2fa",
+    "activity-logs",
+    "sso-scim",
+    "turnstile",
+  ],
+  "unified-mobile-superapp": [
+    "unified-mobile-superapp",
+    "mobile-app",
+    "attendance-app",
+    "project-management-app",
+    "sales-app",
+    "lead-management-app",
+    "support-ticket-app",
+  ],
+  "enterprise-industrial-verticals": [
+    "enterprise-industrial-verticals",
+    "vertical-pack-engine",
+    "pack-builder",
+    "healthcare-hospital",
+    "healthcare",
+    "hospital",
+    "pharmacy",
+    "education-school",
+    "education",
+    "school",
+    "hospitality-hotel",
+    "hospitality",
+    "hotel",
+    "real-estate-property",
+    "property",
+    "beauty-spa-wellness",
+    "beauty-spa",
+    "fleet-garage",
+    "fleet-ops",
+    "fleet",
+    "logistics-courier",
+    "courier",
+    "construction",
+    "legal-practice",
+    "legal",
+  ],
+};
+
 export type AddonNavigationMode =
   | "extension"
   | "standalone"
@@ -32,6 +265,8 @@ export interface AddonNavigationChild {
   label: string;
   route: string;
   requiredAddonKey: string;
+  requiredAddonSlugs?: string[];
+  matchPrefixes?: string[];
   order: number;
 }
 
@@ -141,7 +376,7 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
   {
     id: "module-projects-workspace",
     slug: "projects",
-    aliases: ["projects", "project", "project-workspace", "project-management"],
+    aliases: ["projects", "project", "project-workspace", "project-management", "projects-workspace-suite"],
     name: "Projects",
     category: "Operations",
     navigationMode: "standalone_with_submenu",
@@ -150,10 +385,10 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
     navigationGroup: "PROJECTS",
     navigationOrder: 1,
     route: "/projects",
-    requiredAddonSlugs: ["projects", "project-workspace"],
+    requiredAddonSlugs: ["projects", "project-workspace", "projects-workspace-suite"],
     adminOnly: false,
     children: [
-      { id: "projects-workspace-main", label: "Projects", route: "/projects", requiredAddonKey: "projects", order: 1 },
+      { id: "projects-workspace-main", label: "Projects", route: "/projects", requiredAddonKey: "projects", matchPrefixes: ["/projects", "/addons/projects"], order: 1 },
       { id: "projects-tasks", label: "Tasks", route: "/projects?tab=tasks", requiredAddonKey: "projects", order: 2 },
       { id: "projects-discussions", label: "Discussions", route: "/projects?tab=discussions", requiredAddonKey: "projects", order: 3 },
       { id: "projects-members", label: "Team member", route: "/projects?tab=members", requiredAddonKey: "projects", order: 4 },
@@ -165,62 +400,105 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
     ],
   },
 
-  // ─── Pattern 3: Standalone With Submenu (Strategic Planning) ─────────────────
-  {
-    id: "module-planning",
-    slug: "planning",
-    aliases: ["planning", "strategy-planning", "charters", "strategic-planning"],
-    name: "Strategic Planning",
-    category: "Strategy",
-    navigationMode: "standalone_with_submenu",
-    navigationLabel: "Planning",
-    navigationIcon: "ph-target",
-    navigationGroup: "STRATEGY",
-    navigationOrder: 1,
-    route: "/addons/planning/dashboard",
-    requiredAddonSlugs: ["planning", "strategy-studio", "swot"],
-    adminOnly: false,
-    children: [
-      { id: "planning-dashboard", label: "Dashboard", route: "/addons/planning/dashboard", requiredAddonKey: "planning", order: 1 },
-      { id: "planning-challenges", label: "Challenges", route: "/addons/planning/challenges", requiredAddonKey: "planning", order: 2 },
-      { id: "planning-charters", label: "Charters", route: "/addons/planning/charters", requiredAddonKey: "planning", order: 3 },
-      { id: "planning-setup-categories", label: "Categories", route: "/addons/planning/setup/categories", requiredAddonKey: "planning", order: 4 },
-      { id: "planning-setup-stages", label: "Stages", route: "/addons/planning/setup/stages", requiredAddonKey: "planning", order: 5 },
-      { id: "planning-setup-statuses", label: "Statuses", route: "/addons/planning/setup/statuses", requiredAddonKey: "planning", order: 6 },
-    ],
-  },
-
-  // ─── Pattern 2: Standalone Main Menu (Strategy Studio) ─────────────────────────
+  // ─── Pattern 3: Standalone With Submenu (Executive Strategy Studio Suite) ───────
+  // Consolidates Planning, SWOT, PESTEL, PEST, Porter's 5 Forces, McKinsey 7-S, Business Model/Plan & Marketing Plan
   {
     id: "module-strategy-studio",
     slug: "strategy-studio",
     aliases: [
+      "executive-strategy-studio",
+      "strategy-studio",
+      "strategy",
+      "planning",
+      "strategy-planning",
+      "strategic-planning",
+      "charters",
       "swot",
       "pestel",
       "pest",
-      "strategy",
-      "strategy-studio",
       "porters-five-forces",
       "mckinsey-7s",
       "business-model",
       "business-plan",
       "marketing-plan",
     ],
-    name: "Strategy Studio (SWOT & PESTEL)",
+    name: "Executive Strategy Studio",
     category: "Strategy",
-    navigationMode: "standalone",
+    navigationMode: "standalone_with_submenu",
     navigationLabel: "Strategy Studio",
     navigationIcon: "ph-compass",
     navigationGroup: "STRATEGY",
-    navigationOrder: 2,
+    navigationOrder: 1,
     route: "/strategy-studio",
-    requiredAddonSlugs: ["swot", "pestel", "pest", "strategy-studio"],
-    adminOnly: true,
+    requiredAddonSlugs: [
+      "executive-strategy-studio",
+      "strategy-studio",
+      "planning",
+      "swot",
+      "pestel",
+      "pest",
+      "porters-five-forces",
+      "mckinsey-7s",
+      "business-model",
+      "business-plan",
+      "marketing-plan",
+    ],
+    adminOnly: false,
+    children: [
+      {
+        id: "strategy-studio-frameworks",
+        label: "Strategy Frameworks",
+        route: "/strategy-studio",
+        requiredAddonKey: "swot",
+        requiredAddonSlugs: [
+          "executive-strategy-studio",
+          "strategy-studio",
+          "planning",
+          "swot",
+          "pestel",
+          "pest",
+          "porters-five-forces",
+          "mckinsey-7s",
+          "business-model",
+          "business-plan",
+          "marketing-plan",
+        ],
+        matchPrefixes: ["/strategy-studio"],
+        order: 1,
+      },
+      {
+        id: "planning-dashboard",
+        label: "Planning Dashboard",
+        route: "/addons/planning/dashboard",
+        requiredAddonKey: "planning",
+        requiredAddonSlugs: ["executive-strategy-studio", "strategy-studio", "planning", "swot"],
+        matchPrefixes: ["/addons/planning/dashboard", "/addons/planning/setup"],
+        order: 2,
+      },
+      {
+        id: "planning-challenges",
+        label: "Challenges",
+        route: "/addons/planning/challenges",
+        requiredAddonKey: "planning",
+        requiredAddonSlugs: ["executive-strategy-studio", "strategy-studio", "planning", "swot"],
+        matchPrefixes: ["/addons/planning/challenges"],
+        order: 3,
+      },
+      {
+        id: "planning-charters",
+        label: "Charters",
+        route: "/addons/planning/charters",
+        requiredAddonKey: "planning",
+        requiredAddonSlugs: ["executive-strategy-studio", "strategy-studio", "planning", "swot"],
+        matchPrefixes: ["/addons/planning/charters"],
+        order: 4,
+      },
+    ],
   },
   {
     id: "module-smart-dashboard",
     slug: "smart-dashboard",
-    aliases: ["smart-dashboard", "custom-dashboard", "bi-dashboard"],
+    aliases: ["smart-dashboard", "custom-dashboard", "bi-dashboard", "double-entry-accounting-suite"],
     name: "Smart Dashboard Analytics",
     category: "Operations",
     navigationMode: "standalone_with_submenu",
@@ -229,7 +507,7 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
     navigationGroup: "OPERATIONS",
     navigationOrder: 3,
     route: "/smart-dashboard",
-    requiredAddonSlugs: ["smart-dashboard"],
+    requiredAddonSlugs: ["smart-dashboard", "double-entry-accounting-suite"],
     adminOnly: false,
     children: [
       { id: "smart-dash-overview", label: "Executive Overview", route: "/smart-dashboard", requiredAddonKey: "smart-dashboard", order: 1 },
@@ -250,7 +528,7 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
     navigationGroup: "FINANCE",
     navigationOrder: 4,
     route: "/smart-reports",
-    requiredAddonSlugs: ["smart-reports"],
+    requiredAddonSlugs: ["smart-reports", "double-entry-accounting-suite"],
     adminOnly: false,
     children: [
       { id: "smart-reports-catalogue", label: "Reports Catalogue", route: "/smart-reports", requiredAddonKey: "smart-reports", order: 1 },
@@ -264,20 +542,279 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
       { id: "smart-reports-project", label: "Project Progress", route: "/smart-reports/project-progress", requiredAddonKey: "smart-reports", order: 9 },
     ],
   },
+  // ─── Pattern 3: Standalone With Submenu (Unified Tenant AI Studio Suite) ──────
+  // Consolidates AI Business Advisor, AI Assistant, AI Document, AI OCR, and AI Gateway Configuration
   {
-    id: "module-ai-business-advisor",
-    slug: "ai-business-advisor",
-    aliases: ["ai-business-advisor", "business-advisor", "advisor", "ai-advisor"],
-    name: "AI Business Advisor",
+    id: "module-ai-studio",
+    slug: "unified-ai-studio",
+    aliases: [
+      "unified-ai-studio",
+      "ai-studio",
+      "ai-business-advisor",
+      "business-advisor",
+      "advisor",
+      "ai-advisor",
+      "ai-assistant",
+      "ai-bot",
+      "ai-document",
+      "ai-docs",
+      "ai-template",
+      "ai-ocr",
+      "ocr",
+      "ai-invoice-ocr",
+      "ai-configuration",
+      "ai-image",
+    ],
+    name: "Unified Tenant AI Studio",
     category: "AI",
-    navigationMode: "standalone",
-    navigationLabel: "AI Business Advisor",
-    navigationIcon: "ph-brain",
-    navigationGroup: "AI",
+    navigationMode: "standalone_with_submenu",
+    navigationLabel: "AI Studio",
+    navigationIcon: "ph-sparkle",
+    navigationGroup: "AI STUDIO",
     navigationOrder: 5,
     route: "/ai-business-advisor",
-    requiredAddonSlugs: ["ai-business-advisor"],
+    requiredAddonSlugs: [
+      "unified-ai-studio",
+      "ai-studio",
+      "ai-business-advisor",
+      "ai-assistant",
+      "ai-document",
+      "ai-ocr",
+      "ai-configuration",
+    ],
     adminOnly: false,
+    children: [
+      {
+        id: "ai-studio-advisor",
+        label: "AI Business Advisor",
+        route: "/ai-business-advisor",
+        requiredAddonKey: "ai-business-advisor",
+        requiredAddonSlugs: ["unified-ai-studio", "ai-studio", "ai-business-advisor"],
+        matchPrefixes: ["/ai-business-advisor"],
+        order: 1,
+      },
+      {
+        id: "ai-studio-assistant",
+        label: "AI Assistant",
+        route: "/ai-assistant",
+        requiredAddonKey: "ai-assistant",
+        requiredAddonSlugs: ["unified-ai-studio", "ai-studio", "ai-assistant"],
+        matchPrefixes: ["/ai-assistant", "/addons/ai-assistant", "/ai"],
+        order: 2,
+      },
+      {
+        id: "ai-studio-document",
+        label: "AI Document Studio",
+        route: "/addons/ai-document/generate",
+        requiredAddonKey: "ai-document",
+        requiredAddonSlugs: ["unified-ai-studio", "ai-studio", "ai-document"],
+        matchPrefixes: ["/addons/ai-document", "/ai-writer"],
+        order: 3,
+      },
+      {
+        id: "ai-studio-ocr",
+        label: "AI Document OCR",
+        route: "/ai-ocr",
+        requiredAddonKey: "ai-ocr",
+        requiredAddonSlugs: ["unified-ai-studio", "ai-studio", "ai-ocr"],
+        matchPrefixes: ["/ai-ocr"],
+        order: 4,
+      },
+      {
+        id: "ai-studio-configuration",
+        label: "AI Gateway & Config",
+        route: "/ai-configuration",
+        requiredAddonKey: "ai-configuration",
+        requiredAddonSlugs: [
+          "unified-ai-studio",
+          "ai-studio",
+          "ai-business-advisor",
+          "ai-assistant",
+          "ai-document",
+          "ai-ocr",
+          "ai-configuration",
+        ],
+        matchPrefixes: ["/ai-configuration", "/ai-settings"],
+        order: 5,
+      },
+    ],
+  },
+
+  // ─── Pattern 3: Standalone With Submenu (Enterprise Industrial Verticals Suite) ──
+  // Consolidates Composable Vertical Pack Builder + Phase 7 Tier-1 Vertical Suites
+  {
+    id: "module-industrial-verticals",
+    slug: "enterprise-industrial-verticals",
+    aliases: [
+      "enterprise-industrial-verticals",
+      "vertical-pack-engine",
+      "pack-builder",
+      "healthcare-hospital",
+      "healthcare",
+      "hospital",
+      "pharmacy",
+      "education-school",
+      "education",
+      "school",
+      "hospitality-hotel",
+      "hospitality",
+      "hotel",
+      "real-estate-property",
+      "property",
+      "beauty-spa-wellness",
+      "beauty-spa",
+      "fleet-garage",
+      "fleet-ops",
+      "fleet",
+      "logistics-courier",
+      "courier",
+      "construction",
+      "legal-practice",
+      "legal",
+    ],
+    name: "Enterprise Industrial Verticals + Vertical Pack Engine",
+    category: "Industry Verticals",
+    navigationMode: "standalone_with_submenu",
+    navigationLabel: "Industrial Verticals",
+    navigationIcon: "ph-buildings",
+    navigationGroup: "INDUSTRY VERTICALS",
+    navigationOrder: 6,
+    route: "/verticals/pack-builder",
+    requiredAddonSlugs: [
+      "enterprise-industrial-verticals",
+      "vertical-pack-engine",
+      "pack-builder",
+      "healthcare-hospital",
+      "healthcare",
+      "hospital",
+      "pharmacy",
+      "education-school",
+      "education",
+      "school",
+      "hospitality-hotel",
+      "hospitality",
+      "hotel",
+      "real-estate-property",
+      "property",
+      "beauty-spa-wellness",
+      "beauty-spa",
+      "fleet-garage",
+      "fleet-ops",
+      "fleet",
+      "logistics-courier",
+      "courier",
+      "construction",
+      "legal-practice",
+      "legal",
+    ],
+    adminOnly: false,
+    children: [
+      {
+        id: "verticals-pack-builder",
+        label: "Vertical Pack Builder",
+        route: "/verticals/pack-builder",
+        requiredAddonKey: "vertical-pack-engine",
+        requiredAddonSlugs: [
+          "enterprise-industrial-verticals",
+          "vertical-pack-engine",
+          "pack-builder",
+          "healthcare-hospital",
+          "healthcare",
+          "hospital",
+          "pharmacy",
+          "education-school",
+          "education",
+          "school",
+          "hospitality-hotel",
+          "hospitality",
+          "hotel",
+          "real-estate-property",
+          "property",
+          "beauty-spa-wellness",
+          "beauty-spa",
+          "fleet-garage",
+          "fleet-ops",
+          "fleet",
+          "logistics-courier",
+          "courier",
+          "construction",
+          "legal-practice",
+          "legal",
+        ],
+        matchPrefixes: ["/verticals/pack-builder"],
+        order: 1,
+      },
+      {
+        id: "verticals-healthcare",
+        label: "Healthcare & Hospital",
+        route: "/verticals/healthcare",
+        requiredAddonKey: "healthcare-hospital",
+        requiredAddonSlugs: [
+          "enterprise-industrial-verticals",
+          "vertical-pack-engine",
+          "healthcare-hospital",
+          "healthcare",
+          "hospital",
+          "pharmacy",
+        ],
+        matchPrefixes: ["/verticals/healthcare"],
+        order: 2,
+      },
+      {
+        id: "verticals-education",
+        label: "Education & School",
+        route: "/verticals/education",
+        requiredAddonKey: "education-school",
+        requiredAddonSlugs: [
+          "enterprise-industrial-verticals",
+          "vertical-pack-engine",
+          "education-school",
+          "education",
+          "school",
+        ],
+        matchPrefixes: ["/verticals/education"],
+        order: 3,
+      },
+      {
+        id: "verticals-hospitality",
+        label: "Hospitality, Property & Spa",
+        route: "/verticals/hospitality",
+        requiredAddonKey: "hospitality-hotel",
+        requiredAddonSlugs: [
+          "enterprise-industrial-verticals",
+          "vertical-pack-engine",
+          "hospitality-hotel",
+          "hospitality",
+          "hotel",
+          "real-estate-property",
+          "property",
+          "beauty-spa-wellness",
+          "beauty-spa",
+        ],
+        matchPrefixes: ["/verticals/hospitality"],
+        order: 4,
+      },
+      {
+        id: "verticals-fleet-ops",
+        label: "Fleet, Logistics, Site & Legal",
+        route: "/verticals/fleet-ops",
+        requiredAddonKey: "fleet-garage",
+        requiredAddonSlugs: [
+          "enterprise-industrial-verticals",
+          "vertical-pack-engine",
+          "fleet-garage",
+          "fleet-ops",
+          "fleet",
+          "logistics-courier",
+          "courier",
+          "construction",
+          "legal-practice",
+          "legal",
+        ],
+        matchPrefixes: ["/verticals/fleet-ops"],
+        order: 5,
+      },
+    ],
   },
 
   // ─── Pattern 4: Integrated Modules (Belongs in Core Parent Menus) ─────────────
@@ -863,7 +1400,7 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
   {
     id: "ext-razorpay-gateway",
     slug: "razorpay-gateway",
-    aliases: ["razorpay", "razorpay-gateway", "razorpay_gateway"],
+    aliases: ["razorpay", "razorpay-gateway", "razorpay_gateway", "unified-payment-orchestrator"],
     name: "Razorpay Gateway",
     category: "Finance",
     navigationMode: "extension",
@@ -872,28 +1409,13 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
     navigationGroup: "EXTENSIONS & ADD-ONS",
     navigationOrder: 12,
     route: "/razorpay-gateway",
-    requiredAddonSlugs: ["razorpay-gateway"],
-    adminOnly: true,
-  },
-  {
-    id: "ext-ai-ocr",
-    slug: "ai-ocr",
-    aliases: ["ai-ocr", "ocr", "ai-invoice-ocr"],
-    name: "Neural AI OCR Invoice Reader",
-    category: "AI",
-    navigationMode: "extension",
-    navigationLabel: "AI Document OCR",
-    navigationIcon: "ph-file-text",
-    navigationGroup: "EXTENSIONS & ADD-ONS",
-    navigationOrder: 13,
-    route: "/ai-ocr",
-    requiredAddonSlugs: ["ai-ocr"],
+    requiredAddonSlugs: ["razorpay-gateway", "unified-payment-orchestrator"],
     adminOnly: true,
   },
   {
     id: "ext-support",
     slug: "support",
-    aliases: ["support", "helpdesk", "tickets"],
+    aliases: ["support", "helpdesk", "tickets", "omnichannel-messaging-helpdesk-suite"],
     name: "Internal Helpdesk & Ticket System",
     category: "Operations",
     navigationMode: "extension",
@@ -902,7 +1424,7 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
     navigationGroup: "EXTENSIONS & ADD-ONS",
     navigationOrder: 14,
     route: "/support",
-    requiredAddonSlugs: ["support"],
+    requiredAddonSlugs: ["support", "omnichannel-messaging-helpdesk-suite"],
     adminOnly: false,
   },
   {
@@ -953,7 +1475,7 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
   {
     id: "ext-contracts",
     slug: "contracts",
-    aliases: ["contracts", "contract-management"],
+    aliases: ["contracts", "contract-management", "commercial-sales-commerce-suite"],
     name: "Contract Lifecycle Management",
     category: "Operations",
     navigationMode: "extension",
@@ -962,43 +1484,13 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
     navigationGroup: "EXTENSIONS & ADD-ONS",
     navigationOrder: 18,
     route: "/hr/documents/contracts",
-    requiredAddonSlugs: ["contracts"],
+    requiredAddonSlugs: ["contracts", "commercial-sales-commerce-suite"],
     adminOnly: true,
-  },
-  {
-    id: "ext-ai-document",
-    slug: "ai-document",
-    aliases: ["ai-document", "ai-docs", "ai-template"],
-    name: "AI Document Templates",
-    category: "AI",
-    navigationMode: "extension",
-    navigationLabel: "AI Document Templates",
-    navigationIcon: "ph-sparkles",
-    navigationGroup: "EXTENSIONS & ADD-ONS",
-    navigationOrder: 19,
-    route: "/addons/ai-document/generate",
-    requiredAddonSlugs: ["ai-document"],
-    adminOnly: true,
-  },
-  {
-    id: "ext-ai-assistant",
-    slug: "ai-assistant",
-    aliases: ["ai-assistant", "ai-bot"],
-    name: "Universal AI Assistant",
-    category: "AI",
-    navigationMode: "extension",
-    navigationLabel: "AI Assistant",
-    navigationIcon: "ph-robot",
-    navigationGroup: "EXTENSIONS & ADD-ONS",
-    navigationOrder: 20,
-    route: "/addons/ai-assistant/settings",
-    requiredAddonSlugs: ["ai-assistant"],
-    adminOnly: false,
   },
   {
     id: "ext-meeting-hub",
     slug: "meeting-hub",
-    aliases: ["meeting-hub", "meetings"],
+    aliases: ["meeting-hub", "meetings", "calendar-bookings-conferencing-suite"],
     name: "Meeting Hub",
     category: "Communication",
     navigationMode: "extension",
@@ -1007,7 +1499,7 @@ export const MASTER_ADDON_REGISTRY: MasterAddonNavDefinition[] = [
     navigationGroup: "EXTENSIONS & ADD-ONS",
     navigationOrder: 20.5,
     route: "/hr/meetings",
-    requiredAddonSlugs: ["meeting-hub"],
+    requiredAddonSlugs: ["meeting-hub", "calendar-bookings-conferencing-suite"],
     adminOnly: false,
   },
   {
@@ -1190,6 +1682,7 @@ export function validateNavigationRegistry(
 
   const seenIds = new Set<string>();
   const routeOwnership = new Map<string, string[]>();
+  const defById = new Map<string, MasterAddonNavDefinition>(registry.map((d) => [d.id, d]));
 
   for (const def of registry) {
     // 1. Unique ID verification
@@ -1203,10 +1696,25 @@ export function validateNavigationRegistry(
       errors.push(`Invalid route format for '${def.id}': route must start with '/' (found '${def.route}')`);
     }
 
-    // 3. Mode-specific contract checks
+    // 3. Mode-specific contract checks & circular parent reference detection
     if (def.navigationMode === "integrated") {
       if (!def.targetParentId || !def.targetParentId.trim()) {
         errors.push(`Integrated add-on '${def.id}' must specify a valid 'targetParentId'.`);
+      } else {
+        if (def.targetParentId === def.id || def.targetParentId === def.slug) {
+          errors.push(`Circular parent reference detected for '${def.id}' -> '${def.targetParentId}'.`);
+        } else {
+          const visited = new Set<string>([def.id]);
+          let cursor = defById.get(def.targetParentId);
+          while (cursor) {
+            if (visited.has(cursor.id)) {
+              errors.push(`Circular parent chain detected involving '${def.id}' and '${cursor.id}'.`);
+              break;
+            }
+            visited.add(cursor.id);
+            cursor = cursor.targetParentId ? defById.get(cursor.targetParentId) : undefined;
+          }
+        }
       }
     }
 
@@ -1260,7 +1768,25 @@ export function resolveCanonicalSlug(slugOrAlias: string): string {
       return canonical;
     }
   }
+  for (const def of MASTER_ADDON_REGISTRY) {
+    if (def.slug.toLowerCase() === clean || def.aliases?.some((a) => a.toLowerCase() === clean)) {
+      return def.slug;
+    }
+  }
   return clean;
+}
+
+/**
+ * Resolves any legacy add-on slug or alias to its grouped Unified Enterprise Suite slug.
+ */
+export function resolveUnifiedSuiteSlug(slugOrAlias: string): string | null {
+  const clean = slugOrAlias.trim().toLowerCase();
+  for (const [suiteSlug, legacySlugs] of Object.entries(UNIFIED_SUITE_SLUG_MAP)) {
+    if (suiteSlug === clean || legacySlugs.some((s) => s.toLowerCase() === clean)) {
+      return suiteSlug;
+    }
+  }
+  return null;
 }
 
 /**
@@ -1273,6 +1799,8 @@ export function resolveStandaloneModules(
   currentPath: string,
   registry: MasterAddonNavDefinition[] = MASTER_ADDON_REGISTRY
 ): ResolvedStandaloneModule[] {
+  const cleanCurrentPath = currentPath.split("?")[0];
+
   return registry
     .filter(
       (mod) =>
@@ -1284,25 +1812,48 @@ export function resolveStandaloneModules(
     })
     .map((mod) => {
       if (mod.navigationMode === "standalone_with_submenu" && mod.children) {
-        // Pattern 3: Submenu resolution with deduplication & entitlement check
+        // Pattern 3: Submenu resolution with deduplication & grouped suite entitlement check
         const seenRoutes = new Set<string>();
         const authorizedChildren: ResolvedStandaloneChild[] = [];
 
         const sortedChildren = [...mod.children].sort((a, b) => a.order - b.order);
+        const modDirectlyEntitled = isEntitled(mod.slug);
         for (const child of sortedChildren) {
           if (seenRoutes.has(child.route)) continue;
-          if (isEntitled(child.requiredAddonKey)) {
+          const childEntitled =
+            modDirectlyEntitled ||
+            isEntitled(child.requiredAddonKey) ||
+            Boolean(child.requiredAddonSlugs?.some((slug) => isEntitled(slug)));
+
+          if (childEntitled) {
             seenRoutes.add(child.route);
+            const isChildActive =
+              currentPath === child.route ||
+              cleanCurrentPath === child.route ||
+              Boolean(
+                child.matchPrefixes?.some(
+                  (prefix) =>
+                    cleanCurrentPath === prefix || cleanCurrentPath.startsWith(`${prefix}/`)
+                )
+              );
+
             authorizedChildren.push({
               id: child.id,
               label: child.label,
               route: child.route,
-              isActive: currentPath === child.route || currentPath.split("?")[0] === child.route,
+              isActive: isChildActive,
             });
           }
         }
 
         const activeRoutes = authorizedChildren.map((c) => c.route);
+        const activeRoute =
+          authorizedChildren.some((c) => c.isActive) ||
+          activeRoutes.includes(currentPath) ||
+          activeRoutes.includes(cleanCurrentPath) ||
+          cleanCurrentPath === mod.route ||
+          cleanCurrentPath.startsWith(`${mod.route}/`);
+
         return {
           id: mod.id,
           key: mod.slug,
@@ -1311,12 +1862,15 @@ export function resolveStandaloneModules(
           icon: mod.navigationIcon,
           navigationMode: mod.navigationMode,
           routes: activeRoutes,
-          activeRoute: activeRoutes.includes(currentPath) || activeRoutes.includes(currentPath.split("?")[0]),
+          activeRoute,
           children: authorizedChildren,
         };
       } else {
         // Pattern 2: Standalone single menu resolution
-        const isActive = currentPath === mod.route || currentPath.startsWith(`${mod.route}/`);
+        const isActive =
+          currentPath === mod.route ||
+          cleanCurrentPath === mod.route ||
+          cleanCurrentPath.startsWith(`${mod.route}/`);
         return {
           id: mod.id,
           key: mod.slug,

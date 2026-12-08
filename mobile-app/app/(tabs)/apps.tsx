@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -10,19 +11,25 @@ import {
   CalendarDays,
   Camera,
   CheckSquare,
+  ChevronRight,
   Clock,
   CreditCard,
   FileText,
+  FolderKanban,
   FolderLock,
   Laptop,
   LifeBuoy,
   ListTodo,
+  MapPin,
   MessageSquare,
   Receipt,
+  RefreshCw,
   Search,
   ShieldAlert,
+  ShoppingBag,
   Sparkles,
   Target,
+  TrendingUp,
   Users,
   Wallet,
 } from 'lucide-react-native';
@@ -31,12 +38,61 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { hrmsApi } from '@/services/hrms-api';
+import {
+  type MobileBootstrapManifest,
+  type MobileSuperAppModuleDescriptor,
+  type MobileSuperAppModuleKey,
+  useAppStore,
+} from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+
+// Safe least-privilege default when bootstrap manifest has not yet hydrated:
+// restricted employee roles never see unauthorized Projects, Field Sales, or CRM Leads flash.
+const SAFE_DEFAULT_SUPERAPP_KEYS: readonly MobileSuperAppModuleKey[] = [
+  'attendance',
+  'tickets',
+];
 
 export default function AppsHubScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const [query, setQuery] = useState('');
+
+  const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
+  const setMobileBootstrap = useAppStore((s) => s.setMobileBootstrap);
+  const token = useAppStore((s) => s.token);
+  const isOnline = useAppStore((s) => s.isOnline);
+
+  const bootstrapQuery = useQuery<MobileBootstrapManifest>({
+    queryKey: ['mobile-bootstrap'],
+    queryFn: async () => {
+      const manifest = await hrmsApi.getMobileBootstrap();
+      await setMobileBootstrap(manifest);
+      return manifest;
+    },
+    enabled: Boolean(token && isOnline),
+    staleTime: 1000 * 60,
+  });
+
+  const effectiveBootstrap = bootstrapQuery.data ?? mobileBootstrap;
+
+  const enabledSuiteKeys = useMemo(() => {
+    if (effectiveBootstrap && Array.isArray(effectiveBootstrap.enabledModuleKeys)) {
+      return new Set<MobileSuperAppModuleKey>(effectiveBootstrap.enabledModuleKeys);
+    }
+    return new Set<MobileSuperAppModuleKey>(SAFE_DEFAULT_SUPERAPP_KEYS);
+  }, [effectiveBootstrap]);
+
+  const descriptorByKey = useMemo(() => {
+    const map = new Map<MobileSuperAppModuleKey, MobileSuperAppModuleDescriptor>();
+    if (effectiveBootstrap && Array.isArray(effectiveBootstrap.modules)) {
+      for (const mod of effectiveBootstrap.modules) {
+        map.set(mod.key, mod);
+      }
+    }
+    return map;
+  }, [effectiveBootstrap]);
 
   // 5 Required Quick Productivity Buttons inside Footer -> Apps
   const quickFiveApps = useMemo(
@@ -46,6 +102,58 @@ export default function AppsHubScreen() {
       { key: 'task', label: 'Task', route: '/apps/tasks', Icon: CheckSquare, bg: theme.bgVioletSoft, fg: theme.accentViolet },
       { key: 'reminder', label: 'Reminder', route: '/apps/reminders', Icon: BellRing, bg: theme.bgWarningSoft, fg: theme.warning },
       { key: 'todo', label: 'To-Do', route: '/apps/todo', Icon: ListTodo, bg: theme.bgSuccessSoft, fg: theme.success },
+    ],
+    [theme]
+  );
+
+  // 5 Consolidated WorkDo Enterprise Super-App Suites gated dynamically by tenant RBAC bootstrap
+  const enterpriseSuites = useMemo(
+    () => [
+      {
+        key: 'attendance' as MobileSuperAppModuleKey,
+        label: 'Attendance',
+        subtitle: 'Geo-fence, selfie & offline sync',
+        route: '/(tabs)/attendance',
+        Icon: MapPin,
+        bg: theme.bgBrandSoft,
+        fg: theme.brandPrimary,
+      },
+      {
+        key: 'projects' as MobileSuperAppModuleKey,
+        label: 'Projects',
+        subtitle: 'Boards, tasks & milestones',
+        route: '/apps/projects',
+        Icon: FolderKanban,
+        bg: theme.bgVioletSoft,
+        fg: theme.accentViolet,
+      },
+      {
+        key: 'sales' as MobileSuperAppModuleKey,
+        label: 'Field Sales',
+        subtitle: 'POS billing & mobile orders',
+        route: '/apps/sales',
+        Icon: ShoppingBag,
+        bg: theme.bgSuccessSoft,
+        fg: theme.success,
+      },
+      {
+        key: 'leads' as MobileSuperAppModuleKey,
+        label: 'CRM Leads',
+        subtitle: 'Pipeline, calls & conversions',
+        route: '/apps/leads',
+        Icon: TrendingUp,
+        bg: theme.bgInfoSoft,
+        fg: theme.accentInfo,
+      },
+      {
+        key: 'tickets' as MobileSuperAppModuleKey,
+        label: 'Support Tickets',
+        subtitle: 'Helpdesk queue, SLA & replies',
+        route: '/apps/tickets',
+        Icon: LifeBuoy,
+        bg: theme.bgWarningSoft,
+        fg: theme.warning,
+      },
     ],
     [theme]
   );
@@ -95,6 +203,20 @@ export default function AppsHubScreen() {
 
   const normalized = query.trim().toLowerCase();
 
+  const visibleSuites = useMemo(() => {
+    const rbacPermitted = enterpriseSuites.filter((suite) => enabledSuiteKeys.has(suite.key));
+    if (!normalized) return rbacPermitted;
+    return rbacPermitted.filter((suite) => {
+      const descriptor = descriptorByKey.get(suite.key);
+      const haystack = `${suite.label} ${suite.subtitle} ${descriptor?.label || ''} ${descriptor?.description || ''}`.toLowerCase();
+      return haystack.includes(normalized);
+    });
+  }, [descriptorByKey, enabledSuiteKeys, enterpriseSuites, normalized]);
+
+  const handleRefreshModules = useCallback(() => {
+    void bootstrapQuery.refetch();
+  }, [bootstrapQuery]);
+
   return (
     <SafeAreaView edges={['top']} style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
       <OfflineBanner />
@@ -106,13 +228,13 @@ export default function AppsHubScreen() {
         keyboardDismissMode="on-drag"
       >
         <View style={styles.header}>
-          <View>
+          <View style={styles.headerTextWrap}>
             <AppText variant="h1">Workspace Apps</AppText>
             <AppText variant="caption" color={theme.textSecondary}>
-              5 Quick Productivity Tools + Employee Portal Modules
+              Quick Productivity, Super-App Suites & Employee Portal
             </AppText>
           </View>
-          <AppBadge label="ESS" tone="info" />
+          <AppBadge label="Super-App" tone="info" />
         </View>
 
         <View
@@ -125,7 +247,7 @@ export default function AppsHubScreen() {
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder="Search Chat, Calendar, Task, Payslips, EWA..."
+            placeholder="Search Projects, Sales, Leads, Tickets, Payslips..."
             placeholderTextColor={theme.textMuted}
             style={[styles.searchInput, { color: theme.textPrimary }]}
           />
@@ -155,6 +277,81 @@ export default function AppsHubScreen() {
             ))}
           </View>
         </AppCard>
+
+        {/* Dynamic Tenant RBAC-Gated Enterprise Super-App Suites */}
+        {visibleSuites.length > 0 ? (
+          <AppCard padding={16} elevated style={styles.suitesCard}>
+            <View style={styles.dockHeader}>
+              <View style={styles.suiteHeaderTitles}>
+                <AppText variant="cardTitle">Enterprise Super-App Suites</AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  {`${visibleSuites.length} RBAC-enabled workspace suite${visibleSuites.length === 1 ? '' : 's'}`}
+                </AppText>
+              </View>
+              <Pressable
+                testID="apps-refresh-modules"
+                accessibilityRole="button"
+                accessibilityLabel="Refresh enabled Super-App modules"
+                disabled={bootstrapQuery.isFetching}
+                onPress={handleRefreshModules}
+                style={[
+                  styles.refreshPill,
+                  {
+                    backgroundColor: theme.bgInfoSoft,
+                    borderColor: theme.border,
+                    opacity: bootstrapQuery.isFetching ? 0.65 : 1,
+                  },
+                ]}
+              >
+                <RefreshCw size={13} color={theme.accentInfo} />
+                <AppText variant="micro" color={theme.accentInfo}>
+                  {bootstrapQuery.isFetching ? 'Syncing...' : 'Refresh Modules'}
+                </AppText>
+              </Pressable>
+            </View>
+
+            <View style={styles.suiteList}>
+              {visibleSuites.map(({ key, label, subtitle, route, Icon, bg, fg }) => {
+                const descriptor = descriptorByKey.get(key);
+                const badgeCount =
+                  typeof descriptor?.badgeCount === 'number' && descriptor.badgeCount > 0
+                    ? descriptor.badgeCount
+                    : 0;
+                return (
+                  <Pressable
+                    key={key}
+                    testID={`apps-suite-${key}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${label}`}
+                    onPress={() => router.push(route as never)}
+                    style={[
+                      styles.suiteRow,
+                      { backgroundColor: theme.bgCanvas, borderColor: theme.border },
+                    ]}
+                  >
+                    <View style={[styles.suiteIconWrap, { backgroundColor: bg }]}>
+                      <Icon size={20} color={fg} />
+                    </View>
+                    <View style={styles.suiteTextWrap}>
+                      <AppText variant="bodySemiBold" numberOfLines={1}>
+                        {label}
+                      </AppText>
+                      <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                        {subtitle}
+                      </AppText>
+                    </View>
+                    <View style={styles.suiteTrailing}>
+                      {badgeCount > 0 ? (
+                        <AppBadge label={String(badgeCount)} tone="brand" />
+                      ) : null}
+                      <ChevronRight size={17} color={theme.textMuted} />
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </AppCard>
+        ) : null}
 
         {categories.map((cat) => {
           const filtered = normalized
@@ -205,6 +402,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
+  },
+  headerTextWrap: {
+    flex: 1,
+    gap: 2,
   },
   searchBar: {
     height: 46,
@@ -224,10 +426,56 @@ const styles = StyleSheet.create({
     gap: 14,
     borderRadius: Radius.xl,
   },
+  suitesCard: {
+    gap: 12,
+    borderRadius: Radius.xl,
+  },
   dockHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
+  },
+  suiteHeaderTitles: {
+    flex: 1,
+    gap: 2,
+  },
+  refreshPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    minHeight: 32,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  suiteList: {
+    gap: 8,
+  },
+  suiteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    minHeight: 62,
+  },
+  suiteIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suiteTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  suiteTrailing: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   dockRow: {
     flexDirection: 'row',
