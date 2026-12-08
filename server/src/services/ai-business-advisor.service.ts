@@ -638,7 +638,12 @@ export class AiBusinessAdvisorService {
     }
 
     const tenants = await prisma.tenant.findMany({
-      where: { status: { in: ["active", "trial", "trialing"] } },
+      where: {
+        OR: [
+          { subscription: { is: null } },
+          { subscription: { is: { status: { in: ["active", "trial", "trialing"] } } } },
+        ],
+      },
       select: { id: true },
     });
 

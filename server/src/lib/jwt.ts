@@ -19,6 +19,11 @@ export interface JwtPayload {
   pqcAlg?: "ML-DSA-65";
   pqcKid?: string;
   pqcSigHash?: string;
+  /** Impersonation (super-admin acting as tenant user) claims. */
+  isImpersonating?: boolean;
+  impersonatorUserId?: string;
+  impersonatorEmail?: string;
+  permissions?: string[];
 }
 
 export interface HybridSessionTokenResult {
@@ -102,7 +107,15 @@ export interface MfaChallengePayload {
   trustDevice?: boolean;
 }
 
-export function generateMfaToken(payload: MfaChallengePayload): string {
+export type MfaTokenInput = Omit<MfaChallengePayload, "purpose" | "method"> &
+  Partial<Pick<MfaChallengePayload, "purpose" | "method">>;
+
+export function generateMfaToken(input: MfaTokenInput): string {
+  const payload: MfaChallengePayload = {
+    ...input,
+    purpose: "2fa-login",
+    method: input.method || "email",
+  };
   return jwt.sign(payload, getJwtSecret(), {
     algorithm: "HS256",
     expiresIn: "10m",

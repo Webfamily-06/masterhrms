@@ -993,7 +993,7 @@ const loginHandler = async (req: any, res: Response) => {
     // ── 2FA Authentication Flow ──────────────────────────────────
     // 1. If user has explicitly enrolled in TOTP 2FA (Authenticator App):
     if (user.twoFactorEnabled && user.twoFactorSecret) {
-      const mfaToken = generateMfaToken({ userId: user.id, email: user.email });
+      const mfaToken = generateMfaToken({ userId: user.id, email: user.email, method: "totp" });
       return res.json({
         requires2FA: true,
         isSetup: false,

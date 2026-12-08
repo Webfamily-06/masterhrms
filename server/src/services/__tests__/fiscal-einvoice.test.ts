@@ -15,7 +15,11 @@ const mockTenants = vi.hoisted(() => [] as Array<{ id: string; status: string }>
 const mockPrisma = vi.hoisted(() => ({
   tenant: {
     findMany: vi.fn(async (args?: any) => {
-      const statuses: string[] | undefined = args?.where?.status?.in;
+      // Tenant has no `status` column: status lives on the `subscription` relation.
+      const clauses: any[] = args?.where?.OR || [];
+      const statuses: string[] | undefined = clauses
+        .map((c) => c?.subscription?.is?.status?.in)
+        .find(Boolean);
       return mockTenants
         .filter((t) => !statuses || statuses.includes(t.status))
         .map((t) => ({ id: t.id }));
