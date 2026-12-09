@@ -17,6 +17,14 @@ import {
   TENANT_EXTRA_EXTENSION_ITEMS,
   isTenantAddonHrRoute,
 } from "@/nav/tenant-addons";
+import {
+  TENANT_SIDEBAR_SECTIONS,
+  TENANT_UNDEFINED_GROUPS,
+  isTenantNavPathActive,
+  isTenantNavTreeActive,
+  collectActiveTenantMenuKeys,
+  type TenantNavItem,
+} from "@/nav/tenant-sidebar";
 import { cn } from "@/lib/utils";
 import { PageTabsMenu } from "@/components/navigation/page-tabs-menu";
 
@@ -340,9 +348,31 @@ export function DreamsSidebar({
     }));
   };
 
-  // Auto-expand matching employee and HR submenus on route navigation
+  // Auto-expand matching employee, HR, and ordered tenant submenus on route navigation
   useEffect(() => {
-    
+    const activeTab = currentProjectTab || null;
+    const activeTenantKeys = [
+      ...collectActiveTenantMenuKeys(
+        TENANT_SIDEBAR_SECTIONS.flatMap((s) => s.items),
+        currentPath,
+        activeTab,
+      ),
+      ...collectActiveTenantMenuKeys(TENANT_UNDEFINED_GROUPS, currentPath, activeTab),
+    ];
+    if (activeTenantKeys.length > 0) {
+      setOpenMenus((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const k of activeTenantKeys) {
+          if (!next[k]) {
+            next[k] = true;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+
     if (currentPath.startsWith("/manage-stock") || currentPath.startsWith("/stock-adjustment") || currentPath.startsWith("/stock-transfer")) {
       setOpenMenus((p) => ({ ...p, stock: true }));
     }
@@ -445,7 +475,7 @@ export function DreamsSidebar({
         }
       }
     }
-  }, [currentPath]);
+  }, [currentPath, currentProjectTab]);
 
   const userRoles = profile?.roles || [];
   const normalizedRoles = userRoles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
@@ -536,18 +566,76 @@ export function DreamsSidebar({
     });
   }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, isEntitled, currentTenantSlug, currentTenantId, coreModulesList]);
 
-  const renderHrMenuSections = (sections: HRMenuItem[], sectionPrefix: string) =>
+  const renderTenantNavItems = (items: TenantNavItem[], depth = 0): React.ReactNode => {
+    const activeTab = currentProjectTab || null;
+    return items.map((item) => {
+      if (item.children && item.children.length > 0) {
+        const isOpen = openMenus[item.key] ?? false;
+        const isTreeActive = isTenantNavTreeActive(item, currentPath, activeTab);
+        return (
+          <li key={item.key} className="submenu">
+            <a
+              href="#"
+              onClick={(e) => {
+                e.preventDefault();
+                toggleSubmenu(item.key);
+              }}
+              className={cn(
+                "cursor-pointer",
+                isOpen && "subdrop",
+                isTreeActive && "active",
+              )}
+              title={item.label}
+            >
+              {depth === 0 && item.icon && (
+                <i className={cn("ph-duotone", item.icon)}></i>
+              )}
+              <span className="truncate">{item.label}</span>
+              <span className="menu-arrow"></span>
+            </a>
+            <ul style={{ display: !isMini && isOpen ? "block" : "none" }}>
+              {renderTenantNavItems(item.children, depth + 1)}
+            </ul>
+          </li>
+        );
+      }
+
+      const isActive = isTenantNavPathActive(item.path, currentPath, activeTab);
+      return (
+        <li key={item.key}>
+          <Link
+            to={item.path || "#"}
+            onClick={onCloseMobile}
+            className={cn(isActive && "active")}
+            title={item.label}
+          >
+            {depth === 0 && item.icon && (
+              <i className={cn("ph-duotone", item.icon)}></i>
+            )}
+            <span className="truncate">{item.label}</span>
+          </Link>
+        </li>
+      );
+    });
+  };
+
+  const renderHrMenuSections = (
+    sections: HRMenuItem[],
+    sectionPrefix: string,
+    omitSectionTitles = false,
+  ) =>
     sections.map((section) => {
       const isAddonSection = section.label.toLowerCase().includes("add-on");
       return (
         <Fragment key={`${sectionPrefix}-${section.label}`}>
-          {isAddonSection ? (
-            <AddonSectionHeading label={section.label} tag="ADD-ONS" icon="ph-puzzle-piece" />
-          ) : (
-            <li className="menu-title">
-              <span>{section.label.toUpperCase()}</span>
-            </li>
-          )}
+          {!omitSectionTitles &&
+            (isAddonSection ? (
+              <AddonSectionHeading label={section.label} tag="ADD-ONS" icon="ph-puzzle-piece" />
+            ) : (
+              <li className="menu-title">
+                <span>{section.label.toUpperCase()}</span>
+              </li>
+            ))}
           {section.children?.map((item) => {
             if (item.children && item.children.length > 0) {
               const menuKey =
@@ -1108,919 +1196,25 @@ export function DreamsSidebar({
             </ul>
           ) : (
             <ul>
-              {/* ===================== 1. MAIN ===================== */}
+              {/* ===================== ORDERED TENANT SIDEBAR SECTIONS ===================== */}
+              {TENANT_SIDEBAR_SECTIONS.map((section) => (
+                <Fragment key={section.key}>
+                  <li className="menu-title">
+                    <span>{section.title.toUpperCase()}</span>
+                  </li>
+                  {renderTenantNavItems(section.items, 0)}
+                </Fragment>
+              ))}
+
+              {/* ===================== UNDEFINED (ALL OTHER PAGES & ADD-ONS) ===================== */}
               <li className="menu-title">
-                <span>MAIN</span>
+                <span>UNDEFINED</span>
               </li>
 
-              {/* Dashboards Submenu */}
-              <li className="submenu">
-                <a
-                  href="#"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    toggleSubmenu("dashboards");
-                  }}
-                  className={cn(
-                    "cursor-pointer",
-                    openMenus.dashboards && "subdrop",
-                    [
-                      "/tenant/dashboard",
-                      "/me/dashboard",
-                      "/employee-dashboard",
-                      "/deals-dashboard",
-                      "/leads-dashboard",
-                      "/hrm-dashboard",
-                      "/payroll-dashboard",
-                      "/hr/payroll/dashboard",
-                      "/recruitment-dashboard",
-                      "/hr/recruitment/dashboard",
-                      "/finance-dashboard",
-                      "/it-admin-dashboard",
-                      "/asset-dashboard",
-                      "/support-dashboard",
-                      "/help-desk-dashboard",
-                      "/inventory-dashboard",
-                      "/crm-dashboard",
-                      "/pos-dashboard",
-                      "/sales-dashboard",
-                      "/procurement-dashboard",
-                      "/project-dashboard",
-                      "/analytics",
-                    ].includes(currentPath) && "active"
-                  )}
-                >
-                  <i className="ph-duotone ph-squares-four"></i>
-                  <span>Dashboards</span>
-                  <span className="menu-arrow"></span>
-                </a>
-                <ul style={{ display: !isMini && openMenus.dashboards ? "block" : "none" }}>
-                  <li>
-                    <Link
-                      to="/tenant/dashboard"
-                      onClick={onCloseMobile}
-                      className={cn((currentPath === "/tenant/dashboard" || currentPath === "/tenant") && "active")}
-                    >
-                      Admin Dashboard
-                    </Link>
-                  </li>
-                  <li>
-                    <Link
-                      to="/me/dashboard"
-                      onClick={onCloseMobile}
-                      className={cn((currentPath === "/me/dashboard" || currentPath === "/employee-dashboard") && "active")}
-                    >
-                      Employee Dashboard
-                    </Link>
-                  </li>
-                  {isCrmUnlocked && (
-                    <>
-                      <li>
-                        <Link
-                          to="/deals-dashboard"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/deals-dashboard" && "active")}
-                        >
-                          Deals Dashboard
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/leads-dashboard"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/leads-dashboard" && "active")}
-                        >
-                          Leads Dashboard
-                        </Link>
-                      </li>
-                    </>
-                  )}
-                  {isHrmsUnlocked && (
-                    <>
-                      <li>
-                        <Link
-                          to="/hr/dashboard"
-                          onClick={onCloseMobile}
-                          className={cn((currentPath === "/hr/dashboard" || currentPath === "/hrm-dashboard" || currentPath === "/dashboard") && "active")}
-                        >
-                          HR Dashboard
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/hr/payroll/dashboard"
-                          onClick={onCloseMobile}
-                          className={cn((currentPath === "/hr/payroll/dashboard" || currentPath === "/payroll-dashboard") && "active")}
-                        >
-                          Payroll Dashboard
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/hr/recruitment/dashboard"
-                          onClick={onCloseMobile}
-                          className={cn((currentPath === "/hr/recruitment/dashboard" || currentPath === "/recruitment-dashboard") && "active")}
-                        >
-                          Recruitment Dashboard
-                        </Link>
-                      </li>
-                    </>
-                  )}
-                  {isFinanceUnlocked && (
-                    <li>
-                      <Link
-                        to="/finance-dashboard"
-                        onClick={onCloseMobile}
-                        className={cn(currentPath === "/finance-dashboard" && "active")}
-                      >
-                        Finance Dashboard
-                      </Link>
-                    </li>
-                  )}
-                  <li>
-                    <Link
-                      to="/asset-dashboard"
-                      onClick={onCloseMobile}
-                      className={cn(currentPath === "/asset-dashboard" && "active")}
-                    >
-                      Asset Dashboard
-                    </Link>
-                  </li>
-                  {isSupportUnlocked && (
-                    <li>
-                      <Link
-                        to="/support-dashboard"
-                        onClick={onCloseMobile}
-                        className={cn((currentPath === "/support-dashboard" || currentPath === "/help-desk-dashboard") && "active")}
-                      >
-                        Help Desk Dashboard
-                      </Link>
-                    </li>
-                  )}
-                  {isPosUnlocked && (
-                    <>
-                      <li>
-                        <Link
-                          to="/inventory-dashboard"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/inventory-dashboard" && "active")}
-                        >
-                          Inventory Dashboard
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/pos-dashboard"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/pos-dashboard" && "active")}
-                        >
-                          POS Dashboard
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/sales-dashboard"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/sales-dashboard" && "active")}
-                        >
-                          Sales Dashboard
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/procurement-dashboard"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/procurement-dashboard" && "active")}
-                        >
-                          Procurement Dashboard
-                        </Link>
-                      </li>
-                    </>
-                  )}
-                  {isCrmUnlocked && (
-                    <li>
-                      <Link
-                        to="/crm-dashboard"
-                        onClick={onCloseMobile}
-                        className={cn(currentPath === "/crm-dashboard" && "active")}
-                      >
-                        CRM Dashboard
-                      </Link>
-                    </li>
-                  )}
-                  {isProjectsUnlocked && (
-                    <li>
-                      <Link
-                        to="/project-dashboard"
-                        onClick={onCloseMobile}
-                        className={cn(currentPath === "/project-dashboard" && "active")}
-                      >
-                        Project Dashboard
-                      </Link>
-                    </li>
-                  )}
-                  <li>
-                    <Link
-                      to="/analytics"
-                      onClick={onCloseMobile}
-                      className={cn(currentPath === "/analytics" && "active")}
-                    >
-                      Analytics Overview
-                    </Link>
-                  </li>
-                </ul>
-              </li>
+              {renderTenantNavItems(TENANT_UNDEFINED_GROUPS, 0)}
 
-              {/* Applications Submenu */}
-              <li className="submenu">
-                <a
-                  href="#"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    toggleSubmenu("apps");
-                  }}
-                  className={cn(
-                    "cursor-pointer",
-                    openMenus.apps && "subdrop",
-                    ["/chat", "/calendar", "/email", "/apps/file-manager", "/notes", "/todo", "/workflow-approvals"].some(
-                      (p) => currentPath === p || currentPath.startsWith(p + "/")
-                    ) && "active"
-                  )}
-                >
-                  <i className="ph-duotone ph-grid-four"></i>
-                  <span>Applications</span>
-                  <span className="menu-arrow"></span>
-                </a>
-                <ul style={{ display: !isMini && openMenus.apps ? "block" : "none" }}>
-                  <li>
-                    <Link to="/chat" onClick={onCloseMobile} className={cn(currentPath === "/chat" && "active")}>
-                      Chat
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/calendar" onClick={onCloseMobile} className={cn(currentPath === "/calendar" && "active")}>
-                      Calendar
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/email" onClick={onCloseMobile} className={cn(currentPath === "/email" && "active")}>
-                      Email
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/hr/files" onClick={onCloseMobile} className={cn((currentPath === "/hr/files" || currentPath === "/tenant/files") && "active")}>
-                      File Manager
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/notes" onClick={onCloseMobile} className={cn(currentPath === "/notes" && "active")}>
-                      Notes
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/workflow-approvals" onClick={onCloseMobile} className={cn(currentPath === "/workflow-approvals" && "active")}>
-                      Workflow & Approvals
-                    </Link>
-                  </li>
-                </ul>
-              </li>
-
-              {/* AI Center Submenu (Entitled workspaces only) */}
-              {isAiUnlocked && (
-              <li className="submenu">
-                <a
-                  href="#"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    toggleSubmenu("aiCenter");
-                  }}
-                  className={cn(
-                    "cursor-pointer",
-                    openMenus.aiCenter && "subdrop",
-                    [
-                      "/ai",
-                      "/addons/ai-assistant",
-                      "/hr/analytics/people-ai",
-                      "/hr/ai-agents",
-                      "/ai-configuration",
-                      "/ai-settings"
-                    ].some((p) => currentPath === p || currentPath.startsWith(p + "/")) && "active"
-                  )}
-                >
-                  <i className="ph-duotone ph-sparkle text-purple-600"></i>
-                  <span>AI Center</span>
-                  <span className="sidebar-addon-pill">Add-on</span>
-                  <span className="menu-arrow"></span>
-                </a>
-                <ul style={{ display: !isMini && openMenus.aiCenter ? "block" : "none" }}>
-                  <li>
-                    <Link to="/addons/ai-assistant/settings" onClick={onCloseMobile} className={cn(currentPath.startsWith("/addons/ai-assistant") && "active")}>
-                      AI Copilot &amp; Hub
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/hr/analytics/people-ai" onClick={onCloseMobile} className={cn(currentPath === "/hr/analytics/people-ai" && "active")}>
-                      People Analytics &amp; AI
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/hr/ai-agents" onClick={onCloseMobile} className={cn(currentPath === "/hr/ai-agents" && "active")}>
-                      AI Agent Governance
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/ai-configuration" onClick={onCloseMobile} className={cn(currentPath === "/ai-configuration" && "active")}>
-                      AI Engine Configuration
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/ai-settings" onClick={onCloseMobile} className={cn(currentPath === "/ai-settings" && "active")}>
-                      AI API Credentials
-                    </Link>
-                  </li>
-                </ul>
-              </li>
-              )}
-
-              {/* ===================== 2. INVENTORY (Entitled POS/Inventory plans only) ===================== */}
-              {isPosUnlocked && (
-              <>
-              <li className="menu-title">
-                <span>INVENTORY</span>
-              </li>
-
-              {/* Stock Submenu */}
-              <li className="submenu">
-                <a
-                  href="#"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    toggleSubmenu("stock");
-                  }}
-                  className={cn(
-                    "cursor-pointer",
-                    openMenus.stock && "subdrop",
-                    ["/manage-stock", "/stock-adjustment", "/stock-transfer"].some(
-                      (p) => currentPath === p || currentPath.startsWith(p + "/")
-                    ) && "active"
-                  )}
-                >
-                  <i className="ph-duotone ph-stack"></i>
-                  <span>Stock</span>
-                  <span className="menu-arrow"></span>
-                </a>
-                <ul style={{ display: !isMini && openMenus.stock ? "block" : "none" }}>
-                  <li>
-                    <Link to="/manage-stock" onClick={onCloseMobile} className={cn(currentPath === "/manage-stock" && "active")}>
-                      Manage Stock
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/stock-adjustment" onClick={onCloseMobile} className={cn(currentPath === "/stock-adjustment" && "active")}>
-                      Stock Adjustment
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/stock-transfer" onClick={onCloseMobile} className={cn(currentPath === "/stock-transfer" && "active")}>
-                      Stock Transfer
-                    </Link>
-                  </li>
-                </ul>
-              </li>
-
-              <li>
-                <Link to="/products" onClick={onCloseMobile} className={cn(currentPath === "/products" && "active")}>
-                  <i className="ph-duotone ph-package"></i>
-                  <span>Products & Stock</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/categories" onClick={onCloseMobile} className={cn(currentPath === "/categories" && "active")}>
-                  <i className="ph-duotone ph-tree-structure"></i>
-                  <span>Categories</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/brands" onClick={onCloseMobile} className={cn(currentPath === "/brands" && "active")}>
-                  <i className="ph-duotone ph-tag"></i>
-                  <span>Brands</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/units" onClick={onCloseMobile} className={cn(currentPath === "/units" && "active")}>
-                  <i className="ph-duotone ph-scales"></i>
-                  <span>Units</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/warehouse" onClick={onCloseMobile} className={cn(currentPath === "/warehouse" && "active")}>
-                  <i className="ph-duotone ph-buildings"></i>
-                  <span>Warehouse</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/barcode-print" onClick={onCloseMobile} className={cn(currentPath === "/barcode-print" && "active")}>
-                  <i className="ph-duotone ph-barcode"></i>
-                  <span>Barcode Print</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/qr-code-print" onClick={onCloseMobile} className={cn(currentPath === "/qr-code-print" && "active")}>
-                  <i className="ph-duotone ph-qr-code"></i>
-                  <span>QR Code Print</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/store" onClick={onCloseMobile} className={cn(currentPath === "/store" && "active")}>
-                  <i className="ph-duotone ph-storefront"></i>
-                  <span>Storefront Catalog</span>
-                </Link>
-              </li>
-
-              {/* ===================== 3. SALES ===================== */}
-              <li className="menu-title">
-                <span>SALES</span>
-              </li>
-              <li>
-                <Link to="/customers" onClick={onCloseMobile} className={cn(currentPath === "/customers" && "active")}>
-                  <i className="ph-duotone ph-users"></i>
-                  <span>Customers</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/sales-orders" onClick={onCloseMobile} className={cn(currentPath === "/sales-orders" && "active")}>
-                  <i className="ph-duotone ph-shopping-cart"></i>
-                  <span>Sales Orders</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/sales-quotes" onClick={onCloseMobile} className={cn(currentPath === "/sales-quotes" && "active")}>
-                  <i className="ph-duotone ph-file-text"></i>
-                  <span>Sales Quotes</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/invoices" onClick={onCloseMobile} className={cn(currentPath === "/invoices" && "active")}>
-                  <i className="ph-duotone ph-receipt"></i>
-                  <span>Invoices</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/delivery-notes" onClick={onCloseMobile} className={cn(currentPath === "/delivery-notes" && "active")}>
-                  <i className="ph-duotone ph-truck"></i>
-                  <span>Delivery Notes</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/credit-notes" onClick={onCloseMobile} className={cn(currentPath === "/credit-notes" && "active")}>
-                  <i className="ph-duotone ph-arrow-u-down-left"></i>
-                  <span>Credit Notes</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/cash-sales" onClick={onCloseMobile} className={cn(currentPath === "/cash-sales" && "active")}>
-                  <i className="ph-duotone ph-currency-dollar"></i>
-                  <span>Cash Sales</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/refunds" onClick={onCloseMobile} className={cn(currentPath === "/refunds" && "active")}>
-                  <i className="ph-duotone ph-arrow-counter-clockwise"></i>
-                  <span>Refunds</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/recurring-invoices" onClick={onCloseMobile} className={cn(currentPath === "/recurring-invoices" && "active")}>
-                  <i className="ph-duotone ph-arrows-clockwise"></i>
-                  <span>Recurring Invoices</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/sales-analytics" onClick={onCloseMobile} className={cn(currentPath === "/sales-analytics" && "active")}>
-                  <i className="ph-duotone ph-chart-line-up"></i>
-                  <span>Sales Analytics</span>
-                </Link>
-              </li>
-
-              {/* ===================== 4. PURCHASE ===================== */}
-              <li className="menu-title">
-                <span>PURCHASE</span>
-              </li>
-              <li>
-                <Link to="/purchases" onClick={onCloseMobile} className={cn(currentPath === "/purchases" && "active")}>
-                  <i className="ph-duotone ph-shopping-bag"></i>
-                  <span>Purchases</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/purchase-orders" onClick={onCloseMobile} className={cn(currentPath === "/purchase-orders" && "active")}>
-                  <i className="ph-duotone ph-file-text"></i>
-                  <span>Purchase Orders</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/purchase-return" onClick={onCloseMobile} className={cn(currentPath === "/purchase-return" && "active")}>
-                  <i className="ph-duotone ph-arrow-u-down-left"></i>
-                  <span>Purchase Return</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/vendors" onClick={onCloseMobile} className={cn(currentPath === "/vendors" && "active")}>
-                  <i className="ph-duotone ph-truck"></i>
-                  <span>Vendors</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/suppliers" onClick={onCloseMobile} className={cn(currentPath === "/suppliers" && "active")}>
-                  <i className="ph-duotone ph-buildings"></i>
-                  <span>Suppliers</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/procurement-analytics" onClick={onCloseMobile} className={cn(currentPath === "/procurement-analytics" && "active")}>
-                  <i className="ph-duotone ph-chart-bar"></i>
-                  <span>Procurement Analytics</span>
-                </Link>
-              </li>
-              </>
-              )}
-
-              {/* ===================== 5. FINANCE (Entitled Finance plans only) ===================== */}
-              {isFinanceUnlocked && (
-              <>
-              <li className="menu-title">
-                <span>FINANCE</span>
-              </li>
-
-              {/* Finance Reports Submenu */}
-              <li className="submenu">
-                <a
-                  href="#"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    toggleSubmenu("financeReports");
-                  }}
-                  className={cn(
-                    "cursor-pointer",
-                    openMenus.financeReports && "subdrop",
-                    ["/expenses-report", "/profit-loss", "/income-expense", "/tax-summary", "/cashflow"].some(
-                      (p) => currentPath === p || currentPath.startsWith(p + "/")
-                    ) && "active"
-                  )}
-                >
-                  <i className="ph-duotone ph-chart-pie"></i>
-                  <span>Reports</span>
-                  <span className="menu-arrow"></span>
-                </a>
-                <ul style={{ display: !isMini && openMenus.financeReports ? "block" : "none" }}>
-                  <li>
-                    <Link to="/expenses-report" onClick={onCloseMobile} className={cn(currentPath === "/expenses-report" && "active")}>
-                      Expense Summary
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/profit-loss" onClick={onCloseMobile} className={cn(currentPath === "/profit-loss" && "active")}>
-                      Profit & Loss
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/income-expense" onClick={onCloseMobile} className={cn(currentPath === "/income-expense" && "active")}>
-                      Income vs Expense
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/tax-summary" onClick={onCloseMobile} className={cn(currentPath === "/tax-summary" && "active")}>
-                      Tax Summary
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/cashflow" onClick={onCloseMobile} className={cn(currentPath === "/cashflow" && "active")}>
-                      Cashflow
-                    </Link>
-                  </li>
-                </ul>
-              </li>
-
-              <li>
-                <Link to="/expenses" onClick={onCloseMobile} className={cn(currentPath === "/expenses" && "active")}>
-                  <i className="ph-duotone ph-wallet"></i>
-                  <span>Expenses</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/expense-category" onClick={onCloseMobile} className={cn(currentPath === "/expense-category" && "active")}>
-                  <i className="ph-duotone ph-folder"></i>
-                  <span>Expense Category</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/invoices" onClick={onCloseMobile} className={cn(currentPath === "/invoices" && "active")}>
-                  <i className="ph-duotone ph-credit-card"></i>
-                  <span>Payments & Invoices</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/transactions" onClick={onCloseMobile} className={cn(currentPath === "/transactions" && "active")}>
-                  <i className="ph-duotone ph-receipt"></i>
-                  <span>Transactions</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/taxes" onClick={onCloseMobile} className={cn(currentPath === "/taxes" && "active")}>
-                  <i className="ph-duotone ph-percent"></i>
-                  <span>Taxes</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/budgets" onClick={onCloseMobile} className={cn(currentPath === "/budgets" && "active")}>
-                  <i className="ph-duotone ph-chart-polar"></i>
-                  <span>Budgeting</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/accounting" onClick={onCloseMobile} className={cn(currentPath === "/accounting" && "active")}>
-                  <i className="ph-duotone ph-bank"></i>
-                  <span>Ledgers & Accounting</span>
-                </Link>
-              </li>
-              </>
-              )}
-
-              {/* ===================== 6. HRM (Mirrors HR Panel Canonical Order) ===================== */}
-              {renderHrMenuSections(filteredTenantHrSidebar, "tenanthr")}
-
-              {/* ===================== 7. CRM (Entitled CRM plans only) ===================== */}
-              {isCrmUnlocked && (
-              <>
-              <li className="menu-title">
-                <span>CRM</span>
-              </li>
-              <li>
-                <Link to="/leads" onClick={onCloseMobile} className={cn(currentPath === "/leads" && "active")}>
-                  <i className="ph-duotone ph-user-plus"></i>
-                  <span>Leads</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/deals" onClick={onCloseMobile} className={cn(currentPath === "/deals" && "active")}>
-                  <i className="ph-duotone ph-handshake"></i>
-                  <span>Deals</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/contacts" onClick={onCloseMobile} className={cn(currentPath === "/contacts" && "active")}>
-                  <i className="ph-duotone ph-identification-badge"></i>
-                  <span>Contacts</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/companies" onClick={onCloseMobile} className={cn(currentPath === "/companies" && "active")}>
-                  <i className="ph-duotone ph-buildings"></i>
-                  <span>Companies</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/pipeline" onClick={onCloseMobile} className={cn(currentPath === "/pipeline" && "active")}>
-                  <i className="ph-duotone ph-git-branch"></i>
-                  <span>Pipeline</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/campaigns" onClick={onCloseMobile} className={cn(currentPath === "/campaigns" && "active")}>
-                  <i className="ph-duotone ph-megaphone"></i>
-                  <span>Campaigns</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/customer-feedback" onClick={onCloseMobile} className={cn(currentPath === "/customer-feedback" && "active")}>
-                  <i className="ph-duotone ph-star"></i>
-                  <span>Customer Feedback</span>
-                </Link>
-              </li>
-              </>
-              )}
-
-              {/* ===================== 8. PROJECT MANAGEMENT (Core Module) ===================== */}
-              {isProjectsUnlocked && (
-              <>
-              <li className="menu-title">
-                <span>PROJECTS</span>
-              </li>
-              <li>
-                <Link
-                  to="/projects"
-                  onClick={onCloseMobile}
-                  className={cn(
-                    (currentPath === "/projects" || currentPath === "/addons/projects") &&
-                      (!currentProjectTab || currentProjectTab === "overview") &&
-                      "active"
-                  )}
-                >
-                  <i className="ph-duotone ph-kanban"></i>
-                  <span>Projects</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/projects?tab=tasks"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/projects" && currentProjectTab === "tasks" && "active")}
-                >
-                  <i className="ph-duotone ph-check-square-offset"></i>
-                  <span>Tasks</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/projects?tab=discussions"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/projects" && currentProjectTab === "discussions" && "active")}
-                >
-                  <i className="ph-duotone ph-chats-circle"></i>
-                  <span>Discussions</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/projects?tab=members"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/projects" && currentProjectTab === "members" && "active")}
-                >
-                  <i className="ph-duotone ph-users-three"></i>
-                  <span>Team member</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/projects?tab=files"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/projects" && currentProjectTab === "files" && "active")}
-                >
-                  <i className="ph-duotone ph-files"></i>
-                  <span>Files</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/projects/portfolio"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/projects/portfolio" && "active")}
-                >
-                  <i className="ph-duotone ph-chart-bar"></i>
-                  <span>Portfolio &amp; Budgets</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/projects/workload"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/projects/workload" && "active")}
-                >
-                  <i className="ph-duotone ph-calendar-check"></i>
-                  <span>Team Workload</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/projects/templates"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/projects/templates" && "active")}
-                >
-                  <i className="ph-duotone ph-stack"></i>
-                  <span>Templates &amp; Rules</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/timesheets"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/timesheets" && "active")}
-                >
-                  <i className="ph-duotone ph-timer"></i>
-                  <span>Timesheets</span>
-                </Link>
-              </li>
-              </>
-              )}
-
-              {/* ===================== 9. POS (Entitled POS plans only) ===================== */}
-              {isPosUnlocked && (
-              <>
-              <li className="menu-title">
-                <span>POS</span>
-              </li>
-              <li>
-                <Link to="/pos" onClick={onCloseMobile} className={cn(currentPath === "/pos" && "active")}>
-                  <i className="ph-duotone ph-desktop-tower"></i>
-                  <span>POS Terminal</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/pos-orders" onClick={onCloseMobile} className={cn(currentPath === "/pos-orders" && "active")}>
-                  <i className="ph-duotone ph-receipt"></i>
-                  <span>POS Orders</span>
-                </Link>
-              </li>
-              </>
-              )}
-
-              {/* ===================== 10. ASSETS ===================== */}
-              <li className="menu-title">
-                <span>ASSETS</span>
-              </li>
-              <li>
-                <Link to="/asset-register" onClick={onCloseMobile} className={cn(currentPath === "/asset-register" && "active")}>
-                  <i className="ph-duotone ph-hard-drive"></i>
-                  <span>Asset Register</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/assignments" onClick={onCloseMobile} className={cn(currentPath === "/assignments" && "active")}>
-                  <i className="ph-duotone ph-laptop"></i>
-                  <span>Asset Allocation</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/disposal" onClick={onCloseMobile} className={cn(currentPath === "/disposal" && "active")}>
-                  <i className="ph-duotone ph-trash"></i>
-                  <span>Asset Disposal</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/asset-analytics" onClick={onCloseMobile} className={cn(currentPath === "/asset-analytics" && "active")}>
-                  <i className="ph-duotone ph-chart-pie"></i>
-                  <span>Asset Analytics</span>
-                </Link>
-              </li>
-
-              {/* ===================== 11. DOCUMENTS ===================== */}
-              <li className="menu-title">
-                <span>DOCUMENTS</span>
-              </li>
-              <li>
-                <Link to="/documents" onClick={onCloseMobile} className={cn(currentPath === "/documents" && "active")}>
-                  <i className="ph-duotone ph-folder"></i>
-                  <span>Document Repository</span>
-                </Link>
-              </li>
-
-              {/* ===================== 12. SUPPORT (Entitled Support plans only) ===================== */}
-              {isSupportUnlocked && (
-              <>
-              <li className="menu-title">
-                <span>SUPPORT</span>
-              </li>
-              <li>
-                <Link to="/tickets" onClick={onCloseMobile} className={cn(currentPath === "/tickets" && "active")}>
-                  <i className="ph-duotone ph-lifebuoy"></i>
-                  <span>Tickets</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/knowledge-base" onClick={onCloseMobile} className={cn(currentPath === "/knowledge-base" && "active")}>
-                  <i className="ph-duotone ph-book-open"></i>
-                  <span>Knowledge Base</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/sla-management" onClick={onCloseMobile} className={cn(currentPath === "/sla-management" && "active")}>
-                  <i className="ph-duotone ph-shield-check"></i>
-                  <span>SLA Management</span>
-                </Link>
-              </li>
-              </>
-              )}
-
-              {/* ===================== 13. MEMBERSHIP & ADD-ONS ===================== */}
-              <AddonSectionHeading
-                label="MODULES & ADD-ONS"
-                tag="ADD-ONS"
-                icon="ph-puzzle-piece"
-              />
-              <li>
-                <Link to="/tenant/modules" onClick={onCloseMobile} className={cn(currentPath === "/tenant/modules" && "active")}>
-                  <i className="ph-duotone ph-squares-four text-primary"></i>
-                  <span>Core Modules</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/tenant/addon" onClick={onCloseMobile} className={cn(currentPath === "/tenant/addon" && "active")}>
-                  <i className="ph-duotone ph-storefront text-indigo-500"></i>
-                  <span>Add-on Store</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/tenant/subscription" onClick={onCloseMobile} className={cn(currentPath === "/tenant/subscription" && "active")}>
-                  <i className="ph-duotone ph-crown text-amber-500"></i>
-                  <span>Plan & Subscriptions</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/tenant/billing" onClick={onCloseMobile} className={cn(currentPath === "/tenant/billing" && "active")}>
-                  <i className="ph-duotone ph-receipt"></i>
-                  <span>Invoices & Billing</span>
-                </Link>
-              </li>
+              {/* Detailed HR & Workforce Sub-Modules not individually listed under HRM */}
+              {renderHrMenuSections(filteredTenantHrSidebar, "tenanthr", true)}
 
               {/* Standalone Add-on Modules (E-Commerce, Planning, Strategy Studio, Smart Dashboard, Smart Reports, AI Advisor) */}
               {(() => {
@@ -2182,268 +1376,6 @@ export function DreamsSidebar({
                   </li>
                 );
               })()}
-
-              {/* ===================== 14. TENANT ADMINISTRATION ===================== */}
-              {(isTenantAdmin || isSuperAdmin || hasPermission("tenant.dashboard.view", profile) || currentPath.startsWith("/tenant")) && (
-                <>
-                  <li className="menu-title">
-                    <span>TENANT ADMINISTRATION</span>
-                  </li>
-                  <li className="submenu">
-                    <a
-                      href="#"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        toggleSubmenu("tenantChat");
-                      }}
-                      className={cn(
-                        "cursor-pointer",
-                        openMenus.tenantChat && "subdrop",
-                        currentPath.startsWith("/tenant/chat") && "active"
-                      )}
-                    >
-                      <i className="ph-duotone ph-chat-circle-dots"></i>
-                      <span>Chat</span>
-                      <span className="menu-arrow"></span>
-                    </a>
-                    <ul style={{ display: !isMini && openMenus.tenantChat ? "block" : "none" }}>
-                      <li>
-                        <Link
-                          to="/tenant/chat"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/chat" && "active")}
-                        >
-                          Personal
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/tenant/chat/groups"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/chat/groups" && "active")}
-                        >
-                          Group
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/tenant/chat/contacts"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/chat/contacts" && "active")}
-                        >
-                          Contacts
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/tenant/chat/calls"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/chat/calls" && "active")}
-                        >
-                          Call Logs
-                        </Link>
-                      </li>
-                    </ul>
-                  </li>
-                  <li className="submenu">
-                    <a
-                      href="#"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        toggleSubmenu("tenantWorkspace");
-                      }}
-                      className={cn(
-                        "cursor-pointer",
-                        openMenus.tenantWorkspace && "subdrop",
-                        currentPath.startsWith("/tenant") && "active"
-                      )}
-                    >
-                      <i className="ph-duotone ph-buildings"></i>
-                      <span>Workspace Control</span>
-                      <span className="menu-arrow"></span>
-                    </a>
-                    <ul style={{ display: !isMini && openMenus.tenantWorkspace ? "block" : "none" }}>
-                      <li>
-                        <Link
-                          to="/tenant/dashboard"
-                          onClick={onCloseMobile}
-                          className={cn((currentPath === "/tenant/dashboard" || currentPath === "/tenant") && "active")}
-                        >
-                          Workspace Overview
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/me/dashboard"
-                          onClick={onCloseMobile}
-                          className={cn((currentPath === "/me/dashboard" || currentPath === "/employee-dashboard") && "active")}
-                        >
-                          Employee Dashboard
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/tenant/domain"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/domain" && "active")}
-                        >
-                          Custom Domains
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/tenant/integrations"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/integrations" && "active")}
-                        >
-                          Integrations Hub
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/tenant/whatsapp-onboarding"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/whatsapp-onboarding" && "active")}
-                        >
-                          WhatsApp Onboarding
-                        </Link>
-                      </li>
-                      {(isSuperAdmin || isEntitled("biometric-sync")) && (
-                        <li>
-                          <Link
-                            to="/tenant/biometric-sync"
-                            onClick={onCloseMobile}
-                            className={cn(
-                              (currentPath === "/tenant/biometric-sync" || currentPath === "/biometric-sync") && "active"
-                            )}
-                          >
-                            Biometric Hardware
-                          </Link>
-                        </li>
-                      )}
-                      <li>
-                        <Link
-                          to="/tenant/data"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/data" && "active")}
-                        >
-                          Data & Backups
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/tenant/audit-logs"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/audit-logs" && "active")}
-                        >
-                          Audit Logs
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/tenant/onboarding"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/onboarding" && "active")}
-                        >
-                          Setup Checklist
-                        </Link>
-                      </li>
-                      <li>
-                        <Link
-                          to="/tenant/support"
-                          onClick={onCloseMobile}
-                          className={cn(currentPath === "/tenant/support" && "active")}
-                        >
-                          Priority Support
-                        </Link>
-                      </li>
-                    </ul>
-                  </li>
-                </>
-              )}
-
-              {/* ===================== 15. SYSTEM SETTINGS ===================== */}
-              <li className="menu-title">
-                <span>SETTINGS & SYSTEM</span>
-              </li>
-              <li>
-                <Link to="/tenant/settings" onClick={onCloseMobile} className={cn(currentPath === "/tenant/settings" && "active")}>
-                  <i className="ph-duotone ph-gear-six"></i>
-                  <span>Workspace Settings</span>
-                </Link>
-              </li>
-              <li className="submenu">
-                <a
-                  href="#"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    toggleSubmenu("userManagement");
-                  }}
-                  className={cn(
-                    openMenus.userManagement && "subdrop",
-                    (currentPath === "/tenant/roles" || currentPath === "/tenant/users") && "active"
-                  )}
-                >
-                  <i className="ph-duotone ph-users-three"></i>
-                  <span>User Management</span>
-                  <span className="menu-arrow"></span>
-                </a>
-                <ul style={{ display: !isMini && openMenus.userManagement ? "block" : "none" }}>
-                  <li>
-                    <Link
-                      to="/tenant/roles"
-                      onClick={onCloseMobile}
-                      className={cn(currentPath === "/tenant/roles" && "active")}
-                    >
-                      Roles
-                    </Link>
-                  </li>
-                  <li>
-                    <Link
-                      to="/tenant/users"
-                      onClick={onCloseMobile}
-                      className={cn(currentPath === "/tenant/users" && "active")}
-                    >
-                      Users
-                    </Link>
-                  </li>
-                </ul>
-              </li>
-              <li>
-                <Link to="/tenant/hrm-setup" onClick={onCloseMobile} className={cn(currentPath === "/tenant/hrm-setup" && "active")}>
-                  <i className="ph-duotone ph-file-text"></i>
-                  <span>HRM Setup</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/tenant/mail-templates" onClick={onCloseMobile} className={cn(currentPath === "/tenant/mail-templates" && "active")}>
-                  <i className="ph-duotone ph-envelope-simple-open"></i>
-                  <span>Mail Templates</span>
-                </Link>
-              </li>
-              <li>
-                <Link to="/settings" onClick={onCloseMobile} className={cn(currentPath === "/settings" && "active")}>
-                  <i className="ph-duotone ph-sliders"></i>
-                  <span>Security & System Settings</span>
-                </Link>
-              </li>
-              {(isSuperAdmin || isEntitled("activity-logs")) && (
-                <li>
-                  <Link to="/activity-logs" onClick={onCloseMobile} className={cn(currentPath === "/activity-logs" && "active")}>
-                    <i className="ph-duotone ph-clock-counter-clockwise"></i>
-                    <span>Activity Logs</span>
-                  </Link>
-                </li>
-              )}
-              {(isSuperAdmin || isEntitled("backup-restore")) && (
-                <li>
-                  <Link to="/backup-restore" onClick={onCloseMobile} className={cn(currentPath === "/backup-restore" && "active")}>
-                    <i className="ph-duotone ph-cloud-arrow-up"></i>
-                    <span>Backup & Restore</span>
-                  </Link>
-                </li>
-              )}
-            
 
             {/* Super Admin Platform Operations (STRICTLY HIDDEN for Tenant Admin) */}
             {isSuperAdmin && (

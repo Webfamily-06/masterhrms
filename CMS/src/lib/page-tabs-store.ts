@@ -32,6 +32,7 @@ const noop = () => {};
 const owners = new Map<string, Owner>();
 const listeners = new Set<() => void>();
 let hostCount = 0;
+let pendingUrlTab: string | null = null;
 let snapshot: PageTabsSnapshot = {
   hostMounted: false,
   items: [],
@@ -42,6 +43,22 @@ let snapshot: PageTabsSnapshot = {
 
 const SERVER_SNAPSHOT: PageTabsSnapshot = snapshot;
 
+function applyPendingUrlTab() {
+  if (!pendingUrlTab) return;
+  const first = owners.values().next().value as Owner | undefined;
+  if (!first) return;
+  if (first.items.has(pendingUrlTab) && first.active !== pendingUrlTab) {
+    const target = pendingUrlTab;
+    // Defer to microtask so we never call setState during another component's render/effect flush
+    queueMicrotask(() => {
+      const curr = owners.values().next().value as Owner | undefined;
+      if (curr && curr.id === first.id && curr.items.has(target) && curr.active !== target) {
+        curr.setActive(target);
+      }
+    });
+  }
+}
+
 function rebuild() {
   // First mounted page-level Tabs wins (Map keeps insertion order).
   const first = owners.values().next().value as Owner | undefined;
@@ -50,9 +67,15 @@ function rebuild() {
     items: first ? Array.from(first.items.values()) : [],
     active: first?.active,
     ownerId: first?.id ?? null,
-    select: first ? first.setActive : noop,
+    select: first
+      ? (value: string) => {
+          pendingUrlTab = null;
+          first.setActive(value);
+        }
+      : noop,
   };
   listeners.forEach((l) => l());
+  applyPendingUrlTab();
 }
 
 export const pageTabsStore = {
@@ -111,6 +134,11 @@ export const pageTabsStore = {
     const o = owners.get(ownerId);
     if (!o) return;
     if (o.items.delete(value)) rebuild();
+  },
+
+  setUrlTab(tab: string | null) {
+    pendingUrlTab = tab || null;
+    applyPendingUrlTab();
   },
 };
 

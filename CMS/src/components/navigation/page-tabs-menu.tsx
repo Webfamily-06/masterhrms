@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { useRouterState } from "@/lib/router-compat";
 import { pageTabsStore, usePageTabs } from "@/lib/page-tabs-store";
 
 /**
@@ -10,8 +11,17 @@ import { pageTabsStore, usePageTabs } from "@/lib/page-tabs-store";
  */
 export function PageTabsMenu({ onNavigate }: { onNavigate?: () => void }) {
   const { items, active, select } = usePageTabs();
+  const routerState = useRouterState();
+  const urlTab =
+    typeof routerState?.location?.search?.tab === "string"
+      ? routerState.location.search.tab
+      : null;
 
   React.useEffect(() => pageTabsStore.mountHost(), []);
+
+  React.useEffect(() => {
+    pageTabsStore.setUrlTab(urlTab);
+  }, [urlTab, routerState?.location?.pathname]);
 
   if (items.length === 0) return null;
 
