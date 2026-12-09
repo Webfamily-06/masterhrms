@@ -24,11 +24,15 @@ async function resolveAuthenticatedCustomer(req: AuthRequest, res: Response) {
     return null;
   }
 
-  // Strictly lookup customer by tenantId + email (fail closed)
+  // Strictly lookup approved customer by tenantId + (portalUserId || email) (fail closed)
   const customer = await prisma.customer.findFirst({
     where: {
       tenantId,
-      email: email.trim(),
+      OR: [
+        ...(req.user?.userId ? [{ portalUserId: req.user.userId }] : []),
+        { email: email.trim().toLowerCase() },
+        { email: email.trim() },
+      ],
     },
   });
 
@@ -36,6 +40,14 @@ async function resolveAuthenticatedCustomer(req: AuthRequest, res: Response) {
     res.status(403).json({
       error: "Access denied: No customer account is linked to your verified credentials in this workspace.",
       code: "CUSTOMER_NOT_LINKED",
+    });
+    return null;
+  }
+
+  if (customer.portalApprovalStatus !== "approved" || !customer.portalLoginEnabled) {
+    res.status(403).json({
+      error: "Access denied: Your customer portal access is pending approval or has been disabled.",
+      code: "CUSTOMER_APPROVAL_REQUIRED",
     });
     return null;
   }

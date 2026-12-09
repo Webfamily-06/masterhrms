@@ -3332,8 +3332,13 @@ model Customer {
   country           String?            @default("India") @db.VarChar(100)
   postalCode        String?            @map("postal_code") @db.VarChar(30)
   creditLimit       Decimal?           @map("credit_limit") @db.Decimal(15, 2)
-  notes             String?
-  createdAt         DateTime           @default(now()) @map("created_at")
+  notes                String?
+  portalUserId         String?            @map("portal_user_id") @db.VarChar(36)
+  portalApprovalStatus String             @default("pending") @map("portal_approval_status") @db.VarChar(30)
+  portalLoginEnabled   Boolean            @default(false) @map("portal_login_enabled")
+  portalApprovedAt     DateTime?          @map("portal_approved_at")
+  portalApprovedBy     String?            @map("portal_approved_by") @db.VarChar(36)
+  createdAt            DateTime           @default(now()) @map("created_at")
   updatedAt         DateTime           @updatedAt @map("updated_at")
   creditNotes       CreditNote[]
   tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -3355,10 +3360,15 @@ model Supplier {
   gstin           String?          @db.VarChar(50)
   address         String?
   city            String?          @db.VarChar(100)
-  country         String?          @default("India") @db.VarChar(100)
-  createdAt       DateTime         @default(now()) @map("created_at")
-  updatedAt       DateTime         @updatedAt @map("updated_at")
-  debitNotes        DebitNote[]
+  country              String?            @default("India") @db.VarChar(100)
+  portalUserId         String?            @map("portal_user_id") @db.VarChar(36)
+  portalApprovalStatus String             @default("pending") @map("portal_approval_status") @db.VarChar(30)
+  portalLoginEnabled   Boolean            @default(false) @map("portal_login_enabled")
+  portalApprovedAt     DateTime?          @map("portal_approved_at")
+  portalApprovedBy     String?            @map("portal_approved_by") @db.VarChar(36)
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+  debitNotes           DebitNote[]
   purchaseReturns   PurchaseReturn[]
   purchases         Purchase[]
   employees         Employee[]

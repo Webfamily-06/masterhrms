@@ -206,6 +206,7 @@ import { paymentsRouter, razorpayWebhookHandler } from "./routes/payments.routes
 import { docsRouter } from "./routes/docs.routes";
 import { returnsRouter } from "./routes/returns.routes";
 import { clientRouter } from "./routes/client.routes";
+import { vendorPortalRouter } from "./routes/vendor-portal.routes";
 import { awardsRouter } from "./routes/awards.routes";
 import { certificateStudioRouter } from "./routes/certificate-studio.routes";
 import { warningsRouter } from "./routes/warnings.routes";
@@ -868,6 +869,7 @@ app.use("/api/payments", paymentsRouter);
 app.use("/api/docs", docsRouter);
 app.use("/api/returns", returnsRouter);
 app.use("/api/client", clientRouter);
+app.use("/api/vendor-portal", vendorPortalRouter);
 app.use("/api/timesheets", timesheetsRouter);
 app.use("/api/workspace/timesheets", timesheetsRouter);
 app.use("/api/workflows", workflowsRouter);

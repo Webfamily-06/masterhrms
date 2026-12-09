@@ -489,7 +489,19 @@ export function DreamsSidebar({
   const hasManagementAccess = hasMappedManagementAccess(profile);
   const isAdminOrSuper = isSuperAdmin || isTenantAdmin || isHrAdmin || hasManagementAccess;
   const isManager = normalizedRoles.includes("manager") || roleName.includes("manager");
-  const isClientOnly = normalizedRoles.includes("client") && !isTenantAdmin && !isHrAdmin && !isSuperAdmin && !hasManagementAccess;
+  const isClientOnly =
+    (normalizedRoles.includes("client") || normalizedRoles.includes("customer")) &&
+    !isTenantAdmin &&
+    !isHrAdmin &&
+    !isSuperAdmin &&
+    !hasManagementAccess;
+  const isVendorOnly =
+    (normalizedRoles.includes("vendor") || normalizedRoles.includes("supplier")) &&
+    !isTenantAdmin &&
+    !isHrAdmin &&
+    !isSuperAdmin &&
+    !hasManagementAccess &&
+    !isClientOnly;
   const isTenantAddonHrPath = isTenantAddonHrRoute(currentPath);
   const isHrRoute =
     (currentPath === "/hr" || currentPath.startsWith("/hr/")) &&
@@ -498,15 +510,19 @@ export function DreamsSidebar({
   const isTenantRoute = currentPath === "/tenant" || currentPath.startsWith("/tenant/");
   const isEmployeeRoute = currentPath === "/me" || currentPath.startsWith("/me/");
   const isEmployeeOnly =
-    isEmployeeRoute ||
-    ((normalizedRoles.includes("employee") || isManager) &&
-      !isTenantAdmin &&
-      !isHrAdmin &&
-      !isSuperAdmin &&
-      !hasManagementAccess &&
-      !isHrRoute &&
-      !isTenantRoute);
+    !isClientOnly &&
+    !isVendorOnly &&
+    (isEmployeeRoute ||
+      ((normalizedRoles.includes("employee") || isManager) &&
+        !isTenantAdmin &&
+        !isHrAdmin &&
+        !isSuperAdmin &&
+        !hasManagementAccess &&
+        !isHrRoute &&
+        !isTenantRoute));
   const isHrView =
+    !isClientOnly &&
+    !isVendorOnly &&
     !isEmployeeRoute &&
     !(isTenantAdmin || isSuperAdmin) &&
     (isHrRoute || (!isTenantRoute && (isHrAdmin || hasManagementAccess) && !isEmployeeOnly));
@@ -1039,6 +1055,60 @@ export function DreamsSidebar({
                 >
                   <i className="ph-duotone ph-chat-circle-dots"></i>
                   <span>Direct Messages</span>
+                </Link>
+              </li>
+            </ul>
+          ) : isVendorOnly ? (
+            <ul>
+              <li className="menu-title">
+                <span>VENDOR PORTAL</span>
+              </li>
+              <li>
+                <Link
+                  to="/vendor-dashboard"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/vendor-dashboard" && "active")}
+                >
+                  <i className="ph-duotone ph-squares-four"></i>
+                  <span>Vendor Dashboard</span>
+                </Link>
+              </li>
+
+              <li className="menu-title">
+                <span>PURCHASES & BILLING</span>
+              </li>
+              <li>
+                <Link
+                  to="/purchases"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/purchases" && "active")}
+                >
+                  <i className="ph-duotone ph-shopping-bag"></i>
+                  <span>Purchase Invoices</span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/purchase-return"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/purchase-return" && "active")}
+                >
+                  <i className="ph-duotone ph-arrow-u-up-left"></i>
+                  <span>Purchase Returns</span>
+                </Link>
+              </li>
+
+              <li className="menu-title">
+                <span>SUPPORT & COMMUNICATIONS</span>
+              </li>
+              <li>
+                <Link
+                  to="/helpdesk"
+                  onClick={onCloseMobile}
+                  className={cn(currentPath === "/helpdesk" && "active")}
+                >
+                  <i className="ph-duotone ph-lifebuoy"></i>
+                  <span>Support Tickets</span>
                 </Link>
               </li>
             </ul>

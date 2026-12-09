@@ -1,0 +1,386 @@
+import crypto from "crypto";
+import { prisma } from "../prisma";
+import { hashPasswordQueued } from "../lib/password-worker-pool";
+
+export type PartnerKind = "customer" | "vendor";
+export type PartnerApprovalStatus = "pending" | "approved" | "suspended";
+
+const PARTNER_ROLE_META: Record<PartnerKind, { name: string; description: string }> = {
+  customer: {
+    name: "Customer",
+    description: "Tenant-approved customer portal login account.",
+  },
+  vendor: {
+    name: "Vendor",
+    description: "Tenant-approved vendor / supplier portal login account.",
+  },
+};
+
+export function generateTemporaryPartnerPassword(): string {
+  const random = crypto.randomBytes(6).toString("base64url").replace(/[^a-zA-Z0-9]/g, "A");
+  return `Mh@${random.slice(0, 8)}9!`;
+}
+
+export async function ensurePartnerWorkspaceRole(tenantId: string, kind: PartnerKind) {
+  const meta = PARTNER_ROLE_META[kind];
+  const existing = await prisma.workspaceRole.findUnique({
+    where: { tenantId_name: { tenantId, name: meta.name } },
+  });
+  if (existing) {
+    if (!existing.isActive) {
+      return prisma.workspaceRole.update({
+        where: { id: existing.id },
+        data: { isActive: true },
+      });
+    }
+    return existing;
+  }
+  return prisma.workspaceRole.create({
+    data: {
+      tenantId,
+      name: meta.name,
+      description: meta.description,
+      isSystem: true,
+      isActive: true,
+    },
+  });
+}
+
+export interface ProvisionPartnerLoginResult {
+  partnerId: string;
+  kind: PartnerKind;
+  userId: string;
+  email: string;
+  portalApprovalStatus: PartnerApprovalStatus;
+  portalLoginEnabled: boolean;
+  portalApprovedAt: string;
+  temporaryPassword?: string;
+  accountCreated: boolean;
+}
+
+/**
+ * Approves a tenant-created Customer or Vendor (Supplier) and provisions or activates
+ * their workspace login credentials with the tenant-scoped "Customer" or "Vendor" role.
+ */
+export async function approveAndProvisionPartnerLogin(opts: {
+  tenantId: string;
+  kind: PartnerKind;
+  recordId: string;
+  password?: string;
+  approvedByUserId: string;
+}): Promise<ProvisionPartnerLoginResult> {
+  const { tenantId, kind, recordId, approvedByUserId } = opts;
+
+  const record: any =
+    kind === "customer"
+      ? await prisma.customer.findFirst({ where: { id: recordId, tenantId } })
+      : await prisma.supplier.findFirst({ where: { id: recordId, tenantId } });
+
+  if (!record) {
+    const err: any = new Error(`${kind === "customer" ? "Customer" : "Vendor"} not found in this workspace.`);
+    err.status = 404;
+    throw err;
+  }
+
+  const normalizedEmail = String(record.email || "").trim().toLowerCase();
+  if (!normalizedEmail || !normalizedEmail.includes("@")) {
+    const err: any = new Error(
+      `A valid email address is required on the ${kind === "customer" ? "customer" : "vendor"} record before enabling portal login.`
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const rawPassword = typeof opts.password === "string" && opts.password.trim().length > 0
+    ? opts.password.trim()
+    : undefined;
+  if (rawPassword && rawPassword.length < 8) {
+    const err: any = new Error("Portal password must be at least 8 characters long.");
+    err.status = 400;
+    throw err;
+  }
+
+  let existingUser = record.portalUserId
+    ? await prisma.user.findUnique({
+        where: { id: record.portalUserId },
+        include: { profile: true, roles: true, workspaceRoleAssignments: { include: { role: true } } },
+      })
+    : null;
+
+  if (!existingUser) {
+    existingUser = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      include: { profile: true, roles: true, workspaceRoleAssignments: { include: { role: true } } },
+    });
+  }
+
+  // Safety guard: never hijack a super_admin or a user belonging to a different tenant
+  if (existingUser) {
+    const isSuper = existingUser.roles.some((r) => r.role === "super_admin");
+    if (isSuper) {
+      const err: any = new Error("This email belongs to a platform Super Administrator and cannot be linked as a partner login.");
+      err.status = 409;
+      throw err;
+    }
+    const existingTenantId = existingUser.profile?.tenantId;
+    if (existingTenantId && existingTenantId !== tenantId) {
+      const err: any = new Error("This email is already registered under a different workspace.");
+      err.status = 409;
+      throw err;
+    }
+    const isAdminOrStaffInTenant = existingUser.roles.some(
+      (r) => r.tenantId === tenantId && (r.role === "hr_admin" || r.role === "manager")
+    );
+    const isWorkspaceAdmin = existingUser.workspaceRoleAssignments.some(
+      (a) =>
+        a.tenantId === tenantId &&
+        ["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner"].includes(
+          String(a.role?.name || "").toLowerCase().trim()
+        )
+    );
+    if (isAdminOrStaffInTenant || isWorkspaceAdmin) {
+      const err: any = new Error(
+        "This email belongs to an internal workspace administrator/manager. Use a dedicated partner email."
+      );
+      err.status = 409;
+      throw err;
+    }
+  }
+
+  const workspaceRole = await ensurePartnerWorkspaceRole(tenantId, kind);
+
+  let userId: string;
+  let accountCreated = false;
+  let temporaryPassword: string | undefined;
+
+  if (!existingUser) {
+    const chosenPassword = rawPassword || generateTemporaryPartnerPassword();
+    if (!rawPassword) temporaryPassword = chosenPassword;
+    const passwordHash = await hashPasswordQueued(chosenPassword);
+
+    const createdUser = await prisma.user.create({
+      data: {
+        email: normalizedEmail,
+        passwordHash,
+      },
+    });
+    userId = createdUser.id;
+    accountCreated = true;
+  } else {
+    userId = existingUser.id;
+    if (rawPassword) {
+      const passwordHash = await hashPasswordQueued(rawPassword);
+      await prisma.user.update({
+        where: { id: userId },
+        data: { passwordHash },
+      });
+    }
+  }
+
+  await prisma.profile.upsert({
+    where: { userId },
+    create: {
+      userId,
+      tenantId,
+      email: normalizedEmail,
+      fullName: record.name,
+      phone: record.phone || null,
+    },
+    update: {
+      tenantId,
+      email: normalizedEmail,
+      fullName: record.name,
+      phone: record.phone || undefined,
+    },
+  });
+
+  await prisma.userRoleAssignment.upsert({
+    where: { userId_tenantId: { userId, tenantId } },
+    create: {
+      userId,
+      tenantId,
+      roleId: workspaceRole.id,
+    },
+    update: {
+      roleId: workspaceRole.id,
+    },
+  });
+
+  const now = new Date();
+  if (kind === "customer") {
+    await prisma.customer.update({
+      where: { id: recordId },
+      data: {
+        portalUserId: userId,
+        portalApprovalStatus: "approved",
+        portalLoginEnabled: true,
+        portalApprovedAt: now,
+        portalApprovedBy: approvedByUserId,
+      },
+    });
+  } else {
+    await prisma.supplier.update({
+      where: { id: recordId },
+      data: {
+        portalUserId: userId,
+        portalApprovalStatus: "approved",
+        portalLoginEnabled: true,
+        portalApprovedAt: now,
+        portalApprovedBy: approvedByUserId,
+      },
+    });
+  }
+
+  return {
+    partnerId: recordId,
+    kind,
+    userId,
+    email: normalizedEmail,
+    portalApprovalStatus: "approved",
+    portalLoginEnabled: true,
+    portalApprovedAt: now.toISOString(),
+    temporaryPassword,
+    accountCreated,
+  };
+}
+
+/**
+ * Suspends or disables portal login for a Customer or Vendor and revokes active sessions.
+ */
+export async function revokePartnerPortalLogin(opts: {
+  tenantId: string;
+  kind: PartnerKind;
+  recordId: string;
+  status?: "suspended" | "pending";
+}) {
+  const { tenantId, kind, recordId, status = "suspended" } = opts;
+  const record: any =
+    kind === "customer"
+      ? await prisma.customer.findFirst({ where: { id: recordId, tenantId } })
+      : await prisma.supplier.findFirst({ where: { id: recordId, tenantId } });
+
+  if (!record) {
+    const err: any = new Error(`${kind === "customer" ? "Customer" : "Vendor"} not found in this workspace.`);
+    err.status = 404;
+    throw err;
+  }
+
+  if (kind === "customer") {
+    await prisma.customer.update({
+      where: { id: recordId },
+      data: { portalApprovalStatus: status, portalLoginEnabled: false },
+    });
+  } else {
+    await prisma.supplier.update({
+      where: { id: recordId },
+      data: { portalApprovalStatus: status, portalLoginEnabled: false },
+    });
+  }
+
+  if (record.portalUserId) {
+    await prisma.deviceSession
+      .updateMany({
+        where: { userId: record.portalUserId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      })
+      .catch(() => {});
+  }
+
+  return {
+    partnerId: recordId,
+    kind,
+    portalApprovalStatus: status,
+    portalLoginEnabled: false,
+  };
+}
+
+export interface PartnerApprovalCheckResult {
+  allowed: boolean;
+  partnerType?: PartnerKind;
+  partnerId?: string;
+  error?: string;
+  code?: string;
+}
+
+/**
+ * Enforces that any user logging in with a Customer or Vendor role has a matching
+ * Tenant-created & Tenant-approved Customer or Supplier record with login enabled.
+ */
+export async function checkPartnerLoginApproval(opts: {
+  userId: string;
+  email: string;
+  tenantId: string | null;
+  effectiveRoles: string[];
+}): Promise<PartnerApprovalCheckResult> {
+  const { userId, email, tenantId, effectiveRoles } = opts;
+  const norm = effectiveRoles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+  const isAdminOrStaff = norm.some((r) =>
+    ["superadmin", "admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner", "hradmin", "hrmanager", "hr", "manager", "employee"].includes(r)
+  );
+  if (isAdminOrStaff) return { allowed: true };
+
+  const isCustomer = norm.includes("customer") || norm.includes("client");
+  const isVendor = norm.includes("vendor") || norm.includes("supplier");
+  if (!isCustomer && !isVendor) return { allowed: true };
+
+  if (!tenantId) {
+    return {
+      allowed: false,
+      error: "Your partner account is not associated with an active workspace.",
+      code: "PARTNER_TENANT_REQUIRED",
+    };
+  }
+
+  if (isCustomer) {
+    const customer = await prisma.customer.findFirst({
+      where: {
+        tenantId,
+        OR: [{ portalUserId: userId }, { email: email.trim().toLowerCase() }],
+      },
+    });
+    if (!customer) {
+      return {
+        allowed: false,
+        error: "No approved customer record exists for your account in this workspace.",
+        code: "CUSTOMER_NOT_FOUND",
+      };
+    }
+    if (customer.portalApprovalStatus !== "approved" || !customer.portalLoginEnabled) {
+      return {
+        allowed: false,
+        error:
+          customer.portalApprovalStatus === "suspended"
+            ? "Your customer portal login has been suspended by the workspace administrator."
+            : "Your customer account is pending workspace approval. Please contact the organization administrator.",
+        code: "CUSTOMER_APPROVAL_REQUIRED",
+      };
+    }
+    return { allowed: true, partnerType: "customer", partnerId: customer.id };
+  }
+
+  // Vendor / Supplier
+  const supplier = await prisma.supplier.findFirst({
+    where: {
+      tenantId,
+      OR: [{ portalUserId: userId }, { email: email.trim().toLowerCase() }],
+    },
+  });
+  if (!supplier) {
+    return {
+      allowed: false,
+      error: "No approved vendor record exists for your account in this workspace.",
+      code: "VENDOR_NOT_FOUND",
+    };
+  }
+  if (supplier.portalApprovalStatus !== "approved" || !supplier.portalLoginEnabled) {
+    return {
+      allowed: false,
+      error:
+        supplier.portalApprovalStatus === "suspended"
+          ? "Your vendor portal login has been suspended by the workspace administrator."
+          : "Your vendor account is pending workspace approval. Please contact the organization administrator.",
+      code: "VENDOR_APPROVAL_REQUIRED",
+    };
+  }
+  return { allowed: true, partnerType: "vendor", partnerId: supplier.id };
+}

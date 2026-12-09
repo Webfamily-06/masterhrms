@@ -44,6 +44,11 @@ import {
 import { toast } from 'sonner';
 
 import { PageHeader } from "@/components/ui/page-header";
+import {
+  PartnerPortalAccessDialog,
+  PartnerPortalStatusBadge,
+} from "@/components/shared/partner-portal-access-dialog";
+
 interface Customer {
   id: string;
   name: string;
@@ -57,6 +62,10 @@ interface Customer {
   postalCode?: string | null;
   creditLimit?: number | null;
   notes?: string | null;
+  portalUserId?: string | null;
+  portalApprovalStatus?: string | null;
+  portalLoginEnabled?: boolean | null;
+  portalApprovedAt?: string | null;
   createdAt: string;
   sales?: { total: number; paidAmount: number; paymentStatus: string }[];
   _count?: { sales: number };
@@ -66,6 +75,7 @@ export default function CustomersPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [portalCustomerId, setPortalCustomerId] = useState<string | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -246,17 +256,18 @@ export default function CustomersPage() {
                 <TableHead>GSTIN</TableHead>
                 <TableHead className="text-right">Credit Limit</TableHead>
                 <TableHead className="text-center">Orders</TableHead>
+                <TableHead className="text-center">Portal Login</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">Loading customers...</TableCell>
+                  <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">Loading customers...</TableCell>
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">No customers found.</TableCell>
+                  <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">No customers found.</TableCell>
                 </TableRow>
               ) : (
                 filtered.map((c) => (
@@ -291,8 +302,15 @@ export default function CustomersPage() {
                     <TableCell className="text-center">
                       <Badge variant="secondary">{c._count?.sales || 0}</Badge>
                     </TableCell>
+                    <TableCell className="text-center">
+                      <PartnerPortalStatusBadge status={c.portalApprovalStatus} enabled={c.portalLoginEnabled} />
+                    </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
+                        <Button variant="outline" size="xs" className="h-7 gap-1" title="Approve or manage customer portal login" onClick={() => setPortalCustomerId(c.id)}>
+                          <i className="ph ph-key text-xs" />
+                          <span>{c.portalLoginEnabled ? 'Login' : 'Approve'}</span>
+                        </Button>
                         <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleOpenEdit(c)}>
                           <Edit2 className="w-3.5 h-3.5" />
                         </Button>
@@ -317,6 +335,14 @@ export default function CustomersPage() {
           </Table>
         </div>
       </Card>
+
+      <PartnerPortalAccessDialog
+        open={Boolean(portalCustomerId)}
+        onOpenChange={(open) => { if (!open) setPortalCustomerId(null); }}
+        kind="customer"
+        partner={customers.find((c) => c.id === portalCustomerId) || null}
+        onUpdated={() => queryClient.invalidateQueries({ queryKey: ['customers-list'] })}
+      />
 
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-w-lg">

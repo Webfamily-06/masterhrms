@@ -12,6 +12,7 @@ import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail } 
 import { ERP_MODULES } from "../lib/erp-modules";
 import { CORE_MODULES, resolveCoreModuleKey } from "../lib/core-modules";
 import { matchesPermissionCode } from "../lib/permission-matcher";
+import { checkPartnerLoginApproval } from "../services/partner-portal-auth.service";
 import { resolveTenantCoreModules, expandEnabledModuleKeys, getGlobalCoreModuleSettings, type ResolvedCoreModuleState } from "../services/core-modules.service";
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
@@ -153,6 +154,8 @@ export async function resolveEffectiveUserRoles(
   let isPayrollRole = false;
   let isRecruiterRole = false;
   let isManagerRole = false;
+  let isCustomerRole = false;
+  let isVendorRole = false;
 
   if (effectiveTenantId) {
     const assignment = await prisma.userRoleAssignment.findUnique({
@@ -191,6 +194,10 @@ export async function resolveEffectiveUserRoles(
         isRecruiterRole = true;
       } else if (["manager", "team lead", "department head", "department manager"].includes(roleName)) {
         isManagerRole = true;
+      } else if (["customer", "client", "customer portal"].includes(roleName)) {
+        isCustomerRole = true;
+      } else if (["vendor", "supplier", "vendor portal", "supplier portal"].includes(roleName)) {
+        isVendorRole = true;
       }
     }
   }
@@ -226,6 +233,14 @@ export async function resolveEffectiveUserRoles(
     const effective = [...baseRoles];
     if (!effective.includes("manager")) effective.push("manager");
     return effective;
+  }
+
+  if (isCustomerRole) {
+    return ["customer", "client"];
+  }
+
+  if (isVendorRole) {
+    return ["vendor"];
   }
 
   return baseRoles.length > 0 ? baseRoles : ["employee"];
@@ -990,6 +1005,23 @@ const loginHandler = async (req: any, res: Response) => {
       }
     }
 
+    // Tenant-Approved Customer & Vendor Portal Login Enforcement (applies to both 2FA and non-2FA login)
+    if (!loginIsSuper) {
+      const preCheckRoles = await resolveEffectiveUserRoles(user, loginTenantId);
+      const partnerApproval = await checkPartnerLoginApproval({
+        userId: user.id,
+        email: user.email,
+        tenantId: loginTenantId,
+        effectiveRoles: preCheckRoles,
+      });
+      if (!partnerApproval.allowed) {
+        return res.status(403).json({
+          error: partnerApproval.error || "Partner login requires workspace approval.",
+          code: partnerApproval.code || "PARTNER_APPROVAL_REQUIRED",
+        });
+      }
+    }
+
     // ── 2FA Authentication Flow ──────────────────────────────────
     // 1. If user has explicitly enrolled in TOTP 2FA (Authenticator App):
     if (user.twoFactorEnabled && user.twoFactorSecret) {
@@ -1132,9 +1164,13 @@ const loginHandler = async (req: any, res: Response) => {
           ? "HR Administrator"
           : roles.includes("tenant_admin")
             ? "Organization Administrator"
-            : roles.includes("manager")
-              ? "Team Manager"
-              : "Employee");
+            : roles.includes("customer") || roles.includes("client")
+              ? "Customer"
+              : roles.includes("vendor")
+                ? "Vendor"
+                : roles.includes("manager")
+                  ? "Team Manager"
+                  : "Employee");
 
       const enhancedProfile = {
         ...user.profile,

@@ -58,16 +58,22 @@ export function resolveDefaultRoute(
   const isHrAdmin = isTenantAdmin || normalized.some((r) => ["hradmin", "hr", "hrmanager", "manager"].includes(r));
   const isRecruiter = normalized.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
   const isPayrollRole = normalized.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
+  const isCustomerRole = !isTenantAdmin && !isHrAdmin && normalized.some((r) => ["customer", "client"].includes(r));
+  const isVendorRole = !isTenantAdmin && !isHrAdmin && normalized.some((r) => ["vendor", "supplier"].includes(r));
   const hasCustomRole = normalized.some(
-    (r) => !["employee", "staff", "client", "user"].includes(r)
+    (r) => !["employee", "staff", "client", "customer", "vendor", "supplier", "user"].includes(r)
   );
-  const isEmployee = (normalized.includes("employee") || normalized.includes("staff") || roles.length === 0) && !hasCustomRole;
+  const isEmployee = (normalized.includes("employee") || normalized.includes("staff") || roles.length === 0) && !hasCustomRole && !isCustomerRole && !isVendorRole;
 
   // Resolve authorized landing page based on role hierarchy
   const defaultLanding = isSuperAdmin
     ? "/super"
     : isTenantAdmin
     ? "/tenant/dashboard"
+    : isCustomerRole
+    ? "/client-dashboard"
+    : isVendorRole
+    ? "/vendor-dashboard"
     : isHrAdmin || hasCustomRole
     ? "/hr/dashboard"
     : isRecruiter

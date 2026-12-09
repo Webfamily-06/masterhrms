@@ -41,6 +41,11 @@ import {
 import { toast } from 'sonner';
 
 import { PageHeader } from "@/components/ui/page-header";
+import {
+  PartnerPortalAccessDialog,
+  PartnerPortalStatusBadge,
+} from "@/components/shared/partner-portal-access-dialog";
+
 interface Supplier {
   id: string;
   name: string;
@@ -50,6 +55,10 @@ interface Supplier {
   address?: string | null;
   city?: string | null;
   country?: string | null;
+  portalUserId?: string | null;
+  portalApprovalStatus?: string | null;
+  portalLoginEnabled?: boolean | null;
+  portalApprovedAt?: string | null;
   createdAt: string;
   _count?: { purchases: number };
 }
@@ -58,6 +67,7 @@ export default function VendorsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
+  const [portalSupplierId, setPortalSupplierId] = useState<string | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -222,17 +232,18 @@ export default function VendorsPage() {
                 <TableHead>City / Country</TableHead>
                 <TableHead>GSTIN</TableHead>
                 <TableHead className="text-center">PO Count</TableHead>
+                <TableHead className="text-center">Portal Login</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">Loading vendors...</TableCell>
+                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">Loading vendors...</TableCell>
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">No vendors found.</TableCell>
+                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">No vendors found.</TableCell>
                 </TableRow>
               ) : (
                 filtered.map((s) => (
@@ -264,8 +275,15 @@ export default function VendorsPage() {
                     <TableCell className="text-center">
                       <Badge variant="secondary">{s._count?.purchases || 0}</Badge>
                     </TableCell>
+                    <TableCell className="text-center">
+                      <PartnerPortalStatusBadge status={s.portalApprovalStatus} enabled={s.portalLoginEnabled} />
+                    </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
+                        <Button variant="outline" size="xs" className="h-7 gap-1" title="Approve or manage vendor portal login" onClick={() => setPortalSupplierId(s.id)}>
+                          <i className="ph ph-key text-xs" />
+                          <span>{s.portalLoginEnabled ? 'Login' : 'Approve'}</span>
+                        </Button>
                         <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleOpenEdit(s)}>
                           <Edit2 className="w-3.5 h-3.5" />
                         </Button>
@@ -290,6 +308,14 @@ export default function VendorsPage() {
           </Table>
         </div>
       </Card>
+
+      <PartnerPortalAccessDialog
+        open={Boolean(portalSupplierId)}
+        onOpenChange={(open) => { if (!open) setPortalSupplierId(null); }}
+        kind="vendor"
+        partner={suppliers.find((s) => s.id === portalSupplierId) || null}
+        onUpdated={() => queryClient.invalidateQueries({ queryKey: ['suppliers-list'] })}
+      />
 
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-w-lg">
