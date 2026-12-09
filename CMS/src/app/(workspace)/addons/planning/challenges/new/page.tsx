@@ -13,6 +13,7 @@ import { ArrowLeft, Save, Sparkles, Target } from "lucide-react";
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/challenges/new"
 )({
@@ -85,21 +86,14 @@ export default function CreateChallengePage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-4xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="challenges" />
 
       <div className="flex items-center gap-3">
         <Button variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/challenges" })}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
-        <div>
-          <h1 className="text-xl font-bold">
-            Create Strategic Challenge
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Formulate an overarching objective with clear target deadlines and measurable impact.
-          </p>
-        </div>
+        <PageHeader title="Create Strategic Challenge" description="Formulate an overarching objective with clear target deadlines and measurable impact." />
       </div>
 
       <form onSubmit={handleSubmit}>

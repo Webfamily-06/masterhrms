@@ -503,7 +503,7 @@ export function ManageRolesConsole() {
         : [{ domainTitle: null, entries: visibleResourceEntries }];
 
     return (
-      <div className="w-full space-y-5">
+      <div className="w-full min-w-0 space-y-5 page-enter">
         <PageHeader
           title={editorMode === "create" ? "Create New Role" : `Edit Role: ${roleName}`}
           description="Configure role identity and module-level granular permissions."
@@ -802,7 +802,7 @@ export function ManageRolesConsole() {
   // MANAGE ROLES GRID & LIST VIEW (Matches Screenshots 1 & 2)
   // =========================================================================
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Manage Roles"
         description="Configure tenant roles, assign granular HRM & module permissions, and monitor assigned users."

@@ -101,7 +101,7 @@ export default function HrWorkforcePlanningPage() {
   });
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Workforce Planning & Position Management"
         description="Govern sanctioned headcount budgets per department and branch, approve manpower requisitions, and auto-create live ATS Job Postings."

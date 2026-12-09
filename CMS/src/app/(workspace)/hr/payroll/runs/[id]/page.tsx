@@ -193,7 +193,7 @@ export default function HrPayrollRunDetailPage() {
   const totalCols = isSheetView ? 8 + earningColumns.length + deductionColumns.length : 8;
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title={run.title}
         description="Dynamic salary sheet driven by configured Salary Components, attendance/LOP, and statutory deductions."
@@ -787,7 +787,7 @@ export default function HrPayrollRunDetailPage() {
 
       {/* 2FA Approve & Release Modal (Lumen 07) */}
       {twoFaOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-stretch justify-end p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 space-y-4 shadow-lg">
             <div>
               <h3 className="text-base font-bold text-foreground">2FA Confirm &amp; Release Payroll</h3>
@@ -819,7 +819,7 @@ export default function HrPayrollRunDetailPage() {
 
       {/* Request Changes Modal (HumaniZen 11.10) */}
       {changesOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-stretch justify-end p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 space-y-4 shadow-lg">
             <div>
               <h3 className="text-base font-bold text-foreground">Request Changes on Pay Run</h3>

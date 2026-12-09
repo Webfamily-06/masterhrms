@@ -115,7 +115,7 @@ export default function EmployeeFeedbackPage() {
   const acceptedTotal = suggestions.filter((s: any) => s.status === "Accepted" || s.status === "Complete").length;
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Page Header ── */}
       <PageHeader
         title="Feedback & Suggestions"

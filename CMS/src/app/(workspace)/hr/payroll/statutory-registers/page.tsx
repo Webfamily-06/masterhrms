@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 const REGISTERS = [
   {
     code: "FORM_W",
@@ -117,17 +118,9 @@ export default function StatutoryRegistersPage() {
   };
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Statutory Registers</h1>
-          <p className="text-sm text-muted-foreground">
-            Live statutory wage, attendance, and employee compliance registers generated from Payroll Runs.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Statutory Registers" description="Live statutory wage, attendance, and employee compliance registers generated from Payroll Runs." actions={<><div className="flex flex-wrap items-center gap-2">
           <select
             value={month}
             onChange={(e) => setMonth(Number(e.target.value))}
@@ -183,8 +176,7 @@ export default function StatutoryRegistersPage() {
             <i className="ph ph-download-simple text-base" />
             <span>Export CSV</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Register Selector Tabs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">

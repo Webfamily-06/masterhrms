@@ -1122,7 +1122,7 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
   // Not Found State
   if (articleId && !isNew && isArticleError) {
     return (
-      <div className="w-full max-w-[1200px] mx-auto py-16 px-4">
+      <div className="w-full min-w-0 py-12 page-enter">
         <Card className="border-destructive/40 bg-card p-8 text-center space-y-4">
           <div className="size-14 mx-auto rounded-full bg-destructive/10 text-destructive flex items-center justify-center">
             <AlertCircle className="size-7" />
@@ -1144,7 +1144,7 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
   // Loading State
   if (articleId && !isNew && isArticleLoading) {
     return (
-      <div className="w-full max-w-[1200px] mx-auto py-24 px-4 text-center space-y-4">
+      <div className="w-full min-w-0 py-16 text-center space-y-4 page-enter">
         <Loader2 className="size-8 animate-spin mx-auto text-primary" />
         <p className="text-sm text-muted-foreground font-medium">Loading article details...</p>
       </div>
@@ -1152,7 +1152,7 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
   }
 
   return (
-    <div className="space-y-6 w-full max-w-[1600px] mx-auto pb-24">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header & Breadcrumbs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60 pb-4">
         <div className="space-y-1">

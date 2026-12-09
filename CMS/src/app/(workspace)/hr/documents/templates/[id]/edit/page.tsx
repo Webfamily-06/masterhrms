@@ -113,7 +113,7 @@ export default function EditDocumentTemplatePage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 page-enter">
         <div className="bg-card border border-border/80 rounded-xl p-10 text-center text-sm text-muted-foreground">
           Loading template...
         </div>
@@ -122,7 +122,7 @@ export default function EditDocumentTemplatePage() {
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Edit Document Template"
         description="Update the content and settings of this document template."

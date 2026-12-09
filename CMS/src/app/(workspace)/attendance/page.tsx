@@ -79,6 +79,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function calcHours(checkIn: string | null, checkOut: string | null): number {
   if (!checkIn || !checkOut) return 0;
   return Math.round(((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 3600000) * 100) / 100;
@@ -577,23 +578,11 @@ function AttendancePage() {
   }, [dbEmployees, monthlyRecords, rawLeaves, matrixMonth, matrixDaysCount, shiftStartTime, shiftGraceMinutes, shiftHalfDayHours]);
 
   return (
-    <div className="space-y-6 max-w-full pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <BreadcrumbNav />
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-black tracking-tight"> Attendance & Timesheet
-            </h1>
-            <Badge variant="outline" className="text-[10px] font-mono border-primary/30 text-primary bg-primary/5">
+      <PageHeader title="Attendance & Timesheet" description="Real-time biometric sync from physical terminals, late-arrival markers, GPS validation, and monthly matrix." badge={<><Badge variant="outline" className="text-[10px] font-mono border-primary/30 text-primary bg-primary/5">
               Shift: {shiftStartTime} - {shiftEndTime} (IST)
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Real-time biometric sync from physical terminals, late-arrival markers, GPS validation, and monthly matrix.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
+            </Badge></>} actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button
             variant="outline"
             size="sm"
@@ -634,8 +623,7 @@ function AttendancePage() {
             <Sparkles className="size-3.5" />
             <span>Download & Sync Biometric Logs</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Sneat Pro Attendance Metrics Widgets */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3.5">

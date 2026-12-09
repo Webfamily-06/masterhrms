@@ -10,25 +10,18 @@ import {
 } from "@/components/ui/accordion";
 import { cn } from "@/lib/utils";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function UIAccordionPage() {
   const [openItems, setOpenItems] = useState<string[]>(["item-1"]);
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/40">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Accordion</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Collapsible accordion content panels conforming to modern web disclosure patterns and DreamsERP styling.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Accordion" description="Collapsible accordion content panels conforming to modern web disclosure patterns and DreamsERP styling." actions={<><div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
             Base UI Component
           </span>
-        </div>
-      </div>
+        </div></>} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
         {/* 1. Default Accordion */}

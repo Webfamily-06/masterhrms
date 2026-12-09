@@ -327,7 +327,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
 
   if (!isNavLoading && !hasEntitlement) {
     return (
-      <div className="flex-1 p-4 md:p-8 pt-6 max-w-[1600px] mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <AddonNotInstalled
           addonName="Smart Reports"
           addonSlug="smart-reports"
@@ -340,7 +340,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
 
   if (!reportMeta) {
     return (
-      <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 max-w-[1600px] mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <BreadcrumbNav />
         <Card className="border-amber-500/20 bg-amber-500/5">
           <CardHeader className="text-center py-12">
@@ -367,7 +367,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
 
   if (!isAuthorized) {
     return (
-      <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 max-w-[1600px] mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <BreadcrumbNav />
         <Card className="border-rose-500/20 bg-rose-500/5">
           <CardHeader className="text-center py-12">
@@ -434,7 +434,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
   };
 
   return (
-    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 max-w-[1600px] mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>

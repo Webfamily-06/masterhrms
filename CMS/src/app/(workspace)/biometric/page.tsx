@@ -82,6 +82,7 @@ import { cn } from "@/lib/utils";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function BiometricPage() {
   const { user } = useSession();
   const { data: profile } = useCurrentProfile(user);
@@ -520,19 +521,10 @@ function BiometricPage() {
   });
 
   return (
-    <div className="space-y-6 max-w-full pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight"> Universal Biometric Hardware Sync & Cloud Engine
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Real hardware capture for ZKTeco, eSSL, Realtime, Hikvision & all biometric machines. Direct Port 4370 binary ZK protocol sync, ADMS cloud push, and automatic attendance calculation.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Universal Biometric Hardware Sync & Cloud Engine" description="Real hardware capture for ZKTeco, eSSL, Realtime, Hikvision & all biometric machines. Direct Port 4370 binary ZK protocol sync, ADMS cloud push, and automatic attendance calculation." actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button
             size="sm"
             variant="outline"
@@ -574,8 +566,7 @@ function BiometricPage() {
             <Plus className="size-3.5" />
             <span>Add Terminal</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ─── HARDWARE & TIMEZONE PASSPORT BANNER ─── */}
       <Card className="p-4 border shadow-2xs bg-gradient-to-r from-primary/5 via-blue-500/5 to-purple-500/5 border-primary/20 space-y-3">

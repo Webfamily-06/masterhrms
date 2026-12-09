@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/charters/"
 )({
@@ -89,22 +90,14 @@ export default function ChartersListPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-7xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="charters" charterView="list" />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Initiative Charters</h1>
-          <p className="text-muted-foreground text-sm">
-            Operational project plans and strategic charters linked to organizational challenges.
-          </p>
-        </div>
-        <Button asChild>
+      <PageHeader title="Initiative Charters" description="Operational project plans and strategic charters linked to organizational challenges." actions={<><Button asChild>
           <Link to="/addons/planning/charters/new">
             <Plus className="mr-1.5 h-4 w-4" /> Create Charter
           </Link>
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row items-center gap-3">

@@ -297,7 +297,7 @@ export default function MyNotesPage() {
   const trashCount = notes.filter((n) => n.isTrash).length;
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ─── PageHeader ─── */}
       <PageHeader
         title="My Notes"

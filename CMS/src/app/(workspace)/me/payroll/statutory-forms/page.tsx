@@ -56,7 +56,7 @@ export default function MeStatutoryFormsPage() {
   };
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Statutory Certificates & PF/ESI Forms"
         description="Download your annual Form 16 TDS certificate, investment declaration Form 12BB, and pre-filled EPF declarations."

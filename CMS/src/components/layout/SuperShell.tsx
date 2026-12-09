@@ -1,5 +1,6 @@
 'use client';
 
+import { PageTabsMenu } from "@/components/navigation/page-tabs-menu";
 import React, { useEffect, useState, useRef, Fragment } from 'react';
 import { Link, useNavigate, useRouterState } from '@/src/lib/router-compat';
 import { useQueryClient } from '@tanstack/react-query';
@@ -451,6 +452,7 @@ function SuperSidebar({
         }}
       >
         <div id="sidebar-menu" className="sidebar-menu">
+          <PageTabsMenu onNavigate={onCloseMobile} />
           <ul>
             {groups.map((group) => (
               <Fragment key={group.title}>

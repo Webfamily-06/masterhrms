@@ -146,7 +146,7 @@ export default function HrExitIntelligencePage() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Exit 2.0 — Notice Buyout, Exit Interviews & Alumni Network"
         description="Calculate notice-period shortfall buyouts, track structured exit interview attrition drivers, govern rehire eligibility, and cultivate boomerang alumni."

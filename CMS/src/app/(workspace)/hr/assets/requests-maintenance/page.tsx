@@ -70,7 +70,7 @@ export default function HrAssetRequestsMaintenancePage() {
   });
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Asset Requests & Maintenance"
         description="Review hardware requisitions from staff, and oversee device repair / servicing logs."

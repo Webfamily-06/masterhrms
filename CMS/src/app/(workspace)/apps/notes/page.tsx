@@ -295,7 +295,7 @@ export default function AppsNotesPage() {
   const trashCount = notes.filter((n) => n.isTrash).length;
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ─── PageHeader ─── */}
       <PageHeader
         title="Notes & Scratchpad"

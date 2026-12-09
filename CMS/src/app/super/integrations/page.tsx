@@ -6,9 +6,9 @@ import { PlatformProductivityOAuthPanel } from "@/components/super/integrations/
 
 export default function SuperIntegrationsPage() {
   return (
-    <Suspense fallback={<div className="p-6 max-w-7xl mx-auto text-xs text-muted-foreground">Loading integrations...</div>}>
+    <Suspense fallback={<div className="text-xs text-muted-foreground">Loading integrations...</div>}>
       <PlatformIntegrationsStudio />
-      <div className="px-4 lg:px-6 pb-10 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <PlatformProductivityOAuthPanel />
       </div>
     </Suspense>

@@ -67,6 +67,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type TenantInvoice = {
   id: string;
   invoiceNumber: string;
@@ -353,7 +354,7 @@ function SubscriptionPage() {
     subscription?.maxEmployees ?? liveSubscription?.maxEmployees ?? activePlan.maxEmployees ?? activePlan.max_employees ?? null;
 
   return (
-    <div className="space-y-8 max-w-full pb-12">
+    <div className="w-full min-w-0 space-y-8 page-enter">
       {/* SaaS Status Banners */}
       {liveSubscription?.status === "suspended" && (
         <div className="bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 p-4 rounded-xl flex items-center justify-between">
@@ -400,16 +401,7 @@ function SubscriptionPage() {
       {subscriptionError && <p role="alert" className="text-destructive">Unable to load your subscription: {subscriptionError.message}</p>}
       {subscription && <Card className="p-4 text-sm space-y-2"><p className="font-semibold">Workspace limits controlled by Super Admin</p><p>Employees: {subscription.usage.employees} / {subscription.maxEmployees ?? "Unlimited"} · Users: {subscription.usage.users} / {subscription.maxUsers ?? "Unlimited"}</p><p>Access: {subscription.status}{subscription.expiresAt ? " · Expires " + new Date(subscription.expiresAt).toLocaleDateString() : ""}</p></Card>}
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-black tracking-tight"> Subscription, Addons & Invoices
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Manage workspace tiers, view currently purchased add-ons, and download official payment tax invoices.
-          </p>
-        </div>
-        <Button
+      <PageHeader title="Subscription, Addons & Invoices" description="Manage workspace tiers, view currently purchased add-ons, and download official payment tax invoices." actions={<><Button
           variant="outline"
           size="sm"
           asChild
@@ -418,8 +410,7 @@ function SubscriptionPage() {
           <Link to="/marketplace">
             <Store className="size-4 text-primary" /> Browse Addons Marketplace
           </Link>
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* Sneat Pro Subscription & Licensing KPI Widgets */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -71,6 +71,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const SHIFT_COLORS: Record<string, { bg: string; text: string; border: string }> = {
   blue: { bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30" },
   amber: { bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", border: "border-amber-500/30" },
@@ -353,19 +354,9 @@ function ShiftsPage() {
   const pendingSwapsCount = shiftSwaps.filter((s: any) => ["pending_peer", "pending_manager"].includes(s.status)).length;
 
   return (
-    <div className="space-y-6 max-w-full pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-black tracking-tight"> Shift Rostering & Scheduling Engine
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage multi-shift rotas, differential allowances, peer swap workflows, and automated scheduling.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Shift Rostering & Scheduling Engine" description="Manage multi-shift rotas, differential allowances, peer swap workflows, and automated scheduling." actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button
             size="sm"
             variant="outline"
@@ -395,8 +386,7 @@ function ShiftsPage() {
             <Zap className="size-3.5" />
             <span>Auto-Schedule Roster</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Sneat Pro Shift Rostering KPI Widgets */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

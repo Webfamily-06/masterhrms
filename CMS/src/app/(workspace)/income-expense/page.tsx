@@ -23,6 +23,7 @@ import {
   ArrowDownLeft,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function IncomeExpensePage() {
   const { data: summary, isLoading } = useQuery<any>({
     queryKey: ['income-expense-summary'],
@@ -37,18 +38,12 @@ export default function IncomeExpensePage() {
   const variance = totalIncome - totalExpense;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Income & Expense Analysis</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Operational budget efficiency, expense burns, and revenue yields.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Income & Expense Analysis" description="Operational budget efficiency, expense burns, and revenue yields." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print Comparison
-        </Button>
-      </div>
+        </Button></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="border-border">

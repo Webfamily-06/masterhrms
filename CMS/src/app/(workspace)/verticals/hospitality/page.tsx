@@ -1288,7 +1288,7 @@ export default function HospitalityVerticalPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Hospitality, Property & Wellness Suite"
         description="Unified 7C operations console for Hotel PMS & housekeeping transitions, Property leasing with overlap guards, HRMS-bound Beauty Spa & Gift Card ledgers, and Coworking slot management."

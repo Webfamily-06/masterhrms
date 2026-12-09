@@ -321,7 +321,7 @@ export default function HrPerformanceGoalsPage() {
   };
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Employee Goals"
         description="Set and track performance goals for your employees."

@@ -86,7 +86,7 @@ export default function MeAttendanceRegularizationsPage() {
   const rejectedCount = regularizations.filter((r: any) => r.status === "REJECTED").length;
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Regularization Requests"
         description="Submit punch adjustment requests for missed biometric scans or outdoor duties."

@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 function formatMoney(val: any): string {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return "₹0.00";
@@ -45,7 +46,7 @@ export default function ViewCandidateDetailsPage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 w-full space-y-5">
+      <div className="w-full min-w-0 space-y-5 page-enter">
         <div className="h-10 w-64 rounded bg-muted animate-pulse" />
         <div className="h-96 rounded-xl border border-border bg-card animate-pulse" />
       </div>
@@ -54,7 +55,7 @@ export default function ViewCandidateDetailsPage() {
 
   if (!cand) {
     return (
-      <div className="p-4 lg:p-6 w-full">
+      <div className="w-full min-w-0 page-enter">
         <div className="rounded-xl border border-border bg-card p-10 text-center space-y-3">
           <p className="text-sm font-semibold text-foreground">Candidate not found</p>
           <button type="button" onClick={() => router.push("/hr/recruitment/candidates")} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg border border-border text-xs font-semibold">
@@ -71,22 +72,16 @@ export default function ViewCandidateDetailsPage() {
   const screeningAnswers: any[] = Array.isArray(cand.screeningAnswers) ? cand.screeningAnswers : [];
 
   return (
-    <div className="p-4 lg:p-6 w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">{cand.fullName}</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">Candidate profile</p>
-        </div>
-        <button
+      <PageHeader title={<>{cand.fullName}</>} description="Candidate profile" actions={<><button
           type="button"
           onClick={() => router.push("/hr/recruitment/candidates")}
           className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-border bg-card text-xs font-semibold text-foreground hover:bg-muted/60 self-start sm:self-auto"
         >
           <i className="ph ph-arrow-left text-sm" />
           Back
-        </button>
-      </div>
+        </button></>} />
 
       {/* Main Profile Card */}
       <div className="rounded-2xl border border-border/80 bg-card shadow-xs overflow-hidden max-w-5xl mx-auto">

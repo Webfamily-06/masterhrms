@@ -418,7 +418,7 @@ export default function HolidaysPage() {
   const endRow = Math.min(page * limit, total || holidays.length);
 
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Holidays"
         description="Manage public and company holidays."

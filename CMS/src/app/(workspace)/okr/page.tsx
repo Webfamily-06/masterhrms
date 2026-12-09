@@ -70,6 +70,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function OkrPerformancePage() {
   const queryClient = useQueryClient();
   const { isEntitled, isTrial, trialDaysLeft, startTrial, isStartingTrial, subscribe, isSubscribing } =
@@ -392,14 +393,14 @@ function OkrPerformancePage() {
   if (!isEntitled) {
     if (isEmployeeOnly) {
       return (
-        <div className="max-w-4xl mx-auto py-4 space-y-6">
+        <div className="w-full min-w-0 space-y-6 page-enter">
           {renderMyOkrsView()}
         </div>
       );
     }
 
     return (
-      <div className="max-w-4xl mx-auto py-8 space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         {renderMyOkrsView()}
 
         <Card className="border-2 border-dashed border-primary/30 p-8 text-center bg-card shadow-sm space-y-6">
@@ -485,25 +486,13 @@ function OkrPerformancePage() {
   );
 
   return (
-    <div className="space-y-5 max-w-full pb-8">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* ─── 1. COMPACT ENTERPRISE HEADER ─── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 shrink-0">
+      <PageHeader title="Objectives & Key Results (OKR)" description="Align company, department, and individual goals with weekly check-ins and performance evaluations." icon={<div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 shrink-0">
               <Target className="size-4.5" />
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-foreground">Objectives & Key Results (OKR)</h1>
-            <Badge variant="outline" className="text-[10px] font-mono border-indigo-500/30 text-indigo-600 bg-indigo-500/5">
+            </div>} badge={<><Badge variant="outline" className="text-[10px] font-mono border-indigo-500/30 text-indigo-600 bg-indigo-500/5">
               {isTrial ? "Trial Active" : "Add-on Active"}
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Align company, department, and individual goals with weekly check-ins and performance evaluations.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            </Badge></>} actions={<><div className="flex items-center gap-2 shrink-0 flex-wrap">
           <Button
             size="sm"
             variant="outline"
@@ -545,8 +534,7 @@ function OkrPerformancePage() {
             <Plus className="size-3.5" />
             <span>Create OKR</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ─── 2. COMPACT 4-COLUMN KPI ROW ─── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">

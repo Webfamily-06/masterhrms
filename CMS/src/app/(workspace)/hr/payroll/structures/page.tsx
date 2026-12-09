@@ -288,7 +288,7 @@ export default function HrSalaryStructuresPage() {
     .reduce((acc, i) => acc + Number(i.value || 0), 0);
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Salary Structure Template Builder"
         description="Design and manage versioned compensation structures with dynamic percentage and fixed formulas."

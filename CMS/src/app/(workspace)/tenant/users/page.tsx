@@ -340,7 +340,7 @@ export default function TenantUsersPage() {
   const activeFilterCount = (roleFilter !== "all" ? 1 : 0) + (statusFilter !== "all" ? 1 : 0);
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Manage Users"
         description="Manage workspace user accounts, roles, login status, passwords, and direct user portal access."

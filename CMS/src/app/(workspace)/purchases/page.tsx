@@ -60,6 +60,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface PurchaseDetail {
   id: string;
   productId: string;
@@ -411,27 +412,16 @@ export default function PurchasesPage() {
   };
 
   return (
-    <div className="w-full min-w-0 p-4 lg:p-6 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-bold tracking-tight text-gray-950 dark:text-gray-50">
-            Purchases & Purchase Orders (PO)
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Generate purchase orders, receive vendor consignments, increment warehouse stock, and track payables.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Purchases & Purchase Orders (PO)" description="Generate purchase orders, receive vendor consignments, increment warehouse stock, and track payables." actions={<><div className="flex items-center gap-2 flex-wrap">
           <Link to="/suppliers" className="btn-sm bg-white dark:bg-slate-800 border border-border-color text-gray-900 dark:text-gray-100 inline-flex items-center gap-1.5 hover:bg-light text-xs">
             <Building2 className="w-3.5 h-3.5 text-primary" /> Supplier Directory
           </Link>
           <Button onClick={() => setIsCreateOpen(true)} className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm">
             <Plus className="w-4 h-4" /> Create Purchase Order
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* KPI Stats */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">

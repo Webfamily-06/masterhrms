@@ -499,7 +499,7 @@ export default function EmployeesDirectoryPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <HzPageHeader
         title="Employees Directory"
         description="Search, filter, import, export, and manage employee records across all branches and departments."

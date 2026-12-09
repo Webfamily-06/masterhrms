@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function DealsPage() {
   const { data: deals = [], isLoading } = useQuery<any[]>({
     queryKey: ['crm-deals-list'],
@@ -32,20 +33,14 @@ export default function DealsPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">CRM Deals & Opportunities</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Pipeline stage tracking, expected closing dates, and contract valuations.</p>
-        </div>
-        <Link href="/crm">
+      <PageHeader title="CRM Deals & Opportunities" description="Pipeline stage tracking, expected closing dates, and contract valuations." actions={<><Link href="/crm">
           <Button size="sm" className="gap-1.5 bg-primary">
             <Plus className="w-4 h-4" /> New Opportunity
           </Button>
-        </Link>
-      </div>
+        </Link></>} />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

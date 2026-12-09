@@ -167,7 +167,7 @@ export default function HrSmartAttendancePage() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Smart Attendance Command Center"
         description="Monitor selfie face-match check-ins, branch geofence compliance, field-force GPS visits, and shared shop-floor kiosk terminals."

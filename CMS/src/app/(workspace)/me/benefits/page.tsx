@@ -76,7 +76,7 @@ export default function MeBenefitsPage() {
   });
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Benefits, Insurance e-Cards & ESOPs"
         description="Enroll dependents in GMC/GPA/GTL plans, inspect monthly top-up payroll deductions, file claims, view Corporate NPS tax shield, and track vested ESOPs."

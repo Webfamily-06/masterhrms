@@ -14,6 +14,7 @@ import { Save, CheckCircle2, XCircle, KeyRound, Sparkles, AlertCircle } from "lu
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/ai-document/settings"
 )({
@@ -146,15 +147,10 @@ export default function AiDocumentSettingsPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-4xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <AiDocumentNavHeader active="settings" />
 
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">AI Document Provider Settings</h1>
-        <p className="text-muted-foreground text-sm">
-          Configure API credentials and shared provider configuration (OpenAI, Anthropic, Gemini).
-        </p>
-      </div>
+      <PageHeader title="AI Document Provider Settings" description="Configure API credentials and shared provider configuration (OpenAI, Anthropic, Gemini)." />
 
       {loading ? (
         <Card className="p-8">

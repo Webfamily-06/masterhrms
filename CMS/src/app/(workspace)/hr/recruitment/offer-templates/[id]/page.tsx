@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { parseVariablesFromContent } from "../_components/offer-template-form";
 
+import { PageHeader } from "@/components/ui/page-header";
 function formatDate(val?: string | Date | null): string {
   if (!val) return "—";
   const d = new Date(val);
@@ -30,7 +31,7 @@ export default function ViewOfferTemplatePage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 w-full space-y-5">
+      <div className="w-full min-w-0 space-y-5 page-enter">
         <div className="h-10 w-64 rounded bg-muted animate-pulse" />
         <div className="h-80 rounded-xl border border-border bg-card animate-pulse" />
       </div>
@@ -39,7 +40,7 @@ export default function ViewOfferTemplatePage() {
 
   if (!tpl) {
     return (
-      <div className="p-4 lg:p-6 w-full">
+      <div className="w-full min-w-0 page-enter">
         <div className="rounded-xl border border-border bg-card p-10 text-center space-y-3">
           <p className="text-sm font-semibold text-foreground">Offer template not found</p>
           <button
@@ -62,16 +63,9 @@ export default function ViewOfferTemplatePage() {
       : parseVariablesFromContent(body);
 
   return (
-    <div className="p-4 lg:p-6 w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">View Offer Template</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Preview the content and details of this offer template.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+      <PageHeader title="View Offer Template" description="Preview the content and details of this offer template." actions={<><div className="flex items-center gap-2 self-start sm:self-auto">
           <Link
             href={`/hr/recruitment/offer-templates/${tpl.id}/edit`}
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-border bg-card text-xs font-semibold text-foreground hover:bg-muted/60"
@@ -87,8 +81,7 @@ export default function ViewOfferTemplatePage() {
             <i className="ph ph-arrow-left text-sm" />
             Back
           </button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Main Content Container */}
       <div className="rounded-xl border border-border/80 bg-card/50 p-5 space-y-5">

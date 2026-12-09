@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 const CATEGORIES = [
   "All",
   "Employee Appreciation",
@@ -166,18 +167,9 @@ export default function CertificateTemplatesPage() {
   const totalCount = data?.count || templates.length;
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Enterprise Certificate Template Library
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Over 50 ready-made corporate designs across 8 categories, plus visual Canva-style customization and hybrid HTML/background imports.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Enterprise Certificate Template Library" description="Over 50 ready-made corporate designs across 8 categories, plus visual Canva-style customization and hybrid HTML/background imports." actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button
             variant="outline"
             onClick={() => router.push("/hr/organization/certificate-branding")}
@@ -191,8 +183,7 @@ export default function CertificateTemplatesPage() {
           <Button variant="outline" onClick={() => setIsBgModalOpen(true)} className="flex items-center gap-1.5 text-xs">
             <ImageIcon className="h-3.5 w-3.5" /> Upload Background
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Filters & Search */}
       <div className="flex flex-col md:flex-row gap-4 items-center justify-between bg-card p-4 rounded-xl border">

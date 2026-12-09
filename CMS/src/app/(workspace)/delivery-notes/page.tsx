@@ -25,6 +25,7 @@ import {
   Eye,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function DeliveryNotesPage() {
   const [search, setSearch] = useState('');
 
@@ -47,18 +48,12 @@ export default function DeliveryNotesPage() {
   }, [sales, search]);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Delivery Notes & Dispatches</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Generate dispatch slips, verify outbound consignments, and monitor delivery status.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Delivery Notes & Dispatches" description="Generate dispatch slips, verify outbound consignments, and monitor delivery status." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print All Dispatches
-        </Button>
-      </div>
+        </Button></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="border-border">

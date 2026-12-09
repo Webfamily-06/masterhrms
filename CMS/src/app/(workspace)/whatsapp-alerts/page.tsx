@@ -56,6 +56,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 type WaTemplate = {
   id: string;
   name: string;
@@ -301,18 +302,8 @@ function WhatsAppAlertsPage() {
 
   return (
     <PlanGuard moduleName="WhatsApp Alerts & Reminders" requiredPlan="starter">
-      <div className="space-y-5">
-        <div className="flex items-center justify-between border-b pb-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight"> WhatsApp Alerts & Bot Engine
-            </h1>
-            <p className="text-sm text-muted-foreground mt-0.5">
-              Automated outbound alerts & interactive inbound WhatsApp bot auto-responder.
-            </p>
-          </div>
-          <Badge className="bg-emerald-600 text-white font-mono text-xs">Addon Active</Badge>
-        </div>
+      <div className="w-full min-w-0 space-y-5 page-enter">
+        <PageHeader title="WhatsApp Alerts & Bot Engine" description="Automated outbound alerts & interactive inbound WhatsApp bot auto-responder." actions={<><Badge className="bg-emerald-600 text-white font-mono text-xs">Addon Active</Badge></>} />
 
         <Tabs defaultValue="bot">
           <TabsList className="w-full sm:w-auto flex-wrap">

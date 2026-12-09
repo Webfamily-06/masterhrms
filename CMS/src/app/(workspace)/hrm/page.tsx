@@ -38,6 +38,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function HrmHubPage() {
   const navigate = useNavigate();
   const { user } = useSession();
@@ -139,26 +140,13 @@ function HrmHubPage() {
 
   return (
     <PlanGuard moduleName="HRM Suite Hub" requiredPlan="starter">
-      <div className="space-y-5 max-w-full pb-8">
+      <div className="w-full min-w-0 space-y-5 page-enter">
         {/* ─── 1. COMPACT HEADER WITH LIVE STATUS ─── */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <div className="p-1.5 rounded-lg bg-primary/10 text-primary border border-primary/20 shrink-0">
+        <PageHeader title="HRM Hub" description="Real-time workforce metrics and today's live HR operations." icon={<div className="p-1.5 rounded-lg bg-primary/10 text-primary border border-primary/20 shrink-0">
                 <Users className="size-4.5" />
-              </div>
-              <BreadcrumbNav />
-              <h1 className="text-xl font-bold tracking-tight text-foreground">HRM Hub</h1>
-              <Badge variant="outline" className="text-[10px] font-mono font-medium px-2 py-0 border-emerald-500/30 text-emerald-600 bg-emerald-500/5">
+              </div>} badge={<><Badge variant="outline" className="text-[10px] font-mono font-medium px-2 py-0 border-emerald-500/30 text-emerald-600 bg-emerald-500/5">
                 ● Live Database
-              </Badge>
-            </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Real-time workforce metrics and today's live HR operations.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
+              </Badge></>} actions={<><div className="flex items-center gap-2 shrink-0">
             <Button
               size="sm"
               variant="outline"
@@ -196,8 +184,7 @@ function HrmHubPage() {
               <Plus className="size-3.5" />
               <span>Add Employee</span>
             </Button>
-          </div>
-        </div>
+          </div></>} />
 
         {/* ─── 2. EXACT CRM-STYLE 4-COLUMN KPI ROW (100% REAL DB DATA) ─── */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-3">

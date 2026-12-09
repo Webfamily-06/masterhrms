@@ -35,6 +35,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface ActivityLogItem {
   id: string;
   source: "audit_log" | "setting_audit";
@@ -109,31 +110,18 @@ function ActivityLogsPage() {
   ];
 
   return (
-    <div className="space-y-6 max-w-full">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <BreadcrumbNav />
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black tracking-tight text-foreground">Activity & Audit Logs</h1>
-            <Badge variant="outline" className="text-xs font-mono">
+      <PageHeader title="Activity & Audit Logs" description="Immutable, tenant-scoped ledger tracking all administrative mutations with automatic credential & PII redaction." badge={<><Badge variant="outline" className="text-xs font-mono">
               E10 Audit Engine
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground mt-1">
-            Immutable, tenant-scoped ledger tracking all administrative mutations with automatic credential & PII redaction.
-          </p>
-        </div>
-
-        <Button
+            </Badge></>} actions={<><Button
           size="sm"
           variant="outline"
           className="font-bold gap-1.5 self-start sm:self-auto text-xs"
           onClick={handleExportCsv}
         >
           <FileSpreadsheet className="size-4 text-emerald-600" /> Export CSV (RFC 4180)
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* Filter Bar */}
       <div className="flex flex-col sm:flex-row items-center gap-3">

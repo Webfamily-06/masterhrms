@@ -80,6 +80,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type ItemType = "Product" | "Service" | "Part";
 
 export type WarehouseStock = {
@@ -326,7 +327,7 @@ function ProductStockMovementLedger({ productId }: { productId: string }) {
   };
 
   return (
-    <div className="space-y-3">
+    <div className="w-full min-w-0 space-y-3 page-enter">
       <div className="rounded-lg border overflow-hidden max-h-72 overflow-y-auto">
         <Table>
           <TableHeader className="bg-muted/50 sticky top-0">
@@ -919,24 +920,13 @@ function ProductsAndServicesPage() {
 
   return (
     <PlanGuard moduleName="Product & Service Add-on" requiredPlan="free">
-      <div className="space-y-6 max-w-full pb-16">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         {/* Top Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight"> Products & Services Hub
-            </h1>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Manage product catalogs, service tiers, spare parts, SKU barcodes, multi-warehouse stocks, and taxes.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
+        <PageHeader title="Products & Services Hub" description="Manage product catalogs, service tiers, spare parts, SKU barcodes, multi-warehouse stocks, and taxes." actions={<><div className="flex items-center gap-2">
             <Button onClick={handleOpenCreateModal} className="h-9 font-bold text-xs gap-1.5 shadow-sm" style={{ background: "linear-gradient(135deg, #6366f1, #8b5cf6)", color: "#fff" }}>
               <Plus className="size-4" /> Create New Item
             </Button>
-          </div>
-        </div>
+          </div></>} />
 
         {/* Sneat Pro Product & Inventory KPI Widgets */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function SmartReportsParentPage() {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
   const { data: profile } = useCurrentProfile();
@@ -74,7 +75,7 @@ export default function SmartReportsParentPage() {
 
   if (!isNavLoading && !hasEntitlement) {
     return (
-      <div className="flex-1 p-4 md:p-8 pt-6 w-full min-w-0">
+      <div className="w-full min-w-0 page-enter">
         <AddonNotInstalled
           addonName="Smart Reports"
           addonSlug="smart-reports"
@@ -92,17 +93,9 @@ export default function SmartReportsParentPage() {
 
   // Canonical Catalogue page (/smart-reports)
   return (
-    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-3xl font-bold tracking-tight mt-1">Smart Reports Catalogue</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Access the 8 documented enterprise reports for workforce, financials, sales, and operations.
-          </p>
-        </div>
-        <Button
+      <PageHeader title="Smart Reports Catalogue" description="Access the 8 documented enterprise reports for workforce, financials, sales, and operations." actions={<><Button
           variant="outline"
           size="sm"
           disabled={catalogueQuery.isFetching}
@@ -110,8 +103,7 @@ export default function SmartReportsParentPage() {
         >
           <RefreshCw className={cn("h-4 w-4 mr-2", catalogueQuery.isFetching && "animate-spin")} />
           Refresh Counts
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* ─── CATALOGUE VIEW (8 Cards) ─── */}
       {catalogueQuery.isLoading ? (

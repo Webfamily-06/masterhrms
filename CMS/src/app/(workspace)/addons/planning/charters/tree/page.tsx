@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/charters/tree"
 )({
@@ -69,22 +70,14 @@ export default function ChartersTreePage() {
   const standaloneCharters = charters.filter((c) => !c.challengeId);
 
   return (
-    <div className="container mx-auto p-6 max-w-7xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="charters" charterView="tree" />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Charters Tree Hierarchy</h1>
-          <p className="text-muted-foreground text-sm">
-            Challenge-to-Charter breakdown view with expand/collapse control and progress status.
-          </p>
-        </div>
-        <Button asChild size="sm">
+      <PageHeader title="Charters Tree Hierarchy" description="Challenge-to-Charter breakdown view with expand/collapse control and progress status." actions={<><Button asChild size="sm">
           <Link to="/addons/planning/charters/new">
             <Plus className="mr-1.5 h-4 w-4" /> Create Charter
           </Link>
-        </Button>
-      </div>
+        </Button></>} />
 
       {loading ? (
         <div className="space-y-4">

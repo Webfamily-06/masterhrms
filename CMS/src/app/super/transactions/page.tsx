@@ -781,7 +781,7 @@ function SuperPurchaseTransactionsPage() {
   }, [startDate, endDate, currentMonth.label]);
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Purchase Transactions"
         description="Inspect platform billing invoices, preview canonical tax documents, verify offline payment proofs, and update transaction statuses."

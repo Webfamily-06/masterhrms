@@ -29,7 +29,7 @@ export default function MeAssetsDashboardPage() {
   });
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Assets & Equipment"
         description="View your currently assigned company hardware, peripherals, and submit new requests."

@@ -307,7 +307,7 @@ function WarningsPage() {
   };
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 w-full min-w-0 pb-16">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ─── PageHeader with Breadcrumbs and Actions ───────────────────────── */}
       <PageHeader
         title="Disciplinary Warnings"

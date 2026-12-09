@@ -411,14 +411,14 @@ export default function HrMeetingDetailPage() {
 
   if (isLoading || !meeting) {
     return (
-      <div className="p-6 max-w-7xl mx-auto text-sm text-muted-foreground">
+      <div className="w-full min-w-0 text-sm text-muted-foreground page-enter">
         Loading meeting details...
       </div>
     );
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title={meeting.title}
         description="View meeting details"

@@ -151,7 +151,7 @@ export default function HrProbationPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Probation & Confirmation Management"
         description="Monitor probation durations, evaluate milestone reviews, extend trial periods (up to 180 days), and issue automated confirmation letters."

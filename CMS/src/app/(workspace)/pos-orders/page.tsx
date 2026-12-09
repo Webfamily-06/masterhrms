@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function PosOrdersPage() {
   const { data: sales = [], isLoading } = useQuery<any[]>({
     queryKey: ['pos-orders-list'],
@@ -32,20 +33,14 @@ export default function PosOrdersPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Point of Sale (POS) Order History</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Counter sales, terminal checkouts, and instant receipt reprints.</p>
-        </div>
-        <Link href="/pos">
+      <PageHeader title="Point of Sale (POS) Order History" description="Counter sales, terminal checkouts, and instant receipt reprints." actions={<><Link href="/pos">
           <Button size="sm" className="gap-1.5 bg-primary">
             <Store className="w-4 h-4" /> Open POS Terminal
           </Button>
-        </Link>
-      </div>
+        </Link></>} />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

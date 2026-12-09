@@ -109,7 +109,7 @@ export default function HrPoshComplianceCalendarPage() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="POSH / ICC Governance & India Statutory Compliance Calendar"
         description="Track PF, ESIC, TDS u/s 392, PT, and Form 138 due dates alongside POSH Act 2013 ICC quorum, 90-day inquiry SLAs, and Section 21 annual disclosures."

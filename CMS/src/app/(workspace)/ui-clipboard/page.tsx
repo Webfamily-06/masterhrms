@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { PreviewCard } from "@/components/ui/preview-card";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function UIClipboardPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [inputText, setInputText] = useState("https://workspace.masterhrms.com/invite?token=x93kLmP0291");
@@ -19,21 +20,13 @@ export default function UIClipboardPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/40">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Clipboard</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Single-click clipboard utilities for copying invitation tokens, API secrets, URLs, and employee details.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Clipboard" description="Single-click clipboard utilities for copying invitation tokens, API secrets, URLs, and employee details." actions={<><div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
             Advanced UI Component
           </span>
-        </div>
-      </div>
+        </div></>} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
         {/* 1. Copy from Input Field */}

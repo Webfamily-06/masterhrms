@@ -736,7 +736,7 @@ function RazorpayGatewayPage() {
 
   return (
     <PlanGuard moduleName="Stripe & Razorpay Gateway" requiredPlan="starter">
-      <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <PageHeader
           title="Payment Gateways & Orchestrator"
           description="Unified 60-gateway multi-regional payment & disbursement hub with AES-256-GCM credential vaulting, SSRF-guarded endpoints, ISO-4217 precision math, and direct Razorpay operations."

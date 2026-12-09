@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function TicketsPage() {
   const { data: ticketsData, isLoading } = useQuery<any>({
     queryKey: ['helpdesk-tickets-list'],
@@ -37,20 +38,14 @@ export default function TicketsPage() {
     : [];
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Support Desk & Service Tickets</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Manage customer support requests, engineer dispatch, and ticket resolution times.</p>
-        </div>
-        <Link href="/helpdesk">
+      <PageHeader title="Support Desk & Service Tickets" description="Manage customer support requests, engineer dispatch, and ticket resolution times." actions={<><Link href="/helpdesk">
           <Button size="sm" className="gap-1.5 bg-primary">
             <Plus className="w-4 h-4" /> New Ticket
           </Button>
-        </Link>
-      </div>
+        </Link></>} />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

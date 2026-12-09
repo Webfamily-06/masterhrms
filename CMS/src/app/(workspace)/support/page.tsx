@@ -58,6 +58,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const REQUEST_TYPE_CONFIG: Record<string, { label: string; icon: any; color: string }> = {
   addon_upgrade: { label: "Addon Upgrade", icon: Zap, color: "bg-purple-500/10 text-purple-600 border-purple-500/30" },
   billing_invoices: { label: "Billing & Invoices", icon: CreditCard, color: "bg-emerald-500/10 text-emerald-600 border-emerald-500/30" },
@@ -158,19 +159,9 @@ function SupportPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-full pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-black tracking-tight"> Platform Support & Super Admin Requests
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Direct communication channel with Platform Super Admins for Add-on suite activations, billing invoices, API capacity, and technical support.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Platform Support & Super Admin Requests" description="Direct communication channel with Platform Super Admins for Add-on suite activations, billing invoices, API capacity, and technical support." actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button
             size="sm"
             onClick={() => {
@@ -182,8 +173,7 @@ function SupportPage() {
             <Plus className="size-3.5" />
             <span>New Super Admin Request</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Metrics Banner */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

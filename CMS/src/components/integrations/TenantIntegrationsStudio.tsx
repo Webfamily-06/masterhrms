@@ -1067,7 +1067,7 @@ export function TenantIntegrationsStudio() {
   const showLockedSection = statusFilter !== "unlocked" && statusFilter !== "active";
 
   return (
-    <div data-testid="tenant-integrations-studio" className="w-full min-w-0 space-y-6">
+    <div data-testid="tenant-integrations-studio" className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Tenant Integrations"
         description="Configure your organization's installed add-ons individually. Every configuration is strictly isolated to your workspace — un-purchased add-ons below stay locked until activated."

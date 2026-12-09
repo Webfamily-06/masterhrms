@@ -54,6 +54,7 @@ import { cn } from "@/lib/utils";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const MONTH_NAMES = [
   "", "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"
@@ -197,27 +198,10 @@ function EmployeePayslipsPage() {
     Number(homeLoanInterest || 0);
 
   return (
-    <div className="space-y-6 p-4 sm:p-6 lg:p-8 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* ── Page Header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <Link to="/hrm-dashboard" className="hover:text-foreground">Home</Link>
-            <span>/</span>
-            <Link to="/me/dashboard" className="hover:text-foreground">Employee Portal</Link>
-            <span>/</span>
-            <span className="text-foreground font-semibold">My Payslips & Tax Compliance</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            <span>My Payslips & Tax Declaration</span>
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Review monthly salary credit slips, itemized allowances & deductions, tax regime elections, and Form 12BB investment proofs.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title={<><span>My Payslips & Tax Declaration</span></>} description="Review monthly salary credit slips, itemized allowances & deductions, tax regime elections, and Form 12BB investment proofs." actions={<><div className="flex items-center gap-2">
           <Badge
             variant="outline"
             className={cn(
@@ -227,8 +211,7 @@ function EmployeePayslipsPage() {
           >
             {taxRegime === "new" ? "New Tax Regime (Sec 115BAC)" : "Old Tax Regime (Exemptions Enabled)"}
           </Badge>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ── Summary Cards ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

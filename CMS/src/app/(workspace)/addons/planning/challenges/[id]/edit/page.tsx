@@ -13,6 +13,7 @@ import { ArrowLeft, Save, Target } from "lucide-react";
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/challenges/$id/edit"
 )({
@@ -104,7 +105,7 @@ export default function EditChallengePage() {
 
   if (loading) {
     return (
-      <div className="container mx-auto p-6 max-w-4xl space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <PlanningNavHeader active="challenges" />
         <Skeleton className="h-8 w-48 mb-4" />
         <Card className="p-8 space-y-4">
@@ -117,7 +118,7 @@ export default function EditChallengePage() {
   }
 
   return (
-    <div className="container mx-auto p-6 max-w-4xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="challenges" />
 
       <div className="flex items-center gap-3">
@@ -128,14 +129,7 @@ export default function EditChallengePage() {
         >
           <ArrowLeft className="h-4 w-4" />
         </Button>
-        <div>
-          <h1 className="text-xl font-bold">
-            Edit Strategic Challenge
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Update deadlines, category classification, or strategic scope.
-          </p>
-        </div>
+        <PageHeader title="Edit Strategic Challenge" description="Update deadlines, category classification, or strategic scope." />
       </div>
 
       <form onSubmit={handleSubmit}>

@@ -58,6 +58,7 @@ import { toast } from "sonner";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface BudgetRecord {
   id: string;
   name: string;
@@ -258,26 +259,9 @@ function BudgetsPage() {
   };
 
   return (
-    <div className="p-6 space-y-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Breadcrumb & Header ── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <Link to="/accounting" className="hover:text-primary transition-colors">Finance</Link>
-            <span>/</span>
-            <Link to="/finance-dashboard" className="hover:text-primary transition-colors">Accounting</Link>
-            <span>/</span>
-            <span className="text-foreground font-medium">Budgets</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Budgets & Expense Plans
-          </h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Set fiscal budgets by department and timeframe, track spending commitments, and guard against cost overruns.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
+      <PageHeader title="Budgets & Expense Plans" description="Set fiscal budgets by department and timeframe, track spending commitments, and guard against cost overruns." actions={<><div className="flex items-center gap-2.5">
           <Link to="/expenses">
             <Button variant="outline" size="sm" className="gap-2">
               <TrendingDown className="h-4 w-4" />
@@ -295,8 +279,7 @@ function BudgetsPage() {
             <Plus className="h-4 w-4" />
             Add Budget Plan
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ── KPI Metric Cards ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

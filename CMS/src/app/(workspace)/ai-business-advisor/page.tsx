@@ -34,6 +34,7 @@ import { AddonNotInstalled } from "@/components/addon-not-installed";
 import { toast } from "sonner";
 import {  Link  } from "@/src/lib/router-compat";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Chart = lazy(() => import("react-apexcharts"));
 
 
@@ -154,24 +155,12 @@ export default function AiBusinessAdvisorPage() {
   const formattedScore = overallScoreNum.toFixed(2);
 
   return (
-    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ─── TOP HEADER ─── */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <BreadcrumbNav />
-          <div className="flex items-center gap-2.5 mt-1">
-            <h1 className="text-3xl font-bold tracking-tight">AI Business Advisor</h1>
-            <Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20 text-xs px-2.5 py-0.5">
+      <PageHeader title="AI Business Advisor" description="Daily 06:00 health analysis, strategic recommendations, and threat alerts based on live company data." badge={<><Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20 text-xs px-2.5 py-0.5">
               <Sparkles className="h-3 w-3 mr-1" />
               Autonomous Copilot
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Daily 06:00 health analysis, strategic recommendations, and threat alerts based on live company data.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
+            </Badge></>} actions={<><div className="flex items-center gap-3">
           {/* Date Selector */}
           <div className="flex items-center gap-2 bg-card border px-3 py-1.5 rounded-lg shadow-xs text-xs">
             <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
@@ -196,8 +185,7 @@ export default function AiBusinessAdvisorPage() {
             )}
             Generate Now
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Setup Required Banner */}
       {analysis?.setupRequired && (

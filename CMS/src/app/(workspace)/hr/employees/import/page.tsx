@@ -156,7 +156,7 @@ Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
   const activeRows = editableRows.length > 0 ? editableRows : parsedCsv.rows;
 
   return (
-    <div className="space-y-6 w-full min-w-0 pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <div className="flex items-center gap-2">
         <Link to="/hr/employees">
           <Button variant="ghost" size="sm" className="gap-1.5 h-8">

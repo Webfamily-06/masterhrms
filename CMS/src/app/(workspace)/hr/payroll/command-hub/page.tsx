@@ -273,7 +273,7 @@ export default function PayrollCommandHubPage() {
     null;
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Monthly Payroll Command Hub"
         description="End-to-end 16-stage automated lifecycle, dual approval gates, and failure-resilient orchestration"
@@ -754,7 +754,7 @@ export default function PayrollCommandHubPage() {
 
       {/* Reject Modal */}
       {showRejectModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-stretch justify-end p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="bg-background rounded-lg border max-w-md w-full p-6 space-y-4">
             <h3 className="text-lg font-bold text-foreground">Reject Payroll Cycle</h3>
             <p className="text-sm text-muted-foreground">

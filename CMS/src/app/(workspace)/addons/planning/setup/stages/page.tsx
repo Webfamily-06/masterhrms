@@ -14,6 +14,7 @@ import { Plus, Edit, Trash2, ArrowUp, ArrowDown, Save, Columns } from "lucide-re
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/setup/stages"
 )({
@@ -157,20 +158,12 @@ export default function SetupStagesPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-5xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="stages" />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold">Kanban Stages</h1>
-          <p className="text-xs text-muted-foreground">
-            Configure the sequential columns used across the strategic Kanban boards.
-          </p>
-        </div>
-        <Button onClick={openCreateModal} size="sm">
+      <PageHeader title="Kanban Stages" description="Configure the sequential columns used across the strategic Kanban boards." actions={<><Button onClick={openCreateModal} size="sm">
           <Plus className="mr-1.5 h-4 w-4" /> Add Stage
-        </Button>
-      </div>
+        </Button></>} />
 
       <Card>
         <CardContent className="p-0">

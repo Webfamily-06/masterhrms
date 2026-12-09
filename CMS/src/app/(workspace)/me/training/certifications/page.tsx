@@ -86,7 +86,7 @@ export default function EmployeeCertificationsPage() {
     : 100;
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Page Header ── */}
       <PageHeader
         title="My Certifications & Badges"

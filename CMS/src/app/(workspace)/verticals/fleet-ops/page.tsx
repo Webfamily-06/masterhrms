@@ -1229,7 +1229,7 @@ export default function FleetOpsVerticalPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Fleet, Logistics, Construction & Legal Suite"
         description="Unified 7D operations console enforcing Fleet compliance lockouts & Decimal.js TCO/km, AWB volumetric freight tracking, Construction BOQ utilization, and Legal conflict-of-interest & client trust guards."

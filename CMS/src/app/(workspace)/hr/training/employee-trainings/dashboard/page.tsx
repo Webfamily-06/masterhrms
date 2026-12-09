@@ -60,7 +60,7 @@ export default function EmployeeTrainingDashboardPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Training Dashboard"
         description="Overview of training activity, progress, and completion stats."

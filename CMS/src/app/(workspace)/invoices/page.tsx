@@ -59,6 +59,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 // Types
 export type InvoiceLine = {
   id: string;
@@ -364,26 +365,16 @@ function InvoicesPage() {
 
   return (
     <PlanGuard moduleName="Sales Invoices & Billing" requiredPlan="free">
-      <div className="space-y-6 max-w-full">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight"> Sales Invoices & Billing
-            </h1>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              GST-compliant invoices with multi-line items, CGST/SGST/IGST breakdown and PDF export.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
+        <PageHeader title="Sales Invoices & Billing" description="GST-compliant invoices with multi-line items, CGST/SGST/IGST breakdown and PDF export." actions={<><div className="flex items-center gap-2">
             <PlanLimitBar used={invoices.length} limit={500} label="Invoice Quota" />
             <Link to="/invoice/create">
               <Button className="gap-2 font-bold">
                 <Plus className="size-4" /> New Invoice
               </Button>
             </Link>
-          </div>
-        </div>
+          </div></>} />
 
         {/* Overdue Alert */}
         {overdueCount > 0 && (

@@ -78,7 +78,7 @@ function AiHistoryDetailPage() {
 
   if (loading) {
     return (
-      <div className="p-8 space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <div className="flex items-center space-x-2 text-muted-foreground">
           <RotateCw className="w-5 h-5 animate-spin" />
           <span>Loading prompt generation audit record...</span>
@@ -89,7 +89,7 @@ function AiHistoryDetailPage() {
 
   if (!detail) {
     return (
-      <div className="p-8 space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <h2 className="text-xl font-bold">Record Not Found</h2>
         <Button asChild variant="outline">
           <Link to="/addons/ai-assistant/history">Back to History</Link>
@@ -100,7 +100,7 @@ function AiHistoryDetailPage() {
 
   return (
     <PlanGuard moduleName="AI Assistant" requiredPlan="growth">
-      <div className="p-6 md:p-8 space-y-6 max-w-4xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <div className="flex items-center justify-between border-b pb-4">
           <div className="flex items-center space-x-3">
             <Button asChild variant="ghost" size="icon">

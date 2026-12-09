@@ -974,7 +974,7 @@ export default function HrMeetingsPage() {
   const selectedRoomProvider = videoProviders.find((p) => p.id === roomProviderId);
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Meetings, Bookings & Conferencing"
         description="Schedule internal HR meetings, publish external appointment booking pages, and manage 6-provider video conferencing."

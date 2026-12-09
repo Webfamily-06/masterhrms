@@ -53,6 +53,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface LeaveTypeFormState {
   name: string;
   code: string;
@@ -243,22 +244,14 @@ export default function HrLeaveTypesPage() {
   const refs = dependencyInfo?.references || { requestCount: 0, ledgerCount: 0, policyCount: 0 };
 
   return (
-    <div className="space-y-4 pb-12 max-w-full overflow-x-hidden">
+    <div className="w-full min-w-0 space-y-4 overflow-x-hidden page-enter">
       {/* 1. Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">Leave Types</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manage leave categories, annual entitlements, paid status, half-day rules, and lifecycle state.
-          </p>
-        </div>
-        {isFetching && !isLoading && (
+      <PageHeader title="Leave Types" description="Manage leave categories, annual entitlements, paid status, half-day rules, and lifecycle state." actions={<>{isFetching && !isLoading && (
           <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
             <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#00a76f]" />
             Syncing...
           </span>
-        )}
-      </div>
+        )}</>} />
 
       {/* 2. Responsive Two-Column Grid (lg:sticky only on desktop so mobile scrolls cleanly) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

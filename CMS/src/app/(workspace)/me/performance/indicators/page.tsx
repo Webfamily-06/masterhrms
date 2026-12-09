@@ -21,7 +21,7 @@ export default function MePerformanceIndicatorsPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Competency Indicators & Rubrics"
         description="Review performance measurement indicators, grading criteria, and competency expectations for your role."

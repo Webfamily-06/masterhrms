@@ -43,6 +43,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { format } from "date-fns";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface TimesheetEntry {
   id: string;
   employeeId: string;
@@ -345,23 +346,15 @@ export default function HrAttendanceTimesheetsPage() {
   };
 
   return (
-    <div className="w-full space-y-5 font-sans">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* ── Page Header (Matches Screenshot 2) ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Timesheet</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Track and manage time sheets and work hours.
-          </p>
-        </div>
-        <Button
+      <PageHeader title="Timesheet" description="Track and manage time sheets and work hours." actions={<><Button
           onClick={() => openAddModal()}
           className="h-9 px-4 gap-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
         >
           <Plus className="h-4 w-4" />
           Add Timesheet
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* ── Filter Toolbar & Status Tabs Card ── */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">

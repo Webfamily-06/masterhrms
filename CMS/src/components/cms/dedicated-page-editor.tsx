@@ -436,7 +436,7 @@ export function DedicatedPageEditor({ pageId, isNew = false }: DedicatedPageEdit
   }
 
   return (
-    <div className="space-y-4 w-full max-w-[1700px] mx-auto pb-20">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       {/* 1. Header Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-border/60 pb-3">
         <div className="flex items-center gap-3">

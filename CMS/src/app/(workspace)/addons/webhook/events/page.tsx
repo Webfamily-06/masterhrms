@@ -72,7 +72,7 @@ function WebhookEventCatalogPage() {
 
   return (
     <PlanGuard moduleName="Outbound Webhooks" addonKey="outbound-webhooks" requiredPlan="starter">
-      <div className="space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <WebhookNavHeader activeTab="events" />
 
         {/* Filters */}

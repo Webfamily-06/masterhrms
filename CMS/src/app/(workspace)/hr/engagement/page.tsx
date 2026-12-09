@@ -195,7 +195,7 @@ export default function HrEngagementSuitePage() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Employee Engagement Suite"
         description="Measure anonymous eNPS & pulse sentiment by department, run company polls, celebrate milestones, and manage peer kudos & rewards."

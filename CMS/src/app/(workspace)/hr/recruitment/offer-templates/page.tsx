@@ -8,6 +8,7 @@ import { useCurrentProfile } from "@/lib/session";
 import { toast } from "sonner";
 import { parseVariablesFromContent } from "./_components/offer-template-form";
 
+import { PageHeader } from "@/components/ui/page-header";
 function formatDate(val?: string | Date | null): string {
   if (!val) return "—";
   const d = new Date(val);
@@ -368,23 +369,15 @@ export default function HrOfferTemplatesPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-5 w-full">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Offer Templates</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage reusable templates for job offer letters.
-          </p>
-        </div>
-        <Link
+      <PageHeader title="Offer Templates" description="Manage reusable templates for job offer letters." actions={<><Link
           href="/hr/recruitment/offer-templates/new"
           className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors shadow-xs self-start sm:self-auto"
         >
           <i className="ph-bold ph-plus text-sm" />
           Add Template
-        </Link>
-      </div>
+        </Link></>} />
 
       {/* Filter & Tabs Card */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
@@ -662,7 +655,7 @@ export default function HrOfferTemplatesPage() {
 
       {/* Template Preview Modal */}
       {previewItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-2xl rounded-2xl border border-border bg-card shadow-xl overflow-hidden flex flex-col max-h-[85vh]">
             <div className="px-6 py-4 border-b border-border/70 flex items-center justify-between shrink-0">
               <h3 className="text-base font-bold text-foreground">
@@ -700,7 +693,7 @@ export default function HrOfferTemplatesPage() {
 
       {/* Generate Offer PDF Modal with Live Application Auto-Fill Pickers */}
       {generateItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-xl rounded-2xl border border-border bg-card shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
             <div className="px-5 py-4 border-b border-border/70 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
@@ -838,7 +831,7 @@ export default function HrOfferTemplatesPage() {
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-xl border border-border bg-card shadow-lg p-5 space-y-4">
             <div className="flex items-start gap-3">
               <div className="h-9 w-9 rounded-full bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">

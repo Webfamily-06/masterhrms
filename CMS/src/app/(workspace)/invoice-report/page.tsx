@@ -183,7 +183,7 @@ function InvoiceReportPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Invoice & Revenue Report"
         description="Monitor client billing, cash collection cycles, tax invoices, and outstanding receivables."

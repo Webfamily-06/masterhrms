@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface EmployeeOption {
   id: string;
   firstName: string;
@@ -177,18 +178,9 @@ export default function HrReimbursementsLoansPage() {
   const totalClaimsAmount = claims.reduce((s, c) => s + Number(c.amount || 0), 0);
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">
-            Reimbursements &amp; Loans
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Manage employee salary advances, EMI deductions, and payroll reimbursements synced to Payroll Runs.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Reimbursements &amp; Loans" description="Manage employee salary advances, EMI deductions, and payroll reimbursements synced to Payroll Runs." actions={<><div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="outline"
@@ -206,8 +198,7 @@ export default function HrReimbursementsLoansPage() {
             <i className="ph ph-plus text-base" />
             <span>Issue Loan / Advance</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* 3 KPI Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

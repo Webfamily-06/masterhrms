@@ -939,7 +939,7 @@ function SmsGatewayPage() {
   const inboundRecipientHint = getRecipientHint(selectedInboundProviderDef);
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Omnichannel Messaging & Unified Inbox"
         description="Configure all 21 SMS, chat, social, and helpdesk adapters with Vault AES-256-GCM encryption, automatic failover dispatch, and unified SLA inbox triage."

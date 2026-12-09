@@ -33,6 +33,7 @@ import { toast } from "sonner";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function CustomDomainDocumentationPage() {
   const baseDomain = getPlatformBaseDomain() || "masterhrms.com";
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -46,36 +47,16 @@ function CustomDomainDocumentationPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header & Breadcrumb */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1">
-            <Link to="/super" className="hover:text-foreground transition-colors">
-              Super Admin
-            </Link>
-            <ChevronRight className="size-3" />
-            <span>Extensions &amp; Add-ons</span>
-            <ChevronRight className="size-3" />
-            <span className="text-foreground font-medium">Custom Domain Documentation</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            Primary Custom Domain Engineering Guide
-          </h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Comprehensive reference architecture, DNS mechanics, approval governance, and security isolation protocols.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="Primary Custom Domain Engineering Guide" description="Comprehensive reference architecture, DNS mechanics, approval governance, and security isolation protocols." actions={<><div className="flex items-center gap-2">
           <Link to="/super/domains">
             <Button size="sm" className="gap-1.5 bg-primary text-white hover:bg-primary/90 shadow-xs">
               <Globe className="size-3.5" />
               Manage Custom Domains
             </Button>
           </Link>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Navigation Pill Tabs */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-border-color pb-2 text-xs">

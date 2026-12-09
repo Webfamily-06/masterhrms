@@ -159,7 +159,7 @@ export default function TrainingSessionDetailsPage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 page-enter">
         <div className="bg-card border border-border/80 rounded-xl p-10 text-center text-sm text-muted-foreground">
           Loading training session details...
         </div>
@@ -169,7 +169,7 @@ export default function TrainingSessionDetailsPage() {
 
   if (!session) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <Button variant="outline" onClick={() => router.push("/hr/training/sessions")}>
           <ArrowLeft className="h-4 w-4 mr-1.5" /> Back
         </Button>
@@ -181,7 +181,7 @@ export default function TrainingSessionDetailsPage() {
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title={session.title}
         description="View the details, attendees, and materials for this training session."

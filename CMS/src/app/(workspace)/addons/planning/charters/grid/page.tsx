@@ -11,6 +11,7 @@ import { Plus, Search, Eye, Edit, Trash2, FileText, Star, Users, Target } from "
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/charters/grid"
 )({
@@ -65,17 +66,10 @@ export default function ChartersGridPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-7xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="charters" charterView="grid" />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Charters Grid</h1>
-          <p className="text-muted-foreground text-sm">
-            Card-based portfolio overview with thumbnail, rating, stage, and member counts.
-          </p>
-        </div>
-        <div className="flex items-center gap-3 w-full sm:w-auto">
+      <PageHeader title="Charters Grid" description="Card-based portfolio overview with thumbnail, rating, stage, and member counts." actions={<><div className="flex items-center gap-3 w-full sm:w-auto">
           <div className="relative w-full sm:w-64">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
@@ -90,8 +84,7 @@ export default function ChartersGridPage() {
               <Plus className="mr-1.5 h-4 w-4" /> Create
             </Link>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

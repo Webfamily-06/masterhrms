@@ -268,7 +268,7 @@ function SuperUsersPage() {
   });
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Platform Users"
         description="Manage system administrators, tenant workspace owners, 2FA locks, and cross-organization accounts."

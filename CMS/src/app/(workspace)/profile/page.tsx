@@ -270,7 +270,7 @@ export default function ProfileSettingsPage() {
   }
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Profile Settings"
         description="Manage your personal information, password security, and two-factor authentication."

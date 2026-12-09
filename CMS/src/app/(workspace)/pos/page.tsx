@@ -86,6 +86,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type CartItem = {
   id: string;
   name: string;
@@ -801,19 +802,9 @@ function PosPage() {
 
   return (
     <PlanGuard moduleName="Point of Sale (POS)" requiredPlan="free">
-      <div className="space-y-4 max-w-full pb-16">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight"> Point of Sale & Barcode Hub
-            </h1>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              High-speed barcode scanner, Code-128 label generator, offline cache, and instant GST tax invoice printing.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
+        <PageHeader title="Point of Sale & Barcode Hub" description="High-speed barcode scanner, Code-128 label generator, offline cache, and instant GST tax invoice printing." actions={<><div className="flex items-center gap-2 flex-wrap">
             {/* Register Shift Status / Action */}
             {shiftStatus?.isOpen ? (
               <Button
@@ -852,8 +843,7 @@ function PosPage() {
               <Keyboard className="size-3.5 text-primary" />
               <span><kbd className="bg-background border rounded px-1 font-mono font-bold text-[10px]">F2</kbd> Scanner Focus</span>
             </div>
-          </div>
-        </div>
+          </div></>} />
 
         <Tabs defaultValue="pos">
           <TabsList className="w-full sm:w-auto grid grid-cols-4 sm:flex h-9 p-1 bg-muted/60">

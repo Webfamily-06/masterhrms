@@ -91,7 +91,7 @@ export default function MeAttendanceRequestsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Attendance Requests"
         description="Submit and track your Overtime and Work From Home (WFH) requests."

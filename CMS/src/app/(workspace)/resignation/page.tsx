@@ -59,6 +59,7 @@ import {  Link  } from "@/src/lib/router-compat";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface ExitRecord {
   id: string;
   exitCode: string;
@@ -271,26 +272,9 @@ function ResignationPage() {
   const settledCount = exits.filter((e) => e.status === "fnf_settled" || e.status === "completed").length;
 
   return (
-    <div className="p-6 space-y-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Breadcrumb & Header ── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <Link to="/hrm" className="hover:text-primary transition-colors">HRM</Link>
-            <span>/</span>
-            <Link to="/offboarding" className="hover:text-primary transition-colors">Employee Lifecycle</Link>
-            <span>/</span>
-            <span className="text-foreground font-medium">Resignation</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Resignation Management
-          </h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Log and manage voluntary employee resignations, notice periods, and clearance handovers.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
+      <PageHeader title="Resignation Management" description="Log and manage voluntary employee resignations, notice periods, and clearance handovers." actions={<><div className="flex items-center gap-2.5">
           <Button
             size="sm"
             variant="outline"
@@ -314,8 +298,7 @@ function ResignationPage() {
             <Plus className="h-4 w-4" />
             Add Resignation
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ── My Personal Separation Status Banner ── */}
       {myResignation && (

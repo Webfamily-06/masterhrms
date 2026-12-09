@@ -512,7 +512,7 @@ export default function SuperDashboard() {
       : 0;
 
   return (
-    <div className="p-4 lg:p-6 w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Super Admin Dashboard"
         description={`Welcome back, ${adminGreetingName}. Platform overview across tenants, subscriptions, billing, and support requests.`}

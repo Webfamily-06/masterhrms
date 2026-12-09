@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 function formatDate(val?: string | Date | null): string {
   if (!val) return "—";
   const d = new Date(val);
@@ -122,7 +123,7 @@ export default function ViewInterviewDetailsPage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 w-full space-y-5">
+      <div className="w-full min-w-0 space-y-5 page-enter">
         <div className="h-10 w-64 rounded bg-muted animate-pulse" />
         <div className="h-72 rounded-xl border border-border bg-card animate-pulse" />
       </div>
@@ -131,7 +132,7 @@ export default function ViewInterviewDetailsPage() {
 
   if (!interview) {
     return (
-      <div className="p-4 lg:p-6 w-full">
+      <div className="w-full min-w-0 page-enter">
         <div className="rounded-xl border border-border bg-card p-10 text-center space-y-3">
           <p className="text-sm font-semibold text-foreground">Interview not found</p>
           <button type="button" onClick={() => router.push("/hr/recruitment/interviews")} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg border border-border text-xs font-semibold">
@@ -156,14 +157,9 @@ export default function ViewInterviewDetailsPage() {
   const pCult = { x: cx + ((maxR * Math.min(5, summary.cult)) / 5) * 0.866, y: cy + ((maxR * Math.min(5, summary.cult)) / 5) * 0.5 };
 
   return (
-    <div className="p-4 lg:p-6 w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Interview Details</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">View interview information.</p>
-        </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+      <PageHeader title="Interview Details" description="View interview information." actions={<><div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
             onClick={() => setShowAddFeedback(true)}
@@ -180,8 +176,7 @@ export default function ViewInterviewDetailsPage() {
             <i className="ph ph-arrow-left text-sm" />
             Back
           </button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Main 2-Col Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
@@ -546,7 +541,7 @@ export default function ViewInterviewDetailsPage() {
 
       {/* Add Feedback Modal */}
       {showAddFeedback && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
             <div className="px-6 py-4 border-b border-border/70 flex items-center justify-between">
               <h3 className="text-base font-bold text-foreground">Add Interview Feedback</h3>

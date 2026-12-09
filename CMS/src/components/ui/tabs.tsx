@@ -1,29 +1,122 @@
+"use client";
+
 import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 
 import { cn } from "@/lib/utils";
+import { OverlayScopeContext } from "@/components/ui/overlay-scope";
+import { pageTabsStore, usePageTabsHostMounted } from "@/lib/page-tabs-store";
 
-const Tabs = TabsPrimitive.Root;
+/**
+ * Tabs -> Sidebar Menu standard.
+ * A page-level <Tabs> (not inside a Dialog/Sheet and not nested in another Tabs) hoists its triggers
+ * into the sidebar "Page Menu" and hides its in-page tab list. Pass `sidebarMenu={false}` to keep
+ * a Tabs inline (e.g. small chart range toggles).
+ */
+interface TabsCtxValue {
+  ownerId: string | null;
+}
+const TabsCtx = React.createContext<TabsCtxValue | null>(null);
+
+function textOf(node: React.ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).filter(Boolean).join(" ");
+  if (React.isValidElement(node)) return textOf((node.props as { children?: React.ReactNode }).children);
+  return "";
+}
+
+type TabsProps = React.ComponentPropsWithoutRef<typeof TabsPrimitive.Root> & {
+  /** Set false to keep this Tabs inline instead of moving it to the sidebar. */
+  sidebarMenu?: boolean;
+};
+
+const Tabs = React.forwardRef<React.ElementRef<typeof TabsPrimitive.Root>, TabsProps>(
+  ({ value, defaultValue, onValueChange, sidebarMenu = true, ...props }, ref) => {
+    const insideOverlay = React.useContext(OverlayScopeContext);
+    const parent = React.useContext(TabsCtx);
+    const pageLevel = sidebarMenu && !insideOverlay && !parent;
+    const id = React.useId();
+
+    const isControlled = value !== undefined;
+    const [internal, setInternal] = React.useState<string | undefined>(defaultValue);
+    const current = isControlled ? value : internal;
+
+    const handleChange = React.useCallback(
+      (next: string) => {
+        if (!isControlled) setInternal(next);
+        onValueChange?.(next);
+      },
+      [isControlled, onValueChange],
+    );
+
+    React.useEffect(() => {
+      if (!pageLevel) return;
+      return pageTabsStore.registerOwner(id, handleChange);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pageLevel, id]);
+
+    React.useEffect(() => {
+      if (!pageLevel) return;
+      pageTabsStore.updateOwner(id, { active: current, setActive: handleChange });
+    }, [pageLevel, id, current, handleChange]);
+
+    const ctx = React.useMemo<TabsCtxValue>(() => ({ ownerId: pageLevel ? id : null }), [pageLevel, id]);
+
+    return (
+      <TabsCtx.Provider value={ctx}>
+        <TabsPrimitive.Root
+          ref={ref}
+          {...props}
+          {...(current !== undefined ? { value: current } : {})}
+          onValueChange={handleChange}
+        />
+      </TabsCtx.Provider>
+    );
+  },
+);
+Tabs.displayName = "Tabs";
 
 const TabsList = React.forwardRef<
   React.ElementRef<typeof TabsPrimitive.List>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>
->(({ className, ...props }, ref) => (
-  <TabsPrimitive.List
-    ref={ref}
-    className={cn(
-      "inline-flex h-10 items-center justify-center rounded-xl bg-muted/70 p-1 text-muted-foreground border border-border/50",
-      className,
-    )}
-    {...props}
-  />
-));
+>(({ className, ...props }, ref) => {
+  const ctx = React.useContext(TabsCtx);
+  const hostMounted = usePageTabsHostMounted();
+  // Triggers stay mounted (display:none) so they can register themselves in the sidebar menu.
+  const hoisted = Boolean(ctx?.ownerId) && hostMounted;
+  return (
+    <TabsPrimitive.List
+      ref={ref}
+      className={cn(
+        "inline-flex h-10 items-center justify-center rounded-xl bg-muted/70 p-1 text-muted-foreground border border-border/50",
+        className,
+        hoisted && "hidden",
+      )}
+      {...props}
+    />
+  );
+});
 TabsList.displayName = TabsPrimitive.List.displayName;
 
 const TabsTrigger = React.forwardRef<
   React.ElementRef<typeof TabsPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>
->(({ className, ...props }, ref) => (
+>(({ className, ...props }, ref) => {
+  const ctx = React.useContext(TabsCtx);
+  const ownerId = ctx?.ownerId ?? null;
+  const triggerValue = props.value;
+  const triggerDisabled = props.disabled;
+  const label = textOf(props.children).trim() || triggerValue;
+  React.useEffect(() => {
+    if (!ownerId) return;
+    pageTabsStore.upsertItem(ownerId, { value: triggerValue, label, disabled: triggerDisabled });
+  }, [ownerId, triggerValue, label, triggerDisabled]);
+  React.useEffect(() => {
+    if (!ownerId) return;
+    return () => pageTabsStore.removeItem(ownerId, triggerValue);
+  }, [ownerId, triggerValue]);
+  return (
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
@@ -32,7 +125,8 @@ const TabsTrigger = React.forwardRef<
     )}
     {...props}
   />
-));
+  );
+});
 TabsTrigger.displayName = TabsPrimitive.Trigger.displayName;
 
 const TabsContent = React.forwardRef<
@@ -42,7 +136,7 @@ const TabsContent = React.forwardRef<
   <TabsPrimitive.Content
     ref={ref}
     className={cn(
-      "mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+      "mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:duration-200",
       className,
     )}
     {...props}

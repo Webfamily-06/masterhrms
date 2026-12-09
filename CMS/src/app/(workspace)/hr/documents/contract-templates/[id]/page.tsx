@@ -44,7 +44,7 @@ export default function ViewContractTemplatePage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 page-enter">
         <div className="bg-card border border-border/80 rounded-xl p-10 text-center text-sm text-muted-foreground">
           Loading contract template...
         </div>
@@ -54,7 +54,7 @@ export default function ViewContractTemplatePage() {
 
   if (!template) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <Button variant="outline" onClick={() => router.push("/hr/documents/contract-templates")}>
           <ArrowLeft className="h-4 w-4 mr-1.5" /> Back
         </Button>
@@ -66,7 +66,7 @@ export default function ViewContractTemplatePage() {
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="View Contract Template"
         description="Preview the content and details of this contract template."

@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { sanitizeHtml } from "@/lib/html-sanitizer";
 
+import { PageHeader } from "@/components/ui/page-header";
 function formatMoney(val: any): string {
   const num = Number(val);
   if (!Number.isFinite(num)) return "₹0.00";
@@ -53,7 +54,7 @@ export default function ViewJobPostingPage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 w-full space-y-5">
+      <div className="w-full min-w-0 space-y-5 page-enter">
         <div className="h-10 w-72 rounded bg-muted animate-pulse" />
         <div className="h-32 rounded-xl border border-border bg-card animate-pulse" />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -66,7 +67,7 @@ export default function ViewJobPostingPage() {
 
   if (!job) {
     return (
-      <div className="p-4 lg:p-6 w-full">
+      <div className="w-full min-w-0 page-enter">
         <div className="rounded-xl border border-border bg-card p-10 text-center space-y-3">
           <i className="ph ph-briefcase text-3xl text-muted-foreground" />
           <p className="text-sm font-semibold text-foreground">Job posting not found</p>
@@ -104,16 +105,9 @@ export default function ViewJobPostingPage() {
   const branchDept = [job.branch?.name, job.department?.name].filter(Boolean).join(" • ");
 
   return (
-    <div className="p-4 lg:p-6 w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Top Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">{job.title}</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            View full details, applicants, and activity for this job posting.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+      <PageHeader title={<>{job.title}</>} description="View full details, applicants, and activity for this job posting." actions={<><div className="flex items-center gap-2 self-start sm:self-auto">
           <Link
             href={`/hr/recruitment/job-postings/${job.id}/edit`}
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-border bg-card text-xs font-semibold text-foreground hover:bg-muted/60 transition-colors"
@@ -129,8 +123,7 @@ export default function ViewJobPostingPage() {
             <i className="ph ph-arrow-left text-sm" />
             Back
           </button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Main Container Card */}
       <div className="rounded-xl border border-border/80 bg-card/50 p-5 space-y-5">

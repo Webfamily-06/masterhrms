@@ -346,7 +346,7 @@ export default function SourcingCampaignsPage() {
   ];
 
   return (
-    <div className="space-y-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="AI Talent Sourcing & Outreach Hub"
         description="Prompt-driven candidate discovery, talent collections, contact enrichment, outreach sequences, and autonomous recruiting agents."

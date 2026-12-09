@@ -756,7 +756,7 @@ function PerformanceIndicatorPage() {
 
   if (!isEntitled) {
     return (
-      <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto animate-in fade-in duration-300">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <PageHeader
           title="Performance Indicators"
           description="Standardized Role Competency KPIs, Team Points & XP Gamification Benchmarks"
@@ -785,7 +785,7 @@ function PerformanceIndicatorPage() {
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto animate-in fade-in duration-200">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Performance Indicator"
         description="Manage role competency KPI benchmarks alongside dual-currency Team Points, XP conversion budgets, and live department leaderboards."

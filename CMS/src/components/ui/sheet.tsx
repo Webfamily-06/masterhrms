@@ -6,6 +6,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { OverlayScope } from "@/components/ui/overlay-scope";
 
 const Sheet = SheetPrimitive.Root;
 
@@ -65,7 +66,7 @@ const SheetContent = React.forwardRef<
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </SheetPrimitive.Close>
-      {children}
+      <OverlayScope>{children}</OverlayScope>
     </SheetPrimitive.Content>
   </SheetPortal>
 ));

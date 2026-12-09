@@ -39,7 +39,7 @@ export default function MeEwaPage() {
   });
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Earned Wage Access (Instant Salary)"
         description="Access a portion of your already-earned monthly salary anytime with zero interest — automatically adjusted in your next payslip."

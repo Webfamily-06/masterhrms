@@ -8,6 +8,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function AISettingsPage() {
   const qc = useQueryClient();
   const { data: profile } = useCurrentProfile();
@@ -73,19 +74,9 @@ export default function AISettingsPage() {
   const isSaving = saveMutation.isPending;
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       {/* ── Page Header / Breadcrumb (Master HRMS Standard) ── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-1 border-b border-border-color">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-0.5">AI API Credentials</h1>
-          <div className="flex items-center gap-1.5 text-xs text-default">
-            <Link to="/settings" className="hover:text-primary">Settings</Link>
-            <i className="ph ph-caret-right text-[10px]"></i>
-            <span className="text-gray-900 dark:text-gray-100 font-medium">AI Integrations</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="AI API Credentials" actions={<><div className="flex items-center gap-2">
           <Link
             to="/ai-configuration"
             className="px-3 py-1.5 text-xs font-semibold rounded-md border border-border-color bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-700 cursor-pointer flex items-center gap-1.5 shadow-xs"
@@ -93,8 +84,7 @@ export default function AISettingsPage() {
             <i className="ph-duotone ph-sliders text-sm"></i>
             <span>Engine Configuration</span>
           </Link>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ── Settings Subnav ── */}
       <div className="inline-flex items-center gap-2 border border-border-color rounded-md p-1 bg-white dark:bg-slate-900 flex-wrap text-xs font-semibold">

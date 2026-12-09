@@ -8,6 +8,7 @@ import { BarChart3, TrendingUp, FileText, Sparkles, Hash } from "lucide-react";
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/ai-document/analytics"
 )({
@@ -40,15 +41,10 @@ export default function AiDocumentAnalyticsPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-7xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <AiDocumentNavHeader active="analytics" />
 
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">AI Document Analytics</h1>
-        <p className="text-muted-foreground text-sm">
-          Usage insights, word production metrics, and template breakdown.
-        </p>
-      </div>
+      <PageHeader title="AI Document Analytics" description="Usage insights, word production metrics, and template breakdown." />
 
       {loading ? (
         <div className="space-y-6">

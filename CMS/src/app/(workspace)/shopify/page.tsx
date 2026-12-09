@@ -51,6 +51,7 @@ import { AddonNotInstalled } from "@/components/addon-not-installed";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function ShopifyHubPage() {
   const queryClient = useQueryClient();
   const { isEntitled, isLoading: isNavLoading } = useNavigationResolver();
@@ -223,28 +224,14 @@ export default function ShopifyHubPage() {
   }
 
   return (
-    <div className="space-y-6 w-full min-w-0 pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border/40 pb-5">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <div className="p-1.5 rounded-lg bg-[#008060]/10 text-[#008060]">
+      <PageHeader title="Shopify Integration Hub" description="Multi-store bidirectional catalog synchronization, warehouse stock management, POS visibility, and order ingestion." icon={<div className="p-1.5 rounded-lg bg-[#008060]/10 text-[#008060]">
               <Store className="w-5 h-5 text-[#008060]" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">
-              Shopify Integration Hub
-            </h1>
-            <Badge className="bg-[#008060] hover:bg-[#008060]/90 text-white font-medium text-xs px-2 py-0.5">
+            </div>} badge={<><Badge className="bg-[#008060] hover:bg-[#008060]/90 text-white font-medium text-xs px-2 py-0.5">
               Shopify v5.8
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Multi-store bidirectional catalog synchronization, warehouse stock management, POS visibility, and order ingestion.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
+            </Badge></>} actions={<><div className="flex items-center gap-2.5">
           <Button
             variant="outline"
             size="sm"
@@ -268,8 +255,7 @@ export default function ShopifyHubPage() {
             <Plus className="w-4 h-4" />
             Connect Store
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Main Tabs Navigation */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
@@ -1023,7 +1009,7 @@ export default function ShopifyHubPage() {
           CONNECT / EDIT STORE MODAL
       ========================================== */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/50 p-0 backdrop-blur-xs *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-xl bg-card border border-border/60 rounded-xl shadow-xl overflow-hidden animate-in fade-in zoom-in-95">
             <div className="p-5 border-b border-border/40 flex items-center justify-between">
               <div className="flex items-center gap-2.5">

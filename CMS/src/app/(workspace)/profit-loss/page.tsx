@@ -14,6 +14,7 @@ import {
   PieChart,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function ProfitLossPage() {
   const { data: pnlData, isLoading } = useQuery<any>({
     queryKey: ['profit-loss-statement'],
@@ -32,18 +33,12 @@ export default function ProfitLossPage() {
   const netIncome = operatingIncome - taxes;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Profit & Loss Statement (P&L)</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Fiscal earnings, cost of goods sold, operating expenses, and net profit margins.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Profit & Loss Statement (P&L)" description="Fiscal earnings, cost of goods sold, operating expenses, and net profit margins." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print Statement
-        </Button>
-      </div>
+        </Button></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <Card className="border-border">

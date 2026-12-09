@@ -398,7 +398,7 @@ export default function AIConfigurationPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Unified AI Gateway Configuration"
         description="Centralize encrypted tenant LLM credentials, PII redaction middleware, monthly token budgets, and unified AI suite modules."

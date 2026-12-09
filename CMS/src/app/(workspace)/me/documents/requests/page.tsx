@@ -71,7 +71,7 @@ export default function MeDocumentRequestsPage() {
   });
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Document & Letter Requests"
         description="Request official experience certificates, bonafide letters, or embassy visa NOCs."

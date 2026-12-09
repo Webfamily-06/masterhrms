@@ -24,7 +24,7 @@ export default function MePerformanceCyclesPage() {
   const activeCycles = cycles.filter((c: any) => c.status === "active" || c.status === "in_review");
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Appraisal Cycles & Schedule"
         description="View corporate performance review windows, self-assessment deadlines, and manager evaluation schedules."

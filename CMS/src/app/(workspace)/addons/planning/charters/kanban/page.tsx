@@ -10,6 +10,7 @@ import { Plus, Eye, Edit, Trash2, Star, Users, GripVertical, FileText } from "lu
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/charters/kanban"
 )({
@@ -113,22 +114,14 @@ export default function ChartersKanbanPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-7xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="charters" charterView="kanban" />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Charters Kanban Board</h1>
-          <p className="text-muted-foreground text-sm">
-            Drag and drop charters across lifecycle stages to advance organizational initiatives.
-          </p>
-        </div>
-        <Button asChild size="sm">
+      <PageHeader title="Charters Kanban Board" description="Drag and drop charters across lifecycle stages to advance organizational initiatives." actions={<><Button asChild size="sm">
           <Link to="/addons/planning/charters/new">
             <Plus className="mr-1.5 h-4 w-4" /> Create Charter
           </Link>
-        </Button>
-      </div>
+        </Button></>} />
 
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

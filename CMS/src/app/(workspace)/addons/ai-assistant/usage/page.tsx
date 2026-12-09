@@ -61,7 +61,7 @@ function AiAssistantUsagePage() {
 
   if (loading || !data) {
     return (
-      <div className="p-8 space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <div className="flex items-center space-x-2 text-muted-foreground">
           <RotateCw className="w-5 h-5 animate-spin" />
           <span>Loading usage statistics...</span>
@@ -74,7 +74,7 @@ function AiAssistantUsagePage() {
 
   return (
     <PlanGuard moduleName="AI Assistant" requiredPlan="growth">
-      <div className="p-6 md:p-8 space-y-6 max-w-5xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <AiAssistantNavHeader activeTab="usage" />
 
         {/* Quota Progress Header Card */}

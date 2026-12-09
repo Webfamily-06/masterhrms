@@ -61,7 +61,7 @@ export default function HrCareerSitePage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 w-full">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <PageHeader
           title="Career Site & Public Job Portal"

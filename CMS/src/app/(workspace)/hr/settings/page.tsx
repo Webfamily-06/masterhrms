@@ -96,6 +96,7 @@ import { toast } from "sonner";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function Settings() {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
   if (pathname.includes("/custom-domain")) {
@@ -1229,24 +1230,13 @@ function Settings() {
   }, [TENANT_SETTINGS_NAV, activeTab]);
 
   return (
-    <div className="space-y-6 max-w-full pb-16">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-primary/10 text-primary border border-primary/20 shrink-0">
+      <PageHeader title="Organization & System Settings" description="Configure default office work timings, leave categories, company profile, and HRMS portal modules." icon={<div className="p-2 rounded-xl bg-primary/10 text-primary border border-primary/20 shrink-0">
               <Building2 className="size-5" />
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">Organization & System Settings</h1>
-            <Badge variant="outline" className="text-[10px] tabular-nums border-primary/30 text-primary bg-primary/5">
+            </div>} badge={<><Badge variant="outline" className="text-[10px] tabular-nums border-primary/30 text-primary bg-primary/5">
               Control Panel
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground mt-1">
-            Configure default office work timings, leave categories, company profile, and HRMS portal modules.
-          </p>
-        </div>
-      </div>
+            </Badge></>} />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <div className="flex flex-col lg:flex-row gap-6 items-start">

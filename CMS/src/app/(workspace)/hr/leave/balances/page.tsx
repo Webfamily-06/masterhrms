@@ -50,6 +50,7 @@ import {
   Scale,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function HrLeaveBalancesPage() {
   const queryClient = useQueryClient();
   const currentYear = new Date().getFullYear();
@@ -204,17 +205,9 @@ export default function HrLeaveBalancesPage() {
     ["CREDIT", "ACCRUAL", "CARRY_FORWARD"].includes(String(entryType).toUpperCase());
 
   return (
-    <div className="space-y-4 pb-12 max-w-full overflow-x-hidden">
+    <div className="w-full min-w-0 space-y-4 overflow-x-hidden page-enter">
       {/* 1. Header with Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">Leave Balances</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            View employee leave quotas, synchronize annual entitlements, and record audited ledger adjustments.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Leave Balances" description="View employee leave quotas, synchronize annual entitlements, and record audited ledger adjustments." actions={<><div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -234,8 +227,7 @@ export default function HrLeaveBalancesPage() {
             <Plus className="w-4 h-4" />
             Manual Adjustment
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* 2. Notice Banner */}
       {!bannerDismissed && (

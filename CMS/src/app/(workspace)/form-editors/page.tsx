@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { sanitizeHtml } from "@/lib/html-sanitizer";
 import { PreviewCard } from "@/components/ui/preview-card";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function FormEditorsPage() {
   const [editorContent, setEditorContent] = useState(
     "<h1>Employee Performance & Appraisal Policy</h1><p>This document governs the annual evaluation criteria for all software engineers and operations personnel across Master HRMS.</p><ul><li>Self-appraisal submission deadline: Nov 30</li><li>Peer reviews and 360 feedback: Dec 15</li><li>Manager review and compensation normalization: Dec 31</li></ul>"
@@ -11,21 +12,13 @@ export default function FormEditorsPage() {
   const [activeTab, setActiveTab] = useState<"edit" | "preview">("edit");
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/40">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Form Rich Text Editors</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            WYSIWYG document authoring tools for drafting policies, employment contracts, offer letters, and job descriptions.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Form Rich Text Editors" description="WYSIWYG document authoring tools for drafting policies, employment contracts, offer letters, and job descriptions." actions={<><div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
             Forms Component
           </span>
-        </div>
-      </div>
+        </div></>} />
 
       <PreviewCard
         title="WYSIWYG Rich Text Document Editor"

@@ -178,7 +178,7 @@ function AiAssistantSettingsPage() {
 
   return (
     <PlanGuard moduleName="AI Assistant" requiredPlan="growth">
-      <div className="p-6 md:p-8 space-y-6 max-w-4xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <AiAssistantNavHeader activeTab="settings" />
 
         <form onSubmit={handleSave} className="space-y-6">

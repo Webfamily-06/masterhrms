@@ -7,7 +7,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 function CreateInvoicePage() {
   return (
-    <div className="p-4 sm:p-6 lg:p-8">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav />
       <InvoiceCreatorView />
     </div>

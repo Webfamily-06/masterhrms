@@ -74,7 +74,7 @@ export function LivePreviewDock({
       </div>
 
       <div className="p-3">
-        <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="w-full">
+        <Tabs sidebarMenu={false} value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="w-full">
           <TabsList className="grid grid-cols-2 gap-1 h-auto bg-muted/60 p-1 w-full">
             <TabsTrigger value="branding" className="text-[11px] h-7 gap-1.5 px-2 min-w-0">
               <Palette className="size-3 shrink-0" />

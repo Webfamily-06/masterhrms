@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { PreviewCard } from "@/components/ui/preview-card";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface TaskItem {
   id: string;
   title: string;
@@ -42,21 +43,13 @@ export default function UIDragulaPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/40">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Drag & Drop (Dragula)</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Interactive drag and drop reordering between task containers, employee pools, and priority boards.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Drag & Drop (Dragula)" description="Interactive drag and drop reordering between task containers, employee pools, and priority boards." actions={<><div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
             Advanced UI Component
           </span>
-        </div>
-      </div>
+        </div></>} />
 
       <PreviewCard
         title="Interactive Drag and Drop Boards"

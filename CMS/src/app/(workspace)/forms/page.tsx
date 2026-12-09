@@ -80,6 +80,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const CATEGORY_CONFIG: Record<string, { label: string; bg: string; text: string; border: string }> = {
   pulse_survey: { label: "Pulse Survey", bg: "bg-purple-500/10", text: "text-purple-600 dark:text-purple-400", border: "border-purple-500/30" },
   it_request: { label: "IT & Hardware", bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30" },
@@ -514,7 +515,7 @@ function FormsPage() {
   const isTanValid = (tan?: string) => !tan || /^[A-Z]{4}[0-9]{5}[A-Z]{1}$/.test(tan);
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-5">
         <div>
@@ -522,15 +523,7 @@ function FormsPage() {
             <div className="size-9 rounded-lg bg-teal-600/10 text-teal-600 flex items-center justify-center font-bold">
               <Scale className="size-5" />
             </div>
-            <div>
-              <BreadcrumbNav />
-              <h1 className="text-xl font-bold tracking-tight text-foreground">
-                Official Statutory Forms & Compliance Hub
-              </h1>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Intelligent Statutory Compliance Engine: Income-tax Act 2025, Legacy ITA 1961, and Labour Social Security Acts (EPF/ESI/Gratuity).
-              </p>
-            </div>
+            <PageHeader title="Official Statutory Forms & Compliance Hub" description="Intelligent Statutory Compliance Engine: Income-tax Act 2025, Legacy ITA 1961, and Labour Social Security Acts (EPF/ESI/Gratuity)." />
           </div>
         </div>
 

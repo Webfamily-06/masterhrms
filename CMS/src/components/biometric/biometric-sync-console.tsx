@@ -708,7 +708,7 @@ export function BiometricSyncConsole() {
 
   return (
     <PlanGuard moduleName="Biometric Hardware Sync" requiredPlan="starter">
-      <div className="w-full space-y-5">
+      <div className="w-full min-w-0 space-y-5 page-enter">
         <PageHeader
           title="Biometric Hardware & ADMS Sync"
           description="Register physical ZKTeco / eSSL terminals by Serial Number, configure Master HRMS Device Manager ADMS Push, and monitor live punches."

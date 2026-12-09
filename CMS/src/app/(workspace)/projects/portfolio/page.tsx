@@ -159,7 +159,7 @@ export default function ProjectPortfolioPage() {
   );
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Project Portfolio & Financial Health"
         description="Executive health tracking, budget burn vs timesheet labor costs, and billed milestone revenue across active projects."

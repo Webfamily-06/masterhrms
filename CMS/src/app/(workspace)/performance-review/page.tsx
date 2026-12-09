@@ -47,6 +47,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const KRA_ITEMS = [
   { id: 1, kra: "Client Satisfaction & Delivery", kpi: "Customer Experience", weight: 15, expected: "Advanced" },
   { id: 2, kra: "Go-to-Market & Campaign Growth", kpi: "Marketing", weight: 10, expected: "Intermediate" },
@@ -139,16 +140,12 @@ function PerformanceReviewPage() {
 
   if (!isEntitled) {
     return (
-      <div className="w-full min-w-0 space-y-6 animate-in fade-in duration-300">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <div className="flex items-center gap-3">
           <div className="h-12 w-12 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
             <FileCheck className="h-6 w-6" />
           </div>
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-bold tracking-tight">Performance Review Scorecard</h1>
-            <p className="text-sm text-muted-foreground">Standardized Multi-Pillar Employee Evaluation Sheets</p>
-          </div>
+          <PageHeader title="Performance Review Scorecard" description="Standardized Multi-Pillar Employee Evaluation Sheets" />
         </div>
 
         <Card className="border-amber-500/30 bg-amber-500/5">
@@ -193,7 +190,7 @@ function PerformanceReviewPage() {
   }
 
   return (
-    <div className="p-6 max-w-[1400px] mx-auto space-y-6 animate-in fade-in duration-200 print:p-0 print:space-y-4">
+    <div className="w-full min-w-0 space-y-6 print:p-0 print:space-y-4 page-enter">
       {/* Top Header & Actions (Hidden on Print) */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 print:hidden">
         <div>

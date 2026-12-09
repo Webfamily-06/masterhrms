@@ -805,7 +805,7 @@ function TrainingPage() {
   }, [trainingTypes, searchQuery, selectedBranchFilter]);
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header (Root UI PageHeader Standard) */}
       <PageHeader
         title="Training Academy & Learning LMS"

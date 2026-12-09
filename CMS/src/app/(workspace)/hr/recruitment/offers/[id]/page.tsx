@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 function formatMoney(val: any): string {
   const num = Number(val);
   if (!Number.isFinite(num)) return "₹0.00";
@@ -37,7 +38,7 @@ export default function ViewOfferDetailsPage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 w-full space-y-5">
+      <div className="w-full min-w-0 space-y-5 page-enter">
         <div className="h-10 w-64 rounded bg-muted animate-pulse" />
         <div className="h-52 rounded-xl border border-border bg-card animate-pulse" />
         <div className="h-36 rounded-xl border border-border bg-card animate-pulse" />
@@ -47,7 +48,7 @@ export default function ViewOfferDetailsPage() {
 
   if (!offer) {
     return (
-      <div className="p-4 lg:p-6 w-full">
+      <div className="w-full min-w-0 page-enter">
         <div className="rounded-xl border border-border bg-card p-10 text-center space-y-3">
           <p className="text-sm font-semibold text-foreground">Offer not found</p>
           <button
@@ -70,24 +71,16 @@ export default function ViewOfferDetailsPage() {
   const st = String(offer.status || "draft").toLowerCase();
 
   return (
-    <div className="p-4 lg:p-6 w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Offer Details</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            View the full details and status of this job offer.
-          </p>
-        </div>
-        <button
+      <PageHeader title="Offer Details" description="View the full details and status of this job offer." actions={<><button
           type="button"
           onClick={() => router.push("/hr/recruitment/offers")}
           className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-border bg-card text-xs font-semibold text-foreground hover:bg-muted/60 self-start sm:self-auto"
         >
           <i className="ph ph-arrow-left text-sm" />
           Back
-        </button>
-      </div>
+        </button></>} />
 
       {/* Main Container */}
       <div className="rounded-xl border border-border/80 bg-card/50 p-5 space-y-5">

@@ -20,7 +20,7 @@ export default function MeJobLocationsPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Office & Work Locations"
         description="Explore corporate offices, operating hubs, and branch locations eligible for internal mobility and transfers."

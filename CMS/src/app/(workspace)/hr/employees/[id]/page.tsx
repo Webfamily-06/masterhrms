@@ -417,7 +417,7 @@ function Employee360Page() {
     : 100;
 
   return (
-    <div className="w-full min-w-0 space-y-6 pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* 2.A Page Header */}
       <div className="space-y-2">
         <BreadcrumbNav

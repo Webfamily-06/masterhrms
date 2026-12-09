@@ -228,7 +228,7 @@ export default function CMSProfileChangeRequestsPage() {
   };
 
   return (
-    <div className="flex-1 w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Profile Change Requests"
         description="Submit and track self-service updates for personal, banking, address, and statutory information."
@@ -494,11 +494,11 @@ export default function CMSProfileChangeRequestsPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="personal">👤 Personal Information</SelectItem>
-                  <SelectItem value="address">🏠 Address Details</SelectItem>
-                  <SelectItem value="emergency_contact">🚨 Emergency Contact</SelectItem>
-                  <SelectItem value="banking">🏦 Banking Details (Sensitive)</SelectItem>
-                  <SelectItem value="tax_identity">🆔 Tax & Statutory Identity</SelectItem>
+                  <SelectItem value="personal">Personal Information</SelectItem>
+                  <SelectItem value="address">Address Details</SelectItem>
+                  <SelectItem value="emergency_contact">Emergency Contact</SelectItem>
+                  <SelectItem value="banking">Banking Details (Sensitive)</SelectItem>
+                  <SelectItem value="tax_identity">Tax &amp; Statutory Identity</SelectItem>
                 </SelectContent>
               </Select>
             </div>

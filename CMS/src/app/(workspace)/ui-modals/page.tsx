@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import { PreviewCard } from "@/components/ui/preview-card";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function UIModalsPage() {
   const basicDialogRef = useRef<HTMLDialogElement>(null);
   const confirmDialogRef = useRef<HTMLDialogElement>(null);
@@ -27,21 +28,13 @@ export default function UIModalsPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/40">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Modals & Dialogs</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Native HTML5 &lt;dialog&gt; modals with automatic focus trapping, top-layer elevation, and backdrop light dismiss.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Modals & Dialogs" description="Native HTML5 &lt;dialog&gt; modals with automatic focus trapping, top-layer elevation, and backdrop light dismiss." actions={<><div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
             Modern Web Standard
           </span>
-        </div>
-      </div>
+        </div></>} />
 
       {lastAction && (
         <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 rounded-lg text-xs font-medium flex items-center gap-2 animate-in fade-in">

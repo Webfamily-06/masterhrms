@@ -93,7 +93,7 @@ export default function MeTaxPage() {
   });
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Tax Declarations & Investment Proofs"
         description="Declare Section 80C, 80D Mediclaim, HRA rent, and investment exemptions for TDS optimization."

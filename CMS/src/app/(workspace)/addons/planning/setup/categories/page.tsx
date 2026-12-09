@@ -14,6 +14,7 @@ import { Plus, Edit, Trash2, FolderPlus, Save } from "lucide-react";
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/setup/categories"
 )({
@@ -126,20 +127,12 @@ export default function SetupCategoriesPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-5xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="categories" />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold">Strategic Categories</h1>
-          <p className="text-xs text-muted-foreground">
-            Classify challenges and initiatives across functional or thematic business pillars.
-          </p>
-        </div>
-        <Button onClick={openCreateModal} size="sm">
+      <PageHeader title="Strategic Categories" description="Classify challenges and initiatives across functional or thematic business pillars." actions={<><Button onClick={openCreateModal} size="sm">
           <Plus className="mr-1.5 h-4 w-4" /> Add Category
-        </Button>
-      </div>
+        </Button></>} />
 
       <Card>
         <CardContent className="p-0">

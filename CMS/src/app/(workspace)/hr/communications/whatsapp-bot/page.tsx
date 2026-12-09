@@ -130,7 +130,7 @@ export default function HrWhatsappBotPage() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="WhatsApp Self-Service Bot Console"
         description="Configure Meta Cloud API / BSP webhooks and test conversational leave, attendance, payslip, Form 130, helpdesk, and manager approval flows."

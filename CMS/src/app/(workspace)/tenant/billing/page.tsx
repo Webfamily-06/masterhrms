@@ -48,7 +48,7 @@ export default function TenantBillingPage() {
   }
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Tenant Billing & Invoices"
         description="View your active SaaS subscription plan, renewal schedule, and historical GST/platform invoices."

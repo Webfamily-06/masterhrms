@@ -6,6 +6,7 @@ import { CountrySelect } from "@/components/ui/country-select";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { CountryFlag } from "@/components/ui/country-flag";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function FormElementsPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [switchChecked, setSwitchChecked] = useState(true);
@@ -13,21 +14,13 @@ export default function FormElementsPage() {
   const [phoneNumber, setPhoneNumber] = useState("+91 98765 43210");
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/40">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Form Elements</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Standard and enhanced input controls, password revealers, switches, file uploads, and validation feedback.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Form Elements" description="Standard and enhanced input controls, password revealers, switches, file uploads, and validation feedback." actions={<><div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
             Forms Component
           </span>
-        </div>
-      </div>
+        </div></>} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
         {/* 1. Standard Input Fields */}

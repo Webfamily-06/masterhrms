@@ -62,6 +62,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function EnterpriseAnalyticsPage() {
   const { canAccessModule, loading: authLoading } = usePermissions();
   const [activeTab, setActiveTab] = useState<string>("workforce");
@@ -304,23 +305,11 @@ export default function EnterpriseAnalyticsPage() {
   });
 
   return (
-    <div className="w-full min-w-0 flex-1 space-y-6 p-4 lg:p-6 pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header section */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/40 pb-5">
-        <div>
-          <BreadcrumbNav />
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">Enterprise Reports & Analytics Hub</h1>
-            <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-xs py-0.5">
+      <PageHeader title="Enterprise Reports & Analytics Hub" description="Real-time cross-domain analytics, workforce headcount, attendance anomalies, payroll ledgers, and financial reconciliation." badge={<><Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-xs py-0.5">
               Statutory v4.2
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">
-            Real-time cross-domain analytics, workforce headcount, attendance anomalies, payroll ledgers, and financial reconciliation.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+            </Badge></>} actions={<><div className="flex items-center gap-2 flex-wrap">
           <Select value={dateRange} onValueChange={setDateRange}>
             <SelectTrigger className="w-[140px] h-9 text-xs">
               <Calendar className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" />
@@ -354,8 +343,7 @@ export default function EnterpriseAnalyticsPage() {
             <RefreshCw className="w-3.5 h-3.5" />
             Sync Ledger
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Top 4 KPI Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

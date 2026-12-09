@@ -477,7 +477,7 @@ export default function SuperDeveloperPortalPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Developer Portal"
         description="Unified API Reference, live authenticated Interactive Tester, and SHA-256 hashed Platform API Keys Vault."

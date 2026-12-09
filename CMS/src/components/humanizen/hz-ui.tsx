@@ -113,7 +113,7 @@ export function HzPageShell({
   className?: string;
 }) {
   return (
-    <div className={cn("space-y-6 w-full min-w-0", className)}>
+    <div className={cn("space-y-6 w-full min-w-0 page-enter", className)}>
       {children}
     </div>
   );

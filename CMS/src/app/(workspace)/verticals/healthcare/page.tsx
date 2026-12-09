@@ -1234,7 +1234,7 @@ export default function HealthcareVerticalPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Healthcare & Hospital Suite"
         description="Unified clinical operations anchored to Master HRMS employees: credentialed doctors, Vault-encrypted PHI records with HIPAA audit trails, inpatient ward bed control, FEFO pharmacy dispensing, diagnostics, blood bank compatibility, and encounter billing."

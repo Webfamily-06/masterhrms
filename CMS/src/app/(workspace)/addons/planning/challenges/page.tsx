@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/challenges/"
 )({
@@ -98,22 +99,14 @@ export default function ChallengesListPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-7xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="challenges" />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Strategic Challenges</h1>
-          <p className="text-muted-foreground text-sm">
-            Time-bound objectives and organizational milestones driving initiative charters.
-          </p>
-        </div>
-        <Button asChild>
+      <PageHeader title="Strategic Challenges" description="Time-bound objectives and organizational milestones driving initiative charters." actions={<><Button asChild>
           <Link to="/addons/planning/challenges/new">
             <Plus className="mr-1.5 h-4 w-4" /> New Challenge
           </Link>
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row items-center gap-3">

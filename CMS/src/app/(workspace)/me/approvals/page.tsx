@@ -196,7 +196,7 @@ function MeApprovalsPage() {
   const totalPending = leaves.length + regularizations.length + changeRequests.length + pendingPlatformApprovals.length;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Approvals & Decisions"
         description="Review, authorize, and track workflow approval requests submitted by your team or assigned to you."

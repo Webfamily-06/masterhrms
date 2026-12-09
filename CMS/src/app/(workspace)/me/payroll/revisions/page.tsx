@@ -100,7 +100,7 @@ export default function MySalaryRevisionsPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Salary Revisions & Retroactive Arrears"
         description="Review applied increment cycles, inspect your official revision letters, sign via the Sandbox e-Sign adapter, and track auto-queued payroll arrears."

@@ -368,8 +368,8 @@ export default function TenantAddonPage() {
 
   if (viewMode === "catalog") {
     return (
-      <div className="space-y-0">
-        <div className="max-w-7xl mx-auto px-4 lg:px-6 pt-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
+        <div className="w-full min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-border/80 bg-card shadow-xs">
             <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
               <div className="size-8 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
@@ -400,7 +400,7 @@ export default function TenantAddonPage() {
 
   return (
     <PlanGuard moduleName="Addons Marketplace" requiredPlan="free">
-      <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         {/* A. ROOT PAGE HEADER */}
         <PageHeader
           title="Enterprise Suites Marketplace"

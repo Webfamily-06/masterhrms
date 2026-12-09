@@ -81,7 +81,7 @@ export default function MeAssetRequestsPage() {
   });
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Equipment Requests"
         description="Submit requisitions for replacement laptops, external monitors, mice, or developer peripherals."

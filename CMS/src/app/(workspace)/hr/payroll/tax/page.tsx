@@ -17,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { getCurrentFinancialYear, getSelectableFinancialYears } from "@/lib/financial-year";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface EmployeeOption {
   id: string;
   firstName: string;
@@ -125,19 +126,9 @@ export default function HrPayrollTaxPage() {
   const totalApproved = declarations.reduce((s, d) => s + Number(d.totalApproved || 0), 0);
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">
-            Tax Declarations &amp; TDS
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Verify Section 80C, 80D, HRA exemptions, and Old vs New Tax Regime preferences before Payroll Runs.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Tax Declarations &amp; TDS" description="Verify Section 80C, 80D, HRA exemptions, and Old vs New Tax Regime preferences before Payroll Runs." actions={<><div className="flex flex-wrap items-center gap-2">
           <select
             value={selectedFy}
             onChange={(e) => setSelectedFy(e.target.value)}
@@ -158,8 +149,7 @@ export default function HrPayrollTaxPage() {
             <i className="ph ph-plus text-base" />
             <span>Add Declaration</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* 3 KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

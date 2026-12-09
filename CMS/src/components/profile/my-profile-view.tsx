@@ -299,7 +299,7 @@ export function MyProfileView() {
   }
 
   return (
-    <HzPageShell className="pb-12">
+    <HzPageShell>
       <HzPageHeader
         title="My Account"
         description="Manage your personal employment record, contact channels, masked statutory & banking credentials, and linked sign-in accounts."

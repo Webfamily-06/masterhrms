@@ -168,7 +168,7 @@ function BackupRestoreAdmin() {
   const latestSnapshot = snapshots[0] || null;
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Database Backup & Recovery"
         description="Generate full SQL database archives, download encrypted dumps, and run non-destructive disposable-schema restore verifications."

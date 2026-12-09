@@ -64,7 +64,7 @@ export default function MeAttendanceTimesheetPage() {
   const totalHours = timesheets.reduce((acc: number, t: any) => acc + Number(t.hours || 0), 0);
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Timesheet"
         description="Submit your daily worked hours, task descriptions, and project work for manager signoff."

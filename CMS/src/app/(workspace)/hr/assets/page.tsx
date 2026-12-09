@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface AssetTypeOption {
   id: string;
   name: string;
@@ -556,17 +557,9 @@ export default function HrAssetsListPage() {
     Boolean(appliedFilters.dateTo);
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header Row */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Assets</h1>
-          <p className="text-sm text-muted-foreground">
-            Track and manage company assets and their assignments.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Assets" description="Track and manage company assets and their assignments." actions={<><div className="flex flex-wrap items-center gap-2">
           <Link href="/asset-dashboard">
             <Button variant="outline" size="sm" className="h-9 gap-1.5">
               <i className="ph ph-chart-bar text-base" />
@@ -591,8 +584,7 @@ export default function HrAssetsListPage() {
               </Button>
             </>
           )}
-        </div>
-      </div>
+        </div></>} />
 
       {/* Filter & Status Tabs Card */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">

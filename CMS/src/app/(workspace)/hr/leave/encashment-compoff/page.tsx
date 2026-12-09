@@ -72,6 +72,7 @@ import {
   X,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 type OperationalTab = "encashment" | "comp-off" | "transactions" | "configuration";
 type ConfigSubTab = "encashment-policies" | "compoff-policies";
 
@@ -1300,19 +1301,9 @@ export default function HrLeaveEncashmentCompOffPage() {
     );
 
   return (
-    <div className="space-y-4 pb-12 max-w-full overflow-x-hidden">
+    <div className="w-full min-w-0 space-y-4 overflow-x-hidden page-enter">
       {/* 1. Page Header matching existing 4 Leave pages */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-            Leave Encashment &amp; Comp-Off
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Manage policy-driven leave encashments, payroll payout processing, compensatory-off earn requests, and FIFO ledger utilization.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Leave Encashment &amp; Comp-Off" description="Manage policy-driven leave encashments, payroll payout processing, compensatory-off earn requests, and FIFO ledger utilization." actions={<><div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -1346,8 +1337,7 @@ export default function HrLeaveEncashmentCompOffPage() {
               Add Encashment Request
             </Button>
           )}
-        </div>
-      </div>
+        </div></>} />
 
       {/* Metadata Error Banner */}
       {metadataError && (

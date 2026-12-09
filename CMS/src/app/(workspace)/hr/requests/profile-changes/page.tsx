@@ -200,7 +200,7 @@ export default function CMSHRProfileChangeRequestsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Profile Change Requests Queue"
         description="Review, verify, and approve employee profile change submissions across the organization."

@@ -421,7 +421,7 @@ function RolesAdminStudio() {
   }
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Roles & RBAC Matrix"
         description="Configure system-level administrator role blueprints and synchronize enterprise feature permission matrices."

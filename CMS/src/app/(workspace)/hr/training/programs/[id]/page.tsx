@@ -84,7 +84,7 @@ export default function TrainingProgramDetailsPage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 page-enter">
         <div className="bg-card border border-border/80 rounded-xl p-10 text-center text-sm text-muted-foreground">
           Loading training program details...
         </div>
@@ -94,7 +94,7 @@ export default function TrainingProgramDetailsPage() {
 
   if (!program) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <Button variant="outline" onClick={() => router.push("/hr/training/programs")}>
           <ArrowLeft className="h-4 w-4 mr-1.5" /> Back
         </Button>
@@ -115,7 +115,7 @@ export default function TrainingProgramDetailsPage() {
       : 0;
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title={program.name || program.title}
         description="View the details, sessions, and enrollments for this training program."

@@ -39,6 +39,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface BackupItem {
   id: string;
   filename: string;
@@ -179,23 +180,11 @@ function BackupRestorePage() {
   const expectedPhrase = `CONFIRM_RESTORE_${workspaceSlug}`;
 
   return (
-    <div className="space-y-6 max-w-full">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <BreadcrumbNav />
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black tracking-tight text-foreground">Backup & Disaster Recovery</h1>
-            <Badge variant="outline" className="text-xs font-mono">
+      <PageHeader title="Backup & Disaster Recovery" description="Tenant-isolated, cryptographic SHA-256 database snapshot exports, dry-run simulations, and atomic restores." badge={<><Badge variant="outline" className="text-xs font-mono">
               E9 Security Engine
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground mt-1">
-            Tenant-isolated, cryptographic SHA-256 database snapshot exports, dry-run simulations, and atomic restores.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+            </Badge></>} actions={<><div className="flex items-center gap-2">
           <Button
             size="sm"
             onClick={() => createBackupMutation.mutate()}
@@ -212,8 +201,7 @@ function BackupRestorePage() {
               </>
             )}
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Tabs */}
       <div className="flex gap-2 border-b pb-2">

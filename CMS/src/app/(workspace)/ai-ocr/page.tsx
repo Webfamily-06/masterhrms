@@ -43,6 +43,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 type OcrExtracted = {
   vendorName: string;
   vendorGst: string;
@@ -225,18 +226,8 @@ function AiOcrPage() {
       addonKey="ai-ocr"
       requiredPlan="growth"
     >
-      <div className="space-y-5">
-        <div className="flex items-center justify-between border-b pb-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight"> AI Invoice OCR Reader
-            </h1>
-            <p className="text-sm text-muted-foreground mt-0.5">
-              Upload PDF or image invoices and let AI auto-extract all fields.
-            </p>
-          </div>
-          <Badge className="bg-purple-600 text-white font-mono text-xs">AI Powered</Badge>
-        </div>
+      <div className="w-full min-w-0 space-y-5 page-enter">
+        <PageHeader title="AI Invoice OCR Reader" description="Upload PDF or image invoices and let AI auto-extract all fields." actions={<><Badge className="bg-purple-600 text-white font-mono text-xs">AI Powered</Badge></>} />
 
         <Tabs defaultValue="upload">
           <TabsList>

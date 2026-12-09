@@ -18,6 +18,7 @@ import {
   isTenantAddonHrRoute,
 } from "@/nav/tenant-addons";
 import { cn } from "@/lib/utils";
+import { PageTabsMenu } from "@/components/navigation/page-tabs-menu";
 
 const EMPLOYEE_SUBMENU_KEY_MAP: Record<string, string> = {
   "Todo & Tasks": "meTodo",
@@ -826,6 +827,7 @@ export function DreamsSidebar({
         }}
       >
         <div id="sidebar-menu" className="sidebar-menu">
+          <PageTabsMenu onNavigate={onCloseMobile} />
           {isSuperAdmin && !profile?.tenant_id ? (
             <ul>
               <li className="menu-title">

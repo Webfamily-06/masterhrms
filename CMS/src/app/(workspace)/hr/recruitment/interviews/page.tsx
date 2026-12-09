@@ -326,7 +326,7 @@ export default function HrInterviewsPage() {
   };
 
   return (
-    <div className="space-y-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title={viewMode === "kanban" ? "Interviews Kanban" : "Interviews"}
         description={
@@ -952,7 +952,7 @@ export default function HrInterviewsPage() {
 
       {/* Schedule / Edit Interview Modal */}
       {modalMode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
             <div className="px-6 py-4 border-b border-border/70 flex items-center justify-between shrink-0">
               <h3 className="text-base font-bold text-foreground">
@@ -1138,7 +1138,7 @@ export default function HrInterviewsPage() {
 
       {/* Update Interview Status Modal */}
       {statusTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card shadow-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-border/70 flex items-center justify-between">
               <h3 className="text-base font-bold text-foreground">Update Interview Status</h3>
@@ -1182,7 +1182,7 @@ export default function HrInterviewsPage() {
 
       {/* Delete Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-xl border border-border bg-card shadow-lg p-5 space-y-4">
             <div className="flex items-start gap-3">
               <div className="h-9 w-9 rounded-full bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">

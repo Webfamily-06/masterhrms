@@ -214,7 +214,7 @@ export default function BranchesPage() {
   }, [page, totalPages]);
 
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Branches"
         description="Manage your company branches and locations."

@@ -190,7 +190,7 @@ export default function HrSettingsRemindersPage() {
   const completedCount = reminders.filter((r) => r.status === 'COMPLETED').length;
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ─── PageHeader ─── */}
       <PageHeader
         title="Internal Reminders & Automated Watchers"

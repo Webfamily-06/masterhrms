@@ -485,7 +485,7 @@ function SupportDeskAdmin() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Platform Support Desk"
         description="Unified cross-tenant support hub for SaaS add-on activations, billing inquiries, access issues, and technical escalations."

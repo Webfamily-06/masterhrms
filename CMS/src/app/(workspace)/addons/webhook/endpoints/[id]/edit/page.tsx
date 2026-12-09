@@ -22,6 +22,7 @@ import { PlanGuard } from "@/components/plan-guard";
 import { WebhookNavHeader } from "@/components/addons/webhook-nav-header";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute("/_authenticated/_app/addons/webhook/endpoints/$id/edit")({
   component: EditWebhookEndpointPage,
 });
@@ -149,7 +150,7 @@ function EditWebhookEndpointPage() {
 
   if (loading) {
     return (
-      <div className="p-8 space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <div className="flex items-center space-x-2 text-muted-foreground">
           <RotateCw className="w-5 h-5 animate-spin" />
           <span>Loading endpoint configuration...</span>
@@ -160,7 +161,7 @@ function EditWebhookEndpointPage() {
 
   return (
     <PlanGuard moduleName="Outbound Webhooks" requiredPlan="starter">
-      <div className="p-6 md:p-8 space-y-6 max-w-4xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <WebhookNavHeader activeTab="endpoints" />
 
         <div className="flex items-center space-x-3 border-b pb-4">
@@ -169,10 +170,7 @@ function EditWebhookEndpointPage() {
               <ArrowLeft className="w-5 h-5" />
             </Link>
           </Button>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Edit Webhook Endpoint</h1>
-            <p className="text-xs text-muted-foreground">Modify destination target, headers, and retry tolerances</p>
-          </div>
+          <PageHeader title="Edit Webhook Endpoint" description="Modify destination target, headers, and retry tolerances" />
         </div>
 
         <form onSubmit={handleSave} className="space-y-6">

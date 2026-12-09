@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function WorkflowActionsPage() {
   const { data: rules = [], isLoading } = useQuery<any[]>({
     queryKey: ['workflow-actions-list'],
@@ -31,20 +32,14 @@ export default function WorkflowActionsPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Automated Workflow Actions</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Trigger webhooks, send email notifications, and dispatch system alerts automatically.</p>
-        </div>
-        <Link href="/workflows">
+      <PageHeader title="Automated Workflow Actions" description="Trigger webhooks, send email notifications, and dispatch system alerts automatically." actions={<><Link href="/workflows">
           <Button size="sm" className="gap-1.5 bg-primary">
             <Plus className="w-4 h-4" /> Configure Trigger
           </Button>
-        </Link>
-      </div>
+        </Link></>} />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

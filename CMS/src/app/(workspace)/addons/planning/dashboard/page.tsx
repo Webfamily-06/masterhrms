@@ -12,6 +12,7 @@ import { format } from "date-fns";
 import { getAuthHeaders } from "@/lib/api";
 import { PlanGuard } from "@/components/plan-guard";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/dashboard"
 )({
@@ -46,17 +47,10 @@ export default function PlanningDashboardPage() {
 
   return (
     <PlanGuard moduleName="Strategic Planning" requiredPlan="growth">
-      <div className="container mx-auto p-6 max-w-7xl space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <PlanningNavHeader active="dashboard" />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Strategic Planning Studio</h1>
-          <p className="text-muted-foreground text-sm">
-            Real-time overview of organization challenges, charters, stage progression, and initiatives.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Strategic Planning Studio" description="Real-time overview of organization challenges, charters, stage progression, and initiatives." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" asChild>
             <Link to="/addons/planning/challenges/new">
               <Plus className="mr-1.5 h-3.5 w-3.5" /> New Challenge
@@ -67,8 +61,7 @@ export default function PlanningDashboardPage() {
               <Plus className="mr-1.5 h-3.5 w-3.5" /> Create Charter
             </Link>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {loading ? (
         <div className="space-y-6">

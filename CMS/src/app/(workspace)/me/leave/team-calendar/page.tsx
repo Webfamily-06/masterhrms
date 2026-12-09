@@ -64,7 +64,7 @@ export default function MeLeaveTeamCalendarPage() {
   });
 
   return (
-    <div className="space-y-6 max-w-full overflow-x-hidden">
+    <div className="w-full min-w-0 space-y-6 overflow-x-hidden page-enter">
       <PageHeader
         title="Team Absence Calendar"
         description="Review approved absences across your team and company holidays."

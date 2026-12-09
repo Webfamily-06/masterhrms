@@ -60,6 +60,7 @@ import { toast } from "sonner";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface CrmCompany {
   id: string;
   name: string;
@@ -266,26 +267,9 @@ function CompaniesPage() {
   };
 
   return (
-    <div className="p-6 space-y-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Breadcrumb & Header ── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <Link to="/crm-dashboard" className="hover:text-primary transition-colors">Sales CRM</Link>
-            <span>/</span>
-            <Link to="/crm" className="hover:text-primary transition-colors">Pipeline</Link>
-            <span>/</span>
-            <span className="text-foreground font-medium">Companies</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            CRM Companies & Accounts
-          </h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Maintain organizational corporate accounts, firmographic profiles, target market sectors, and commercial deals.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
+      <PageHeader title="CRM Companies & Accounts" description="Maintain organizational corporate accounts, firmographic profiles, target market sectors, and commercial deals." actions={<><div className="flex items-center gap-2.5">
           <Button variant="outline" size="sm" onClick={exportCSV} className="gap-2">
             <FileSpreadsheet className="h-4 w-4" />
             Export CSV
@@ -319,8 +303,7 @@ function CompaniesPage() {
             <Plus className="h-4 w-4" />
             Add Company
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ── Metric KPI Cards ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

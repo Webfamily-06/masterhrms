@@ -17,6 +17,7 @@ import {
   Plus,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 const LEVELS = [
   { level: 1, title: 'Direct Line Manager', appliesTo: 'Leave, Overtime & Expense (< ₹5,000)', sla: '24 Hours' },
   { level: 2, title: 'Department Head (HOD)', appliesTo: 'High Value Expense (₹5,000 - ₹50,000)', sla: '48 Hours' },
@@ -26,15 +27,10 @@ const LEVELS = [
 
 export default function WorkflowApprovalLevelsPage() {
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Workflow Approval Hierarchy Levels</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Multi-tiered signing authorities, escalation rules, and delegation tiers.</p>
-        </div>
-      </div>
+      <PageHeader title="Workflow Approval Hierarchy Levels" description="Multi-tiered signing authorities, escalation rules, and delegation tiers." />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

@@ -3,23 +3,16 @@
 import React from "react";
 import { PreviewCard } from "@/components/ui/preview-card";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function UIGridPage() {
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/40">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Grid System</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            12-column responsive layout engine based on CSS Grid and Flexbox with responsive breakpoint utilities.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Grid System" description="12-column responsive layout engine based on CSS Grid and Flexbox with responsive breakpoint utilities." actions={<><div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
             Base UI Component
           </span>
-        </div>
-      </div>
+        </div></>} />
 
       <div className="space-y-6">
         {/* 1. 12-Column Layout */}

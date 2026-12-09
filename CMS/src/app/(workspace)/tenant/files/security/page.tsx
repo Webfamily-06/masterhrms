@@ -27,6 +27,7 @@ import {
   Search,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function TenantFileSecurityPage() {
   const [activeTab, setActiveTab] = useState<"quarantine" | "dlp">("quarantine");
   const [loading, setLoading] = useState(false);
@@ -165,19 +166,9 @@ export default function TenantFileSecurityPage() {
   };
 
   return (
-    <div className="flex-1 flex flex-col w-full min-w-0 gap-6">
+    <div className="w-full min-w-0 flex flex-col gap-6 page-enter">
       {/* Top Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            File Security & Compliance Center
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Enterprise Antivirus scanning, quarantine lifecycle control, and automated Data Loss Prevention (DLP).
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="File Security & Compliance Center" description="Enterprise Antivirus scanning, quarantine lifecycle control, and automated Data Loss Prevention (DLP)." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={loadData} disabled={loading} className="gap-1.5">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -188,8 +179,7 @@ export default function TenantFileSecurityPage() {
               New DLP Policy
             </Button>
           )}
-        </div>
-      </div>
+        </div></>} />
 
       {/* Tabs Switcher */}
       <div className="flex border-b">

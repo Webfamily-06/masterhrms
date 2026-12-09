@@ -21,6 +21,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function ResourceAllocationPage() {
   const { data: workloadData, isLoading } = useQuery<any>({
     queryKey: ['resource-workload-summary'],
@@ -37,18 +38,12 @@ export default function ResourceAllocationPage() {
     : [];
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Resource & Staff Allocation</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Engineering, design, and operations workload distribution across active projects.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Resource & Staff Allocation" description="Engineering, design, and operations workload distribution across active projects." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print Allocation Sheet
-        </Button>
-      </div>
+        </Button></>} />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

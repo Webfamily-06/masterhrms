@@ -49,6 +49,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface Campaign {
   id: string;
   tenantId: string;
@@ -287,20 +288,9 @@ function MarketingCampaignsPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ─── Page Header ────────────────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            <span>Marketing Campaigns</span>
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Track multi-channel promotional campaigns, conversion budgets, audience targeting, and ROI performance.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
+      <PageHeader title={<><span>Marketing Campaigns</span></>} description="Track multi-channel promotional campaigns, conversion budgets, audience targeting, and ROI performance." actions={<><div className="flex items-center gap-2.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="bg-white border-slate-200 text-slate-700 flex items-center gap-2 shadow-xs">
@@ -331,8 +321,7 @@ function MarketingCampaignsPage() {
             <Plus className="size-4" />
             <span>Add Campaign</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ─── Metric KPI Stats Cards ─────────────────────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

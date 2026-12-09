@@ -66,6 +66,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type AttendanceAnomaly = {
   id: string;
   employeeName: string;
@@ -147,24 +148,12 @@ export default function AICenterPage() {
   }
 
   return (
-    <div className="w-full min-w-0 flex-1 space-y-6 p-4 lg:p-6 pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/40 pb-5">
-        <div>
-          <BreadcrumbNav />
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">AI Intelligence & Forecasting Center</h1>
-            <Badge variant="outline" className="bg-gradient-to-r from-purple-500/20 to-primary/20 text-purple-700 dark:text-purple-300 border-purple-500/30 text-xs py-0.5">
+      <PageHeader title="AI Intelligence & Forecasting Center" description="Predictive workforce analytics, attendance anomaly detection, compensation modeling, and recruitment matching." badge={<><Badge variant="outline" className="bg-gradient-to-r from-purple-500/20 to-primary/20 text-purple-700 dark:text-purple-300 border-purple-500/30 text-xs py-0.5">
               <Sparkles className="w-3 h-3 mr-1 text-purple-600 animate-spin" style={{ animationDuration: "4s" }} />
               Gemini 2.0 Engine
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">
-            Predictive workforce analytics, attendance anomaly detection, compensation modeling, and recruitment matching.
-          </p>
-        </div>
-
-        <Button
+            </Badge></>} actions={<><Button
           onClick={handleRunScan}
           disabled={isScanning}
           size="sm"
@@ -172,8 +161,7 @@ export default function AICenterPage() {
         >
           {isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5 fill-current" />}
           Run Predictive Scan
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* Top 4 AI Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -15,6 +15,7 @@ import {
   Clock,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function HrAnalyticsPage() {
   const { data: employees = [], isLoading } = useQuery<any[]>({
     queryKey: ['hr-analytics-employees'],
@@ -29,18 +30,12 @@ export default function HrAnalyticsPage() {
   const probationCount = employees.filter((e) => e.status === 'PROBATION').length;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Human Capital & HR Analytics</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Headcount demographics, retention rates, department allocations, and workforce health.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Human Capital & HR Analytics" description="Headcount demographics, retention rates, department allocations, and workforce health." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print HR Metrics
-        </Button>
-      </div>
+        </Button></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <Card className="border-border">

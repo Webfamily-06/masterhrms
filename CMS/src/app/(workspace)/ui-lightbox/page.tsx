@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { PreviewCard } from "@/components/ui/preview-card";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface GalleryImage {
   id: number;
   src: string;
@@ -21,21 +22,13 @@ export default function UILightboxPage() {
   ];
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/40">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Lightbox Gallery</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Image gallery with modal light-dismiss lightbox for zoom previews, asset verification, and company media.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Lightbox Gallery" description="Image gallery with modal light-dismiss lightbox for zoom previews, asset verification, and company media." actions={<><div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
             Advanced UI Component
           </span>
-        </div>
-      </div>
+        </div></>} />
 
       <PreviewCard
         title="Interactive Lightbox Gallery Grid"

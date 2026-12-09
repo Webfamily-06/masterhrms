@@ -651,7 +651,7 @@ function NewEmployeeWizardPage() {
   const activeStepMeta = STEPS[currentStep - 1];
 
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Create Employee"
         description="Add a new employee to your organization."

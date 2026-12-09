@@ -25,7 +25,7 @@ export default function TenantWhatsAppOnboardingPage() {
   }
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="WhatsApp Business Onboarding"
         description="Connect your organization's WhatsApp Business Account via Meta Embedded Signup to activate ESS self-service chat and outbound HR notifications."

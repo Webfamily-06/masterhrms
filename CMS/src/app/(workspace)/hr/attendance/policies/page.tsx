@@ -236,7 +236,7 @@ export default function HrAttendancePoliciesPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Attendance Policies"
         description="Manage attendance rules and policies for your organization."

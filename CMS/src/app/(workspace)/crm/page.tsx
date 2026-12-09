@@ -75,6 +75,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type CrmLead = {
   id: string;
   name: string;
@@ -410,19 +411,9 @@ function CrmPage() {
 
   return (
     <PlanGuard moduleName="CRM & Sales Pipeline" requiredPlan="starter">
-      <div className="space-y-6 max-w-full pb-12">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight"> CRM & Sales Pipeline Hub
-            </h1>
-            <p className="text-sm text-muted-foreground mt-0.5">
-              Track leads, manage deal funnels, and maintain customer & enterprise accounts.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
+        <PageHeader title="CRM & Sales Pipeline Hub" description="Track leads, manage deal funnels, and maintain customer & enterprise accounts." actions={<><div className="flex items-center gap-2 flex-wrap">
             {activeTab === "pipeline" || activeTab === "deals" ? (
               <Button onClick={openCreate} className="gap-2 font-bold text-xs shrink-0 bg-primary text-primary-foreground">
                 <Plus className="size-4" /> Add Deal / Lead
@@ -450,8 +441,7 @@ function CrmPage() {
                 <Plus className="size-4" /> Add Company
               </Button>
             )}
-          </div>
-        </div>
+          </div></>} />
 
         {/* CRM KPI Widgets */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

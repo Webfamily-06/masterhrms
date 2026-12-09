@@ -106,7 +106,7 @@ export default function MeReimbursementsLoansPage() {
     .reduce((acc: number, l: any) => acc + Number(l.monthlyEmi || 0), 0);
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Reimbursements & Loans"
         description="Track your approved expense claim payouts and active loan / advance EMI schedules."

@@ -344,7 +344,7 @@ function ContactsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header / Breadcrumb matching ui-2/contacts.html */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
         <div>

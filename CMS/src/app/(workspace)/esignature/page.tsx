@@ -493,7 +493,7 @@ export default function EsignaturePage() {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Cryptographic E-Signature Studio"
         description="Issue sequential or parallel multi-signer envelopes, distribute one-time SHA-256 hashed signing links, verify RSA-SHA256 completion seals, and audit tamper-evident signature chains."

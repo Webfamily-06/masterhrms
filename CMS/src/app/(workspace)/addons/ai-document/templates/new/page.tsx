@@ -21,6 +21,7 @@ import { PlanGuard } from "@/components/plan-guard";
 import { AiDocumentNavHeader } from "@/components/ai/ai-document-nav-header";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute("/_authenticated/_app/addons/ai-document/templates/new")({
   component: CreateAiDocTemplatePage,
 });
@@ -112,7 +113,7 @@ function CreateAiDocTemplatePage() {
 
   return (
     <PlanGuard moduleName="AI Document" requiredPlan="growth">
-      <div className="p-6 md:p-8 space-y-6 max-w-4xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <AiDocumentNavHeader activeTab="templates" />
 
         <div className="flex items-center space-x-3 border-b pb-4">
@@ -121,10 +122,7 @@ function CreateAiDocTemplatePage() {
               <ArrowLeft className="w-5 h-5" />
             </Link>
           </Button>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Create Document Template</h1>
-            <p className="text-xs text-muted-foreground">Define a reusable prompt template with parameterized tokens</p>
-          </div>
+          <PageHeader title="Create Document Template" description="Define a reusable prompt template with parameterized tokens" />
         </div>
 
         <form onSubmit={handleSave} className="space-y-6">

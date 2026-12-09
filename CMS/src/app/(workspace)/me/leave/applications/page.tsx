@@ -334,7 +334,7 @@ export default function MeLeaveApplicationsPage() {
     (!Array.isArray(dryRunData.blockingIssues) || dryRunData.blockingIssues.length === 0);
 
   return (
-    <div className="w-full space-y-6 overflow-x-hidden">
+    <div className="w-full min-w-0 space-y-6 overflow-x-hidden page-enter">
       <PageHeader
         title="My Leave Applications"
         description="Submit leave requests against live HR leave policies and track real-time approval status."

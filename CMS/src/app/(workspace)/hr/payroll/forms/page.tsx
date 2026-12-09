@@ -109,7 +109,7 @@ export default function HrPayrollFormsPage() {
   const loadError = (formsError || auditError) as any;
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Statutory Forms, Returns & Labour Codes Compliance"
         description="Income-tax Act 2025 (Form 130 / Form 138), Legacy FY 2025-26 (Form 16 / 24Q), EPF/ESIC/PT returns, and Four Labour Codes 50% Wage Rule & Fixed-Term Gratuity audit."

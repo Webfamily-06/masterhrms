@@ -31,6 +31,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function SystemStatesShowcase() {
   const [activeTab, setActiveTab] = useState("components");
   const [loadingVariant, setLoadingVariant] = useState<"table" | "cards" | "stats" | "spinner">("table");
@@ -53,7 +54,7 @@ function SystemStatesShowcase() {
   }
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto py-2">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {showFullscreenLoader && (
         <LoadingState
           variant="fullscreen"
@@ -62,23 +63,9 @@ function SystemStatesShowcase() {
       )}
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <BreadcrumbNav />
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">
-              Enterprise System States & Error Workflow
-            </h1>
-            <Badge variant="outline" className="text-xs bg-primary/10 text-primary border-primary/20 font-bold">
+      <PageHeader title="Enterprise System States & Error Workflow" description="Complete directory of all structural HTTP status pages, boundary views, and lifecycle indication components." badge={<><Badge variant="outline" className="text-xs bg-primary/10 text-primary border-primary/20 font-bold">
               UX Guidelines & Compliance
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground mt-1">
-            Complete directory of all structural HTTP status pages, boundary views, and lifecycle indication components.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+            </Badge></>} actions={<><div className="flex items-center gap-2">
           <Button
             size="sm"
             variant="outline"
@@ -98,8 +85,7 @@ function SystemStatesShowcase() {
           >
             <RefreshCw className="size-3.5 text-primary" /> Fullscreen Loader
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList className="grid grid-cols-2 sm:w-[400px]">

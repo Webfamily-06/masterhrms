@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { PageHeader } from "@/components/ui/page-header";
 interface WarehouseItem {
   id: string;
   name: string;
@@ -132,23 +133,17 @@ export default function WarehousePage() {
   }, [warehouses, search]);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Warehouse Management</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Maintain multi-location fulfillment facilities, storage zones, and branch locations.</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Warehouse Management" description="Maintain multi-location fulfillment facilities, storage zones, and branch locations." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
             <Printer className="w-4 h-4" /> Print
           </Button>
           <Button size="sm" onClick={() => { resetForm(); setIsDialogOpen(true); }} className="gap-1.5 bg-primary">
             <Plus className="w-4 h-4" /> Add Warehouse
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="border-border">

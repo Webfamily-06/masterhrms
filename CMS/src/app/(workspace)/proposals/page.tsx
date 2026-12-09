@@ -27,6 +27,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type ProposalRecord = {
   id: string;
   proposalNo?: string;
@@ -184,21 +185,11 @@ function ProposalsPage() {
 
   return (
     <PlanGuard moduleName="Proposals & Quotations" requiredPlan="starter">
-      <div className="space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight"> Realtime Proposals & Quotations
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              Digital client proposals & quotes synced in real-time to MySQL database.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
+        <PageHeader title="Realtime Proposals & Quotations" description="Digital client proposals & quotes synced in real-time to MySQL database." actions={<><div className="flex items-center gap-3">
             <PlanLimitBar used={proposals.length} limit={50} label="Proposals Quota" />
-          </div>
-        </div>
+          </div></>} />
 
         {/* Create & List Grid */}
         <div className="grid lg:grid-cols-12 gap-6">

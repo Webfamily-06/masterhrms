@@ -96,6 +96,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"
@@ -667,28 +668,13 @@ function Payroll() {
   }, [runs, filterMonth, filterYear]);
 
   return (
-    <div className="p-6 space-y-6 w-full min-w-0 min-h-screen">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Banner & Action Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold">
+      <PageHeader title="Payroll & Statutory Compliance Suite" description="Execute automated attendance-linked payroll runs, assign structured CTC with effective dates, and verify Form 12BB & Form 16." icon={<div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold">
               <Calculator className="size-5" />
-            </div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight text-foreground">
-              Payroll & Statutory Compliance Suite
-            </h1>
-            <Badge variant="outline" className="text-[10px] font-mono border-primary/30 text-primary bg-primary/5">
+            </div>} badge={<><Badge variant="outline" className="text-[10px] font-mono border-primary/30 text-primary bg-primary/5">
               Income-tax Act 2025 Sec 392 + EPF/ESI
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">
-            Execute automated attendance-linked payroll runs, assign structured CTC with effective dates, and verify Form 12BB & Form 16.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+            </Badge></>} actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button
             variant="outline"
             size="sm"
@@ -712,8 +698,7 @@ function Payroll() {
               <span>Run Automated Payroll</span>
             </Button>
           )}
-        </div>
-      </div>
+        </div></>} />
 
       {/* Corporate KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

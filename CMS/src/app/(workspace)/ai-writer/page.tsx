@@ -61,6 +61,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const LANGUAGES = [
   "English",
   "Arabic (العربية)",
@@ -435,18 +436,9 @@ function AIWriterPage() {
 
   return (
     <PlanGuard moduleName="AI Content Generation Studio" requiredPlan="starter">
-      <div className="space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight"> AI Document Studio
-            </h1>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              15+ languages content generation, customizable prompt templates, and full document archive management.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
+        <PageHeader title="AI Document Studio" description="15+ languages content generation, customizable prompt templates, and full document archive management." actions={<><div className="flex items-center gap-2">
             <Button
               size="sm"
               variant="outline"
@@ -455,8 +447,7 @@ function AIWriterPage() {
             >
               <Settings className="size-3.5" /> AI Model & Key Settings
             </Button>
-          </div>
-        </div>
+          </div></>} />
 
         {/* Main Tab Navigation */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-4">

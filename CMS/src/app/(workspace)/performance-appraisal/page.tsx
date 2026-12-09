@@ -63,6 +63,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const COMPETENCY_LEVELS = ["None", "Beginner", "Intermediate", "Advanced", "Expert"];
 
 const TECHNICAL_COMPETENCIES = [
@@ -296,16 +297,12 @@ function PerformanceAppraisalPage() {
 
   if (!isEntitled) {
     return (
-      <div className="w-full min-w-0 space-y-6 animate-in fade-in duration-300">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <div className="flex items-center gap-3">
           <div className="h-12 w-12 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
             <Award className="h-6 w-6" />
           </div>
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-bold tracking-tight">Performance Appraisal</h1>
-            <p className="text-sm text-muted-foreground">Periodic Employee Competency Assessments & Scorecards</p>
-          </div>
+          <PageHeader title="Performance Appraisal" description="Periodic Employee Competency Assessments & Scorecards" />
         </div>
 
         <Card className="border-amber-500/30 bg-amber-500/5">
@@ -330,7 +327,7 @@ function PerformanceAppraisalPage() {
   }
 
   return (
-    <div className="p-6 w-full min-w-0 space-y-6 animate-in fade-in duration-200">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>

@@ -409,7 +409,7 @@ export default function SuperDomainsPage() {
     bulkVerifyMutation.isPending || bulkApproveMutation.isPending || rejectMutation.isPending;
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Custom Domains"
         description="Review, verify DNS, audit SSL issuance, and govern Flow 2 Primary Custom Domains across all tenant workspaces."

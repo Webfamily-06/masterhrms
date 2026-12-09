@@ -27,6 +27,7 @@ import {
 } from '@/components/ui/select';
 import { toast } from 'sonner';
 
+import { PageHeader } from "@/components/ui/page-header";
 interface EnquiryRecord {
   id: string;
   refId: string;
@@ -193,22 +194,12 @@ export default function SuperEnquiriesPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60 pb-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
-            <span className="p-1.5 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+      <PageHeader title={<><span className="p-1.5 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
               <i className="ph-duotone ph-envelope-open text-xl" />
             </span>
-            Contact Us &amp; Demo Enquiries
-          </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            Inbound leads submitted from the public Contact Us (`/contact`) and Book Demo
-            (`/book-demo`) pages.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+            Contact Us &amp; Demo Enquiries</>} description="Inbound leads submitted from the public Contact Us (`/contact`) and Book Demo (`/book-demo`) pages." actions={<><div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
             <i className={`ph ph-arrows-clockwise mr-1.5 ${isFetching ? 'animate-spin' : ''}`} />
             Refresh
@@ -224,8 +215,7 @@ export default function SuperEnquiriesPage() {
               { label: 'Enquiries', href: '/super/enquiries' },
             ]}
           />
-        </div>
-      </div>
+        </div></>} />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

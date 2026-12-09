@@ -46,6 +46,7 @@ import type { CmsPage } from "@/src/app/super/cms/page";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const DEFAULT_INDUSTRIES = [
   "Manufacturing & Plant Ops",
   "Healthcare & Hospital Systems",
@@ -289,24 +290,12 @@ function DedicatedCaseStudiesManager() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-bold tracking-tight">Case Studies & ROI Manager</h1>
-            <Badge variant="secondary"className="gap-1 text-xs tabular-nums">
+      <PageHeader title="Case Studies & ROI Manager" description="Create customer success stories, manage industry categories, upload thumbnails, and publish ROI metrics." badge={<><Badge variant="secondary"className="gap-1 text-xs tabular-nums">
               <Briefcase className="size-3 text-primary" /> Dedicated Case Studies CMS
-            </Badge>
-          </div>
-          <p className="text-muted-foreground text-sm mt-1">
-            Create customer success stories, manage industry categories, upload thumbnails, and
-            publish ROI metrics.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+            </Badge></>} actions={<><div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -319,8 +308,7 @@ function DedicatedCaseStudiesManager() {
           <Button size="sm" onClick={handleOpenCreate} className="gap-2 bg-primary font-bold">
             <Plus className="size-4" /> Create New Case Study
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Filter Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-card p-4 rounded-2xl border shadow-xs">

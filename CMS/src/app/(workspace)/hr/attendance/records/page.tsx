@@ -47,6 +47,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 
+import { PageHeader } from "@/components/ui/page-header";
 function formatDurationMinutes(totalMinutes?: number | null): string {
   const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
   const h = String(Math.floor(mins / 60)).padStart(2, "0");
@@ -568,24 +569,9 @@ export default function HrAttendanceRecordsPage() {
   };
 
   return (
-    <div className="space-y-4" style={{ fontFamily: "var(--font-sans)" }}>
+    <div className="w-full min-w-0 space-y-4 page-enter" style={{ fontFamily: "var(--font-sans)" }}>
       {/* A. Page Header (Strict Reference with Bulk and Export actions) */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1">
-            <Link href="/hr/dashboard" className="hover:text-foreground">
-              Dashboard
-            </Link>
-            <span>&gt;</span>
-            <span>Attendance</span>
-            <span>&gt;</span>
-            <span className="text-foreground font-medium">Attendance Records</span>
-          </div>
-          <h1 className="text-xl font-bold text-foreground tracking-tight">Attendance Records</h1>
-          <p className="text-xs text-muted-foreground">View and manage monthly attendance records</p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="Attendance Records" description="View and manage monthly attendance records" actions={<><div className="flex items-center gap-2">
           {/* Export Dropdown */}
           <div className="relative">
             <Button
@@ -737,8 +723,7 @@ export default function HrAttendanceRecordsPage() {
             <Plus className="h-4 w-4" />
             Add Record
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* B. Filter Panel (Single Compact Card) */}
       <div className="bg-card border rounded-lg p-3.5 shadow-sm space-y-2.5">

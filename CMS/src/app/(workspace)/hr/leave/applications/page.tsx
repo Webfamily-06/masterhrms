@@ -62,6 +62,7 @@ import {
   Ban,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface MatrixDay {
   dayNumber: number;
   date: string;
@@ -538,17 +539,9 @@ export default function HrLeaveApplicationsPage() {
   };
 
   return (
-    <div className="space-y-4 pb-12 max-w-full overflow-x-hidden">
+    <div className="w-full min-w-0 space-y-4 overflow-x-hidden page-enter">
       {/* 1. Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">Leave Applications</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            View and manage leave applications.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Leave Applications" description="View and manage leave applications." actions={<><div className="flex flex-wrap items-center gap-2">
           {/* Matrix / List Queue View Switcher (DEFECT-026) */}
           <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-0.5">
             <button
@@ -589,8 +582,7 @@ export default function HrLeaveApplicationsPage() {
             <Plus className="w-4 h-4" />
             Add Leave Application
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* 2. Controls & Filters Toolbar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-3.5 shadow-xs">

@@ -13,6 +13,7 @@ import { ArrowLeft, Save, Sparkles, Plus, Trash2, FileText, UserPlus, Paperclip 
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/charters/new"
 )({
@@ -168,21 +169,14 @@ export default function CreateCharterPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-4xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="charters" />
 
       <div className="flex items-center gap-3">
         <Button variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/charters" })}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
-        <div>
-          <h1 className="text-xl font-bold">
-            Create Initiative Charter
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Establish scope, objectives, stakeholders, and team members for strategic execution.
-          </p>
-        </div>
+        <PageHeader title="Create Initiative Charter" description="Establish scope, objectives, stakeholders, and team members for strategic execution." />
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">

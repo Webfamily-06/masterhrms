@@ -147,7 +147,7 @@ export default function SuperCoreModulesPage() {
   ).length;
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Core Application Modules"
         description="Configure global availability, tenant default access, and standalone unlock pricing for all 6 Core ERP Suites. Layer-2 Add-ons & Integrations attach onto these Core Modules."

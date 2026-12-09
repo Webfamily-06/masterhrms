@@ -23,6 +23,7 @@ import {
   Target,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function ProjectAnalyticsPage() {
   const { data: projects = [], isLoading } = useQuery<any[]>({
     queryKey: ['project-analytics-list'],
@@ -37,18 +38,12 @@ export default function ProjectAnalyticsPage() {
   const inProgressCount = projects.filter((p) => p.status === 'IN_PROGRESS' || !p.status).length;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Project Portfolio & Velocity Analytics</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Burn-down metrics, task execution velocities, and milestone completions.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Project Portfolio & Velocity Analytics" description="Burn-down metrics, task execution velocities, and milestone completions." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print Portfolio Audit
-        </Button>
-      </div>
+        </Button></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="border-border">

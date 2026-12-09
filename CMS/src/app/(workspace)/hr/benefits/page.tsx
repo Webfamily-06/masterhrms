@@ -148,7 +148,7 @@ export default function HrBenefitsAdminPage() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Benefits Administration (GMC / GPA / GTL, NPS & ESOP)"
         description="Configure corporate insurance plans, monitor employee dependent enrollments & monthly top-up deductions, settle claims, and manage ESOP vesting."

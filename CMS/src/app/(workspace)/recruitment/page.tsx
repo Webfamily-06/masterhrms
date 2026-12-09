@@ -83,6 +83,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const PIPELINE_STAGES = [
   { key: "applied", label: "Applied", color: "border-blue-500/30 bg-blue-500/5 text-blue-600", dot: "bg-blue-500" },
   { key: "screening", label: "Screening", color: "border-amber-500/30 bg-amber-500/5 text-amber-600", dot: "bg-amber-500" },
@@ -371,19 +372,9 @@ function RecruitmentHub() {
   const activeJobsCount = jobs.filter((j: any) => j.status === "published").length;
 
   return (
-    <div className="space-y-6 max-w-full pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-black tracking-tight"> Recruitment & Applicant Tracking (ATS)
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage job postings, visual recruitment stages, candidate scorecards, and 1-click staff onboarding.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="Recruitment & Applicant Tracking (ATS)" description="Manage job postings, visual recruitment stages, candidate scorecards, and 1-click staff onboarding." actions={<><div className="flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -419,8 +410,7 @@ function RecruitmentHub() {
             <Plus className="size-3.5" />
             <span>Create Job Opening</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Metrics Banner */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

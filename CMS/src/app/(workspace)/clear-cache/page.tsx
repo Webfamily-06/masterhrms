@@ -16,6 +16,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function ClearCachePage() {
   const qc = useQueryClient();
   const [clearingType, setClearingType] = useState<string | null>(null);
@@ -66,20 +67,9 @@ function ClearCachePage() {
   const queryCount = qc.getQueryCache().getAll().length;
 
   return (
-    <div className="p-4 sm:p-6 space-y-5 max-w-[1400px] mx-auto">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* ─── Header ────────────────────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-            <span>Clear Cache &amp; System Maintenance</span>
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Purge stale query caches, flush in-memory calculation buffers, and optimize ERP performance.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title={<><span>Clear Cache &amp; System Maintenance</span></>} description="Purge stale query caches, flush in-memory calculation buffers, and optimize ERP performance." actions={<><div className="flex items-center gap-2">
           <Link to="/settings" search={{ tab: "security" }}>
             <Button variant="outline" size="sm" className="text-xs gap-1.5 h-8">
               <ShieldCheck className="size-3.5" />
@@ -92,8 +82,7 @@ function ClearCachePage() {
               <ArrowRight className="size-3.5" />
             </Button>
           </Link>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ─── Main Content ─────────────────────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

@@ -46,6 +46,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type CouponItem = {
   id: string;
   code: string;
@@ -309,20 +310,10 @@ function SuperCouponsPage() {
   }
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">
-            Promo Coupons
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Create and manage promotional discount coupons for subscription plans and billing cycles.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="Promo Coupons" description="Create and manage promotional discount coupons for subscription plans and billing cycles." actions={<><div className="flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -339,8 +330,7 @@ function SuperCouponsPage() {
             <Plus className="size-3.5" />
             Create Coupon
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

@@ -52,7 +52,7 @@ export default function MePoshReportingPage() {
   });
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Confidential POSH / Safe Workplace Portal"
         description="Lodge a strictly confidential complaint under the POSH Act, 2013 directly to the Internal Complaints Committee (ICC) and track the 90-day statutory inquiry timeline."

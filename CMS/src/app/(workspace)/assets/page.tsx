@@ -70,6 +70,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function AssetManagementPage() {
   const queryClient = useQueryClient();
   const { isEntitled, isTrial, trialDaysLeft, startTrial, isStartingTrial, subscribe, isSubscribing } =
@@ -734,7 +735,7 @@ function AssetManagementPage() {
   if (!isEntitled) {
     if (isEmployeeOnly) {
       return (
-        <div className="max-w-4xl mx-auto py-4 space-y-6">
+        <div className="w-full min-w-0 space-y-6 page-enter">
           {renderMyAssetsPortal()}
           {renderMyRequestDialog()}
         </div>
@@ -742,7 +743,7 @@ function AssetManagementPage() {
     }
 
     return (
-      <div className="max-w-4xl mx-auto py-8 space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         {renderMyAssetsPortal()}
 
         <Card className="border-2 border-dashed border-primary/30 p-8 text-center bg-card shadow-sm space-y-6">
@@ -826,25 +827,13 @@ function AssetManagementPage() {
   const disposals = disposalsData || [];
 
   return (
-    <div className="space-y-5 max-w-full pb-8">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* ─── 1. COMPACT ENTERPRISE HEADER ─── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 shrink-0">
+      <PageHeader title="Asset Management Suite" description="Single & batch assets, employee requests, multi-target allocations, write-off disposals, and QR sheets." icon={<div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 shrink-0">
               <HardDrive className="size-4.5" />
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-foreground">Asset Management Suite</h1>
-            <Badge variant="outline" className="text-[10px] font-mono border-blue-500/30 text-blue-600 bg-blue-500/5">
+            </div>} badge={<><Badge variant="outline" className="text-[10px] font-mono border-blue-500/30 text-blue-600 bg-blue-500/5">
               {isTrial ? "Trial Active" : "Add-on Active"}
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Single & batch assets, employee requests, multi-target allocations, write-off disposals, and QR sheets.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            </Badge></>} actions={<><div className="flex items-center gap-2 shrink-0 flex-wrap">
           <Button
             size="sm"
             variant="outline"
@@ -871,8 +860,7 @@ function AssetManagementPage() {
             <Plus className="size-3.5" />
             <span>Register Asset / Batch</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ─── 2. COMPACT 4-COLUMN KPI ROW ─── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">

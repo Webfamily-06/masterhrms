@@ -75,7 +75,7 @@ export default function HrContinuousFeedbackPage() {
 
   if (addonLocked) {
     return (
-      <div className="w-full space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <PageHeader title="Continuous Feedback & 1:1 Notes" description="Ongoing coaching, praise, and structured 1:1 notes." />
         <Alert variant="ghost-warning">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
@@ -90,7 +90,7 @@ export default function HrContinuousFeedbackPage() {
   }
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Continuous Feedback & 1:1 Coaching Notes"
         description="Capture real-time praise, constructive coaching, and 1:1 check-in summaries that inform appraisal cycles."

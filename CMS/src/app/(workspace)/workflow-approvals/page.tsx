@@ -22,6 +22,7 @@ import {
   GitPullRequest,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function WorkflowApprovalsPage() {
   const { data: logs = [], isLoading } = useQuery<any[]>({
     queryKey: ['workflow-approvals-list'],
@@ -32,18 +33,12 @@ export default function WorkflowApprovalsPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Workflow Approval Center</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Approve, reject, or delegate pending organizational requests across departments.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Workflow Approval Center" description="Approve, reject, or delegate pending organizational requests across departments." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print Approvals
-        </Button>
-      </div>
+        </Button></>} />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

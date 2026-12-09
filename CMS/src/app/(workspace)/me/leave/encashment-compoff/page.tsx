@@ -61,6 +61,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 type EssTab = "encashments" | "comp-offs" | "eligibility" | "team";
 
 function formatCurrencyDynamic(amount: number | string | null | undefined, currencyCode: string): string {
@@ -534,19 +535,9 @@ export default function MeLeaveEncashmentCompOffPage() {
   };
 
   return (
-    <div className="space-y-4 pb-12 max-w-full overflow-x-hidden">
+    <div className="w-full min-w-0 space-y-4 overflow-x-hidden page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-            Leave Encashment &amp; Comp-Off
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Submit leave encashment and Comp-Off earn requests, monitor available Comp-Off FIFO balance &amp; expiry alerts, and track payroll payout status.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Leave Encashment &amp; Comp-Off" description="Submit leave encashment and Comp-Off earn requests, monitor available Comp-Off FIFO balance &amp; expiry alerts, and track payroll payout status." actions={<><div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -588,8 +579,7 @@ export default function MeLeaveEncashmentCompOffPage() {
               Request Encashment
             </Button>
           )}
-        </div>
-      </div>
+        </div></>} />
 
       {/* Expiring Comp-Off Alert Banner */}
       {Number(overview?.compOff?.expiringSoonDays || 0) > 0 && (

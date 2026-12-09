@@ -52,6 +52,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface UserSettingsForm {
   "user.theme_mode": string;
   "user.primary_color": string | null;
@@ -254,20 +255,10 @@ export default function EmployeeSettingsPage() {
   };
 
   return (
-    <div className="w-full space-y-6 pb-16">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
-            <Sliders className="h-6 w-6 text-primary" />
-            Personal Settings & Preferences
-          </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            Configure your personal workspace appearance, notification schedule, account credentials, and email connections.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title={<><Sliders className="h-6 w-6 text-primary" />
+            Personal Settings & Preferences</>} description="Configure your personal workspace appearance, notification schedule, account credentials, and email connections." actions={<><div className="flex items-center gap-2">
           {isDirty && (
             <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/30 text-xs px-2 py-0.5 animate-pulse">
               Unsaved Changes
@@ -296,8 +287,7 @@ export default function EmployeeSettingsPage() {
             )}
             Save Changes
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Main Tabs */}
       <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-6">

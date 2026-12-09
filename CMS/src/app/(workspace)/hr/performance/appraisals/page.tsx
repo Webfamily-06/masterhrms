@@ -233,7 +233,7 @@ export default function HrAppraisalCyclesPage() {
 
   if (addonLocked) {
     return (
-      <div className="w-full min-w-0 space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <PageHeader
           title="Enterprise Appraisal Cycle Engine"
           description="Multi-stage appraisals (Self, Manager, Skip-Level, 360°), Bell-Curve Calibration & 9-Box Talent Grid."
@@ -261,7 +261,7 @@ export default function HrAppraisalCyclesPage() {
   }
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Enterprise Appraisal Cycles & 9-Box Calibration"
         description="Run weighted Self, 360° Peer, Manager, and Skip-Level appraisals with Bell-Curve target variance and 9-Box talent calibration."

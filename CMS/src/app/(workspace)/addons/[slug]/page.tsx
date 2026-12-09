@@ -142,7 +142,7 @@ export default function DynamicAddonWorkspacePage() {
   const isEnabled = Boolean(entitlementData?.isEnabled);
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title={title}
         description="Manage installation status, credentials, webhook endpoints, and tenant configuration for this add-on."

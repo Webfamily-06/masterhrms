@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 type CandidateStage = "new" | "screening" | "interview" | "offer" | "hired" | "rejected";
 
 function normalizeStage(raw?: string | null): CandidateStage {
@@ -350,20 +351,11 @@ export default function HrCandidatesPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-5 w-full">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">
-            {viewMode === "kanban" ? "Candidates Kanban" : "Candidates"}
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {viewMode === "kanban"
+      <PageHeader title={<>{viewMode === "kanban" ? "Candidates Kanban" : "Candidates"}</>} description={<>{viewMode === "kanban"
               ? "Drag and drop candidates across hiring stages to update their status."
-              : "View and manage candidates across all job postings."}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+              : "View and manage candidates across all job postings."}</>} actions={<><div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
             onClick={openCreate}
@@ -380,8 +372,7 @@ export default function HrCandidatesPage() {
           >
             <i className={`ph ${viewMode === "kanban" ? "ph-list-bullets" : "ph-kanban"} text-base`} />
           </button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Filter & Status Tabs Card */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
@@ -779,7 +770,7 @@ export default function HrCandidatesPage() {
 
       {/* Add / Edit Candidate Modal */}
       {modalMode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
             <div className="px-6 py-4 border-b border-border/70 flex items-center justify-between shrink-0">
               <h3 className="text-base font-bold text-foreground">
@@ -880,7 +871,7 @@ export default function HrCandidatesPage() {
 
       {/* Update Candidate Status Modal */}
       {statusTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card shadow-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-border/70 flex items-center justify-between">
               <h3 className="text-base font-bold text-foreground">Update Candidate Status</h3>
@@ -913,7 +904,7 @@ export default function HrCandidatesPage() {
 
       {/* Delete Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-xl border border-border bg-card shadow-lg p-5 space-y-4">
             <div className="flex items-start gap-3">
               <div className="h-9 w-9 rounded-full bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">

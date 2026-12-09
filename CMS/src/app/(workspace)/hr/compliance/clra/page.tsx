@@ -132,7 +132,7 @@ export default function HrClraManagementPage() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Contract Labour (CLRA) & Principal Employer Compliance"
         description="Manage contractor agency licenses & worker caps, issue plant gate passes, audit daily wages against state statutory minimums, and maintain Form XIII registers."

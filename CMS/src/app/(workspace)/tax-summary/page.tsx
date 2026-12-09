@@ -22,6 +22,7 @@ import {
   Building,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function TaxSummaryPage() {
   const { data: salesList = [], isLoading } = useQuery<any[]>({
     queryKey: ['tax-summary-sales'],
@@ -37,18 +38,12 @@ export default function TaxSummaryPage() {
   const grossTaxLiability = totalCGST + totalSGST + totalIGST;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">GST & Tax Summary</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Output GST liability, CGST/SGST reconciliations, and statutory filing readiness.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="GST & Tax Summary" description="Output GST liability, CGST/SGST reconciliations, and statutory filing readiness." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print GSTR Summary
-        </Button>
-      </div>
+        </Button></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <Card className="border-border">

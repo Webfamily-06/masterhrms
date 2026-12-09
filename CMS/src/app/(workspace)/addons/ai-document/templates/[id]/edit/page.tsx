@@ -20,6 +20,7 @@ import { PlanGuard } from "@/components/plan-guard";
 import { AiDocumentNavHeader } from "@/components/ai/ai-document-nav-header";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute("/_authenticated/_app/addons/ai-document/templates/$id/edit")({
   component: EditAiDocTemplatePage,
 });
@@ -122,7 +123,7 @@ function EditAiDocTemplatePage() {
 
   if (loading) {
     return (
-      <div className="p-8 space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <div className="flex items-center space-x-2 text-muted-foreground">
           <RotateCw className="w-5 h-5 animate-spin" />
           <span>Loading template...</span>
@@ -133,7 +134,7 @@ function EditAiDocTemplatePage() {
 
   return (
     <PlanGuard moduleName="AI Document" requiredPlan="growth">
-      <div className="p-6 md:p-8 space-y-6 max-w-4xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <AiDocumentNavHeader activeTab="templates" />
 
         <div className="flex items-center space-x-3 border-b pb-4">
@@ -142,10 +143,7 @@ function EditAiDocTemplatePage() {
               <ArrowLeft className="w-5 h-5" />
             </Link>
           </Button>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Edit Document Template</h1>
-            <p className="text-xs text-muted-foreground">Modify prompt pattern, category classification, or tokens</p>
-          </div>
+          <PageHeader title="Edit Document Template" description="Modify prompt pattern, category classification, or tokens" />
         </div>
 
         <form onSubmit={handleSave} className="space-y-6">

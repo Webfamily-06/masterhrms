@@ -14,6 +14,7 @@ import { Plus, Edit, Trash2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/setup/statuses"
 )({
@@ -129,20 +130,12 @@ export default function SetupStatusesPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-5xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="statuses" />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold">Charter Statuses</h1>
-          <p className="text-xs text-muted-foreground">
-            Configure state markers (Not Started, Active, On Hold, Completed) for charters.
-          </p>
-        </div>
-        <Button onClick={openCreateModal} size="sm">
+      <PageHeader title="Charter Statuses" description="Configure state markers (Not Started, Active, On Hold, Completed) for charters." actions={<><Button onClick={openCreateModal} size="sm">
           <Plus className="mr-1.5 h-4 w-4" /> Add Status
-        </Button>
-      </div>
+        </Button></>} />
 
       <Card>
         <CardContent className="p-0">

@@ -19,7 +19,7 @@ export default function MeExitClearancePage() {
   });
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Exit Clearance & Offboarding Status"
         description="Monitor departmental sign-offs, asset handovers, exit interview scheduling, and final settlement preparation."

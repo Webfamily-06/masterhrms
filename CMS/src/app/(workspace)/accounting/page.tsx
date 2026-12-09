@@ -852,7 +852,7 @@ function AccountingAppSuite() {
 
   return (
     <PlanGuard moduleName="Double-Entry Accounting" requiredPlan="starter">
-      <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <PageHeader
           title="Advanced Accounting & General Ledger"
           description="Double-entry bookkeeping, balanced journal vouchers, chronological running balances, imprest petty cash, asset lending, banking, and financial statements."

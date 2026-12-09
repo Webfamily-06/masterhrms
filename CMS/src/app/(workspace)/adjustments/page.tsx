@@ -55,6 +55,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface AdjustmentDetail {
   id: string;
   productId: string;
@@ -257,19 +258,9 @@ function AdjustmentsPage() {
   };
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border/60 pb-5">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-bold tracking-tight">
-            Physical Stock Adjustments & Count Audits
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Reconcile physical inventory discrepancies, log damaged/expired stock, and auto-post balanced double-entry GL ledger adjustments.
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5">
+      <PageHeader title="Physical Stock Adjustments & Count Audits" description="Reconcile physical inventory discrepancies, log damaged/expired stock, and auto-post balanced double-entry GL ledger adjustments." actions={<><div className="flex items-center gap-2.5">
           <Button
             onClick={() => {
               resetForm();
@@ -280,8 +271,7 @@ function AdjustmentsPage() {
             <Plus className="size-4" />
             Record Stock Adjustment
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

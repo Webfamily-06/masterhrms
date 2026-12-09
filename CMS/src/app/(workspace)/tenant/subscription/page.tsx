@@ -6,7 +6,7 @@ import SubscriptionPage from "@/src/app/(workspace)/subscription/page";
 
 function TenantSubscriptionRoute() {
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <SubscriptionPage />
     </div>
   );

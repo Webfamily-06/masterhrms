@@ -875,7 +875,7 @@ export default function KnowledgeBasePage() {
   }, [oneTimeShare]);
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Knowledge Base & Cloud Storage Vault"
         description="Publish versioned SOP manuals with one-click revision rollback, manage 4-provider Cloud Drive OAuth Vault connectors, and govern expiring password-protected file shares."

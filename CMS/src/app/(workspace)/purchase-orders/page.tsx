@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function PurchaseOrdersPage() {
   const [search, setSearch] = useState('');
 
@@ -56,15 +57,10 @@ export default function PurchaseOrdersPage() {
   }, [purchases]);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Purchase Orders (PO)</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Manage supplier purchase orders, track inbound dispatches, and verify GRNs.</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Purchase Orders (PO)" description="Manage supplier purchase orders, track inbound dispatches, and verify GRNs." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
             <Printer className="w-4 h-4" /> Print
           </Button>
@@ -73,8 +69,7 @@ export default function PurchaseOrdersPage() {
               <Plus className="w-4 h-4" /> New Purchase Order
             </Button>
           </Link>
-        </div>
-      </div>
+        </div></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="border-border">

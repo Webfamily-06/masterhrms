@@ -48,6 +48,7 @@ import {
   Sparkles,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 export type WhatsAppHeaderFormat = "NONE" | "TEXT" | "DOCUMENT";
 
 export interface WhatsAppTemplateVarMapping {
@@ -477,14 +478,11 @@ export default function SuperWhatsAppTemplatesPage() {
   const currentHeaderFormat: WhatsAppHeaderFormat = current ? getEffectiveHeaderFormat(current) : "NONE";
 
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <BreadcrumbNav />
 
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-border/70 pb-4">
-        <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <div className="size-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
+      <PageHeader title="WhatsApp Templates Studio" description="Exact 1:1 WhatsApp equivalents of your System Email Templates — push directly to Meta WABA for approval, sync approval status, and map variables to automated platform triggers." icon={<div className="size-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-label="WhatsApp Templates">
                 <circle cx="12" cy="12" r="10.5" fill="#25D366" />
                 <path
@@ -492,21 +490,11 @@ export default function SuperWhatsAppTemplatesPage() {
                   fill="#ffffff"
                 />
               </svg>
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-foreground">WhatsApp Templates Studio</h1>
-            <Badge variant="soft" className="text-[11px]">
+            </div>} badge={<><Badge variant="soft" className="text-[11px]">
               {list.length} Cloned Templates
-            </Badge>
-            <Badge variant="success" className="text-[11px]">
+            </Badge> <Badge variant="success" className="text-[11px]">
               {approvedCount} Meta Approved
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">
-            Exact 1:1 WhatsApp equivalents of your System Email Templates — push directly to Meta WABA for approval, sync approval status, and map variables to automated platform triggers.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+            </Badge></>} actions={<><div className="flex items-center gap-2 flex-wrap">
           <Link href="/super/email-templates">
             <Button variant="outline" size="sm" className="h-9 text-xs gap-1.5">
               <Mail className="size-3.5" /> Email Templates
@@ -549,8 +537,7 @@ export default function SuperWhatsAppTemplatesPage() {
             {saveMutation.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
             {dirty ? "Save Changes*" : "Save Templates"}
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Meta WABA Connection Banner */}
       {gateway && (!gateway.hasWabaId || !gateway.hasAccessToken) ? (

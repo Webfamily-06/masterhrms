@@ -219,7 +219,7 @@ function PayslipReportPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Payroll & Payslip Report"
         description="Comprehensive audit of salary disbursements, deductions, statutory contributions, and net payouts."

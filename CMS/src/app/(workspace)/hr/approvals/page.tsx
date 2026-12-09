@@ -170,7 +170,7 @@ function HrApprovalsPage() {
   }, [unifiedItems]);
 
   return (
-    <div className="space-y-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Unified Decision Inbox & Approvals"
         description="Consolidated queue across Time Off, Attendance Corrections, Shift Swaps, Payroll Runs, Offers, and Compliance Alerts."

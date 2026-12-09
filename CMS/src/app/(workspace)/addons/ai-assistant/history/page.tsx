@@ -81,7 +81,7 @@ function AiAssistantHistoryPage() {
 
   return (
     <PlanGuard moduleName="AI Assistant" requiredPlan="growth">
-      <div className="p-6 md:p-8 space-y-6 max-w-5xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <AiAssistantNavHeader activeTab="history" />
 
         <Card>

@@ -173,7 +173,7 @@ export default function HrMeetingTypesPage() {
   }, [types, appliedSearch, searchInput, statusFilter, sortAsc]);
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Meeting Types"
         description="Define categories for organizing meetings."

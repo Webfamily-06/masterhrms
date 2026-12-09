@@ -162,7 +162,7 @@ export default function HrNoticePeriodTrackerPage() {
   const completedCount = exits.filter((e) => e.status === "completed" || e.status === "fnf_settled").length;
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Page Header ── */}
       <PageHeader
         title="Notice Period & Offboarding Tracker"

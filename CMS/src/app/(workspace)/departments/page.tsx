@@ -231,7 +231,7 @@ function DepartmentsPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-full pb-12 animate-in fade-in duration-200">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Page Header ─────────────────────────────────────────────── */}
       <PageHeader
         breadcrumbs={[

@@ -460,7 +460,7 @@ function SuperAdminComplianceControlCenter() {
   }, [rulesList, isLoadingRules]);
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Statutory Compliance Control Center"
         description="Dynamic, versioned statutory rule registry, maker-checker governance, and payroll impact simulation."

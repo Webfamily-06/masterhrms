@@ -1375,7 +1375,7 @@ export function PlatformIntegrationsStudio() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Platform Integrations"
         description="Configure and test every platform mail, payment, cloud storage, messaging, OAuth, WebSocket, and push provider individually."

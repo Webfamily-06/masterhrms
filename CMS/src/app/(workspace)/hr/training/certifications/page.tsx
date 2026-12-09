@@ -251,7 +251,7 @@ export default function HrCertificationsPage() {
   const expiredCerts = totalCerts - activeCerts;
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Page Header ── */}
       <PageHeader
         title="Certification & Skills Tracking"

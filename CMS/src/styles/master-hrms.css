@@ -974,7 +974,7 @@ html:not(.dark) .sidebar .sidebar-logo img.dark\:block.hidden,
   }
 
   .content {
-    padding: 24px !important;
+    padding: 16px 20px !important;
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0 !important;

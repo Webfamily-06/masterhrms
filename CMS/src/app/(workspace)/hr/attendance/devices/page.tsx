@@ -101,7 +101,7 @@ export default function HrAttendanceDevicesPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Biometric Devices & Hardware"
         description="Monitor physical biometric attendance terminals, network health, and sync logs."

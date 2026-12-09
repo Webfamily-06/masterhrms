@@ -120,7 +120,7 @@ function HrNotificationsPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Notification Center"
         description="Comprehensive audit of all administrative alerts, workflow triggers, and enterprise events"

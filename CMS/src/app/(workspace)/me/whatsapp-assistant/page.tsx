@@ -47,7 +47,7 @@ export default function MeWhatsappAssistantPage() {
   });
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="WhatsApp HR Assistant"
         description="Check leave balances, apply for leave, view payslips & Form 130, create helpdesk tickets, or approve team requests via simple chat commands."

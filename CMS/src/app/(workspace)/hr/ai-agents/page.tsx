@@ -121,7 +121,7 @@ export default function HrAiAgentsGovernancePage() {
   }, [actionLog, logFilter]);
 
   return (
-    <div className="space-y-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="AI Agent Governance & 7-Day Undo Ledger"
         description="Monitor autonomous HR agents, enforce per-run safety limits & auto-pause guardrails, and reverse any agent action within 7 days."

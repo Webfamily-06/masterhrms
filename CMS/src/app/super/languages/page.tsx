@@ -41,6 +41,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type LanguagePackMeta = {
   code: string;
   name: string;
@@ -217,26 +218,12 @@ function LanguageEditorPage() {
   }, [filteredEntries, currentPage, perPage]);
 
   return (
-    <div className="w-full min-w-0 space-y-5 animate-in fade-in duration-300">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border/60 pb-5">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <Languages className="size-7 text-primary" />
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-              Multilingual Phrase Editor
-            </h1>
-            <Badge variant="secondary" className="gap-1 text-xs">
+      <PageHeader title="Multilingual Phrase Editor" description="Manage UI labels, system terminology, and localized string dictionaries across the platform." icon={<Languages className="size-7 text-primary" />} badge={<><Badge variant="secondary" className="gap-1 text-xs">
               <Globe className="size-3 text-primary" /> {languages.length} Active Locales
-            </Badge>
-          </div>
-          <p className="text-muted-foreground text-sm mt-1">
-            Manage UI labels, system terminology, and localized string dictionaries across the platform.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 flex-wrap">
+            </Badge></>} actions={<><div className="flex items-center gap-2.5 flex-wrap">
           <Button
             variant="outline"
             size="sm"
@@ -274,8 +261,7 @@ function LanguageEditorPage() {
             )}
             {hasUnsavedChanges ? "Save Changes *" : "Saved"}
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Control Bar: Language Selection & Search */}
       <Card className="p-4 border-border/60 shadow-xs bg-muted/10">

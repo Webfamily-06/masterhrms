@@ -21,6 +21,7 @@ import {
   Frown,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function CustomerFeedbackPage() {
   const { data: feedback = [], isLoading } = useQuery<any[]>({
     queryKey: ['customer-feedback-list'],
@@ -31,18 +32,12 @@ export default function CustomerFeedbackPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Customer Satisfaction (CSAT) & Feedback</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Client feedback ratings, NPS scores, and product quality feedback surveys.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Customer Satisfaction (CSAT) & Feedback" description="Client feedback ratings, NPS scores, and product quality feedback surveys." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print CSAT Report
-        </Button>
-      </div>
+        </Button></>} />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

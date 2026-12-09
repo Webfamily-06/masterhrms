@@ -73,7 +73,7 @@ export default function HrAttendanceLivePage() {
   const punches = liveData?.todayPunches || [];
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Realtime Attendance Board"
         description="Live streaming attendance activity, active punch counters, and today's presence status."

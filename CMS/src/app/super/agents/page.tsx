@@ -257,7 +257,7 @@ export default function SuperAgentsPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Support Agents Directory"
         description="Manage platform support engineers, availability status, and cross-tenant ticket coverage."

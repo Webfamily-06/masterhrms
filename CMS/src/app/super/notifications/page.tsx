@@ -489,7 +489,7 @@ export default function SuperNotificationsPage() {
   const previewCfg = previewAlertProps(form.severity);
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Platform Broadcasts & Notifications"
         description="Publish targeted platform-wide alert banners to workspaces and manage automated notification templates."

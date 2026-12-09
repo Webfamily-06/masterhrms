@@ -318,7 +318,7 @@ export default function MeAwardsSelfServicePage() {
   };
 
   return (
-    <div className="w-full space-y-6 pb-16">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ─── PageHeader with Action ────────────────────────────────────────── */}
       <PageHeader
         title="My Awards & Recognitions"
@@ -825,7 +825,7 @@ export default function MeAwardsSelfServicePage() {
                   CERTIFICATE OF RECOGNITION
                 </h3>
                 <div className="size-12 rounded-full bg-amber-500/10 border border-amber-600/40 text-amber-700 flex items-center justify-center mx-auto text-xl">
-                  ★
+                  <i className="ph-fill ph-star" />
                 </div>
                 <p className="text-xs italic text-muted-foreground">Proudly bestowed upon</p>
                 <h2 className="text-xl font-bold text-amber-700 border-b border-amber-600/30 inline-block pb-1">

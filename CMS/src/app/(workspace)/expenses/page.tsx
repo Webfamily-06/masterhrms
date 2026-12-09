@@ -83,6 +83,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const CATEGORY_ICON_MAP: Record<string, any> = {
   Plane: Plane,
   Coffee: Coffee,
@@ -526,19 +527,9 @@ function ExpensesPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-full pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-black tracking-tight"> Expense Claims & Reimbursements
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage multi-category employee claims, digital receipts, multi-tier approvals, and 1-click payroll settlements.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Expense Claims & Reimbursements" description="Manage multi-category employee claims, digital receipts, multi-tier approvals, and 1-click payroll settlements." actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button
             size="sm"
             variant="outline"
@@ -563,8 +554,7 @@ function ExpensesPage() {
             <Plus className="size-3.5" />
             <span>Submit Expense Claim</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Metrics Banner */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

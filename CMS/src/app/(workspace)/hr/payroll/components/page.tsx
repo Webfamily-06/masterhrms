@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface SalaryComponentItem {
   id: string;
   name: string;
@@ -215,14 +216,9 @@ export default function HrPayrollComponentsPage() {
   const isSaving = createMutation.isPending || updateMutation.isPending;
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       {/* Header */}
-      <div>
-        <h1 className="text-xl font-bold tracking-tight text-foreground">Salary Components</h1>
-        <p className="text-sm text-muted-foreground">
-          Define earnings and deductions that drive employee salary assignments and dynamic payroll sheets.
-        </p>
-      </div>
+      <PageHeader title="Salary Components" description="Define earnings and deductions that drive employee salary assignments and dynamic payroll sheets." />
 
       {/* 2-Column Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">

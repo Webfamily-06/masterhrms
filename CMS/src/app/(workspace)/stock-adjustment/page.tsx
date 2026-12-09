@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function StockAdjustmentPage() {
   const [search, setSearch] = useState('');
 
@@ -46,15 +47,10 @@ export default function StockAdjustmentPage() {
   }, [adjustments, search]);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Stock Adjustments & Write-offs</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Track physical inventory reconciliations, scrap write-offs, and cycle-count variances.</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Stock Adjustments & Write-offs" description="Track physical inventory reconciliations, scrap write-offs, and cycle-count variances." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
             <Printer className="w-4 h-4" /> Print
           </Button>
@@ -63,8 +59,7 @@ export default function StockAdjustmentPage() {
               <Plus className="w-4 h-4" /> New Adjustment
             </Button>
           </Link>
-        </div>
-      </div>
+        </div></>} />
 
       <Card className="border-border">
         <div className="p-4 border-b border-border">

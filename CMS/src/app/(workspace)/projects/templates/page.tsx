@@ -200,7 +200,7 @@ export default function ProjectTemplatesAndRulesPage() {
   const forms: any[] = Array.isArray(formsRes?.forms) ? formsRes.forms : [];
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Templates, Automations & Intake Forms"
         description="Launch projects from blueprints, automate cross-app rules, and capture external client requests into live task boards."
@@ -284,7 +284,7 @@ export default function ProjectTemplatesAndRulesPage() {
           ))}
 
           {selectedTpl && (
-            <div className="fixed inset-0 z-[1050] bg-black/40 flex items-center justify-center p-4">
+            <div className="fixed inset-0 z-[1050] bg-black/40 flex items-stretch justify-end p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
               <Card className="w-full max-w-lg border border-border rounded-2xl bg-card shadow-xl">
                 <CardHeader>
                   <CardTitle className="text-base">Launch Project from "{selectedTpl.name}"</CardTitle>

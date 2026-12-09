@@ -47,7 +47,7 @@ function OrgTreeNode({
       node.department.name.toLowerCase().includes(searchFilter.toLowerCase()));
 
   return (
-    <div className="space-y-2">
+    <div className="w-full min-w-0 space-y-2 page-enter">
       <div
         className={`flex items-center justify-between rounded-lg border p-3 transition-all ${
           matchesSearch
@@ -127,7 +127,7 @@ function MyOrgStructurePage() {
   const orgChart: OrgNode[] = data?.orgChart || [];
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Organization Chart"
         description="Explore leadership pathways and company-wide reporting relationships."

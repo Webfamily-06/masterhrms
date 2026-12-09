@@ -54,6 +54,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface TransferDetail {
   id: string;
   productId: string;
@@ -316,19 +317,9 @@ export default function TransfersPage() {
   };
 
   return (
-    <div className="w-full min-w-0 p-4 lg:p-6 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-bold tracking-tight text-gray-950 dark:text-gray-50">
-            Stock Transfers & In-Transit
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Dispatch, track, and receive inventory across multi-warehouse locations with atomic ledger balances.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Stock Transfers & In-Transit" description="Dispatch, track, and receive inventory across multi-warehouse locations with atomic ledger balances." actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button
             onClick={() => {
               resetCreateForm();
@@ -338,8 +329,7 @@ export default function TransfersPage() {
           >
             <Plus className="w-4 h-4" /> New Transfer Order
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* KPI Stats Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

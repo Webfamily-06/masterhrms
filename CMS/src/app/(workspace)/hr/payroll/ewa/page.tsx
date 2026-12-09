@@ -95,7 +95,7 @@ export default function HrEwaPage() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Earned Wage Access (EWA) Administration"
         description="Configure zero-interest accrued salary drawdown caps, partner IMPS adapters (Refyne/SalarySe/Sandbox), and track automatic monthly payroll recovery."

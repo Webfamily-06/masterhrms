@@ -167,7 +167,7 @@ function UsersPage() {
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto w-full flex-1 min-w-0 bg-background">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <div className="w-full min-w-0 space-y-6">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

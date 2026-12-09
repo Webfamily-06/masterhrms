@@ -25,6 +25,7 @@ import {
   ArrowDownLeft,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function TransactionsPage() {
   const [search, setSearch] = useState('');
 
@@ -47,18 +48,12 @@ export default function TransactionsPage() {
   }, [journals, search]);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Transaction History & Ledger</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Master double-entry transaction journal with automated debit/credit balancing.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Transaction History & Ledger" description="Master double-entry transaction journal with automated debit/credit balancing." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print Ledger
-        </Button>
-      </div>
+        </Button></>} />
 
       <Card className="border-border">
         <div className="p-4 border-b border-border">

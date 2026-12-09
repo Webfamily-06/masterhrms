@@ -1906,7 +1906,7 @@ export default function ComposableVerticalPackBuilderPage() {
   );
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Composable Vertical Pack Studio"
         description="Activate any of 93 industrial vertical blueprints or compose custom entity schemas, state machines, and QR booking storefronts."

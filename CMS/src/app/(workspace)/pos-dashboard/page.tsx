@@ -173,8 +173,8 @@ export default function PosDashboardPage() {
   /* Role access bypass for UI preview */
 
   return (
-    <div className="dashboard-scope w-full min-w-0 flex-1">
-      <div className="p-3 lg:py-6 lg:px-0">
+    <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
+      <div className="w-full min-w-0">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3 lg:mb-6">
           <BreadcrumbNav />

@@ -116,7 +116,7 @@ export default function HrPerformancePipPage() {
   const failedPips = pips.filter((p: any) => p.status === "failed");
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Performance Improvement Plans (PIP)"
         description="Structured performance coaching, objective milestones, checkpoint monitoring, and formal closure workflows."

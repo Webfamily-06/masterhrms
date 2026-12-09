@@ -169,7 +169,7 @@ export default function AwardTypesPage() {
   };
 
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Award Types"
         description="Manage award types used for employee recognition."

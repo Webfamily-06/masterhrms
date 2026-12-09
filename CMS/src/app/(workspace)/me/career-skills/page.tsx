@@ -24,7 +24,7 @@ export default function MeCareerSkillsPage() {
   const nominations: any[] = Array.isArray(resData?.nominations) ? resData.nominations : [];
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Skills & Career Readiness"
         description="Track your assessed competencies, targeted upskilling gaps, and leadership succession growth pathways."

@@ -452,7 +452,7 @@ export default function SuperStorageAdministrationPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Fleet Storage Governance"
         description="Multi-tenant storage capacity, quota overrides, capacity forecasting, anomaly watchlist, retention sweeps, and local-to-object migration."

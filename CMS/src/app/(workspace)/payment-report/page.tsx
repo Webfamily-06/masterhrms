@@ -186,7 +186,7 @@ function PaymentReportPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Payment Report"
         description="Track customer transaction settlements, payment channels, and gateway conversion metrics."

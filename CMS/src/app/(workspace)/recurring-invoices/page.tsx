@@ -61,6 +61,7 @@ import { cn } from "@/lib/utils";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type RecurringInvoiceItem = {
   id?: string;
   description: string;
@@ -516,20 +517,10 @@ export default function RecurringInvoicesPage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* ─── PAGE HEADER (Exact match to ui/recurring-invoices.html) ─── */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <span>Finance & Billing</span>
-            <span>/</span>
-            <span className="text-gray-900 font-medium">Recurring Invoices</span>
-          </div>
-          <h1 className="text-gray-900 text-xl font-bold tracking-tight mb-0">Recurring Invoices</h1>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Recurring Invoices" actions={<><div className="flex items-center gap-2 flex-wrap">
           {/* Print Button */}
           <Button
             variant="outline"
@@ -591,8 +582,7 @@ export default function RecurringInvoicesPage() {
             <Plus className="size-3.5" />
             <span>Add New</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ─── SUMMARY KPI CARDS ─── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

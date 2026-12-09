@@ -24,6 +24,7 @@ import {
   Clock,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function MilestonesPage() {
   const [search, setSearch] = useState('');
 
@@ -40,18 +41,12 @@ export default function MilestonesPage() {
   }, [projects, search]);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Project Milestones & Deliverables</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Phase gates, release target checkpoints, and critical sprint deliverables.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Project Milestones & Deliverables" description="Phase gates, release target checkpoints, and critical sprint deliverables." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print Milestones
-        </Button>
-      </div>
+        </Button></>} />
 
       <Card className="border-border">
         <div className="p-4 border-b border-border">

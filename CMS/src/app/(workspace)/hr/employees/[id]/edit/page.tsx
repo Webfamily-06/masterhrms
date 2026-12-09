@@ -727,7 +727,7 @@ function EmployeeEditWizardPage() {
   const fullNameDisplay = `${formData.firstName} ${formData.lastName}`.trim() || "Employee";
 
   return (
-    <div className="w-full space-y-6 pb-16">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Edit Employee"
         description={`Update employee details and information for ${fullNameDisplay}.`}

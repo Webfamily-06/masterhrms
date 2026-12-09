@@ -1153,7 +1153,7 @@ export default function EducationVerticalPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="School & Institute Suite"
         description="Unified campus ERP anchored to Master HRMS faculty: capacity-enforced admissions & cohort promotions, FERPA-encrypted student health vault, clash-free Mon-Sat timetables, credit-weighted 4.0 GPA report cards, scholarships & net tuition engine, and library circulation."

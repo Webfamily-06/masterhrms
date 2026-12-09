@@ -25,6 +25,7 @@ import {
   Lock,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function WebdavTokensPage() {
   const [tokens, setTokens] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -95,19 +96,9 @@ export default function WebdavTokensPage() {
       : (typeof process !== "undefined" && process.env.INTERNAL_API_URL ? `${process.env.INTERNAL_API_URL}/webdav` : (process.env.NODE_ENV === "production" ? "/webdav" : "http://localhost:4000/webdav")));
 
   return (
-    <div className="flex-1 flex flex-col w-full min-w-0 gap-6">
+    <div className="w-full min-w-0 flex flex-col gap-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            WebDAV Network Drive Gateway
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Mount your MASTERHRMS file system directly as a virtual network drive in Windows File Explorer, macOS Finder, or Linux.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="WebDAV Network Drive Gateway" description="Mount your MASTERHRMS file system directly as a virtual network drive in Windows File Explorer, macOS Finder, or Linux." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={loadTokens} disabled={loading} className="gap-1.5">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -116,8 +107,7 @@ export default function WebdavTokensPage() {
             <Plus className="w-3.5 h-3.5" />
             Generate Mount Token
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Strict Read-Only Notification Banner */}
       <div className="p-4 bg-muted/60 border rounded-lg flex items-start gap-3">

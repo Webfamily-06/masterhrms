@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface EmployeeOption {
   id: string;
   firstName: string;
@@ -243,14 +244,9 @@ export default function HrPayrollPayslipsPage() {
   const yearOptions = [now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1];
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Payslips</h1>
-          <p className="text-sm text-muted-foreground">Browse and download employee payslips.</p>
-        </div>
-        {!isEmployeePortal && (
+      <PageHeader title="Payslips" description="Browse and download employee payslips." actions={<>{!isEmployeePortal && (
           <Button
             variant="outline"
             size="sm"
@@ -261,8 +257,7 @@ export default function HrPayrollPayslipsPage() {
             <i className="ph ph-file-xls text-base text-emerald-600" />
             <span>{downloadingKey === "bulk-xlsx" ? "Exporting..." : "Export Excel"}</span>
           </Button>
-        )}
-      </div>
+        )}</>} />
 
       {/* 12-Month Horizontal Selector */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">

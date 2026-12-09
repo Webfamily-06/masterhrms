@@ -39,6 +39,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 type ImportRecord = {
   id: string;
   fileName: string;
@@ -239,18 +240,8 @@ function TallyImporterPage() {
       addonKey="tally-importer"
       requiredPlan="growth"
     >
-      <div className="space-y-5">
-        <div className="flex items-center justify-between border-b pb-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight"> Tally Prime Ledger Importer
-            </h1>
-            <p className="text-sm text-muted-foreground mt-0.5">
-              Import CSV/XML ledger data from Tally Prime with field mapping and validation.
-            </p>
-          </div>
-          <Badge className="bg-orange-600 text-white font-mono text-xs">Finance Addon</Badge>
-        </div>
+      <div className="w-full min-w-0 space-y-5 page-enter">
+        <PageHeader title="Tally Prime Ledger Importer" description="Import CSV/XML ledger data from Tally Prime with field mapping and validation." actions={<><Badge className="bg-orange-600 text-white font-mono text-xs">Finance Addon</Badge></>} />
 
         <Tabs defaultValue="import">
           <TabsList>

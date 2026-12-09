@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Chart = lazy(() => import("react-apexcharts"));
 
 export default function InventoryDashboardPage() {
@@ -170,16 +171,10 @@ export default function InventoryDashboardPage() {
   /* Role access bypass for UI preview */
 
   return (
-    <div className="dashboard-scope w-full min-w-0 flex-1">
-      <div className="p-3 lg:py-6 lg:px-0">
+    <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
+      <div className="w-full min-w-0">
         {/* Top Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3 lg:mb-6">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-gray-900 dark:text-gray-100 text-xl max-lg:text-lg font-bold mb-0">Inventory Dashboard</h1>
-            <p className="text-xs text-muted-foreground mt-0.5">Realtime warehouse balances, stock valuations, and item movements.</p>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
+        <PageHeader title="Inventory Dashboard" description="Realtime warehouse balances, stock valuations, and item movements." actions={<><div className="flex items-center gap-2 flex-wrap">
             <div className="relative rangepicker-input w-[174px] h-[28px] leading-none">
               <span className="absolute inset-y-0 left-0 flex items-center px-3 text-muted-foreground text-dark text-xs!">
                 <i className="icon-calendar"></i>
@@ -239,8 +234,7 @@ export default function InventoryDashboardPage() {
             >
               <Plus className="w-3.5 h-3.5" /> Add Product
             </Link>
-          </div>
-        </div>
+          </div></>} />
 
         {/* Top KPI Grid */}
         <div className="grid grid-cols-1 xl:grid-cols-12 lg:grid-cols-12 md:grid-cols-12 gap-3 mb-3 w-full">

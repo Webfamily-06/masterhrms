@@ -24,6 +24,7 @@ import {
   Check,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function BarcodePrintPage() {
   const [search, setSearch] = useState('');
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
@@ -63,22 +64,16 @@ export default function BarcodePrintPage() {
   const selectedProducts = products.filter((p: any) => selectedProductIds.includes(p.id));
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Barcode Generation & Thermal Print</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Generate standard Code-128 and EAN barcodes for thermal shelf labels.</p>
-        </div>
-        <Button
+      <PageHeader title="Barcode Generation & Thermal Print" description="Generate standard Code-128 and EAN barcodes for thermal shelf labels." actions={<><Button
           onClick={() => window.print()}
           disabled={selectedProducts.length === 0}
           className="gap-1.5 bg-primary"
         >
           <Printer className="w-4 h-4" /> Print Selected Barcodes ({selectedProducts.length})
-        </Button>
-      </div>
+        </Button></>} />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">

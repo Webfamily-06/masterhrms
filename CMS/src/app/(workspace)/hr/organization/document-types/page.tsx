@@ -160,7 +160,7 @@ export default function DocumentTypesPage() {
   };
 
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Document Types"
         description="Manage document types used for employee records."

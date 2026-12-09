@@ -113,7 +113,7 @@ export default function MeEmployeePayslipsPage() {
   const rootPrimary = useRootPrimaryHex();
 
   return (
-    <div className="space-y-6 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Payslips & Tax Center"
         description="Inspect net pay split, month-over-month variances, statutory Form 16 certificates, or ask Payroll directly."

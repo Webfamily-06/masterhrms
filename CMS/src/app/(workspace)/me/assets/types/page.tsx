@@ -17,7 +17,7 @@ export default function MeAssetTypesPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Asset Categories & Equipment Types"
         description="Browse company equipment categories, default replacement cycles, and device provisioning standards."

@@ -47,6 +47,7 @@ import { formatSystemAmount } from "@/lib/currency";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface Supplier {
   id: string;
   name: string;
@@ -191,24 +192,14 @@ export default function SuppliersPage() {
   }, [suppliers]);
 
   return (
-    <div className="w-full min-w-0 p-4 lg:p-6 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-950 dark:text-gray-50">
-            Suppliers & Vendors Master Directory
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Maintain supplier contacts, GSTIN tax compliance, and track lifetime procurement volumes.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Suppliers & Vendors Master Directory" description="Maintain supplier contacts, GSTIN tax compliance, and track lifetime procurement volumes." actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button onClick={handleOpenCreate} className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm">
             <Plus className="w-4 h-4" /> Add New Supplier
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

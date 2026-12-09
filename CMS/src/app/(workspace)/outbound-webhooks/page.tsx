@@ -39,6 +39,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface WebhookEndpointItem {
   id: string;
   url: string;
@@ -185,23 +186,11 @@ function OutboundWebhooksPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-full">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <BreadcrumbNav />
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black tracking-tight text-foreground">Outbound Webhooks</h1>
-            <Badge variant="outline" className="text-xs font-mono">
+      <PageHeader title="Outbound Webhooks" description="Real-time event streams with HMAC-SHA256 request signatures, bounded retries, and strict SSRF / DNS rebinding defenses." badge={<><Badge variant="outline" className="text-xs font-mono">
               E6 Messaging Engine
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground mt-1">
-            Real-time event streams with HMAC-SHA256 request signatures, bounded retries, and strict SSRF / DNS rebinding defenses.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+            </Badge></>} actions={<><div className="flex items-center gap-2 self-start sm:self-auto">
           <Button
             size="sm"
             variant="outline"
@@ -224,8 +213,7 @@ function OutboundWebhooksPage() {
           >
             <Plus className="size-4" /> Register Endpoint
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Tabs */}
       <div className="flex gap-2 border-b pb-2">

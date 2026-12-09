@@ -236,7 +236,7 @@ export default function HrAttendanceShiftsPage() {
   };
 
   return (
-    <div className="p-4 lg:p-6 w-full min-w-0 space-y-6 font-sans">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* HumaniZen Module 09 Page Header */}
       <HzPageHeader
         title="Shift Schedule & Templates"

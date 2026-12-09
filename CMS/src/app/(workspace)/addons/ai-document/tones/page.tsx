@@ -133,7 +133,7 @@ function AiDocTonesPage() {
 
   return (
     <PlanGuard moduleName="AI Document" requiredPlan="growth">
-      <div className="p-6 md:p-8 space-y-6 max-w-4xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <AiDocumentNavHeader activeTab="tones" />
 
         <Card>

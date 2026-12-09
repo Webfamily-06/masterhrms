@@ -57,6 +57,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 // ==========================================
 // Types
 // ==========================================
@@ -560,19 +561,9 @@ function ReturnsPage() {
   );
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-bold tracking-tight">
-            Returns & Credit/Debit Notes
-          </h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            Manage sales & purchase returns with automated inventory and GL posting
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Returns & Credit/Debit Notes" description="Manage sales & purchase returns with automated inventory and GL posting" actions={<><div className="flex items-center gap-2">
           <Button variant="outline" onClick={() => setCreatePurchaseOpen(true)} className="gap-2">
             <PackageX className="h-4 w-4" />
             Purchase Return
@@ -581,8 +572,7 @@ function ReturnsPage() {
             <Plus className="h-4 w-4" />
             Sales Return
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

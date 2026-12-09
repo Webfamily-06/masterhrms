@@ -52,6 +52,7 @@ import { toast } from "sonner";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface CurrencyItem {
   id: string;
   name: string;
@@ -230,26 +231,9 @@ function CurrenciesPage() {
   const behindCount = currencies.filter((c) => c.position === "Behind").length;
 
   return (
-    <div className="p-6 space-y-6 max-w-[1400px] mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Breadcrumb & Header ── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <Link to="/accounting" className="hover:text-primary transition-colors">Finance</Link>
-            <span>/</span>
-            <Link to="/settings" className="hover:text-primary transition-colors">Settings</Link>
-            <span>/</span>
-            <span className="text-foreground font-medium">Currencies</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Currencies & FX Exchange
-          </h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Manage international currency symbols, formatting positions, and default financial presentation.
-          </p>
-        </div>
-
-        <Button
+      <PageHeader title="Currencies & FX Exchange" description="Manage international currency symbols, formatting positions, and default financial presentation." actions={<><Button
           size="sm"
           onClick={() => {
             resetForm();
@@ -259,8 +243,7 @@ function CurrenciesPage() {
         >
           <Plus className="h-4 w-4" />
           Add New Currency
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* ── KPI Metric Cards ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

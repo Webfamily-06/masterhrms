@@ -235,7 +235,7 @@ function ExpensesReportPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Expense Report"
         description="Monitor staff expense claims, approval lifecycles, and reimbursement statuses."

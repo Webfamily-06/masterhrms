@@ -34,6 +34,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 type ConnectedAccount = {
   id: string;
   email: string;
@@ -186,12 +187,8 @@ function GoogleWorkspacePage() {
       moduleName="Google Workspace SSO & Drive"
       addonKey="google-workspace-integration"
     >
-      <div className="space-y-5">
-        <div className="flex items-center justify-between border-b pb-4">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-2xl font-black tracking-tight flex items-center gap-2">
-              <svg className="size-6" viewBox="0 0 24 24">
+      <div className="w-full min-w-0 space-y-5 page-enter">
+        <PageHeader title={<><svg className="size-6" viewBox="0 0 24 24">
                 <path
                   fill="#4285F4"
                   d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -209,14 +206,7 @@ function GoogleWorkspacePage() {
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
                 />
               </svg>
-              Google Workspace SSO & Drive
-            </h1>
-            <p className="text-sm text-muted-foreground mt-0.5">
-              Configure Google OAuth, manage connected accounts, and browse Drive files.
-            </p>
-          </div>
-          <Badge className="bg-blue-600 text-white font-mono text-xs">Auth & Storage</Badge>
-        </div>
+              Google Workspace SSO & Drive</>} description="Configure Google OAuth, manage connected accounts, and browse Drive files." actions={<><Badge className="bg-blue-600 text-white font-mono text-xs">Auth & Storage</Badge></>} />
 
         <Tabs defaultValue="config">
           <TabsList className="flex-wrap">

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function StockTransferPage() {
   const [search, setSearch] = useState('');
 
@@ -48,15 +49,10 @@ export default function StockTransferPage() {
   }, [transfers, search]);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Inter-Warehouse Stock Transfers</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Log stock transit, facility relocations, and receipt acknowledgments.</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Inter-Warehouse Stock Transfers" description="Log stock transit, facility relocations, and receipt acknowledgments." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
             <Printer className="w-4 h-4" /> Print
           </Button>
@@ -65,8 +61,7 @@ export default function StockTransferPage() {
               <ArrowLeftRight className="w-4 h-4" /> Initiate Transfer
             </Button>
           </Link>
-        </div>
-      </div>
+        </div></>} />
 
       <Card className="border-border">
         <div className="p-4 border-b border-border">

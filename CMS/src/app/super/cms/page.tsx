@@ -67,6 +67,7 @@ import {
 import { BlogManagerStudio } from "@/components/cms/blog-manager-studio";
 import { GuideManagerStudio } from "@/components/cms/guide-manager-studio";
 
+import { PageHeader } from "@/components/ui/page-header";
 export type CmsPage = {
   id: string;
   slug: string;
@@ -251,24 +252,13 @@ function CmsStudio() {
   const coreCount = pages.filter((p) => getCategoryForSlug(p.slug) === "core").length;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
 
       {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-bold tracking-tight">CMS Content Studio & Page Manager</h1>
-            <Badge variant="secondary" className="gap-1 text-xs">
+      <PageHeader title="CMS Content Studio & Page Manager" description="Authoritative dynamic page manager for core marketing routes, blogs, solutions, and custom CMS pages." badge={<><Badge variant="secondary" className="gap-1 text-xs">
               <Sparkles className="size-3 text-primary" /> Visual & HTML Editor
-            </Badge>
-          </div>
-          <p className="text-muted-foreground text-sm mt-1">
-            Authoritative dynamic page manager for core marketing routes, blogs, solutions, and custom CMS pages.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+            </Badge></>} actions={<><div className="flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -285,8 +275,7 @@ function CmsStudio() {
           >
             <Plus className="size-4" /> Create New Page
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Studio Navigation Tabs */}
       <div className="flex items-center gap-2 border-b border-border/60 pb-3 flex-wrap">
@@ -879,7 +868,7 @@ function FaqManagerStudio() {
   }, [faqs, search]);
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       {/* Top action bar */}
       <Card className="p-4 border-border/60 shadow-xs bg-muted/10">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1246,7 +1235,7 @@ function TestimonialsManagerStudio() {
   }, [testimonials, search]);
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       {/* Top action bar */}
       <Card className="p-4 border-border/60 shadow-xs bg-muted/10">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

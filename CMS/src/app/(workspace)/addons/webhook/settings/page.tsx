@@ -99,7 +99,7 @@ function WebhookSettingsPage() {
 
   return (
     <PlanGuard moduleName="Outbound Webhooks" addonKey="outbound-webhooks" requiredPlan="starter">
-      <div className="p-6 md:p-8 space-y-6 max-w-5xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <WebhookNavHeader activeTab="settings" />
 
       <form onSubmit={handleSave} className="space-y-6">

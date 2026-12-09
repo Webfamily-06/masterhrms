@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function AssetRegisterPage() {
   const { data: assets = [], isLoading } = useQuery<any[]>({
     queryKey: ['asset-register-list'],
@@ -32,15 +33,10 @@ export default function AssetRegisterPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Fixed Asset Master Register</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Comprehensive registry of capital equipment, serial identifiers, and warranty records.</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Fixed Asset Master Register" description="Comprehensive registry of capital equipment, serial identifiers, and warranty records." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
             <Printer className="w-4 h-4" /> Print Register
           </Button>
@@ -49,8 +45,7 @@ export default function AssetRegisterPage() {
               <Plus className="w-4 h-4" /> Add Asset
             </Button>
           </Link>
-        </div>
-      </div>
+        </div></>} />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

@@ -127,7 +127,7 @@ export function SplitMasterCrud({ config }: { config: SplitMasterConfig }) {
   };
 
   return (
-    <div className="p-4 lg:p-6 space-y-5 w-full">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
       <div>
         <h1 className="text-xl font-bold tracking-tight text-foreground">{config.pageTitle}</h1>
@@ -387,7 +387,7 @@ export function SplitMasterCrud({ config }: { config: SplitMasterConfig }) {
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-xl border border-border bg-card shadow-lg p-5 space-y-4">
             <div className="flex items-start gap-3">
               <div className="h-9 w-9 rounded-full bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">

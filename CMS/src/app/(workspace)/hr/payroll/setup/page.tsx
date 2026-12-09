@@ -66,7 +66,7 @@ export default function HrPayrollSetupPage() {
   });
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Payroll & Statutory Setup"
         description="Consolidated configuration for statutory policy packs, state professional tax rules, pay cycles, and disbursement banking."

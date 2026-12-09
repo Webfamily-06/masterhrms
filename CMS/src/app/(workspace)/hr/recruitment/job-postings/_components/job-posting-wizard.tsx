@@ -413,7 +413,7 @@ export function JobPostingWizard({ mode, jobId }: JobPostingWizardProps) {
 
   if (mode === "edit" && isLoadingJob) {
     return (
-      <div className="p-4 lg:p-6 w-full space-y-5">
+      <div className="w-full min-w-0 space-y-5 page-enter">
         <div className="h-10 w-64 rounded bg-muted animate-pulse" />
         <div className="h-96 rounded-xl border border-border bg-card animate-pulse" />
       </div>
@@ -421,7 +421,7 @@ export function JobPostingWizard({ mode, jobId }: JobPostingWizardProps) {
   }
 
   return (
-    <div className="p-4 lg:p-6 w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>

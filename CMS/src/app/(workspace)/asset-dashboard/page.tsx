@@ -280,7 +280,7 @@ export default function AssetDashboardPage() {
   const maxAxisVal = Math.max(summary.totalPurchaseValue, 10000);
 
   return (
-    <div className="dashboard-scope w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5">
+    <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
       {/* Breadcrumb & Header Actions */}
       <div className="d-md-flex d-block align-items-center justify-content-between page-breadcrumb mb-3">
         <div className="my-auto mb-2">

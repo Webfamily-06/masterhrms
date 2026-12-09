@@ -99,7 +99,7 @@ export default function ScheduleEmployeeReviewPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Schedule Employee Review"
         description="Schedule a new performance review for an employee."

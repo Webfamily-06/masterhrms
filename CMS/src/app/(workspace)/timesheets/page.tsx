@@ -51,6 +51,7 @@ import {
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export interface TimesheetEntry {
   id: string;
   employeeId: string;
@@ -278,26 +279,9 @@ function TimesheetsPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-full pb-12 animate-in fade-in duration-200">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Breadcrumb & Top Bar ────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight"> Timesheets
-          </h1>
-          <nav className="flex items-center gap-1.5 text-xs text-muted-foreground mt-1">
-            <Link to="/hr/dashboard" className="hover:text-foreground transition-colors">
-              Dashboard
-            </Link>
-            <ChevronRight className="size-3 text-muted-foreground/60" />
-            <Link to="/hr/attendance" className="hover:text-foreground transition-colors">
-              Attendance
-            </Link>
-            <ChevronRight className="size-3 text-muted-foreground/60" />
-            <span className="font-semibold text-foreground">Timesheets</span>
-          </nav>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="Timesheets" actions={<><div className="flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -314,8 +298,7 @@ function TimesheetsPage() {
           >
             <Plus className="size-4" /> Add Today’s Work
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ── KPI Cards ───────────────────────────────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

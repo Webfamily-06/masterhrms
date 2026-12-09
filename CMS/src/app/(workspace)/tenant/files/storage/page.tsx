@@ -308,7 +308,7 @@ export default function TenantStorageAdministrationPage() {
   const categoryChartSeries = summary?.categories?.map((c: any) => c.bytes) || [];
 
   return (
-    <div className="p-6 space-y-6 max-w-[1500px] mx-auto min-h-screen text-foreground">
+    <div className="w-full min-w-0 space-y-6 text-foreground page-enter">
       {/* ── Top Header Ribbon ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/60 pb-5">
         <div className="flex items-center gap-3">

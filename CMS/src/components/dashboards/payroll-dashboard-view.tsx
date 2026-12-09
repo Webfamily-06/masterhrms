@@ -266,7 +266,7 @@ export function PayrollDashboardView() {
   };
 
   return (
-    <div className="dashboard-scope w-full">
+    <div className="dashboard-scope w-full min-w-0 page-enter">
       {/* Breadcrumb */}
       <div className="d-md-flex d-block align-items-center justify-content-between page-breadcrumb mb-3">
         <div className="my-auto mb-2">

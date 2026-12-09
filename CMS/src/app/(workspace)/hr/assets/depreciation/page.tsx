@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface AssetTypeOption {
   id: string;
   name: string;
@@ -207,19 +208,9 @@ export default function HrAssetDepreciationReportPage() {
     Boolean(appliedFilters.dateTo);
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header Row */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">
-            Asset Depreciation Report
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            View depreciation schedules and current value of assets.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 print:hidden">
+      <PageHeader title="Asset Depreciation Report" description="View depreciation schedules and current value of assets." actions={<><div className="flex flex-wrap items-center gap-2 print:hidden">
           <Link href="/hr/assets">
             <Button variant="outline" size="sm" className="h-9 gap-1.5">
               <i className="ph ph-list-bullets text-base" />
@@ -250,8 +241,7 @@ export default function HrAssetDepreciationReportPage() {
             <i className="ph ph-download-simple text-base" />
             <span>Export CSV</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Main White Container Card */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs p-4 lg:p-5 space-y-5">

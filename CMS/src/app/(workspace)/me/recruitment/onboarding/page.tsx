@@ -49,7 +49,7 @@ export default function MeOnboardingPage() {
   });
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Onboarding & Buddy Responsibilities"
         description="Assigned pre-boarding checklist actions for incoming new team members."

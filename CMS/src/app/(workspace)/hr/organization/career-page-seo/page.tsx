@@ -133,7 +133,7 @@ export default function CareerPageSeoPage() {
     : `${previewHost}/careers`;
 
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Career Page SEO"
         description="Configure SEO settings and meta tags for your public career portal."

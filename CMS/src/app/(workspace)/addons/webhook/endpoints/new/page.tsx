@@ -119,7 +119,7 @@ function CreateWebhookEndpointPage() {
 
   return (
     <PlanGuard moduleName="Outbound Webhooks" requiredPlan="starter">
-      <div className="space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <WebhookNavHeader activeTab="endpoints" />
 
         <div className="flex items-center gap-3">

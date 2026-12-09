@@ -12,6 +12,7 @@ import { initFlatpickr } from "@/lib/init-dashboard";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Chart = lazy(() => import("react-apexcharts"));
 
 export default function SalesDashboardPage() {
@@ -167,15 +168,10 @@ export default function SalesDashboardPage() {
   /* Role access bypass for UI preview */
 
   return (
-    <div className="dashboard-scope w-full min-w-0 flex-1">
-      <div className="p-3 lg:py-6 lg:px-0">
+    <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
+      <div className="w-full min-w-0">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3 lg:mb-6">
-          <div>
-            <BreadcrumbNav />
-            <h1 className="text-gray-900 dark:text-gray-100 text-xl font-bold mb-0">Sales Dashboard</h1>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
+        <PageHeader title="Sales Dashboard" actions={<><div className="flex items-center gap-2 flex-wrap">
             {/* Avatars */}
             <div className="flex items-center -space-x-2 me-1">
               <img src="/assets/img/avatar/avatar-03.jpg" className="size-7 rounded-full border-2 border-white" alt="user" />
@@ -237,8 +233,7 @@ export default function SalesDashboardPage() {
             >
               CRM Pipeline
             </Link>
-          </div>
-        </div>
+          </div></>} />
 
         {/* Row 1: Revenue Trends + Sales by Region */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 mb-3">

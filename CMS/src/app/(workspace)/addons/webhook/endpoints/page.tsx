@@ -40,6 +40,7 @@ import { PlanGuard } from "@/components/plan-guard";
 import { toast } from "sonner";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
+import { PageHeader } from "@/components/ui/page-header";
 const Route = createFileRoute("/_authenticated/_app/addons/webhook/endpoints/")({
   component: WebhookEndpointsPage,
   head: () => ({ meta: [{ title: "Webhook Endpoints — Master ERP" }] }),
@@ -47,18 +48,7 @@ const Route = createFileRoute("/_authenticated/_app/addons/webhook/endpoints/")(
 
 function WebhookNavHeader({ activeTab }: { activeTab: "endpoints" | "events" | "logs" | "settings" }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-      <div>
-        <BreadcrumbNav />
-        <h1 className="text-2xl font-black tracking-tight"> Webhook Engine
-        </h1>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          Event-driven HTTP callback system with HMAC-SHA256 signatures, SSRF protection & bounded retries.
-        </p>
-      </div>
-
-      {/* Segmented Control Links (Separate routes, not tabs) */}
-      <div className="inline-flex items-center p-1 bg-muted/60 rounded-xl border border-border/50 text-xs font-semibold gap-1">
+    <PageHeader title="Webhook Engine" description="Event-driven HTTP callback system with HMAC-SHA256 signatures, SSRF protection & bounded retries." actions={<><div className="inline-flex items-center p-1 bg-muted/60 rounded-xl border border-border/50 text-xs font-semibold gap-1">
         <Link
           to="/addons/webhook/endpoints"
           className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
@@ -99,8 +89,7 @@ function WebhookNavHeader({ activeTab }: { activeTab: "endpoints" | "events" | "
         >
           <Settings className="size-3.5" /> Settings
         </Link>
-      </div>
-    </div>
+      </div></>} />
   );
 }
 
@@ -172,7 +161,7 @@ function WebhookEndpointsPage() {
 
   return (
     <PlanGuard moduleName="Outbound Webhooks" addonKey="outbound-webhooks" requiredPlan="starter">
-      <div className="space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <WebhookNavHeader activeTab="endpoints" />
 
         {/* Filter Bar & Create Button */}

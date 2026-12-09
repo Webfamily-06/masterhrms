@@ -262,7 +262,7 @@ export default function SuperAnalyticsPage() {
     : [];
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Platform Telemetry & Usage Analytics"
         description="Live multi-tenant counts, storage capacity growth trends, runtime configuration readiness, and GA4 measurement settings."

@@ -62,6 +62,7 @@ import { cn } from "@/lib/utils";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 export type InvoiceLine = {
   id?: string;
   description: string;
@@ -299,7 +300,7 @@ function InvoiceDetailPage() {
 
   if (error || !invoice) {
     return (
-      <div className="p-6 max-w-3xl mx-auto">
+      <div className="w-full min-w-0 page-enter">
         <div className="mb-4">
           <Link
             to="/invoices"
@@ -336,28 +337,13 @@ function InvoiceDetailPage() {
   const isPaid = statusKey === "paid" || remainingBalance <= 0;
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* ===== TOP NAVIGATION & ACTION BAR (HIDDEN IN PRINT) ===== */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 print:hidden">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <Link to="/invoices" className="hover:text-primary transition-colors flex items-center gap-1">
-              <ArrowLeft className="size-3.5" /> Invoices
-            </Link>
-            <span>/</span>
-            <span className="font-mono text-foreground">{invoiceNo}</span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            Invoice <span className="font-mono text-primary">#{invoiceNo}</span>
+      <PageHeader title={<>Invoice <span className="font-mono text-primary">#{invoiceNo}</span>
             <Badge className={cn("text-xs font-semibold px-2 py-0.5 border-0", badgeInfo.className)}>
               {badgeInfo.label}
-            </Badge>
-          </h1>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex items-center flex-wrap gap-2">
+            </Badge></>} actions={<><div className="flex items-center flex-wrap gap-2">
           {!isPaid && (
             <Button
               size="sm"
@@ -393,8 +379,7 @@ function InvoiceDetailPage() {
               Back to List
             </Button>
           </Link>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ===== PRINTABLE INVOICE SHEET (MATCHING ui-2/invoice-details.html) ===== */}
       <Card

@@ -161,7 +161,7 @@ export default function HrManagerChangesPage() {
   const completedCount = overview?.counts?.completed ?? 0;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Reporting Manager Change Requests"
         description="Review, validate circular hierarchy constraints, approve reporting manager transitions, and track career movement."

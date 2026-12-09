@@ -65,6 +65,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const CATEGORY_COLORS: Record<string, { bg: string; text: string; border: string }> = {
   "Employment Contract": { bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30" },
   "NDA & IP Agreement": { bg: "bg-purple-500/10", text: "text-purple-600 dark:text-purple-400", border: "border-purple-500/30" },
@@ -353,19 +354,9 @@ function DocumentsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-full pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-black tracking-tight"> Document Vault & Digital E-Signatures
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Cryptographic document storage, employment agreements, NDAs, company policies, legal e-Signatures, and official HR letter requests.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Document Vault & Digital E-Signatures" description="Cryptographic document storage, employment agreements, NDAs, company policies, legal e-Signatures, and official HR letter requests." actions={<><div className="flex items-center gap-2 flex-wrap">
           {activeTab === "vault" ? (
             <Button
               size="sm"
@@ -391,8 +382,7 @@ function DocumentsPage() {
               <span>Request Official Letter</span>
             </Button>
           )}
-        </div>
-      </div>
+        </div></>} />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList className="bg-muted/60 p-1 border">

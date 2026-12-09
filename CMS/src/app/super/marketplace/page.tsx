@@ -751,7 +751,7 @@ function MarketplaceAdmin() {
   }
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Add-on Marketplace Catalog"
         description="Super Admin platform catalog for managing add-on modules, category taxonomy, availability toggles, and SemVer release history."

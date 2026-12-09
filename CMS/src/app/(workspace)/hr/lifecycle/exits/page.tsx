@@ -79,7 +79,7 @@ export default function HrExitsPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Exit Clearances & Multi-Department Offboarding"
         description="Verify department sign-offs (IT, Finance, Admin, HR), collect company assets, and complete final termination."

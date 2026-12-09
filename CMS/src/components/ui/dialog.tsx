@@ -5,6 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { OverlayScope } from "@/components/ui/overlay-scope";
 
 const Dialog = DialogPrimitive.Root;
 
@@ -37,13 +38,20 @@ const DialogContent = React.forwardRef<
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
+      data-slot="dialog-drawer"
       className={cn(
-        "fixed left-[50%] top-[50%] z-[10000] grid w-[calc(100vw-1.5rem)] max-w-lg max-h-[90dvh] overflow-y-auto translate-x-[-50%] translate-y-[-50%] gap-4 border border-border/80 bg-background p-4 sm:p-6 shadow-xl duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 rounded-2xl font-sans",
+        // Master HRMS popup standard: every dialog is a right-side drawer that slides in right -> left.
+        "fixed z-[10000] grid content-start gap-4 bg-background p-4 sm:p-6 shadow-2xl font-sans overflow-y-auto overscroll-contain w-full max-w-lg sm:min-w-[26rem]",
         className,
+        // Drawer geometry is applied AFTER caller classes so legacy centered-modal classes
+        // (max-h-[90vh], rounded-2xl, ...) cannot break it. Callers still control width via max-w-*.
+        "inset-y-0 right-0 left-auto top-0 bottom-0 h-dvh max-h-dvh translate-x-0 translate-y-0 border-0 border-l border-border/80 rounded-none sm:rounded-l-2xl",
+        "duration-300 ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+        "max-sm:min-w-0 max-sm:max-w-full",
       )}
       {...props}
     >
-      {children}
+      <OverlayScope>{children}</OverlayScope>
       <DialogPrimitive.Close className="absolute right-3 top-3 sm:right-4 sm:top-4 rounded-lg p-2 min-h-[40px] min-w-[40px] flex items-center justify-center opacity-70 ring-offset-background cursor-pointer transition-all hover:opacity-100 hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>

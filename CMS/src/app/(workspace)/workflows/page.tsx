@@ -955,7 +955,7 @@ function WorkflowsPage() {
 
   return (
     <PlanGuard moduleName="Automation Workflows" requiredPlan="free">
-      <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <PageHeader
           title="Workflow Automation & Visual DAG Studio"
           description="Orchestrate cycle-safe branching DAG workflows, test payloads in the dry-run simulator, connect Vault-encrypted iPaaS webhooks, and maintain legacy automation rules."

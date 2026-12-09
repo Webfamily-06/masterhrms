@@ -98,6 +98,7 @@ import { toast } from "sonner";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const STATUS_CONFIG: Record<string, { label: string; className: string }> = {
   active: {
     label: "ACTIVE",
@@ -902,7 +903,7 @@ function Employees() {
   // =========================================================================
   if (selectedEmployeeId && activeEmployee) {
     return (
-      <div className="space-y-6 max-w-full pb-12 animate-in fade-in duration-200">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         {/* Breadcrumb Top Bar (matching ui-2/employee-details.html) */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
           <div className="flex items-center gap-2">
@@ -2489,17 +2490,9 @@ function Employees() {
   // VIEW: MAIN WORKFORCE DIRECTORY (Table & Grid Views)
   // =========================================================================
   return (
-    <div className="space-y-6 max-w-full">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight"> Workforce & Talent Hub
-          </h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Manage employee directories, 360° OKR performance appraisals, and company hardware assets.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Workforce & Talent Hub" description="Manage employee directories, 360° OKR performance appraisals, and company hardware assets." actions={<><div className="flex items-center gap-2">
           {activeTab === "directory" && (
             <>
               <Button variant="outline" size="sm" onClick={exportEmployeesCSV} className="gap-1.5 text-xs font-bold">
@@ -2532,8 +2525,7 @@ function Employees() {
               <Plus className="size-4" /> Allocate Device
             </Button>
           )}
-        </div>
-      </div>
+        </div></>} />
 
       {/* Main Tabs Navigation */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">

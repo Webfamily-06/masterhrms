@@ -640,7 +640,7 @@ export function TenantSystemSettingsConsole({
     );
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 space-y-5 font-sans">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title={
           mode === "hrm-setup"

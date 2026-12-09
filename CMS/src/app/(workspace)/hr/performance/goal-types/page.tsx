@@ -134,7 +134,7 @@ export default function HrPerformanceGoalTypesPage() {
   };
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Goal Types"
         description="Manage goal types used to categorize employee objectives."

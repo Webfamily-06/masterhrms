@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 const formatINR = (val: number) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -119,19 +120,9 @@ export default function ContractStaffingBillingPage() {
   const s = billing?.summary;
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">
-            Client Billing &amp; Tax Invoices
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Reconcile Billable CTC, EPF/EDLI/Admin charges, MMU Service Charges, and generate HSN 998517 GST Tax Invoices in INR.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Client Billing &amp; Tax Invoices" description="Reconcile Billable CTC, EPF/EDLI/Admin charges, MMU Service Charges, and generate HSN 998517 GST Tax Invoices in INR." actions={<><div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -151,8 +142,7 @@ export default function ContractStaffingBillingPage() {
             <i className="ph ph-file-pdf text-base" />
             <span>{downloadingPdf ? "Generating..." : "Download Tax Invoice PDF"}</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Payroll Run & Markup Selector */}
       <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs grid grid-cols-1 md:grid-cols-3 gap-3 items-end">

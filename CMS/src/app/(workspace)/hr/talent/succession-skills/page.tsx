@@ -183,7 +183,7 @@ export default function HrSuccessionSkillsPage() {
     : employees;
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Succession Planning & Skills Matrix"
         description="Track leadership bench strength across mission-critical roles, nominate Ready-Now successors, and close organization-wide competency gaps."

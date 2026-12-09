@@ -106,7 +106,7 @@ export default function MyDailyReportPage() {
   const todayReport = reportList.find((r) => r.date === format(new Date(), 'yyyy-MM-dd'));
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ─── PageHeader ──────────────────────────────────────────────────────── */}
       <PageHeader
         title="My Daily Work Report"

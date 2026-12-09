@@ -359,7 +359,7 @@ export function WorkspaceAdminSettings({ defaultTab = "roles" }: { defaultTab?: 
   }, [roles, searchQuery]);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Banner */}
       <div className="rounded-2xl p-6 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-slate-800 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>

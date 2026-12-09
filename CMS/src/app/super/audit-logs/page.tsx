@@ -330,7 +330,7 @@ export default function SuperAuditLogsPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Platform Audit Logs & Security Audit"
         description="Immutable Super Admin governance trail (survives tenant deletion) and live production environment security posture."

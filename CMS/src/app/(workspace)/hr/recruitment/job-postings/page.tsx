@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 function formatMoney(val: any): string {
   const num = Number(val);
   if (!Number.isFinite(num)) return "₹0.00";
@@ -115,16 +116,9 @@ export default function HrJobPostingsPage() {
   const todayIso = new Date().toISOString().slice(0, 10);
 
   return (
-    <div className="p-4 lg:p-6 space-y-5 w-full">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Job Postings</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage job postings and open positions in your organization.
-          </p>
-        </div>
-        {!isEmployeePortal && (
+      <PageHeader title="Job Postings" description="Manage job postings and open positions in your organization." actions={<>{!isEmployeePortal && (
           <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
             <Link
               href="/hr/recruitment/job-categories"
@@ -141,8 +135,7 @@ export default function HrJobPostingsPage() {
               Add Job Posting
             </Link>
           </div>
-        )}
-      </div>
+        )}</>} />
 
       {/* Search & Status Tabs Card */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
@@ -387,7 +380,7 @@ export default function HrJobPostingsPage() {
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40 p-0 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="w-full max-w-md rounded-xl border border-border bg-card shadow-lg p-5 space-y-4">
             <div className="flex items-start gap-3">
               <div className="h-9 w-9 rounded-full bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">

@@ -65,7 +65,7 @@ export default function HrAttendanceOvertimePage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Overtime Approvals"
         description="Verify employee overtime requests and generate verified source records for future payroll."

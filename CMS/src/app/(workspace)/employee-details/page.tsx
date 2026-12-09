@@ -260,7 +260,7 @@ function EmployeeDetailsPage() {
 
   if (!employee) {
     return (
-      <div className="space-y-6 max-w-full pb-12 animate-in fade-in duration-200">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <div className="flex items-center gap-3 border-b pb-4">
           <Button
             variant="ghost"
@@ -288,7 +288,7 @@ function EmployeeDetailsPage() {
   const fullName = `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || "Employee";
 
   return (
-    <div className="space-y-6 max-w-full pb-16 animate-in fade-in duration-200">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* ─── 1. TOP BREADCRUMB & ACTION BAR (MATCHING LARAVEL SHOW.TSX) ─── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">

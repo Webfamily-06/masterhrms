@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { StorageMigrationModal } from "@/components/files/storage-migration-modal";
+import { PageHeader } from "@/components/ui/page-header";
 
 export type TenantUsageRecord = {
   id: string;
@@ -589,54 +590,47 @@ export default function TenantUsageMetricsPage() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Breadcrumb & Action Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            Tenant Usage Metrics
-          </h2>
-          <nav className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 mt-1">
-            <span className="hover:text-primary transition-colors cursor-pointer">Super Admin</span>
-            <span>/</span>
-            <span className="font-medium text-slate-900 dark:text-slate-200">Fleet Storage & Resource Metrics</span>
-          </nav>
-        </div>
+    <div className="w-full min-w-0 space-y-6 page-enter">
+      <PageHeader
+        title="Tenant Usage Metrics"
+        description="Fleet Storage & Resource Metrics"
+        icon={<Database className="size-5" />}
+        actions={
+          <>
+            {/* Real-time Socket Indicator */}
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-card border border-border shadow-2xs">
+              <span className={`w-2 h-2 rounded-full ${socketConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
+              <span className="text-foreground">
+                {socketConnected ? "Live Fleet Sync" : "Reconnecting..."}
+              </span>
+              <span className="text-[10px] tabular-nums text-muted-foreground">
+                {lastSyncedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              </span>
+            </div>
 
-        <div className="flex items-center gap-2">
-          {/* Real-time Socket Indicator */}
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs">
-            <span className={`w-2 h-2 rounded-full ${socketConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
-            <span className="text-slate-700 dark:text-slate-300">
-              {socketConnected ? "Live Fleet Sync" : "Reconnecting..."}
-            </span>
-            <span className="text-[10px] tabular-nums text-slate-400">
-              {lastSyncedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-            </span>
-          </div>
+            {/* Export Button */}
+            <button
+              onClick={exportCSV}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-card border border-border rounded-lg hover:bg-muted transition-colors shadow-2xs text-foreground cursor-pointer"
+              title="Export filtered records as CSV"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>Export CSV</span>
+              <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+            </button>
 
-          {/* Export Button */}
-          <button
-            onClick={exportCSV}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shadow-2xs text-slate-800 dark:text-slate-100 cursor-pointer"
-            title="Export filtered records as CSV"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Export CSV</span>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
-          </button>
-
-          {/* Refresh Button */}
-          <button
-            onClick={() => refetch()}
-            disabled={isFetching}
-            className="p-2 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shadow-2xs cursor-pointer disabled:opacity-60"
-            title="Refresh Metrics from Database"
-          >
-            <RefreshCw className={`w-4 h-4 ${isFetching ? "animate-spin text-primary" : ""}`} />
-          </button>
-        </div>
-      </div>
+            {/* Refresh Button */}
+            <button
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="p-2 text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors shadow-2xs cursor-pointer disabled:opacity-60"
+              title="Refresh Metrics from Database"
+            >
+              <RefreshCw className={`w-4 h-4 ${isFetching ? "animate-spin text-primary" : ""}`} />
+            </button>
+          </>
+        }
+      />
 
       {/* ── FLEET STORAGE SUMMARY KPI CARDS ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
@@ -1770,7 +1764,7 @@ export default function TenantUsageMetricsPage() {
 
       {/* ─── UPGRADED TENANT INSPECTION MODAL / DRAWER (With Departments, Teams, Activity) ─── */}
       {selectedTenantId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-50 flex items-stretch justify-end p-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto flex flex-col">
             {/* Modal Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 sticky top-0 bg-white dark:bg-slate-900 z-10">

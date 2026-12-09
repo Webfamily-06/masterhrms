@@ -21,7 +21,7 @@ export default function MeAssetDepreciationsPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Asset Valuation & Depreciation"
         description="View estimated net book value, useful life, and straight-line depreciation amortization for equipment in your custody."

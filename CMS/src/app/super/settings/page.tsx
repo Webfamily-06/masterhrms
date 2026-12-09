@@ -1321,7 +1321,7 @@ function SuperSettingsAdmin() {
   });
 
   return (
-    <div className="w-full space-y-5 font-sans">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Top Red Marquee Announcement Banner */}
       <MaintenanceMarqueeBanner />
 

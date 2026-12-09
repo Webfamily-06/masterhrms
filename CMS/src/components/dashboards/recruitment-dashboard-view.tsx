@@ -325,7 +325,7 @@ export function RecruitmentDashboardView() {
   ];
 
   return (
-    <div className="dashboard-scope w-full">
+    <div className="dashboard-scope w-full min-w-0 page-enter">
       <div className="content">
         {/* Breadcrumb & Top Bar */}
         <div className="d-md-flex d-block align-items-center justify-content-between page-breadcrumb mb-3">

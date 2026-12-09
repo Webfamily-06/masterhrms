@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface EmployeeOption {
   id: string;
   firstName: string;
@@ -216,22 +217,14 @@ export default function HrAssetDetailsPage() {
       : "bg-rose-500/10 text-rose-700 border-rose-500/20";
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Asset Details</h1>
-          <p className="text-sm text-muted-foreground">
-            Full specs, current assignment, maintenance logs, and financial depreciation.
-          </p>
-        </div>
-        <Link href="/hr/assets">
+      <PageHeader title="Asset Details" description="Full specs, current assignment, maintenance logs, and financial depreciation." actions={<><Link href="/hr/assets">
           <Button variant="outline" size="sm" className="h-9 gap-1.5">
             <i className="ph ph-arrow-left text-base" />
             <span>Back</span>
           </Button>
-        </Link>
-      </div>
+        </Link></>} />
 
       {/* Hero Asset Specs Card */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs p-5">

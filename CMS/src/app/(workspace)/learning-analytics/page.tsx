@@ -11,6 +11,7 @@ const Chart = lazy(() => import("react-apexcharts"));
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function LearningAnalyticsPage() {
   const [isMounted, setIsMounted] = useState(false);
   const [employeeYear, setEmployeeYear] = useState("2026");
@@ -99,19 +100,9 @@ export default function LearningAnalyticsPage() {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       {/* ── Page Header / Breadcrumb (Master HRMS Standard) ── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-1 border-b border-border-color">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-0.5">Learning Analytics</h1>
-          <div className="flex items-center gap-1.5 text-xs text-default">
-            <Link to="/hrm-dashboard" className="hover:text-primary">Dashboard</Link>
-            <i className="ph ph-caret-right text-[10px]"></i>
-            <span className="text-gray-900 dark:text-gray-100 font-medium">Training &amp; Certifications</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="Learning Analytics" actions={<><div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => toast.success("Exporting report as PDF...")}
@@ -120,8 +111,7 @@ export default function LearningAnalyticsPage() {
             <i className="ph-duotone ph-file-arrow-down text-sm"></i>
             <span>Export PDF</span>
           </button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ── Top Metric Cards ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

@@ -219,7 +219,7 @@ export default function HrCompensationPlanningPage() {
 
   if (addonLocked) {
     return (
-      <div className="w-full space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <PageHeader
           title="Enterprise Compensation & Increment Planning"
           description="Multi-layer department budgets, Rating × Compa-Ratio merit matrix, guardrails, and automatic payroll arrears."
@@ -247,7 +247,7 @@ export default function HrCompensationPlanningPage() {
   }
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Enterprise Compensation & Increment Workbench"
         description="Manage department merit budgets, Rating × Compa-Ratio guidelines, approval guardrails, revision letters, and automatic retroactive payroll arrears."

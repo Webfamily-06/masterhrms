@@ -574,7 +574,7 @@ function SuperAdminPlansPage() {
   });
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Subscription Plans"
         description="Configure Standard and Custom SaaS pricing, per-user billing models, 3-day trials, default signup assignment, and authoritative server-side pricing simulation."

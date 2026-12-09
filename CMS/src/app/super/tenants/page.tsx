@@ -898,7 +898,7 @@ function CompaniesManagementPage() {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Companies & Tenant Governance"
         description="Provision workspaces, manage subscription policies, storage quotas, add-on entitlements, slug history, and GDPR offboarding lifecycles."

@@ -317,7 +317,7 @@ export default function TenantMailTemplatesPage() {
   }
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Mail Templates"
         description="Manage and customize organization-wide HTML email templates for HR workflows, Calendar, Tasks, Invoices, and Payroll."

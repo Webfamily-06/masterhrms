@@ -72,7 +72,7 @@ export default function MeInterviewsPage() {
   });
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="My Interview Panels & Evaluations"
         description="Candidate interviews where you are assigned as an interviewer. Access meeting links and submit structured evaluations."

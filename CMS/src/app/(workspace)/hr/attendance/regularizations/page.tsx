@@ -45,6 +45,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { format } from "date-fns";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface RegularizationItem {
   id: string;
   employeeId: string;
@@ -308,23 +309,15 @@ export default function HrAttendanceRegularizationsPage() {
   };
 
   return (
-    <div className="w-full space-y-5 font-sans">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* ── Page Header (Matches Screenshot 5) ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Attendance Regularizations</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Review and manage attendance regularization requests.
-          </p>
-        </div>
-        <Button
+      <PageHeader title="Attendance Regularizations" description="Review and manage attendance regularization requests." actions={<><Button
           onClick={openAddModal}
           className="h-9 px-4 gap-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
         >
           <Plus className="h-4 w-4" />
           Add Request
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* ── 4 KPI Summary Cards (Matches Screenshot 5) ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

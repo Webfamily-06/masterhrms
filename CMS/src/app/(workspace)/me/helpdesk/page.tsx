@@ -70,6 +70,7 @@ import { cn } from "@/lib/utils";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const PRIORITY_CONFIG: Record<string, { bg: string; text: string; border: string; icon: any }> = {
   urgent: { bg: "bg-rose-500/10", text: "text-rose-600 dark:text-rose-400", border: "border-rose-500/30", icon: Flame },
   high: { bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", border: "border-amber-500/30", icon: AlertCircle },
@@ -316,19 +317,10 @@ function HelpdeskPage() {
   }
 
   return (
-    <div className="w-full space-y-6 pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Internal Helpdesk & Employee Support
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Internal organization support ticketing for IT hardware, payroll queries, leave policies, and facility issues with SLA tracking.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Internal Helpdesk & Employee Support" description="Internal organization support ticketing for IT hardware, payroll queries, leave policies, and facility issues with SLA tracking." actions={<><div className="flex items-center gap-2 flex-wrap">
           {activeTab === "tickets" && (
             <Button
               size="sm"
@@ -364,8 +356,7 @@ function HelpdeskPage() {
               <span>Add SLA Policy</span>
             </Button>
           )}
-        </div>
-      </div>
+        </div></>} />
 
       {/* Main Tabs Navigation */}
       <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="space-y-6">

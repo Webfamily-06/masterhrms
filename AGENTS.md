@@ -16,9 +16,9 @@ The UI architecture, design tokens, component library, and layout structures est
 ## 2. Core Architectural & Component Standards
 
 ### A. Typography & Page Layout Containers
-- **Root Page Wrapper**: Every workspace page under `CMS/src/app/(workspace)/...` MUST be structured inside:
+- **Root Page Wrapper (full-width, no side gutters)**: the shell (`.page-wrapper .content`) already supplies the only page padding. Page roots MUST NOT add `container`, `mx-auto`, `max-w-*`, or `p-*`/`px-*`/`py-*` of their own. Use `page-enter` for the standard smooth entrance animation (respects `prefers-reduced-motion`). Every workspace page under `CMS/src/app/(workspace)/...` MUST be structured inside:
   ```tsx
-  <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+  <div className="w-full min-w-0 space-y-6 page-enter">
     <PageHeader
       title="Page Title"
       description="Brief descriptive subtitle explaining module capabilities."

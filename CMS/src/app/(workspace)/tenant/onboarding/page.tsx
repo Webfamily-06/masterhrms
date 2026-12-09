@@ -317,7 +317,7 @@ export default function TenantOnboardingWizardPage() {
   const adminName = profile?.full_name?.trim()?.split(/\s+/)[0] || "Admin";
 
   return (
-    <HzPageShell className="pb-12">
+    <HzPageShell>
       <HzPageHeader
         title="Workspace Onboarding"
         description="Guided 4-step setup wizard to configure your company profile, departments, working policies, and initial team."

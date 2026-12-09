@@ -25,6 +25,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function ExternalConnectorsPage() {
   const [connections, setConnections] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -147,19 +148,9 @@ export default function ExternalConnectorsPage() {
   };
 
   return (
-    <div className="flex-1 flex flex-col w-full min-w-0 gap-6">
+    <div className="w-full min-w-0 flex flex-col gap-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            External Cloud Storage Connectors
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Seamlessly bridge Google Drive, OneDrive, and Dropbox files into MASTERHRMS with zero byte duplication.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title="External Cloud Storage Connectors" description="Seamlessly bridge Google Drive, OneDrive, and Dropbox files into MASTERHRMS with zero byte duplication." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={loadConnections} disabled={loading} className="gap-1.5">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -168,8 +159,7 @@ export default function ExternalConnectorsPage() {
             <Plus className="w-3.5 h-3.5" />
             Add Connector
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Connectors Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

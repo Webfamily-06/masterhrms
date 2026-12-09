@@ -68,6 +68,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 const STATUS_CONFIG: Record<string, { bg: string; text: string; border: string; label: string }> = {
   serving_notice: { bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", border: "border-amber-500/30", label: "Serving Notice" },
   clearance_pending: { bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30", label: "Clearance In Progress" },
@@ -245,19 +246,9 @@ function OffboardingPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-full pb-12">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <BreadcrumbNav />
-          <h1 className="text-2xl font-black tracking-tight"> Offboarding & Employee Exit Management
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage multi-department clearance (IT, Finance, HR, Admin), asset recoveries, exit interviews, and Full & Final (FnF) settlements.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Offboarding & Employee Exit Management" description="Manage multi-department clearance (IT, Finance, HR, Admin), asset recoveries, exit interviews, and Full & Final (FnF) settlements." actions={<><div className="flex items-center gap-2 flex-wrap">
           <Button
             size="sm"
             onClick={() => {
@@ -269,8 +260,7 @@ function OffboardingPage() {
             <Plus className="size-3.5" />
             <span>Initiate Employee Exit</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* Metrics Banner */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

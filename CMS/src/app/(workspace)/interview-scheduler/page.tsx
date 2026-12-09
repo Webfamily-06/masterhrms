@@ -22,6 +22,7 @@ import {
   Users,
 } from 'lucide-react';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function InterviewSchedulerPage() {
   const { data: candidates = [], isLoading } = useQuery<any[]>({
     queryKey: ['scheduled-interviews'],
@@ -33,18 +34,12 @@ export default function InterviewSchedulerPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Interview Scheduler</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Coordinate candidate video evaluations, panel interviews, and feedback scores.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+      <PageHeader title="Interview Scheduler" description="Coordinate candidate video evaluations, panel interviews, and feedback scores." actions={<><Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="w-4 h-4" /> Print Daily Schedule
-        </Button>
-      </div>
+        </Button></>} />
 
       <Card className="border-border">
         <div className="overflow-x-auto">

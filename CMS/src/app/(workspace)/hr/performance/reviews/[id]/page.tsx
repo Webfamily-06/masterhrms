@@ -77,7 +77,7 @@ export default function PerformanceReviewDetailsPage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 page-enter">
         <div className="bg-card border border-border/80 rounded-xl p-10 text-center text-sm text-muted-foreground">
           Loading review details...
         </div>
@@ -87,7 +87,7 @@ export default function PerformanceReviewDetailsPage() {
 
   if (!review) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <Button variant="outline" onClick={() => router.push("/hr/performance/reviews")}>
           <ArrowLeft className="h-4 w-4 mr-1.5" /> Back
         </Button>
@@ -106,7 +106,7 @@ export default function PerformanceReviewDetailsPage() {
     : "—";
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Review Details"
         description="View the full results and feedback for this performance review."

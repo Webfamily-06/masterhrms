@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface AssetTypeItem {
   id: string;
   name: string;
@@ -144,14 +145,9 @@ export default function HrAssetTypesPage() {
   const isSaving = createMutation.isPending || updateMutation.isPending;
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Page Header */}
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-bold tracking-tight text-foreground">Asset Types</h1>
-        <p className="text-sm text-muted-foreground">
-          Categorize assets by type for better organization.
-        </p>
-      </div>
+      <PageHeader title="Asset Types" description="Categorize assets by type for better organization." />
 
       {/* Main 2-Column Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

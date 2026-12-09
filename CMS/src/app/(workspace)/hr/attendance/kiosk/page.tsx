@@ -244,7 +244,7 @@ export default function ShopFloorKioskModePage() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
         title="Shop-Floor Shared Kiosk Mode"
         description="Shared tablet check-in/out station for factory gates, plants, and multi-shift sites with live selfie capture and offline buffer sync."

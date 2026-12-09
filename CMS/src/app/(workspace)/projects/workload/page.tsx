@@ -82,7 +82,7 @@ export default function ProjectWorkloadPage() {
   }, [allMembers, selectedDept, selectedCapacityStatus, searchEmployee]);
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Team Workload & HRMS Capacity Planner"
         description="Live weekly utilization combining assigned project hours, logged timesheets, approved HRMS leaves, and company holidays."

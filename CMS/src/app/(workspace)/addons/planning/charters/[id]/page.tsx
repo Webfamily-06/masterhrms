@@ -189,7 +189,7 @@ export default function CharterDetailPage() {
 
   if (loading) {
     return (
-      <div className="container mx-auto p-6 max-w-5xl space-y-6">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <PlanningNavHeader active="charters" />
         <Skeleton className="h-8 w-48 mb-4" />
         <Card className="p-8 space-y-4">
@@ -201,7 +201,7 @@ export default function CharterDetailPage() {
   }
 
   return (
-    <div className="container mx-auto p-6 max-w-5xl space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PlanningNavHeader active="charters" />
 
       {/* Header bar */}

@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function InvoicePrintPage() {
   const { id } = Route.useParams();
   const { data: profile } = useCurrentProfile();
@@ -150,12 +151,7 @@ function InvoicePrintPage() {
               <div className="size-10 rounded-lg bg-primary text-white font-black flex items-center justify-center text-lg print:text-black print:bg-gray-100">
                 ERP
               </div>
-              <div>
-                <h1 className="text-xl font-black text-gray-900 dark:text-foreground tracking-tight">
-                  {companyData?.profile?.legalName || profile?.tenant?.name || "Master HRMS & ERP Enterprise"}
-                </h1>
-                <p className="text-xs text-gray-500">{companyData?.profile?.tradeName || "Commercial Cloud SaaS & Global Enterprise Operations"}</p>
-              </div>
+              <PageHeader title={<>{companyData?.profile?.legalName || profile?.tenant?.name || "Master HRMS & ERP Enterprise"}</>} description={<>{companyData?.profile?.tradeName || "Commercial Cloud SaaS & Global Enterprise Operations"}</>} />
             </div>
 
             <div className="text-xs text-gray-600 dark:text-muted-foreground space-y-0.5 pt-2">

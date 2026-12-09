@@ -46,6 +46,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 interface NoticeItem {
   id: string;
   title: string;
@@ -207,23 +208,11 @@ function NoticeBoardPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-full">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <BreadcrumbNav />
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black tracking-tight text-foreground">Company Notice Board</h1>
-            <Badge variant="outline" className="text-xs font-mono">
+      <PageHeader title="Company Notice Board" description="Broadcast workspace notices, mandatory compliance policies, and departmental announcements." badge={<><Badge variant="outline" className="text-xs font-mono">
               E12 Collaboration Engine
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground mt-1">
-            Broadcast workspace notices, mandatory compliance policies, and departmental announcements.
-          </p>
-        </div>
-
-        {isAdmin && (
+            </Badge></>} actions={<>{isAdmin && (
           <Button
             size="sm"
             onClick={() => {
@@ -234,8 +223,7 @@ function NoticeBoardPage() {
           >
             <Plus className="size-4" /> Post Notice
           </Button>
-        )}
-      </div>
+        )}</>} />
 
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-card p-3 rounded-xl border shadow-xs">

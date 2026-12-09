@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface PayrollRunRow {
   id: string;
   title: string;
@@ -219,25 +220,16 @@ export default function HrPayrollRunsPage() {
   const activeMonths = runsRes?.activeMonths ?? [];
 
   return (
-    <div className="w-full px-3 sm:px-4 lg:px-5 py-4 lg:py-5 space-y-5">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Payroll Runs</h1>
-          <p className="text-sm text-muted-foreground">
-            Process and manage payroll runs for each pay period.
-          </p>
-        </div>
-
-        <Button
+      <PageHeader title="Payroll Runs" description="Process and manage payroll runs for each pay period." actions={<><Button
           size="sm"
           onClick={openAddModal}
           className="h-9 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white self-start sm:self-auto"
         >
           <i className="ph ph-plus text-base" />
           <span>Add Payroll Run</span>
-        </Button>
-      </div>
+        </Button></>} />
 
       {/* Month & Year Strip Card */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">

@@ -111,7 +111,7 @@ export default function HrPerformanceReportPage() {
   ];
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="HR Performance & Appraisal Report"
         description="Live appraisal cycle completion, review ratings distribution, and OKR goal attainment across teams."

@@ -30,6 +30,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { getCertificateAssetPreviewUrl, getSignatorySignaturePreviewUrl } from "@/lib/certificate-asset-resolver";
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function CertificateBrandingPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("assets");
@@ -284,18 +285,9 @@ export default function CertificateBrandingPage() {
   const signatories = signatoriesData?.signatories || [];
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Certificate Branding & Signatory Studio
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Enterprise unified storage layer for logos, official seals, watermarks, background artwork, and authorized signatories.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader title="Certificate Branding & Signatory Studio" description="Enterprise unified storage layer for logos, official seals, watermarks, background artwork, and authorized signatories." actions={<><div className="flex items-center gap-3">
           <Button
             variant="outline"
             onClick={() => (window.location.href = "/hr/files")}
@@ -316,8 +308,7 @@ export default function CertificateBrandingPage() {
               Add Authorized Signatory
             </Button>
           )}
-        </div>
-      </div>
+        </div></>} />
 
       {/* Main Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">

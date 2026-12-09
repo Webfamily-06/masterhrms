@@ -133,7 +133,7 @@ function WebhookEndpointDetailPage() {
 
   if (loading) {
     return (
-      <div className="p-8 space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <div className="flex items-center space-x-2 text-muted-foreground">
           <RotateCw className="w-5 h-5 animate-spin" />
           <span>Loading endpoint configuration...</span>
@@ -144,7 +144,7 @@ function WebhookEndpointDetailPage() {
 
   if (!endpoint) {
     return (
-      <div className="p-8 space-y-4">
+      <div className="w-full min-w-0 space-y-4 page-enter">
         <h2 className="text-xl font-bold">Endpoint Not Found</h2>
         <Button asChild variant="outline">
           <Link to="/addons/webhook/endpoints">Back to Endpoints</Link>
@@ -155,7 +155,7 @@ function WebhookEndpointDetailPage() {
 
   return (
     <PlanGuard moduleName="Outbound Webhooks" requiredPlan="starter">
-      <div className="p-6 md:p-8 space-y-6 max-w-6xl mx-auto">
+      <div className="w-full min-w-0 space-y-6 page-enter">
         <WebhookNavHeader activeTab="endpoints" />
 
         {/* Top bar */}

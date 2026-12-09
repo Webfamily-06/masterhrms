@@ -140,7 +140,7 @@ export default function HrLeaveReportPage() {
   }
 
   return (
-    <div className="w-full min-w-0 space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       {/* ── Page Header ── */}
       <PageHeader
         title="Leave & PTO Report"

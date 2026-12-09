@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 
+import { PageHeader } from "@/components/ui/page-header";
 export default function ManageStockPage() {
   const [search, setSearch] = useState('');
 
@@ -65,15 +66,10 @@ export default function ManageStockPage() {
   }).length;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Manage Stock & On-Hand Inventory</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Live multi-warehouse stock balances, bin levels, and reorder alerts.</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Manage Stock & On-Hand Inventory" description="Live multi-warehouse stock balances, bin levels, and reorder alerts." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
             <Printer className="w-4 h-4" /> Print Valuation
           </Button>
@@ -82,8 +78,7 @@ export default function ManageStockPage() {
               <Plus className="w-4 h-4" /> Adjust Stock
             </Button>
           </Link>
-        </div>
-      </div>
+        </div></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="border-border">

@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/ui/page-header";
 
 export default function EmailAccountsPage() {
   return (
-    <div className="space-y-6 max-w-full pb-16">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Email Accounts"
         description="Configure personal incoming (IMAP/POP3) and outgoing (SMTP) credentials for your user account."

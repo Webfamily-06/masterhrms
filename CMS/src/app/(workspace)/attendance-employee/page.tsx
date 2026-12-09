@@ -57,6 +57,7 @@ import { cn } from "@/lib/utils";
 
 
 
+import { PageHeader } from "@/components/ui/page-header";
 function EmployeeAttendancePage() {
   const qc = useQueryClient();
   const { data: profile } = useCurrentProfile();
@@ -200,27 +201,10 @@ function EmployeeAttendancePage() {
   const daysHalfDay = attendanceRecords.filter((r) => r.status === "half_day").length;
 
   return (
-    <div className="space-y-6 p-4 sm:p-6 lg:p-8 w-full min-w-0">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* ── Page Header matching ui-2/attendance-employee.html ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-            <Link to="/hr/dashboard" className="hover:text-foreground">Home</Link>
-            <span>/</span>
-            <Link to="/hr/attendance" className="hover:text-foreground">Attendance</Link>
-            <span>/</span>
-            <span className="text-foreground font-semibold">Employee Attendance Matrix</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            <span>Employee Attendance</span>
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Your monthly punch log, production hours, and attendance regularization requests.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PageHeader title={<><span>Employee Attendance</span></>} description="Your monthly punch log, production hours, and attendance regularization requests." actions={<><div className="flex items-center gap-2">
           <Button
             onClick={() => setIsRegularizeModalOpen(true)}
             className="gap-1.5 h-9 font-bold bg-primary text-primary-foreground shadow-xs"
@@ -228,8 +212,7 @@ function EmployeeAttendancePage() {
             <Plus className="size-4" />
             <span>Request Regularization</span>
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {/* ── Punch Card & Daily Stat Bar ── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

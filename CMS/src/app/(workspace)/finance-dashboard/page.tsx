@@ -128,7 +128,7 @@ export default function FinanceDashboardPage() {
 	], []);
 
 	return (
-		<div className="dashboard-scope w-full">
+		<div className="dashboard-scope w-full min-w-0 page-enter">
 			{/*  Breadcrumb  */}
 			<div className="d-flex align-items-center justify-content-between flex-wrap mb-3">
 				<div className="my-auto mb-2">
@@ -458,7 +458,7 @@ export default function FinanceDashboardPage() {
 									<div className="card-body">
 										<span className="d-flex align-items-center gap-1 mb-2 text-primary"> <i
 											className="ti ti-sparkles"></i> AI Assistant</span>
-										<p className="mb-0">👋 Hi! I'm your AI HR Finance Assistant. I can help you
+										<p className="mb-0"><i className="ph-duotone ph-hand-waving me-1.5 text-primary" />Hi! I'm your AI HR Finance Assistant. I can help you
 											analyze payroll costs, forecast budgets, identify compensation trends.
 										</p>
 									</div>

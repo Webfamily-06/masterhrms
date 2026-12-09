@@ -98,7 +98,7 @@ export default function EditContractTemplatePage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 lg:p-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 page-enter">
         <div className="bg-card border border-border/80 rounded-xl p-10 text-center text-sm text-muted-foreground">
           Loading contract template...
         </div>
@@ -107,7 +107,7 @@ export default function EditContractTemplatePage() {
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Edit Contract Template"
         description="Update the content and settings of this contract template."

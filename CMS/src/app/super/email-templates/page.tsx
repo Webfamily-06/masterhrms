@@ -19,6 +19,7 @@ import { UNIVERSAL_SUPER_ADMIN_TEMPLATES } from "@/lib/super-universal-templates
 import { substituteUniversalEmailVars } from "@/lib/email-design-system";
 import { useAppConfig } from "@/lib/useAppConfig";
 
+import { PageHeader } from "@/components/ui/page-header";
 const MOVED_TO_TENANT_CATEGORIES = new Set(["HR", "Calendar", "Tasks", "Invoices", "Payroll"]);
 
 
@@ -1336,23 +1337,12 @@ function EmailTemplatesAdmin() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-4" />
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-bold tracking-tight">HTML Email Templates</h1>
-            <Badge variant="secondary" className="gap-1 text-xs">
+      <PageHeader title="HTML Email Templates" description="Customize platform-level SaaS email templates for subscription lifecycle reminders, onboarding, and security. Organization templates (HR, Calendar, Tasks, Invoices, Payroll) are managed in Tenant Mail Templates." badge={<><Badge variant="secondary" className="gap-1 text-xs">
               <Mail className="size-3 text-primary" /> Lifecycle & System ({list.length})
-            </Badge>
-          </div>
-          <p className="text-muted-foreground text-sm mt-1">
-            Customize platform-level SaaS email templates for subscription lifecycle reminders, onboarding, and security. Organization templates (HR, Calendar, Tasks, Invoices, Payroll) are managed in Tenant Mail Templates.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+            </Badge></>} actions={<><div className="flex items-center gap-2 flex-wrap">
           <Link href="/super/whatsapp-templates">
             <Button variant="outline" size="sm" className="gap-2 border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10">
               <i className="ph ph-whatsapp-logo text-base" /> WhatsApp Templates
@@ -1398,8 +1388,7 @@ function EmailTemplatesAdmin() {
             )}
             Save Templates
           </Button>
-        </div>
-      </div>
+        </div></>} />
 
       {isLoading ? (
         <div className="py-20 grid place-items-center">

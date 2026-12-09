@@ -57,6 +57,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/ui/page-header";
 interface PolicyFormState {
   name: string;
   code: string;
@@ -403,17 +404,9 @@ export default function HrLeavePoliciesPage() {
   };
 
   return (
-    <div className="space-y-4 pb-12 max-w-full overflow-x-hidden">
+    <div className="w-full min-w-0 space-y-4 overflow-x-hidden page-enter">
       {/* 1. Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">Leave Policies</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Configure organization leave rules, eligibility, duration limits, notice periods, and carry-forward caps.
-          </p>
-        </div>
-
-        {!isEmployeePortal && (
+      <PageHeader title="Leave Policies" description="Configure organization leave rules, eligibility, duration limits, notice periods, and carry-forward caps." actions={<>{!isEmployeePortal && (
           <Button
             type="button"
             onClick={openCreate}
@@ -422,8 +415,7 @@ export default function HrLeavePoliciesPage() {
             <Plus className="w-4 h-4" />
             Add Leave Policy
           </Button>
-        )}
-      </div>
+        )}</>} />
 
       {/* 2. Filter Card & Status Tabs */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-4 shadow-xs space-y-4">

@@ -20,7 +20,7 @@ export default function MeInterviewRoundsPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Interview Rounds & Evaluation Stages"
         description="Review standardized recruitment stages, evaluation rubrics, and interviewer scorecards used across candidate pipelines."
