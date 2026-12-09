@@ -48,6 +48,12 @@ import { useAppConfig } from "@/lib/useAppConfig";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { AccessDenied } from "@/components/access-denied";
 import { isSuperAdminUser, isSharedRoute, isPlatformOnlyRoute, isWorkspaceAdminUser, isHrAdminUser, isModuleAllowed, hasPermission, hasMappedManagementAccess } from "@/lib/permissions";
+import {
+  CUSTOMER_ALLOWED_PREFIXES,
+  VENDOR_ALLOWED_PREFIXES,
+  CUSTOMER_SEARCH_ENTRIES,
+  VENDOR_SEARCH_ENTRIES,
+} from "@/nav/partner-sidebars";
 import { cn } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SuspendedAccountView } from "@/components/subscription/suspended-account-view";
@@ -401,8 +407,23 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const isManager = userRoles.includes("manager");
   const isRecruiter = normalizedUserRoles.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
   const isPayrollRole = normalizedUserRoles.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
-  const isClientOnly = userRoles.includes("client") && !isAdminOrSuper && !hasManagementAccess;
-  const isEmployeeOnly = (userRoles.includes("employee") || isManager) && !isAdminOrSuper && !isRecruiter && !isPayrollRole && !hasManagementAccess;
+  const isClientOnly =
+    (normalizedUserRoles.includes("client") || normalizedUserRoles.includes("customer")) &&
+    !isAdminOrSuper &&
+    !hasManagementAccess;
+  const isVendorOnly =
+    (normalizedUserRoles.includes("vendor") || normalizedUserRoles.includes("supplier")) &&
+    !isAdminOrSuper &&
+    !hasManagementAccess &&
+    !isClientOnly;
+  const isEmployeeOnly =
+    !isClientOnly &&
+    !isVendorOnly &&
+    (userRoles.includes("employee") || isManager) &&
+    !isAdminOrSuper &&
+    !isRecruiter &&
+    !isPayrollRole &&
+    !hasManagementAccess;
 
   const enabledModules = profile?.enabledModules || (profile as any)?.tenant?.enabledModules || [];
   const coreModulesList: ResolvedCoreModuleState[] = (profile as any)?.coreModules || [];
@@ -458,7 +479,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       ? "/tenant/dashboard"
       : isClientOnly
         ? "/client-dashboard"
-        : isEmployeeOnly
+        : isVendorOnly
+          ? "/vendor-dashboard"
+          : isEmployeeOnly
           ? "/me/dashboard"
           : isRecruiter && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
             ? "/hr/recruitment/dashboard"
@@ -574,7 +597,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         }
       }
       if (isClientOnly) {
-        const isAllowed = CLIENT_ALLOWED_PREFIXES.some(
+        const isAllowed = CUSTOMER_ALLOWED_PREFIXES.some(
           (p) => path === p || path.startsWith(p + "/")
         );
         if (!isAllowed) {
@@ -582,8 +605,17 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           return;
         }
       }
+      if (isVendorOnly) {
+        const isAllowed = VENDOR_ALLOWED_PREFIXES.some(
+          (p) => path === p || path.startsWith(p + "/")
+        );
+        if (!isAllowed) {
+          navigate({ to: "/vendor-dashboard" });
+          return;
+        }
+      }
     }
-  }, [loading, isLoading, profile, isSuperAdmin, isPlatformOrShared, isEmployeeOnly, isClientOnly, path, navigate]);
+  }, [loading, isLoading, profile, isSuperAdmin, isPlatformOrShared, isEmployeeOnly, isClientOnly, isVendorOnly, path, navigate]);
 
   // Sidebar collapse state with localStorage persistence
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -1591,11 +1623,10 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             const sourceList = isEmployeeOnly
               ? EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS
               : isClientOnly
-                ? [
-                  { title: "Client Dashboard", url: "/client-dashboard", group: "Employee Self-Service", icon: Home },
-                  { title: "My Profile & 2FA", url: "/profile", group: "Employee Self-Service", icon: User },
-                ]
-                : [...EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS, ...filterSearchItems(ALL_SEARCH_ITEMS)];
+                ? CUSTOMER_SEARCH_ENTRIES.map((e) => ({ ...e, icon: Home }))
+                : isVendorOnly
+                  ? VENDOR_SEARCH_ENTRIES.map((e) => ({ ...e, icon: Home }))
+                  : [...EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS, ...filterSearchItems(ALL_SEARCH_ITEMS)];
 
             const seenUrls = new Set<string>();
             const roleScopedItems = sourceList.filter((i) => {
@@ -1779,15 +1810,32 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
             const groups = isEmployeeOnly
               ? ["Employee Self-Service", "Collaboration"]
-              : [
-                "Employee Self-Service",
-                "HRM Suite",
-                "ERP Core",
-                "Sales & Finance",
-                "Collaboration",
-                "Extensions",
-                "Platform",
-              ];
+              : isClientOnly
+                ? [
+                  "Customer Portal",
+                  "Sales & Revenue",
+                  "Project Management",
+                  "Accounting & Finance",
+                  "Support & Communication",
+                  "Account",
+                ]
+                : isVendorOnly
+                  ? [
+                    "Vendor Portal",
+                    "Purchase & Inventory",
+                    "Accounting & Finance",
+                    "Support & Communication",
+                    "Account",
+                  ]
+                  : [
+                    "Employee Self-Service",
+                    "HRM Suite",
+                    "ERP Core",
+                    "Sales & Finance",
+                    "Collaboration",
+                    "Extensions",
+                    "Platform",
+                  ];
 
             return groups.map((group) => {
               const items = roleScopedItems.filter((i) => i.group === group);

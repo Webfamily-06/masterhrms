@@ -25,6 +25,10 @@ import {
   collectActiveTenantMenuKeys,
   type TenantNavItem,
 } from "@/nav/tenant-sidebar";
+import {
+  VENDOR_SIDEBAR_SECTIONS,
+  CUSTOMER_SIDEBAR_SECTIONS,
+} from "@/nav/partner-sidebars";
 import { cn } from "@/lib/utils";
 import { PageTabsMenu } from "@/components/navigation/page-tabs-menu";
 
@@ -358,6 +362,16 @@ export function DreamsSidebar({
         activeTab,
       ),
       ...collectActiveTenantMenuKeys(TENANT_UNDEFINED_GROUPS, currentPath, activeTab),
+      ...collectActiveTenantMenuKeys(
+        VENDOR_SIDEBAR_SECTIONS.flatMap((s) => s.items),
+        currentPath,
+        activeTab,
+      ),
+      ...collectActiveTenantMenuKeys(
+        CUSTOMER_SIDEBAR_SECTIONS.flatMap((s) => s.items),
+        currentPath,
+        activeTab,
+      ),
     ];
     if (activeTenantKeys.length > 0) {
       setOpenMenus((prev) => {
@@ -996,121 +1010,25 @@ export function DreamsSidebar({
             </ul>
           ) : isClientOnly ? (
             <ul>
-              <li className="menu-title">
-                <span>CLIENT PORTAL</span>
-              </li>
-              <li>
-                <Link
-                  to="/client-dashboard"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/client-dashboard" && "active")}
-                >
-                  <i className="ph-duotone ph-squares-four"></i>
-                  <span>Client Dashboard</span>
-                </Link>
-              </li>
-
-              <li className="menu-title">
-                <span>DELIVERABLES & BILLING</span>
-              </li>
-              <li>
-                <Link
-                  to="/invoices"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/invoices" && "active")}
-                >
-                  <i className="ph-duotone ph-receipt"></i>
-                  <span>Invoices & Receipts</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/projects"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/projects" && "active")}
-                >
-                  <i className="ph-duotone ph-kanban"></i>
-                  <span>Contracted Projects</span>
-                </Link>
-              </li>
-
-              <li className="menu-title">
-                <span>COMMUNICATIONS</span>
-              </li>
-              <li>
-                <Link
-                  to="/helpdesk"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/helpdesk" && "active")}
-                >
-                  <i className="ph-duotone ph-lifebuoy"></i>
-                  <span>Support Tickets</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/chat"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/chat" && "active")}
-                >
-                  <i className="ph-duotone ph-chat-circle-dots"></i>
-                  <span>Direct Messages</span>
-                </Link>
-              </li>
+              {CUSTOMER_SIDEBAR_SECTIONS.map((section) => (
+                <Fragment key={section.key}>
+                  <li className="menu-title">
+                    <span>{section.title.toUpperCase()}</span>
+                  </li>
+                  {renderTenantNavItems(section.items, 0)}
+                </Fragment>
+              ))}
             </ul>
           ) : isVendorOnly ? (
             <ul>
-              <li className="menu-title">
-                <span>VENDOR PORTAL</span>
-              </li>
-              <li>
-                <Link
-                  to="/vendor-dashboard"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/vendor-dashboard" && "active")}
-                >
-                  <i className="ph-duotone ph-squares-four"></i>
-                  <span>Vendor Dashboard</span>
-                </Link>
-              </li>
-
-              <li className="menu-title">
-                <span>PURCHASES & BILLING</span>
-              </li>
-              <li>
-                <Link
-                  to="/purchases"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/purchases" && "active")}
-                >
-                  <i className="ph-duotone ph-shopping-bag"></i>
-                  <span>Purchase Invoices</span>
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/purchase-return"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/purchase-return" && "active")}
-                >
-                  <i className="ph-duotone ph-arrow-u-up-left"></i>
-                  <span>Purchase Returns</span>
-                </Link>
-              </li>
-
-              <li className="menu-title">
-                <span>SUPPORT & COMMUNICATIONS</span>
-              </li>
-              <li>
-                <Link
-                  to="/helpdesk"
-                  onClick={onCloseMobile}
-                  className={cn(currentPath === "/helpdesk" && "active")}
-                >
-                  <i className="ph-duotone ph-lifebuoy"></i>
-                  <span>Support Tickets</span>
-                </Link>
-              </li>
+              {VENDOR_SIDEBAR_SECTIONS.map((section) => (
+                <Fragment key={section.key}>
+                  <li className="menu-title">
+                    <span>{section.title.toUpperCase()}</span>
+                  </li>
+                  {renderTenantNavItems(section.items, 0)}
+                </Fragment>
+              ))}
             </ul>
           ) : isEmployeeOnly ? (
             <ul>
