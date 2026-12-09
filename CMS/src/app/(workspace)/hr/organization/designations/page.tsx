@@ -50,6 +50,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface DesignationRecord {
   id?: string;
@@ -341,13 +342,7 @@ export default function DesignationsPage() {
                 </TableRow>
               ) : designations.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-32 text-center">
-                    <div className="flex flex-col items-center justify-center gap-1.5 text-muted-foreground">
-                      <Briefcase className="h-7 w-7 opacity-50" />
-                      <p className="text-sm font-medium text-foreground">No designations found</p>
-                      <p className="text-xs">Try adjusting filters or add a new designation.</p>
-                    </div>
-                  </TableCell>
+                  <TableCell colSpan={6} className="h-32 text-center"><EmptyState compact title="No designations found" description="Try adjusting filters or add a new designation." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 designations.map((desig, idx) => {

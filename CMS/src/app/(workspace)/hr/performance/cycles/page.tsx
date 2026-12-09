@@ -32,6 +32,7 @@ import {
   ChevronUp,
   ArrowUpDown,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface ReviewCycleItem {
   id: string;
@@ -368,9 +369,7 @@ export default function HrPerformanceCyclesPage() {
                     </tr>
                   ) : filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="p-10 text-center text-sm text-muted-foreground">
-                        No review cycles found. Create your first review cycle on the left.
-                      </td>
+                      <td colSpan={4} className="p-10 text-center text-sm text-muted-foreground"><EmptyState compact title="No review cycles found" description="Create your first review cycle on the left." className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     filtered.map((cycle) => {

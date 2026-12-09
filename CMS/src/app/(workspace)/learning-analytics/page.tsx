@@ -12,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function LearningAnalyticsPage() {
   const [isMounted, setIsMounted] = useState(false);
   const [employeeYear, setEmployeeYear] = useState("2026");
@@ -241,9 +242,7 @@ export default function LearningAnalyticsPage() {
             <tbody>
               {filteredTrainees.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-default">
-                    No trainee enrollment records match your filter criteria.
-                  </td>
+                  <td colSpan={8} className="py-8 text-center text-default"><EmptyState compact title="No trainee enrollment records match your filter criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 filteredTrainees.map((t: any) => {

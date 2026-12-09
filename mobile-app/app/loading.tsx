@@ -2,13 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CheckCircle2, RefreshCw } from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { BrandLogo } from '@/components/ui/brand-logo';
 import { ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { ApiError } from '@/services/api';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
@@ -41,9 +42,16 @@ export default function LoadingSyncScreen() {
       setTimeout(() => {
         setStep(3);
         router.replace('/(tabs)/home');
-      }, 300);
+      }, 250);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to sync employee workspace.');
+      if (err instanceof ApiError && err.status === 401) {
+        setErrorMsg('Your session expired. Please sign in again.');
+        return;
+      }
+      // Do not trap valid HR/Tenant Admin or slow-network sessions on loading screen:
+      // enter Home directly where modules load independently with live retry.
+      setStep(3);
+      router.replace('/(tabs)/home');
     }
   };
 
@@ -65,7 +73,7 @@ export default function LoadingSyncScreen() {
               Syncing live attendance, leave &amp; workspace apps...
             </AppText>
           </View>
-          <RefreshCw size={20} color={theme.brandPrimary} />
+          <AppSymbol name="arrow.clockwise" size={20} color={theme.brandPrimary}  weight="medium" />
         </View>
       </AppCard>
 
@@ -92,10 +100,10 @@ export default function LoadingSyncScreen() {
               { label: 'Opening Employee Home', done: step >= 3 },
             ].map((item) => (
               <View key={item.label} style={styles.checkRow}>
-                <CheckCircle2
+                <AppSymbol name="checkmark.circle"
                   size={18}
                   color={item.done ? theme.success : theme.textMuted}
-                />
+                 weight="medium" filled />
                 <AppText
                   variant="captionSemiBold"
                   color={item.done ? theme.textPrimary : theme.textSecondary}
@@ -189,10 +197,12 @@ const styles = StyleSheet.create({
   skelBar: {
     height: 14,
     borderRadius: 7,
+    borderCurve: 'continuous',
   },
   skelCta: {
     height: 36,
     borderRadius: 10,
+    borderCurve: 'continuous',
     width: '100%',
   },
   progressSection: {

@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, View, ViewProps } from 'react-native';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { Radius, Shadows, Spacing } from '@/theme/tokens';
+import { Radius, Spacing } from '@/theme/tokens';
 
 interface AppCardProps extends ViewProps {
   padding?: number;
@@ -10,7 +10,7 @@ interface AppCardProps extends ViewProps {
 
 export function AppCard({
   padding = Spacing.lg,
-  elevated = false,
+  elevated: _elevated = false,
   style,
   children,
   ...rest
@@ -22,10 +22,8 @@ export function AppCard({
         styles.card,
         {
           backgroundColor: theme.bgSurface,
-          borderColor: theme.border,
           padding,
         },
-        elevated ? Shadows.elevatedMd : Shadows.cardSm,
         style,
       ]}
       {...rest}
@@ -39,6 +37,5 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
-    borderWidth: 1,
   },
 });

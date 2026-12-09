@@ -1,7 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -12,29 +11,14 @@ import {
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
+import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  AlertCircle,
-  Banknote,
-  Calendar,
-  CheckCircle2,
-  Clock,
-  CreditCard,
-  FileText,
-  Package,
-  Plus,
-  Receipt,
-  Search,
-  ShoppingBag,
-  User,
-  Wallet,
-  X,
-} from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppText } from '@/components/ui/app-text';
+import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { ScreenHeader } from '@/components/ui/screen-header';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
@@ -347,10 +331,10 @@ const SaleRow = React.memo(function SaleRow({
   const tStyles = THEME_STYLES[themeMode];
 
   return (
-    <View style={[styles.saleCard, tStyles.cardSurface, Shadows.cardSm]}>
+    <View style={[styles.saleCard, tStyles.cardSurface]}>
       <View style={styles.saleTopRow}>
         <View style={styles.refCluster}>
-          <Receipt size={15} color={palette.brandPrimary} />
+          <AppSymbol name="receipt" size={15} color={palette.brandPrimary}  weight="medium" />
           <AppText variant="bodySemiBold" color={palette.textPrimary} numberOfLines={1} tabular>
             {referenceNo}
           </AppText>
@@ -368,7 +352,7 @@ const SaleRow = React.memo(function SaleRow({
 
       <View style={styles.customerBlock}>
         <View style={styles.customerRow}>
-          <User size={15} color={palette.textSecondary} />
+          <AppSymbol name="person" size={15} color={palette.textSecondary}  weight="medium" />
           <AppText
             variant="cardTitle"
             color={palette.textPrimary}
@@ -384,7 +368,7 @@ const SaleRow = React.memo(function SaleRow({
 
         <View style={styles.subMetaRow}>
           <View style={styles.metaItem}>
-            <Package size={14} color={palette.textMuted} />
+            <AppSymbol name="shippingbox" size={14} color={palette.textMuted}  weight="medium" />
             <AppText variant="caption" color={palette.textSecondary} numberOfLines={1}>
               {primaryItemName
                 ? `${itemCountLabel} · ${primaryItemName}`
@@ -403,13 +387,13 @@ const SaleRow = React.memo(function SaleRow({
 
       <View style={styles.saleFooterRow}>
         <View style={styles.metaItem}>
-          <Calendar size={13} color={palette.textMuted} />
+          <AppSymbol name="calendar" size={13} color={palette.textMuted}  weight="medium" />
           <AppText variant="caption" color={palette.textSecondary}>
             {dateLabel}
           </AppText>
         </View>
         <View style={styles.metaItem}>
-          <CreditCard size={13} color={palette.textMuted} />
+          <AppSymbol name="creditcard" size={13} color={palette.textMuted}  weight="medium" />
           <AppText variant="caption" color={palette.textSecondary}>
             {paymentMode}
           </AppText>
@@ -426,6 +410,7 @@ const SaleSeparator = React.memo(function SaleSeparator() {
 export default function FieldSalesScreen() {
   const theme = useAppTheme();
   const tStyles = THEME_STYLES[theme.mode];
+  const router = useRouter();
   const queryClient = useQueryClient();
 
   const [statusFilter, setStatusFilter] = useState<PaymentStatusFilter>('all');
@@ -527,9 +512,8 @@ export default function FieldSalesScreen() {
   }, [refetch]);
 
   const handleOpenModal = useCallback(() => {
-    setFormError(null);
-    setModalVisible(true);
-  }, []);
+    router.push('/sheets/create-order');
+  }, [router]);
 
   const handleCloseModal = useCallback(() => {
     if (createSaleMutation.isPending) return;
@@ -640,9 +624,9 @@ export default function FieldSalesScreen() {
       <View style={styles.listHeader}>
         {/* Top KPI Strip */}
         <View style={styles.kpiRow}>
-          <View style={[styles.kpiCard, tStyles.kpiCard, Shadows.cardSm]}>
+          <View style={[styles.kpiCard, tStyles.kpiCard]}>
             <View style={[styles.kpiIconBox, tStyles.kpiIconInfo]}>
-              <ShoppingBag size={16} color={theme.accentInfo} />
+              <AppSymbol name="bag" size={16} color={theme.accentInfo}  weight="medium" />
             </View>
             <AppText variant="h3" color={theme.textPrimary} tabular numberOfLines={1}>
               {kpis.totalOrders}
@@ -652,9 +636,9 @@ export default function FieldSalesScreen() {
             </AppText>
           </View>
 
-          <View style={[styles.kpiCard, tStyles.kpiCard, Shadows.cardSm]}>
+          <View style={[styles.kpiCard, tStyles.kpiCard]}>
             <View style={[styles.kpiIconBox, tStyles.kpiIconSuccess]}>
-              <Wallet size={16} color={theme.success} />
+              <AppSymbol name="wallet" size={16} color={theme.success}  weight="medium" />
             </View>
             <AppText variant="h3" color={theme.success} tabular numberOfLines={1}>
               {kpis.paidRevenueLabel}
@@ -664,9 +648,9 @@ export default function FieldSalesScreen() {
             </AppText>
           </View>
 
-          <View style={[styles.kpiCard, tStyles.kpiCard, Shadows.cardSm]}>
+          <View style={[styles.kpiCard, tStyles.kpiCard]}>
             <View style={[styles.kpiIconBox, tStyles.kpiIconWarning]}>
-              <Clock size={16} color={theme.warning} />
+              <AppSymbol name="clock" size={16} color={theme.warning}  weight="medium" />
             </View>
             <AppText variant="h3" color={theme.warning} tabular numberOfLines={1}>
               {kpis.pendingBalanceLabel}
@@ -707,28 +691,9 @@ export default function FieldSalesScreen() {
             );
           })}
         </ScrollView>
-
-        {/* Inline Confirmation Banner */}
-        {bannerNotice ? (
-          <View style={[styles.noticeBanner, tStyles.successBanner]}>
-            <CheckCircle2 size={16} color={theme.success} />
-            <AppText variant="caption" color={theme.success} style={styles.flex}>
-              {bannerNotice}
-            </AppText>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Dismiss notice"
-              onPress={() => setBannerNotice(null)}
-              hitSlop={8}
-            >
-              <X size={15} color={theme.success} />
-            </Pressable>
-          </View>
-        ) : null}
       </View>
     );
   }, [
-    bannerNotice,
     kpis.paidRevenueLabel,
     kpis.pendingBalanceLabel,
     kpis.totalOrders,
@@ -774,27 +739,18 @@ export default function FieldSalesScreen() {
   }, [error, handleOpenModal, handleRefresh, isError, isLoading, searchQuery, statusFilter]);
 
   return (
-    <SafeAreaView style={[styles.safe, tStyles.safe]} edges={['top', 'left', 'right']}>
-      <ScreenHeader
-        title="Field Sales & Orders"
-        subtitle="POS receipts, invoices & quick orders"
-        rightSlot={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Create quick field order"
-            onPress={handleOpenModal}
-            style={({ pressed }) => [
-              styles.headerActionBtn,
-              tStyles.headerAction,
-              pressed ? styles.pressedOpacity : undefined,
-            ]}
-          >
-            <Plus size={16} color={theme.textOnBrand} />
-            <AppText variant="captionSemiBold" color={theme.textOnBrand}>
-              New Order
-            </AppText>
-          </Pressable>
-        }
+    <View style={[styles.safe, tStyles.safe]}>
+      <Stack.Screen options={{ title: 'Field Sales & Orders' }} />
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'add-order',
+            icon: 'plus',
+            accessibilityLabel: 'Create quick field order',
+            onPress: handleOpenModal,
+          },
+        ]}
       />
 
       <OfflineBanner />
@@ -802,7 +758,7 @@ export default function FieldSalesScreen() {
       {/* Persistent Search Bar (outside FlashList to preserve keyboard focus) */}
       <View style={styles.searchWrap}>
         <View style={[styles.searchBox, tStyles.searchBox]}>
-          <Search size={16} color={theme.textMuted} />
+          <AppSymbol name="magnifyingglass" size={16} color={theme.textMuted}  weight="medium" />
           <TextInput
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -819,7 +775,7 @@ export default function FieldSalesScreen() {
               onPress={() => setSearchQuery('')}
               hitSlop={8}
             >
-              <X size={16} color={theme.textMuted} />
+              <AppSymbol name="xmark" size={16} color={theme.textMuted}  weight="medium" />
             </Pressable>
           ) : null}
         </View>
@@ -839,258 +795,7 @@ export default function FieldSalesScreen() {
           keyboardShouldPersistTaps="handled"
         />
       </View>
-
-      {/* Native PageSheet Quick Field Order Modal */}
-      <Modal
-        visible={modalVisible}
-        presentationStyle="pageSheet"
-        animationType="slide"
-        onRequestClose={handleCloseModal}
-      >
-        <SafeAreaView style={[styles.safe, tStyles.modalContainer]} edges={['top', 'bottom']}>
-          <KeyboardAvoidingView
-            style={styles.flex}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          >
-            <View style={[styles.modalHeader, tStyles.modalHeaderBorder]}>
-              <View style={styles.flex}>
-                <AppText variant="h3" color={theme.textPrimary}>
-                  Quick Field Order
-                </AppText>
-                <AppText variant="caption" color={theme.textSecondary}>
-                  Generate instant POS receipt &amp; sync ledger
-                </AppText>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close quick field order modal"
-                onPress={handleCloseModal}
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.modalCloseBtn,
-                  tStyles.modalCloseBtn,
-                  pressed ? styles.pressedOpacity : undefined,
-                ]}
-              >
-                <X size={18} color={theme.textSecondary} />
-              </Pressable>
-            </View>
-
-            <ScrollView
-              contentContainerStyle={styles.modalBody}
-              keyboardShouldPersistTaps="handled"
-            >
-              {formError ? (
-                <View style={[styles.noticeBanner, tStyles.errorBanner]}>
-                  <AlertCircle size={16} color={theme.danger} />
-                  <AppText variant="caption" color={theme.danger} style={styles.flex}>
-                    {formError}
-                  </AppText>
-                </View>
-              ) : null}
-
-              <View style={styles.fieldGroup}>
-                <View style={styles.fieldLabelRow}>
-                  <User size={14} color={theme.textSecondary} />
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Customer Name *
-                  </AppText>
-                </View>
-                <TextInput
-                  value={customerNameInput}
-                  onChangeText={setCustomerNameInput}
-                  placeholder="e.g., Acme Retail Pvt Ltd"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, tStyles.input]}
-                  returnKeyType="next"
-                />
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <View style={styles.fieldLabelRow}>
-                  <Package size={14} color={theme.textSecondary} />
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Item Description *
-                  </AppText>
-                </View>
-                <TextInput
-                  value={itemDescInput}
-                  onChangeText={setItemDescInput}
-                  placeholder="e.g., Enterprise Biometric Terminal"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, tStyles.input]}
-                  returnKeyType="next"
-                />
-              </View>
-
-              <View style={styles.twoColRow}>
-                <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Quantity *
-                  </AppText>
-                  <TextInput
-                    value={quantityInput}
-                    onChangeText={setQuantityInput}
-                    placeholder="1"
-                    placeholderTextColor={theme.textMuted}
-                    keyboardType="numeric"
-                    style={[styles.input, tStyles.input]}
-                  />
-                </View>
-                <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Unit Price (INR) *
-                  </AppText>
-                  <TextInput
-                    value={unitPriceInput}
-                    onChangeText={setUnitPriceInput}
-                    placeholder="0.00"
-                    placeholderTextColor={theme.textMuted}
-                    keyboardType="decimal-pad"
-                    style={[styles.input, tStyles.input]}
-                  />
-                </View>
-              </View>
-
-              {/* Live Order Total Preview */}
-              <View style={[styles.summaryPreview, tStyles.summaryPreview]}>
-                <View style={styles.fieldLabelRow}>
-                  <Banknote size={16} color={theme.brandPrimary} />
-                  <AppText variant="captionSemiBold" color={theme.brandPrimary}>
-                    Order Total
-                  </AppText>
-                </View>
-                <AppText variant="h2" color={theme.brandPrimary} tabular>
-                  {formatMoney(computedPreviewTotal)}
-                </AppText>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                  Payment Status
-                </AppText>
-                <View style={styles.optionRow}>
-                  {ORDER_PAYMENT_STATUSES.map((opt) => {
-                    const isSelected = orderPaymentStatus === opt.key;
-                    return (
-                      <Pressable
-                        key={opt.key}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: isSelected }}
-                        onPress={() => setOrderPaymentStatus(opt.key)}
-                        style={({ pressed }) => [
-                          styles.optionPill,
-                          isSelected ? tStyles.filterActive : tStyles.filterInactive,
-                          pressed ? styles.pressedOpacity : undefined,
-                        ]}
-                      >
-                        <AppText
-                          variant="micro"
-                          color={isSelected ? theme.textOnBrand : theme.textSecondary}
-                        >
-                          {opt.label}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {orderPaymentStatus === 'partial' ? (
-                <View style={styles.fieldGroup}>
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Amount Received Now (Optional, defaults to 50%)
-                  </AppText>
-                  <TextInput
-                    value={partialPaidInput}
-                    onChangeText={setPartialPaidInput}
-                    placeholder={
-                      computedPreviewTotal > 0
-                        ? String(Number((computedPreviewTotal * 0.5).toFixed(2)))
-                        : '0.00'
-                    }
-                    placeholderTextColor={theme.textMuted}
-                    keyboardType="decimal-pad"
-                    style={[styles.input, tStyles.input]}
-                  />
-                </View>
-              ) : null}
-
-              <View style={styles.fieldGroup}>
-                <View style={styles.fieldLabelRow}>
-                  <CreditCard size={14} color={theme.textSecondary} />
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Payment Mode
-                  </AppText>
-                </View>
-                <View style={styles.modeGrid}>
-                  {PAYMENT_MODES.map((mode) => {
-                    const isSelected = orderPaymentMode === mode;
-                    return (
-                      <Pressable
-                        key={mode}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: isSelected }}
-                        onPress={() => setOrderPaymentMode(mode)}
-                        style={({ pressed }) => [
-                          styles.modePill,
-                          isSelected ? tStyles.modePillActive : tStyles.modePillInactive,
-                          pressed ? styles.pressedOpacity : undefined,
-                        ]}
-                      >
-                        <AppText
-                          variant="micro"
-                          color={isSelected ? theme.textOnBrand : theme.textSecondary}
-                        >
-                          {mode}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <View style={styles.fieldLabelRow}>
-                  <FileText size={14} color={theme.textSecondary} />
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Notes
-                  </AppText>
-                </View>
-                <TextInput
-                  value={notesInput}
-                  onChangeText={setNotesInput}
-                  placeholder="Delivery location, PO reference, or payment remarks..."
-                  placeholderTextColor={theme.textMuted}
-                  multiline
-                  numberOfLines={3}
-                  textAlignVertical="top"
-                  style={[styles.input, styles.textArea, tStyles.input]}
-                />
-              </View>
-            </ScrollView>
-
-            <View style={[styles.modalFooter, tStyles.modalFooter]}>
-              <AppButton
-                label="Cancel"
-                variant="outline"
-                onPress={handleCloseModal}
-                disabled={createSaleMutation.isPending}
-                style={styles.flex}
-              />
-              <AppButton
-                label={createSaleMutation.isPending ? 'Submitting...' : 'Submit Order'}
-                variant="primary"
-                loading={createSaleMutation.isPending}
-                onPress={handleSubmitOrder}
-                icon={<CheckCircle2 size={16} color={theme.textOnBrand} />}
-                style={styles.flex}
-              />
-            </View>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1118,7 +823,8 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 12,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   searchInput: {
     flex: 1,
@@ -1144,7 +850,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     gap: 4,
   },
@@ -1152,6 +858,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: Radius.sm,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 2,
@@ -1164,7 +871,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     minHeight: 36,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1175,7 +882,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   separator: {
     height: 12,
@@ -1184,7 +892,7 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },
   saleTopRow: {
@@ -1203,7 +911,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: Radius.sm,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   customerBlock: {
     gap: 6,
@@ -1250,7 +959,8 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1273,7 +983,8 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 46,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
@@ -1288,7 +999,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   optionRow: {
     flexDirection: 'row',
@@ -1298,7 +1010,8 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 40,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1311,7 +1024,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     minHeight: 38,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },

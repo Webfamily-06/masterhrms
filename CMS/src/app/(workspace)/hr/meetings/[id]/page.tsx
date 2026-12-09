@@ -42,6 +42,7 @@ import {
   MessageSquare,
   User,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface EmployeeOption {
   id: string;
@@ -661,9 +662,7 @@ export default function HrMeetingDetailPage() {
                 <tbody className="divide-y divide-border/60">
                   {filteredAttendees.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                        No attendees added yet.
-                      </td>
+                      <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No attendees added yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     filteredAttendees.map((att, idx) => {
@@ -848,9 +847,7 @@ export default function HrMeetingDetailPage() {
                 <tbody className="divide-y divide-border/60">
                   {filteredMinutes.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                        No meeting minutes recorded yet.
-                      </td>
+                      <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No meeting minutes recorded yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     filteredMinutes.map((min, idx) => (

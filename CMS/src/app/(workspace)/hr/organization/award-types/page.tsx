@@ -47,6 +47,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface AwardTypeItem {
   id: string;
@@ -340,9 +341,7 @@ export default function AwardTypesPage() {
                   </TableRow>
                 ) : awardTypes.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={3} className="h-32 text-center text-sm text-muted-foreground">
-                      No award types found. Add one using the form on the left.
-                    </TableCell>
+                    <TableCell colSpan={3} className="h-32 text-center text-sm text-muted-foreground"><EmptyState compact title="No award types found" description="Add one using the form on the left." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   awardTypes.map((item) => {

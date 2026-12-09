@@ -29,6 +29,7 @@ import {
   DialogFooter,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -266,9 +267,7 @@ export default function MeReimbursementsLoansPage() {
                   <tbody className="divide-y">
                     {claims.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                          No expense claims filed.
-                        </td>
+                        <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No expense claims filed." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       claims.map((c: any) => (

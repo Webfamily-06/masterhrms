@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function HrLeaveReportPage() {
   const { user } = useSession();
@@ -310,9 +311,7 @@ export default function HrLeaveReportPage() {
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-12 text-xs text-muted-foreground italic">
-                    No leave records found matching your filter criteria.
-                  </TableCell>
+                  <TableCell colSpan={8} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No leave records found matching your filter criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filtered.map((r: any) => {

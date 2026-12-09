@@ -43,6 +43,7 @@ import {
   UserCheck,
   Award,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -185,9 +186,7 @@ export default function HrReferralsPage() {
             <TableBody>
               {referrals.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                    No referrals submitted yet.
-                  </TableCell>
+                  <TableCell colSpan={5} className="text-center py-8 text-muted-foreground"><EmptyState compact title="No referrals submitted yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 referrals.map((item: any) => (

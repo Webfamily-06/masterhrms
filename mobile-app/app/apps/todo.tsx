@@ -1,18 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Stack } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { CheckCircle2, Circle, Plus } from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { CircularProgress } from '@/components/ui/circular-progress';
-import { ScreenHeader } from '@/components/ui/screen-header';
+import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
+import { notifyError, notifySuccess } from '@/utils/haptics';
 
 interface TodoItem {
   id: string;
@@ -83,11 +85,13 @@ export default function TodoAppScreen() {
   const createMutation = useMutation({
     mutationFn: (text: string) => hrmsApi.createTodoItem(text),
     onSuccess: async () => {
+      notifySuccess();
       setTitle('');
       setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['app-todos'] });
     },
     onError: (err: unknown) => {
+      notifyError();
       setActionError(err instanceof Error ? err.message : 'Unable to add to-do item.');
     },
   });
@@ -111,14 +115,13 @@ export default function TodoAppScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <ScreenHeader
-        title="Personal To-Do"
-        subtitle="Employee Productivity Checklist"
-        rightSlot={<AppBadge label={`${doneCount}/${todos.length} Done`} tone="success" />}
-      />
+    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen options={{ title: 'Personal To-Do' }} />
 
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <KeyboardAwareScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.scroll}
+      >
         <View style={[styles.segment, { backgroundColor: theme.bgSurfaceAlt }]}>
           {[
             ['all', 'All Items'],
@@ -160,6 +163,9 @@ export default function TodoAppScreen() {
             onChangeText={setTitle}
             placeholder="Add a to-do item..."
             placeholderTextColor={theme.textMuted}
+            autoCapitalize="sentences"
+            returnKeyType="done"
+            onSubmitEditing={handleAdd}
             style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
           />
           <AppButton
@@ -167,7 +173,7 @@ export default function TodoAppScreen() {
             variant="primary"
             loading={createMutation.isPending}
             onPress={handleAdd}
-            icon={<Plus size={16} color="#FFFFFF" />}
+            icon={<AppSymbol name="plus" size={16} color={theme.textOnBrand}  weight="medium" />}
             style={styles.addBtn}
           />
         </AppCard>
@@ -191,27 +197,28 @@ export default function TodoAppScreen() {
             message="Add a personal checklist item above to sync it with your HRMS workspace."
           />
         ) : (
-          visibleTodos.map((t) => (
-            <Pressable
-              key={t.id}
-              onPress={() => {
-                if (!t.canComplete) {
-                  setActionError('Approval items must be decided in the Requests tab.');
-                  return;
-                }
-                toggleMutation.mutate({
-                  id: t.id,
-                  sourceDomain: t.sourceDomain,
-                  sourceId: t.sourceId,
-                  completed: !t.completed,
-                });
-              }}
-            >
-              <AppCard padding={14} style={styles.todoRow}>
+          <GroupedSection title="Checklist" separatorInset={48}>
+            {visibleTodos.map((t) => (
+              <GroupedRow
+                key={t.id}
+                onPress={() => {
+                  if (!t.canComplete) {
+                    setActionError('Approval items must be decided in the Requests tab.');
+                    return;
+                  }
+                  toggleMutation.mutate({
+                    id: t.id,
+                    sourceDomain: t.sourceDomain,
+                    sourceId: t.sourceId,
+                    completed: !t.completed,
+                  });
+                }}
+                style={styles.todoRow}
+              >
                 {t.completed ? (
-                  <CheckCircle2 size={20} color={theme.success} />
+                  <AppSymbol name="checkmark.circle" size={20} color={theme.success} weight="medium" filled />
                 ) : (
-                  <Circle size={20} color={theme.textMuted} />
+                  <AppSymbol name="circle" size={20} color={theme.textMuted} weight="medium" />
                 )}
                 <View style={styles.flex}>
                   <AppText
@@ -226,12 +233,12 @@ export default function TodoAppScreen() {
                   </AppText>
                 </View>
                 <AppBadge label={t.completed ? 'Done' : t.priority} tone={t.completed ? 'success' : 'brand'} />
-              </AppCard>
-            </Pressable>
-          ))
+              </GroupedRow>
+            ))}
+          </GroupedSection>
         )}
-      </ScrollView>
-    </SafeAreaView>
+      </KeyboardAwareScrollView>
+    </View>
   );
 }
 
@@ -239,15 +246,16 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
   scroll: { padding: 16, gap: 14 },
-  segment: { flexDirection: 'row', padding: 4, borderRadius: Radius.md, gap: 4 },
-  segBtn: { flex: 1, minHeight: 40, justifyContent: 'center', borderRadius: Radius.sm + 2, alignItems: 'center' },
+  segment: { flexDirection: 'row', padding: 4, borderRadius: Radius.md, borderCurve: 'continuous', gap: 4 },
+  segBtn: { flex: 1, minHeight: 40, justifyContent: 'center', borderRadius: Radius.sm + 2, borderCurve: 'continuous', alignItems: 'center' },
   summaryCard: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   quickAdd: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   input: {
     flex: 1,
     height: 46,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 14,
   },

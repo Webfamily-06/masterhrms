@@ -76,7 +76,7 @@ export async function apiRequest<T = unknown>(
   const url = `${baseUrl}${normalizedPath}`;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 25000);
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -140,10 +140,107 @@ export async function apiRequest<T = unknown>(
   } catch (err: unknown) {
     if (err instanceof ApiError) throw err;
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new ApiError('Request timed out. Please check your connection.', 408, 'TIMEOUT');
+      throw new ApiError(
+        `Request timed out reaching ${baseUrl}. Check your Wi-Fi or API Server Endpoint.`,
+        408,
+        'TIMEOUT'
+      );
     }
     throw new ApiError(
-      err instanceof Error ? err.message : 'Network error. Unable to reach server.',
+      `Unable to reach server (${baseUrl}). Check that your phone and server are on the same network.`,
+      0,
+      'NETWORK_ERROR'
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function getAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'x-client-platform': 'mobile',
+    'x-mobile-app': 'true',
+    ...(extra || {}),
+  };
+  const token = await getSecureItem(STORAGE_KEYS.AUTH_TOKEN);
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+export interface ApiUploadOptions {
+  method?: 'POST' | 'PUT' | 'PATCH';
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  _retried?: boolean;
+}
+
+export async function apiUpload<T = unknown>(
+  path: string,
+  formData: FormData,
+  options: ApiUploadOptions = {}
+): Promise<T> {
+  const baseUrl = getApiBaseUrl();
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const url = `${baseUrl}${normalizedPath}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 60000);
+
+  // IMPORTANT: Never set Content-Type manually on FormData so fetch/RN attaches the multipart boundary
+  const headers = await getAuthHeaders(options.headers);
+  delete headers['Content-Type'];
+  delete headers['content-type'];
+
+  try {
+    const response = await fetch(url, {
+      method: options.method || 'POST',
+      headers,
+      body: formData,
+      signal: controller.signal,
+    });
+
+    const text = await response.text();
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (response.status === 401 && !options._retried) {
+      const refreshedToken = await tryRefreshAuthToken(baseUrl);
+      if (refreshedToken) {
+        return apiUpload<T>(path, formData, {
+          ...options,
+          _retried: true,
+          headers: {
+            ...(options.headers || {}),
+            Authorization: `Bearer ${refreshedToken}`,
+          },
+        });
+      }
+    }
+
+    if (!response.ok) {
+      const msg =
+        (parsed && typeof parsed.error === 'string' && parsed.error) ||
+        (parsed && typeof parsed.message === 'string' && parsed.message) ||
+        `Upload failed (${response.status})`;
+      const code = parsed && typeof parsed.code === 'string' ? parsed.code : undefined;
+      throw new ApiError(msg, response.status, code, parsed);
+    }
+
+    return (parsed as T) ?? ({} as T);
+  } catch (err: unknown) {
+    if (err instanceof ApiError) throw err;
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ApiError('Upload timed out. Please check your connection.', 408, 'TIMEOUT');
+    }
+    throw new ApiError(
+      err instanceof Error ? err.message : 'Network error during upload.',
       0,
       'NETWORK_ERROR'
     );

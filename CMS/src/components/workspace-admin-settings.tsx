@@ -29,6 +29,7 @@ import {
 import { toast } from "sonner";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { getPlatformBaseDomain, getTenantWorkspaceUrl } from "@/lib/platform-domain";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface RoleItem {
   id: string;
@@ -472,9 +473,7 @@ export function WorkspaceAdminSettings({ defaultTab = "roles" }: { defaultTab?: 
                     </tr>
                   ) : filteredRoles.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-muted-foreground">
-                        No roles found matching criteria.
-                      </td>
+                      <td colSpan={5} className="py-8 text-center text-muted-foreground"><EmptyState compact title="No roles found matching criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     filteredRoles.map((role) => (
@@ -633,9 +632,7 @@ export function WorkspaceAdminSettings({ defaultTab = "roles" }: { defaultTab?: 
                     </tr>
                   ) : workspaceUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="py-8 text-center text-muted-foreground">
-                        No users found in this workspace.
-                      </td>
+                      <td colSpan={4} className="py-8 text-center text-muted-foreground"><EmptyState compact title="No users found in this workspace." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     workspaceUsers.map((u) => (

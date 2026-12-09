@@ -71,6 +71,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 function AssetManagementPage() {
   const queryClient = useQueryClient();
   const { isEntitled, isTrial, trialDaysLeft, startTrial, isStartingTrial, subscribe, isSubscribing } =
@@ -1169,10 +1170,7 @@ function AssetManagementPage() {
                 </table>
               </div>
             ) : (
-              <div className="py-8 text-center space-y-2">
-                <Package className="size-8 text-muted-foreground/40 mx-auto" />
-                <p className="text-xs text-muted-foreground">No assets found matching current filters.</p>
-              </div>
+              <EmptyState compact title="No assets found matching current filters." description="" />
             )}
           </Card>
         </TabsContent>
@@ -1289,10 +1287,7 @@ function AssetManagementPage() {
                 </table>
               </div>
             ) : (
-              <div className="py-8 text-center space-y-2">
-                <Send className="size-8 text-muted-foreground/40 mx-auto" />
-                <p className="text-xs text-muted-foreground">No staff asset requests submitted.</p>
-              </div>
+              <EmptyState compact title="No staff asset requests submitted." description="" />
             )}
           </Card>
         </TabsContent>
@@ -1428,10 +1423,7 @@ function AssetManagementPage() {
                 ))}
               </div>
             ) : (
-              <div className="py-8 text-center space-y-2">
-                <Trash2 className="size-8 text-muted-foreground/40 mx-auto" />
-                <p className="text-xs text-muted-foreground">No write-off disposal batches registered.</p>
-              </div>
+              <EmptyState compact title="No write-off disposal batches registered." description="" />
             )}
           </Card>
         </TabsContent>

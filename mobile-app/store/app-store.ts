@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { hydrateRuntimeApiOrigin } from '@/services/env';
 import {
   deleteSecureItem,
   getJsonItem,
@@ -187,6 +188,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   hydrate: async () => {
     try {
+      await hydrateRuntimeApiOrigin();
       const [
         token,
         refreshToken,

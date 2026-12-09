@@ -2,7 +2,6 @@ import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -13,26 +12,14 @@ import {
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
+import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  AlertCircle,
-  ArrowRight,
-  Calendar,
-  CheckCircle2,
-  Clock,
-  Flag,
-  FolderKanban,
-  ListTodo,
-  Plus,
-  TrendingUp,
-  User,
-  X,
-} from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppText } from '@/components/ui/app-text';
+import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { ScreenHeader } from '@/components/ui/screen-header';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
@@ -362,7 +349,7 @@ const TaskRow = React.memo(function TaskRow({
   }, [id, isAdvancing, nextStatus, onAdvance, projectId]);
 
   return (
-    <View style={[styles.taskCard, tStyles.cardSurface, Shadows.cardSm]}>
+    <View style={[styles.taskCard, tStyles.cardSurface]}>
       <View style={styles.taskTopRow}>
         <View style={styles.badgeCluster}>
           {taskKey ? (
@@ -390,13 +377,13 @@ const TaskRow = React.memo(function TaskRow({
 
       <View style={styles.metaRow}>
         <View style={styles.metaItem}>
-          <User size={14} color={palette.textMuted} />
+          <AppSymbol name="person" size={14} color={palette.textMuted}  weight="medium" />
           <AppText variant="caption" color={palette.textSecondary} numberOfLines={1}>
             {assigneeName}
           </AppText>
         </View>
         <View style={styles.metaItem}>
-          <Calendar size={14} color={isOverdue ? palette.danger : palette.textMuted} />
+          <AppSymbol name="calendar" size={14} color={isOverdue ? palette.danger : palette.textMuted}  weight="medium" />
           <AppText
             variant="caption"
             color={isOverdue ? palette.danger : palette.textSecondary}
@@ -435,9 +422,9 @@ const TaskRow = React.memo(function TaskRow({
                 color={nextStatus === 'in_progress' ? palette.accentViolet : palette.success}
               />
             ) : nextStatus === 'in_progress' ? (
-              <ArrowRight size={15} color={palette.accentViolet} />
+              <AppSymbol name="arrow.right" size={15} color={palette.accentViolet}  weight="medium" />
             ) : (
-              <CheckCircle2 size={15} color={palette.success} />
+              <AppSymbol name="checkmark.circle" size={15} color={palette.success}  weight="medium" filled />
             )}
             <AppText
               variant="captionSemiBold"
@@ -452,7 +439,7 @@ const TaskRow = React.memo(function TaskRow({
           </Pressable>
         ) : (
           <View style={[styles.donePill, tStyles.donePill]}>
-            <CheckCircle2 size={15} color={palette.success} />
+            <AppSymbol name="checkmark.circle" size={15} color={palette.success}  weight="medium" filled />
             <AppText variant="captionSemiBold" color={palette.success}>
               Completed
             </AppText>
@@ -470,6 +457,7 @@ const TaskSeparator = React.memo(function TaskSeparator() {
 export default function ProjectsWorkspaceScreen() {
   const theme = useAppTheme();
   const tStyles = THEME_STYLES[theme.mode];
+  const router = useRouter();
   const queryClient = useQueryClient();
 
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -640,9 +628,8 @@ export default function ProjectsWorkspaceScreen() {
 
   const handleOpenCreateModal = useCallback(() => {
     if (!effectiveProjectId) return;
-    setFormError(null);
-    setModalVisible(true);
-  }, [effectiveProjectId]);
+    router.push({ pathname: '/sheets/create-task', params: { projectId: effectiveProjectId, projectName: activeProject?.name || '' } });
+  }, [activeProject?.name, effectiveProjectId, router]);
 
   const handleCloseCreateModal = useCallback(() => {
     if (createTaskMutation.isPending) return;
@@ -728,7 +715,7 @@ export default function ProjectsWorkspaceScreen() {
         {projects.length > 0 ? (
           <View style={styles.sectionBlock}>
             <View style={styles.sectionTitleRow}>
-              <FolderKanban size={15} color={theme.textSecondary} />
+              <AppSymbol name="kanban" size={15} color={theme.textSecondary}  weight="medium" />
               <AppText variant="captionSemiBold" color={theme.textSecondary}>
                 Active Projects ({projects.length})
               </AppText>
@@ -782,9 +769,9 @@ export default function ProjectsWorkspaceScreen() {
         {activeProject ? (
           <View style={styles.sectionBlock}>
             <View style={styles.kpiGrid}>
-              <View style={[styles.kpiCard, tStyles.kpiCard, Shadows.cardSm]}>
+              <View style={[styles.kpiCard, tStyles.kpiCard]}>
                 <View style={[styles.kpiIconBox, tStyles.kpiIconBrand]}>
-                  <ListTodo size={16} color={theme.brandPrimary} />
+                  <AppSymbol name="checklist" size={16} color={theme.brandPrimary}  weight="medium" />
                 </View>
                 <AppText variant="h3" color={theme.textPrimary} tabular>
                   {metrics.total}
@@ -794,9 +781,9 @@ export default function ProjectsWorkspaceScreen() {
                 </AppText>
               </View>
 
-              <View style={[styles.kpiCard, tStyles.kpiCard, Shadows.cardSm]}>
+              <View style={[styles.kpiCard, tStyles.kpiCard]}>
                 <View style={[styles.kpiIconBox, tStyles.kpiIconViolet]}>
-                  <Clock size={16} color={theme.accentViolet} />
+                  <AppSymbol name="clock" size={16} color={theme.accentViolet}  weight="medium" />
                 </View>
                 <AppText variant="h3" color={theme.textPrimary} tabular>
                   {metrics.inProgress}
@@ -806,9 +793,9 @@ export default function ProjectsWorkspaceScreen() {
                 </AppText>
               </View>
 
-              <View style={[styles.kpiCard, tStyles.kpiCard, Shadows.cardSm]}>
+              <View style={[styles.kpiCard, tStyles.kpiCard]}>
                 <View style={[styles.kpiIconBox, tStyles.kpiIconSuccess]}>
-                  <CheckCircle2 size={16} color={theme.success} />
+                  <AppSymbol name="checkmark.circle" size={16} color={theme.success}  weight="medium" filled />
                 </View>
                 <AppText variant="h3" color={theme.textPrimary} tabular>
                   {metrics.done}
@@ -818,9 +805,9 @@ export default function ProjectsWorkspaceScreen() {
                 </AppText>
               </View>
 
-              <View style={[styles.kpiCard, tStyles.kpiCard, Shadows.cardSm]}>
+              <View style={[styles.kpiCard, tStyles.kpiCard]}>
                 <View style={[styles.kpiIconBox, tStyles.kpiIconInfo]}>
-                  <TrendingUp size={16} color={theme.accentInfo} />
+                  <AppSymbol name="chart.line.uptrend" size={16} color={theme.accentInfo}  weight="medium" />
                 </View>
                 <AppText variant="h3" color={theme.textPrimary} tabular>
                   {percentFormatter.format(metrics.progressPct)}%
@@ -832,7 +819,7 @@ export default function ProjectsWorkspaceScreen() {
             </View>
 
             {/* Sprint Progress Bar */}
-            <View style={[styles.progressCard, tStyles.cardSurface, Shadows.cardSm]}>
+            <View style={[styles.progressCard, tStyles.cardSurface]}>
               <View style={styles.rowBetween}>
                 <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
                   {activeProject.name}
@@ -894,7 +881,7 @@ export default function ProjectsWorkspaceScreen() {
         {/* Inline Action Error Banner */}
         {actionError ? (
           <View style={[styles.errorBanner, tStyles.errorBanner]}>
-            <AlertCircle size={16} color={theme.danger} />
+            <AppSymbol name="exclamationmark.circle" size={16} color={theme.danger}  weight="medium" />
             <AppText variant="caption" color={theme.danger} style={styles.flex}>
               {actionError}
             </AppText>
@@ -904,7 +891,7 @@ export default function ProjectsWorkspaceScreen() {
               onPress={() => setActionError(null)}
               hitSlop={8}
             >
-              <X size={15} color={theme.danger} />
+              <AppSymbol name="xmark" size={15} color={theme.danger}  weight="medium" />
             </Pressable>
           </View>
         ) : null}
@@ -990,40 +977,26 @@ export default function ProjectsWorkspaceScreen() {
   ]);
 
   return (
-    <SafeAreaView style={[styles.safe, tStyles.safe]} edges={['top', 'left', 'right']}>
-      <ScreenHeader
-        title="Projects Workspace"
-        subtitle="Tasks, milestones & sprint progress"
-        rightSlot={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Create new task"
-            disabled={!effectiveProjectId}
-            onPress={handleOpenCreateModal}
-            style={({ pressed }) => [
-              styles.headerActionBtn,
-              effectiveProjectId ? tStyles.headerAction : tStyles.headerActionDisabled,
-              pressed ? styles.pressedOpacity : undefined,
-            ]}
-          >
-            <Plus
-              size={16}
-              color={effectiveProjectId ? theme.textOnBrand : theme.textMuted}
-            />
-            <AppText
-              variant="captionSemiBold"
-              color={effectiveProjectId ? theme.textOnBrand : theme.textMuted}
-            >
-              New Task
-            </AppText>
-          </Pressable>
-        }
+    <View style={[styles.safe, tStyles.safe]}>
+      <Stack.Screen options={{ title: 'Projects Workspace' }} />
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'add-task',
+            icon: 'plus',
+            accessibilityLabel: 'Create new task',
+            disabled: !effectiveProjectId,
+            onPress: handleOpenCreateModal,
+          },
+        ]}
       />
 
       <OfflineBanner />
 
       <View style={styles.listContainer}>
         <FlashList
+          contentInsetAdjustmentBehavior="automatic"
           data={filteredTasks}
           renderItem={renderTaskItem}
           keyExtractor={keyExtractor}
@@ -1036,232 +1009,7 @@ export default function ProjectsWorkspaceScreen() {
           extraData={updatingTaskId}
         />
       </View>
-
-      {/* Native PageSheet Create Task Modal */}
-      <Modal
-        visible={modalVisible}
-        presentationStyle="pageSheet"
-        animationType="slide"
-        onRequestClose={handleCloseCreateModal}
-      >
-        <SafeAreaView style={[styles.safe, tStyles.modalContainer]} edges={['top', 'bottom']}>
-          <KeyboardAvoidingView
-            style={styles.flex}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          >
-            <View style={[styles.modalHeader, tStyles.modalHeaderBorder]}>
-              <View style={styles.flex}>
-                <AppText variant="h3" color={theme.textPrimary}>
-                  New Project Task
-                </AppText>
-                <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-                  {activeProject ? activeProject.name : 'Selected Project'}
-                </AppText>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close new task modal"
-                onPress={handleCloseCreateModal}
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.modalCloseBtn,
-                  tStyles.modalCloseBtn,
-                  pressed ? styles.pressedOpacity : undefined,
-                ]}
-              >
-                <X size={18} color={theme.textSecondary} />
-              </Pressable>
-            </View>
-
-            <ScrollView
-              contentContainerStyle={styles.modalBody}
-              keyboardShouldPersistTaps="handled"
-            >
-              {formError ? (
-                <View style={[styles.errorBanner, tStyles.errorBanner]}>
-                  <AlertCircle size={16} color={theme.danger} />
-                  <AppText variant="caption" color={theme.danger} style={styles.flex}>
-                    {formError}
-                  </AppText>
-                </View>
-              ) : null}
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                  Task Title *
-                </AppText>
-                <TextInput
-                  value={taskTitle}
-                  onChangeText={setTaskTitle}
-                  placeholder="e.g., Finalize Q4 release checklist"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, tStyles.input]}
-                  returnKeyType="next"
-                />
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                  Description
-                </AppText>
-                <TextInput
-                  value={taskDescription}
-                  onChangeText={setTaskDescription}
-                  placeholder="Add implementation scope, deliverables, or notes..."
-                  placeholderTextColor={theme.textMuted}
-                  multiline
-                  numberOfLines={4}
-                  textAlignVertical="top"
-                  style={[styles.input, styles.textArea, tStyles.input]}
-                />
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <View style={styles.fieldLabelRow}>
-                  <Flag size={14} color={theme.textSecondary} />
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Priority
-                  </AppText>
-                </View>
-                <View style={styles.optionRow}>
-                  {PRIORITY_OPTIONS.map((opt) => {
-                    const isSelected = taskPriority === opt.key;
-                    return (
-                      <Pressable
-                        key={opt.key}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: isSelected }}
-                        onPress={() => setTaskPriority(opt.key)}
-                        style={({ pressed }) => [
-                          styles.optionPill,
-                          isSelected ? tStyles.pillActive : tStyles.pillInactive,
-                          pressed ? styles.pressedOpacity : undefined,
-                        ]}
-                      >
-                        <AppText
-                          variant="micro"
-                          color={isSelected ? theme.textOnBrand : theme.textSecondary}
-                        >
-                          {opt.label}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <View style={styles.fieldLabelRow}>
-                  <Calendar size={14} color={theme.textSecondary} />
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Due Date (YYYY-MM-DD)
-                  </AppText>
-                </View>
-                <TextInput
-                  value={taskDueDate}
-                  onChangeText={setTaskDueDate}
-                  placeholder="2026-12-31"
-                  placeholderTextColor={theme.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[styles.input, tStyles.input]}
-                />
-                <View style={styles.presetRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => setTaskDueDate(offsetIsoDate(0))}
-                    style={({ pressed }) => [
-                      styles.presetChip,
-                      tStyles.presetChip,
-                      pressed ? styles.pressedOpacity : undefined,
-                    ]}
-                  >
-                    <AppText variant="micro" color={theme.textSecondary}>
-                      Today
-                    </AppText>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => setTaskDueDate(offsetIsoDate(3))}
-                    style={({ pressed }) => [
-                      styles.presetChip,
-                      tStyles.presetChip,
-                      pressed ? styles.pressedOpacity : undefined,
-                    ]}
-                  >
-                    <AppText variant="micro" color={theme.textSecondary}>
-                      +3 Days
-                    </AppText>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => setTaskDueDate(offsetIsoDate(7))}
-                    style={({ pressed }) => [
-                      styles.presetChip,
-                      tStyles.presetChip,
-                      pressed ? styles.pressedOpacity : undefined,
-                    ]}
-                  >
-                    <AppText variant="micro" color={theme.textSecondary}>
-                      +7 Days
-                    </AppText>
-                  </Pressable>
-                  {taskDueDate ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => setTaskDueDate('')}
-                      style={({ pressed }) => [
-                        styles.presetChip,
-                        tStyles.presetChip,
-                        pressed ? styles.pressedOpacity : undefined,
-                      ]}
-                    >
-                      <AppText variant="micro" color={theme.danger}>
-                        Clear
-                      </AppText>
-                    </Pressable>
-                  ) : null}
-                </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <View style={styles.fieldLabelRow}>
-                  <User size={14} color={theme.textSecondary} />
-                  <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                    Assignee (Optional)
-                  </AppText>
-                </View>
-                <TextInput
-                  value={taskAssignee}
-                  onChangeText={setTaskAssignee}
-                  placeholder="Assignee name"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, tStyles.input]}
-                />
-              </View>
-            </ScrollView>
-
-            <View style={[styles.modalFooter, tStyles.modalFooter]}>
-              <AppButton
-                label="Cancel"
-                variant="outline"
-                onPress={handleCloseCreateModal}
-                disabled={createTaskMutation.isPending}
-                style={styles.flex}
-              />
-              <AppButton
-                label={createTaskMutation.isPending ? 'Creating...' : 'Create Task'}
-                variant="primary"
-                loading={createTaskMutation.isPending}
-                onPress={handleSubmitTask}
-                icon={<Plus size={16} color={theme.textOnBrand} />}
-                style={styles.flex}
-              />
-            </View>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1305,7 +1053,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     minHeight: 40,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     maxWidth: 220,
   },
   kpiGrid: {
@@ -1318,7 +1066,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     gap: 4,
   },
@@ -1326,6 +1074,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: Radius.sm,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 2,
@@ -1334,7 +1083,7 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     gap: 8,
   },
   progressTrack: {
@@ -1350,7 +1099,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     minHeight: 36,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1361,7 +1110,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   separator: {
     height: 12,
@@ -1370,7 +1120,7 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },
   taskTopRow: {
@@ -1389,7 +1139,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: Radius.sm,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   taskBody: {
     gap: 4,
@@ -1422,7 +1173,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     minHeight: 38,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   donePill: {
     flexDirection: 'row',
@@ -1431,7 +1183,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     minHeight: 34,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   rowBetween: {
     flexDirection: 'row',
@@ -1458,7 +1210,8 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1477,7 +1230,8 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 46,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
@@ -1493,7 +1247,8 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 40,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1506,7 +1261,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     minHeight: 32,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },

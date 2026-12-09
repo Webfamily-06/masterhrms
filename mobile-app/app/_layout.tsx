@@ -18,8 +18,10 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 
+import { GlobalCallOverlay } from '@/components/calling/global-call-overlay';
+import { ChatRealtimeProvider } from '@/components/chat/chat-realtime-provider';
 import { useAppStore } from '@/store/app-store';
-import { DarkTheme, LightTheme } from '@/theme/tokens';
+import { DarkTheme, FontFamily, LightTheme } from '@/theme/tokens';
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -125,30 +127,228 @@ export default function RootLayout() {
     <GestureHandlerRootView style={styles.root}>
       <QueryClientProvider client={queryClient}>
         <ThemeProvider value={navTheme}>
+          <ChatRealtimeProvider>
           <StatusBar style={isDark ? 'light' : 'dark'} />
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="index" />
-            <Stack.Screen name="onboarding" />
-            <Stack.Screen name="permissions" />
-            <Stack.Screen name="auth/login" />
-            <Stack.Screen name="auth/forgot-password" />
-            <Stack.Screen name="auth/biometric-unlock" />
-            <Stack.Screen name="auth/otp" />
-            <Stack.Screen name="loading" />
-            <Stack.Screen name="offline" />
-            <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
-            <Stack.Screen name="apps/chat" />
-            <Stack.Screen name="apps/calendar" />
-            <Stack.Screen name="apps/tasks" />
-            <Stack.Screen name="apps/reminders" />
-            <Stack.Screen name="apps/todo" />
-            <Stack.Screen name="apps/projects" />
-            <Stack.Screen name="apps/sales" />
-            <Stack.Screen name="apps/leads" />
-            <Stack.Screen name="apps/tickets" />
-            <Stack.Screen name="ess/[module]" />
-            <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+          <Stack
+            screenOptions={{
+              headerTransparent: Platform.OS === 'ios',
+              headerShadowVisible: false,
+              headerBackButtonDisplayMode: 'minimal',
+              headerTintColor: palette.brandPrimary,
+              headerTitleStyle: {
+                fontFamily: FontFamily.bold,
+              },
+              headerLargeTitleStyle: {
+                fontFamily: FontFamily.extraBold,
+              },
+              contentStyle: {
+                backgroundColor: palette.bgCanvas,
+              },
+            }}
+          >
+            <Stack.Screen name="index">
+              <Stack.Header hidden />
+            </Stack.Screen>
+            <Stack.Screen name="onboarding">
+              <Stack.Header hidden />
+            </Stack.Screen>
+            <Stack.Screen name="permissions">
+              <Stack.Header hidden />
+            </Stack.Screen>
+            <Stack.Screen name="auth/login">
+              <Stack.Header hidden />
+            </Stack.Screen>
+            <Stack.Screen name="auth/forgot-password" options={{ title: 'Reset Password' }} />
+            <Stack.Screen name="auth/biometric-unlock">
+              <Stack.Header hidden />
+            </Stack.Screen>
+            <Stack.Screen name="auth/otp" options={{ title: '2FA Verification' }} />
+            <Stack.Screen name="loading">
+              <Stack.Header hidden />
+            </Stack.Screen>
+            <Stack.Screen name="offline" options={{ title: 'Offline Workspace' }} />
+            <Stack.Screen name="(tabs)" options={{ animation: 'none' }}>
+              <Stack.Header hidden />
+            </Stack.Screen>
+            <Stack.Screen name="apps/chat" options={{ title: 'Team Chat' }} />
+            <Stack.Screen name="chat/index" options={{ title: 'Chat' }} />
+            <Stack.Screen name="chat/[threadId]" options={{ title: 'Conversation' }} />
+            <Stack.Screen name="chat/info/[threadId]" options={{ title: 'Info' }} />
+            <Stack.Screen
+              name="chat/attachment-viewer"
+              options={{
+                title: 'Attachment',
+                presentation: 'fullScreenModal',
+                contentStyle: { backgroundColor: '#0E1016' },
+              }}
+            />
+            <Stack.Screen
+              name="chat/new-chat"
+              options={{
+                title: 'New Conversation',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.7, 0.96],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="chat/create-group"
+              options={{
+                title: 'Create Group',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.75, 0.98],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="chat/forward"
+              options={{
+                title: 'Forward Message',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.68, 0.94],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="chat/power-tools"
+              options={{
+                title: 'Chat Tools',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.72, 0.96],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="chat/preferences"
+              options={{
+                title: 'Chat Preferences',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.68, 0.94],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="chat/location-picker"
+              options={{
+                title: 'Share Location',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.72, 0.96],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="chat/pre-call"
+              options={{
+                title: 'Ready to Call',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.65, 0.9],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen name="apps/calendar" options={{ title: 'Calendar & Meetings' }} />
+            <Stack.Screen name="apps/tasks" options={{ title: 'Tasks & Projects' }} />
+            <Stack.Screen name="apps/reminders" options={{ title: 'My Reminders' }} />
+            <Stack.Screen name="apps/todo" options={{ title: 'Personal To-Do' }} />
+            <Stack.Screen name="apps/projects" options={{ title: 'Projects Workspace' }} />
+            <Stack.Screen name="apps/sales" options={{ title: 'Field Sales & Orders' }} />
+            <Stack.Screen name="apps/leads" options={{ title: 'CRM Leads Pipeline' }} />
+            <Stack.Screen name="apps/tickets" options={{ title: 'Support Tickets' }} />
+            <Stack.Screen name="apps/ticket-detail" options={{ title: 'Ticket Thread' }} />
+            <Stack.Screen name="ess/[module]" options={{ title: 'Employee Service' }} />
+            <Stack.Screen name="hr/index" options={{ title: 'HR Command Hub' }} />
+            <Stack.Screen name="hr/[module]" options={{ title: 'HR Management' }} />
+            <Stack.Screen name="talento/attendance-status" options={{ title: 'Attendance Status' }} />
+            <Stack.Screen name="talento/[section]" options={{ title: 'Workspace Settings' }} />
+            <Stack.Screen
+              name="sheets/hr-announcement"
+              options={{
+                title: 'Broadcast Announcement',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.68, 0.94],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/qr-badge"
+              options={{
+                title: 'Employee Badge',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.55, 0.85],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/workspace-config"
+              options={{
+                title: 'Organization Workspace',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.65, 0.92],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/create-lead"
+              options={{
+                title: 'Add CRM Lead',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.75, 1.0],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/create-task"
+              options={{
+                title: 'New Project Task',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.72, 1.0],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/create-order"
+              options={{
+                title: 'Quick Field Order',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.8, 1.0],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/create-ticket"
+              options={{
+                title: 'New Support Ticket',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.72, 1.0],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="modal"
+              options={{
+                title: 'Workspace Info',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.4, 0.7],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
           </Stack>
+          <GlobalCallOverlay />
+          </ChatRealtimeProvider>
         </ThemeProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>

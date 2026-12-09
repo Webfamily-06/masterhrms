@@ -22,6 +22,7 @@ import {
 import Link from 'next/link';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function WorkflowActionsPage() {
   const { data: rules = [], isLoading } = useQuery<any[]>({
     queryKey: ['workflow-actions-list'],
@@ -59,7 +60,7 @@ export default function WorkflowActionsPage() {
                 </TableRow>
               ) : rules.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={4} className="h-32 text-center text-muted-foreground">No automated workflow actions configured.</TableCell>
+                  <TableCell colSpan={4} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No automated workflow actions configured." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 rules.map((r) => (

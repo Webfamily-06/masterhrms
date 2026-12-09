@@ -42,6 +42,7 @@ import { Badge } from '@/components/ui/badge';
 // SSR-safe ApexCharts import
 const Chart = lazy(() => import('react-apexcharts'));
 import RetentionTab from './RetentionTab';
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function TenantStorageAdministrationPage() {
   const qc = useQueryClient();
@@ -727,9 +728,7 @@ export default function TenantStorageAdministrationPage() {
               <tbody className="divide-y divide-border/60">
                 {filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-muted-foreground">
-                      No users match the search filter.
-                    </td>
+                    <td colSpan={7} className="py-10 text-center text-muted-foreground"><EmptyState compact title="No users match the search filter." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   filteredUsers.map((u: any) => (
@@ -805,9 +804,7 @@ export default function TenantStorageAdministrationPage() {
               <tbody className="divide-y divide-border/60">
                 {!summary?.teams || summary.teams.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-muted-foreground">
-                      No team shared folders have been configured yet.
-                    </td>
+                    <td colSpan={7} className="py-10 text-center text-muted-foreground"><EmptyState compact title="No team shared folders have been configured yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   summary.teams.map((tm: any) => (
@@ -932,9 +929,7 @@ export default function TenantStorageAdministrationPage() {
                 <tbody className="divide-y divide-border/60">
                   {!governanceData?.departments || governanceData.departments.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-muted-foreground">
-                        No departments found.
-                      </td>
+                      <td colSpan={7} className="py-8 text-center text-muted-foreground"><EmptyState compact title="No departments found." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     governanceData.departments.map((dept: any) => (
@@ -1006,9 +1001,7 @@ export default function TenantStorageAdministrationPage() {
                 <tbody className="divide-y divide-border/60">
                   {!governanceData?.teams || governanceData.teams.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-muted-foreground">
-                        No team shared folders found.
-                      </td>
+                      <td colSpan={6} className="py-8 text-center text-muted-foreground"><EmptyState compact title="No team shared folders found." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     governanceData.teams.map((tm: any) => (

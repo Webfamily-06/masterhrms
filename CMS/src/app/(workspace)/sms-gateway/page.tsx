@@ -66,6 +66,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // ─── Types Matching Backend Contracts ────────────────────────────────────────
 
@@ -2170,9 +2171,7 @@ function SmsGatewayPage() {
                       </tr>
                     ) : filteredLogs.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No delivery telemetry logs recorded yet. Dispatch a message above to inspect routing telemetry.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No delivery telemetry logs recorded yet" description="Dispatch a message above to inspect routing telemetry." className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       filteredLogs.map((log) => (

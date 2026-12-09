@@ -63,6 +63,7 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function EnterpriseAnalyticsPage() {
   const { canAccessModule, loading: authLoading } = usePermissions();
   const [activeTab, setActiveTab] = useState<string>("workforce");
@@ -540,9 +541,7 @@ export default function EnterpriseAnalyticsPage() {
                     </TableRow>
                   ) : filteredEmployees.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="h-28 text-center text-xs text-muted-foreground">
-                        No employee records found matching your filters.
-                      </TableCell>
+                      <TableCell colSpan={7} className="h-28 text-center text-xs text-muted-foreground"><EmptyState compact title="No employee records found matching your filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     filteredEmployees.map((emp: any) => {
@@ -635,9 +634,7 @@ export default function EnterpriseAnalyticsPage() {
                     </TableRow>
                   ) : attendance.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="h-28 text-center text-xs text-muted-foreground">
-                        No attendance records recorded for this reporting period.
-                      </TableCell>
+                      <TableCell colSpan={7} className="h-28 text-center text-xs text-muted-foreground"><EmptyState compact title="No attendance records recorded for this reporting period." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     attendance.slice(0, 25).map((att: any, idx: number) => {
@@ -724,9 +721,7 @@ export default function EnterpriseAnalyticsPage() {
                     </TableRow>
                   ) : leaves.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="h-28 text-center text-xs text-muted-foreground">
-                        No leave records logged for this period.
-                      </TableCell>
+                      <TableCell colSpan={7} className="h-28 text-center text-xs text-muted-foreground"><EmptyState compact title="No leave records logged for this period." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     leaves.slice(0, 25).map((l: any, idx: number) => {
@@ -812,9 +807,7 @@ export default function EnterpriseAnalyticsPage() {
                     </TableRow>
                   ) : payrollHistory.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} className="h-28 text-center text-xs text-muted-foreground">
-                        No payroll disbursement logs found. Run payroll cycle from Payroll module to generate registers.
-                      </TableCell>
+                      <TableCell colSpan={8} className="h-28 text-center text-xs text-muted-foreground"><EmptyState compact title="No payroll disbursement logs found" description="Run payroll cycle from Payroll module to generate registers." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     payrollHistory.slice(0, 25).map((pay: any, idx: number) => {
@@ -892,9 +885,7 @@ export default function EnterpriseAnalyticsPage() {
                     </TableRow>
                   ) : projects.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="h-28 text-center text-xs text-muted-foreground">
-                        No projects found. Create projects in Projects module.
-                      </TableCell>
+                      <TableCell colSpan={6} className="h-28 text-center text-xs text-muted-foreground"><EmptyState compact title="No projects found" description="Create projects in Projects module." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     projects.slice(0, 20).map((proj: any) => (
@@ -977,9 +968,7 @@ export default function EnterpriseAnalyticsPage() {
                     </TableRow>
                   ) : invoices.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="h-28 text-center text-xs text-muted-foreground">
-                        No financial invoices recorded.
-                      </TableCell>
+                      <TableCell colSpan={7} className="h-28 text-center text-xs text-muted-foreground"><EmptyState compact title="No financial invoices recorded." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     invoices.slice(0, 25).map((inv: any) => (

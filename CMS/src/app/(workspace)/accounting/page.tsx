@@ -87,6 +87,7 @@ import {
 import { PlanGuard } from "@/components/plan-guard";
 import { formatSystemAmount, getCurrencySymbol } from "@/lib/currency";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 type RunningLedgerRow = {
   id: string;
@@ -1630,11 +1631,7 @@ function AccountingAppSuite() {
                   Computing chronological running balances...
                 </div>
               ) : (ledgerSummaryData?.rows?.length ?? 0) === 0 ? (
-                <div className="py-12 text-center text-muted-foreground space-y-2">
-                  <BookOpen className="size-9 mx-auto opacity-25" />
-                  <p className="text-sm font-semibold text-foreground">No posted ledger rows match these filters</p>
-                  <p className="text-xs">Post a journal entry or adjust your account/date filters.</p>
-                </div>
+                <EmptyState compact title="No posted ledger rows match these filters" description="Post a journal entry or adjust your account/date filters." />
               ) : (
                 <div
                   tabIndex={0}
@@ -2162,11 +2159,7 @@ function AccountingAppSuite() {
                   Loading asset rental register...
                 </div>
               ) : filteredAssetRentals.length === 0 ? (
-                <div className="py-12 text-center text-muted-foreground space-y-2">
-                  <PackageCheck className="size-9 mx-auto opacity-25" />
-                  <p className="text-sm font-semibold text-foreground">No asset checkouts found</p>
-                  <p className="text-xs">Checkout an asset to an employee or customer to track rentals and deposits.</p>
-                </div>
+                <EmptyState compact title="No asset checkouts found" description="Checkout an asset to an employee or customer to track rentals and deposits." />
               ) : (
                 <div
                   tabIndex={0}
@@ -2723,9 +2716,7 @@ function AccountingAppSuite() {
                         ))
                       ) : (
                         <tr>
-                          <td colSpan={8} className="p-6 text-center text-xs text-muted-foreground italic">
-                            No journal transactions posted to this ledger account yet.
-                          </td>
+                          <td colSpan={8} className="p-6 text-center text-xs text-muted-foreground italic"><EmptyState compact title="No journal transactions posted to this ledger account yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       )}
                     </tbody>

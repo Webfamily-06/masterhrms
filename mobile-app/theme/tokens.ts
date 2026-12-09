@@ -1,22 +1,53 @@
-import { Platform, TextStyle } from 'react-native';
+import { ColorValue, DynamicColorIOS, Platform, TextStyle } from 'react-native';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+// Talento 1:1 Primary & Accent Palette (sampled directly from Talento Figma renders)
 export const BrandColors = {
-  orange: '#FF6B00',
-  orangePressed: '#E05A00',
-  orangeSoftLight: '#FFF4ED',
-  orangeSoftDark: '#2D1609',
-  blue: '#0D6EFD',
-  blueDark: '#0A58CA',
-  blueSoftLight: '#EFF6FF',
-  blueSoftDark: '#0B1E3D',
-  violet: '#7C3AED',
-  violetSoftLight: '#F5F3FF',
-  violetSoftDark: '#221144',
+  indigo: '#6C61FE',
+  indigoLight: '#7E73FF',
+  indigoPressed: '#5A4EEB',
+  indigoSoftLight: '#F1EFFF',
+  indigoSoftDark: '#232046',
+  orange: '#6C61FE',
+  orangePressed: '#5A4EEB',
+  orangeSoftLight: '#F1EFFF',
+  orangeSoftDark: '#232046',
+  blue: '#246BFD',
+  blueDark: '#1D58D6',
+  blueSoftLight: '#EEF4FF',
+  blueSoftDark: '#122244',
+  violet: '#7E73FF',
+  violetSoftLight: '#F3F1FF',
+  violetSoftDark: '#241E4B',
 } as const;
 
-export interface ThemePalette {
+// Talento 8-Card Attendance Status Border Colors (Screens 18–22)
+export const TalentoStatusColors = {
+  notClockedIn: '#F75555',
+  clockIn: '#246BFD',
+  leave: '#607D8B',
+  break: '#4AAF57',
+  afterBreak: '#FF981F',
+  clockOut: '#9C27B0',
+  overtimeIn: '#00BCD4',
+  overtimeOut: '#795548',
+  sparkPositive: '#12B76A',
+  sparkNegative: '#F75555',
+} as const;
+
+export const TalentoAvatarTints = [
+  '#FFE4E6',
+  '#DBEAFE',
+  '#FEF3C7',
+  '#E0E7FF',
+  '#D1FAE5',
+  '#F3E8FF',
+  '#FFEDD5',
+  '#CFFAFE',
+] as const;
+
+export interface StringThemePalette {
   mode: 'light' | 'dark';
   bgCanvas: string;
   bgSurface: string;
@@ -46,64 +77,207 @@ export interface ThemePalette {
   scrim: string;
 }
 
-export const LightTheme: ThemePalette = {
+export interface ThemePalette {
+  mode: 'light' | 'dark';
+  bgCanvas: ColorValue;
+  bgSurface: ColorValue;
+  bgSurfaceAlt: ColorValue;
+  bgElevated: ColorValue;
+  bgBrandSoft: ColorValue;
+  bgInfoSoft: ColorValue;
+  bgSuccessSoft: ColorValue;
+  bgWarningSoft: ColorValue;
+  bgDangerSoft: ColorValue;
+  bgVioletSoft: ColorValue;
+  brandPrimary: ColorValue;
+  brandPressed: ColorValue;
+  accentInfo: ColorValue;
+  accentViolet: ColorValue;
+  success: ColorValue;
+  warning: ColorValue;
+  danger: ColorValue;
+  textPrimary: ColorValue;
+  textSecondary: ColorValue;
+  textMuted: ColorValue;
+  textOnBrand: ColorValue;
+  border: ColorValue;
+  borderSubtle: ColorValue;
+  icon: ColorValue;
+  tabBarBg: ColorValue;
+  scrim: ColorValue;
+}
+
+export const LightTheme: StringThemePalette = {
   mode: 'light',
-  bgCanvas: '#F8FAFC',
+  bgCanvas: '#F8F9FB',
   bgSurface: '#FFFFFF',
-  bgSurfaceAlt: '#F1F5F9',
+  bgSurfaceAlt: '#F1F2F6',
   bgElevated: '#FFFFFF',
-  bgBrandSoft: '#FFF4ED',
-  bgInfoSoft: '#EFF6FF',
-  bgSuccessSoft: '#ECFDF5',
-  bgWarningSoft: '#FFFBEB',
-  bgDangerSoft: '#FFF1F2',
-  bgVioletSoft: '#F5F3FF',
-  brandPrimary: '#FF6B00',
-  brandPressed: '#E05A00',
-  accentInfo: '#0D6EFD',
-  accentViolet: '#7C3AED',
-  success: '#16A34A',
-  warning: '#D97706',
-  danger: '#E11D48',
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#94A3B8',
+  bgBrandSoft: '#F1EFFF',
+  bgInfoSoft: '#EEF4FF',
+  bgSuccessSoft: '#ECFDF3',
+  bgWarningSoft: '#FFF7EB',
+  bgDangerSoft: '#FFF0F0',
+  bgVioletSoft: '#F3F1FF',
+  brandPrimary: '#6C61FE',
+  brandPressed: '#5A4EEB',
+  accentInfo: '#246BFD',
+  accentViolet: '#7E73FF',
+  success: '#12B76A',
+  warning: '#FF981F',
+  danger: '#F75555',
+  textPrimary: '#212121',
+  textSecondary: '#616161',
+  textMuted: '#9E9E9E',
   textOnBrand: '#FFFFFF',
-  border: '#E2E8F0',
-  borderSubtle: '#F1F5F9',
-  icon: '#475569',
+  border: '#E8EAF0',
+  borderSubtle: '#F1F2F6',
+  icon: '#616161',
   tabBarBg: '#FFFFFF',
-  scrim: 'rgba(15, 23, 42, 0.45)',
+  scrim: 'rgba(18, 20, 28, 0.45)',
 };
 
-export const DarkTheme: ThemePalette = {
+export const DarkTheme: StringThemePalette = {
   mode: 'dark',
-  bgCanvas: '#090E1A',
-  bgSurface: '#0F172A',
-  bgSurfaceAlt: '#1E293B',
-  bgElevated: '#1E293B',
-  bgBrandSoft: '#2D1609',
-  bgInfoSoft: '#0B1E3D',
-  bgSuccessSoft: '#072A1E',
-  bgWarningSoft: '#2F1E05',
-  bgDangerSoft: '#330C15',
-  bgVioletSoft: '#221144',
-  brandPrimary: '#FF6B00',
-  brandPressed: '#E05A00',
+  bgCanvas: '#191A1F',
+  bgSurface: '#1F222B',
+  bgSurfaceAlt: '#272B36',
+  bgElevated: '#262A35',
+  bgBrandSoft: '#252246',
+  bgInfoSoft: '#162442',
+  bgSuccessSoft: '#112E22',
+  bgWarningSoft: '#332411',
+  bgDangerSoft: '#361A1E',
+  bgVioletSoft: '#27224B',
+  brandPrimary: '#7B70FF',
+  brandPressed: '#6C61FE',
   accentInfo: '#3B82F6',
-  accentViolet: '#8B5CF6',
-  success: '#10B981',
-  warning: '#F59E0B',
-  danger: '#F43F5E',
-  textPrimary: '#F8FAFC',
-  textSecondary: '#94A3B8',
-  textMuted: '#64748B',
+  accentViolet: '#9187FF',
+  success: '#22C55E',
+  warning: '#FFB020',
+  danger: '#FF6464',
+  textPrimary: '#FFFFFF',
+  textSecondary: '#B5B9C6',
+  textMuted: '#7E8394',
   textOnBrand: '#FFFFFF',
-  border: '#334155',
-  borderSubtle: '#1E293B',
-  icon: '#CBD5E1',
-  tabBarBg: '#0F172A',
-  scrim: 'rgba(2, 6, 23, 0.72)',
+  border: '#2E3240',
+  borderSubtle: '#252935',
+  icon: '#B5B9C6',
+  tabBarBg: '#1F222B',
+  scrim: 'rgba(9, 10, 15, 0.72)',
+};
+
+function dyn(light: string, dark: string): ColorValue {
+  if (Platform.OS === 'ios') {
+    return DynamicColorIOS({ light, dark });
+  }
+  return light;
+}
+
+const IosDynamicBase: Omit<ThemePalette, 'mode'> = {
+  bgCanvas: dyn(LightTheme.bgCanvas, DarkTheme.bgCanvas),
+  bgSurface: dyn(LightTheme.bgSurface, DarkTheme.bgSurface),
+  bgSurfaceAlt: dyn(LightTheme.bgSurfaceAlt, DarkTheme.bgSurfaceAlt),
+  bgElevated: dyn(LightTheme.bgElevated, DarkTheme.bgElevated),
+  bgBrandSoft: dyn(LightTheme.bgBrandSoft, DarkTheme.bgBrandSoft),
+  bgInfoSoft: dyn(LightTheme.bgInfoSoft, DarkTheme.bgInfoSoft),
+  bgSuccessSoft: dyn(LightTheme.bgSuccessSoft, DarkTheme.bgSuccessSoft),
+  bgWarningSoft: dyn(LightTheme.bgWarningSoft, DarkTheme.bgWarningSoft),
+  bgDangerSoft: dyn(LightTheme.bgDangerSoft, DarkTheme.bgDangerSoft),
+  bgVioletSoft: dyn(LightTheme.bgVioletSoft, DarkTheme.bgVioletSoft),
+  brandPrimary: dyn(LightTheme.brandPrimary, DarkTheme.brandPrimary),
+  brandPressed: dyn(LightTheme.brandPressed, DarkTheme.brandPressed),
+  accentInfo: dyn(LightTheme.accentInfo, DarkTheme.accentInfo),
+  accentViolet: dyn(LightTheme.accentViolet, DarkTheme.accentViolet),
+  success: dyn(LightTheme.success, DarkTheme.success),
+  warning: dyn(LightTheme.warning, DarkTheme.warning),
+  danger: dyn(LightTheme.danger, DarkTheme.danger),
+  textPrimary: dyn(LightTheme.textPrimary, DarkTheme.textPrimary),
+  textSecondary: dyn(LightTheme.textSecondary, DarkTheme.textSecondary),
+  textMuted: dyn(LightTheme.textMuted, DarkTheme.textMuted),
+  textOnBrand: dyn(LightTheme.textOnBrand, DarkTheme.textOnBrand),
+  border: dyn(LightTheme.border, DarkTheme.border),
+  borderSubtle: dyn(LightTheme.borderSubtle, DarkTheme.borderSubtle),
+  icon: dyn(LightTheme.icon, DarkTheme.icon),
+  tabBarBg: dyn(LightTheme.tabBarBg, DarkTheme.tabBarBg),
+  scrim: dyn(LightTheme.scrim, DarkTheme.scrim),
+};
+
+export const IosSystemLightTheme: ThemePalette = {
+  mode: 'light',
+  ...IosDynamicBase,
+};
+
+export const IosSystemDarkTheme: ThemePalette = {
+  mode: 'dark',
+  ...IosDynamicBase,
+};
+
+export const FontFamily = {
+  regular: 'PublicSans_400Regular',
+  medium: 'PublicSans_500Medium',
+  semiBold: 'PublicSans_600SemiBold',
+  bold: 'PublicSans_700Bold',
+  extraBold: 'PublicSans_800ExtraBold',
+} as const;
+
+export const Typography: Record<string, TextStyle> = {
+  display: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.6,
+  },
+  h1: {
+    fontFamily: FontFamily.bold,
+    fontSize: 22,
+    lineHeight: 28,
+    letterSpacing: -0.4,
+  },
+  h2: {
+    fontFamily: FontFamily.bold,
+    fontSize: 18,
+    lineHeight: 24,
+    letterSpacing: -0.3,
+  },
+  h3: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 16,
+    lineHeight: 22,
+    letterSpacing: -0.2,
+  },
+  cardTitle: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 15,
+    lineHeight: 20,
+    letterSpacing: -0.1,
+  },
+  body: {
+    fontFamily: FontFamily.regular,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  bodySemiBold: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  caption: {
+    fontFamily: FontFamily.regular,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  captionSemiBold: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  micro: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.2,
+  },
 };
 
 export const Spacing = {
@@ -113,62 +287,51 @@ export const Spacing = {
   lg: 16,
   xl: 20,
   xxl: 24,
-  xxxl: 32,
 } as const;
 
 export const Radius = {
-  sm: 8,
-  md: 12,
-  lg: 16,
-  xl: 20,
-  xxl: 24,
+  sm: 10,
+  md: 14,
+  lg: 18,
+  xl: 22,
+  xxl: 28,
   full: 999,
 } as const;
 
-export const FontFamily = {
-  regular: Platform.select({ web: 'PublicSans_400Regular, "Public Sans", system-ui, sans-serif', default: 'PublicSans_400Regular' }),
-  medium: Platform.select({ web: 'PublicSans_500Medium, "Public Sans", system-ui, sans-serif', default: 'PublicSans_500Medium' }),
-  semiBold: Platform.select({ web: 'PublicSans_600SemiBold, "Public Sans", system-ui, sans-serif', default: 'PublicSans_600SemiBold' }),
-  bold: Platform.select({ web: 'PublicSans_700Bold, "Public Sans", system-ui, sans-serif', default: 'PublicSans_700Bold' }),
-  extraBold: Platform.select({ web: 'PublicSans_800ExtraBold, "Public Sans", system-ui, sans-serif', default: 'PublicSans_800ExtraBold' }),
-} as const;
-
-export const Typography: Record<string, TextStyle> = {
-  display: { fontFamily: FontFamily.extraBold, fontSize: 28, lineHeight: 34, letterSpacing: -0.5 },
-  h1: { fontFamily: FontFamily.bold, fontSize: 24, lineHeight: 30, letterSpacing: -0.4 },
-  h2: { fontFamily: FontFamily.bold, fontSize: 20, lineHeight: 26, letterSpacing: -0.3 },
-  h3: { fontFamily: FontFamily.bold, fontSize: 17, lineHeight: 23, letterSpacing: -0.2 },
-  cardTitle: { fontFamily: FontFamily.semiBold, fontSize: 15, lineHeight: 21 },
-  body: { fontFamily: FontFamily.regular, fontSize: 14, lineHeight: 20 },
-  bodyMedium: { fontFamily: FontFamily.medium, fontSize: 14, lineHeight: 20 },
-  bodySemiBold: { fontFamily: FontFamily.semiBold, fontSize: 14, lineHeight: 20 },
-  caption: { fontFamily: FontFamily.regular, fontSize: 12, lineHeight: 16 },
-  captionSemiBold: { fontFamily: FontFamily.semiBold, fontSize: 12, lineHeight: 16 },
-  micro: { fontFamily: FontFamily.semiBold, fontSize: 11, lineHeight: 14, letterSpacing: 0.2 },
-};
-
 export const Shadows = {
-  cardSm: Platform.select({
-    web: { boxShadow: '0 2px 8px rgba(15, 23, 42, 0.06)' },
-    default: { boxShadow: '0 2px 8px rgba(15, 23, 42, 0.06)' },
-  }),
-  elevatedMd: Platform.select({
-    web: { boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)' },
-    default: { boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)' },
-  }),
-  orangeGlow: Platform.select({
-    web: { boxShadow: '0 8px 20px rgba(255, 107, 0, 0.28)' },
-    default: { boxShadow: '0 8px 20px rgba(255, 107, 0, 0.28)' },
-  }),
-  blueGlow: Platform.select({
-    web: { boxShadow: '0 8px 20px rgba(13, 110, 253, 0.24)' },
-    default: { boxShadow: '0 8px 20px rgba(13, 110, 253, 0.24)' },
-  }),
+  soft: {
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  elevatedMd: {
+    shadowColor: '#6C61FE',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    elevation: 6,
+  },
+  orangeGlow: {
+    shadowColor: '#6C61FE',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.24,
+    shadowRadius: 14,
+    elevation: 5,
+  },
+  blueGlow: {
+    shadowColor: '#246BFD',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 14,
+    elevation: 5,
+  },
 } as const;
 
 export const Motion = {
   pressScale: 0.97,
-  pressDuration: 120,
-  springSettle: { duration: 380, dampingRatio: 1 },
-  springBounce: { duration: 400, dampingRatio: 0.78 },
+  pressDuration: 110,
+  springSettle: { damping: 22, stiffness: 260, mass: 0.9 },
+  springBounce: { damping: 16, stiffness: 240, mass: 0.85 },
 } as const;

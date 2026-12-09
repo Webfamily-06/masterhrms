@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { Wrench, CheckCircle, XCircle, AlertCircle } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -111,9 +112,7 @@ export default function HrAssetRequestsMaintenancePage() {
                     </TableRow>
                   ) : requests.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
-                        No pending hardware requests found.
-                      </TableCell>
+                      <TableCell colSpan={6} className="text-center py-6 text-muted-foreground"><EmptyState compact title="No pending hardware requests found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     requests.map((r: any) => (
@@ -193,9 +192,7 @@ export default function HrAssetRequestsMaintenancePage() {
                     </TableRow>
                   ) : maintenance.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
-                        No equipment currently under maintenance.
-                      </TableCell>
+                      <TableCell colSpan={6} className="text-center py-6 text-muted-foreground"><EmptyState compact title="No equipment currently under maintenance." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     maintenance.map((m: any) => (

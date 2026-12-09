@@ -97,6 +97,7 @@ import { toast } from "sonner";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 function Settings() {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
   if (pathname.includes("/custom-domain")) {
@@ -2144,10 +2145,7 @@ function Settings() {
                 )}
                 <div className="divide-y border rounded-xl overflow-hidden">
                   {departments.length === 0 ? (
-                    <div className="p-8 text-center space-y-2">
-                      <Building2 className="size-8 mx-auto text-muted-foreground/40" />
-                      <p className="text-muted-foreground italic text-xs">No departments configured yet. Add your first department above.</p>
-                    </div>
+                    <EmptyState compact title="No departments configured yet. Add your first department above." description="" />
                   ) : (
                     departments.filter((dept: any) => !deptSearch || dept.name.toLowerCase().includes(deptSearch.toLowerCase())).map((dept: any) => (
                       <div key={dept.id} className="px-3.5 py-2.5 flex items-center justify-between hover:bg-muted/20 transition-colors group">

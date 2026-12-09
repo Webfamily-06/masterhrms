@@ -56,6 +56,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface AnnouncementItem {
   id: string;
@@ -513,13 +514,7 @@ export default function AnnouncementsPage() {
                 </TableRow>
               ) : announcements.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center">
-                    <div className="flex flex-col items-center justify-center gap-1.5 text-muted-foreground">
-                      <Megaphone className="h-7 w-7 opacity-50" />
-                      <p className="text-sm font-medium text-foreground">No announcements found</p>
-                      <p className="text-xs">Publish an announcement to notify everyone across all dashboards.</p>
-                    </div>
-                  </TableCell>
+                  <TableCell colSpan={7} className="h-32 text-center"><EmptyState compact title="No announcements found" description="Publish an announcement to notify everyone across all dashboards." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 announcements.map((ann, idx) => {

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function CustomerFeedbackPage() {
   const { data: feedback = [], isLoading } = useQuery<any[]>({
     queryKey: ['customer-feedback-list'],
@@ -58,7 +59,7 @@ export default function CustomerFeedbackPage() {
                 </TableRow>
               ) : feedback.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No customer feedback surveys submitted yet.</TableCell>
+                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No customer feedback surveys submitted yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 feedback.map((f) => (

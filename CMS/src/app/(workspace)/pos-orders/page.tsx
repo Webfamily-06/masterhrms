@@ -23,6 +23,7 @@ import {
 import Link from 'next/link';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function PosOrdersPage() {
   const { data: sales = [], isLoading } = useQuery<any[]>({
     queryKey: ['pos-orders-list'],
@@ -63,7 +64,7 @@ export default function PosOrdersPage() {
                 </TableRow>
               ) : sales.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">No POS sales processed.</TableCell>
+                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No POS sales processed." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 sales.map((s) => (

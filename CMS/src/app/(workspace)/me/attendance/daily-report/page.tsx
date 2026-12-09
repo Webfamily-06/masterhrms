@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface DailyReportEntry {
   id: string;
@@ -317,9 +318,7 @@ export default function MyDailyReportPage() {
                   </TableRow>
                 ) : reportList.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center py-8 text-xs text-muted-foreground">
-                      No daily reports logged yet.
-                    </TableCell>
+                    <TableCell colSpan={6} className="text-center py-8 text-xs text-muted-foreground"><EmptyState compact title="No daily reports logged yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   reportList.map((entry) => (

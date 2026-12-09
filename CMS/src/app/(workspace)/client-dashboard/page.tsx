@@ -49,6 +49,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -298,9 +299,7 @@ export default function ClientDashboardPage() {
                     <TableBody>
                       {projects.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={5} className="h-28 text-center text-xs text-muted-foreground">
-                            No projects currently assigned to this account.
-                          </TableCell>
+                          <TableCell colSpan={5} className="h-28 text-center text-xs text-muted-foreground"><EmptyState compact title="No projects currently assigned to this account." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                         </TableRow>
                       ) : (
                         projects.slice(0, 5).map((proj: any) => (

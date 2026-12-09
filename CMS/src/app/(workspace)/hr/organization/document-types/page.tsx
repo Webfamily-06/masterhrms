@@ -44,6 +44,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export interface DocumentTypeItem {
   id: string;
@@ -326,9 +327,7 @@ export default function DocumentTypesPage() {
                   </TableRow>
                 ) : sortedDocTypes.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={3} className="h-32 text-center text-sm text-muted-foreground">
-                      No document types found. Create one using the form on the left.
-                    </TableCell>
+                    <TableCell colSpan={3} className="h-32 text-center text-sm text-muted-foreground"><EmptyState compact title="No document types found" description="Create one using the form on the left." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   sortedDocTypes.map((item) => {

@@ -48,6 +48,7 @@ import {
   FileText,
   ExternalLink,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const EXPENSE_TYPES = [
   "Flight / Airfare",
@@ -339,9 +340,7 @@ export default function TripExpensesPage() {
               <TableBody>
                 {expenses.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={8} className="text-center py-10 text-muted-foreground">
-                      No results found.
-                    </TableCell>
+                    <TableCell colSpan={8} className="text-center py-10 text-muted-foreground"><EmptyState compact title="No results found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   expenses.map((exp, idx) => (

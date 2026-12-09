@@ -36,6 +36,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 interface ActivityLogItem {
   id: string;
   source: "audit_log" | "setting_audit";
@@ -169,13 +170,7 @@ function ActivityLogsPage() {
             <p className="text-xs text-muted-foreground mt-2">Loading audit trail...</p>
           </div>
         ) : logs.length === 0 ? (
-          <div className="p-16 text-center space-y-2">
-            <Activity className="size-10 text-muted-foreground/30 mx-auto" />
-            <h3 className="font-bold text-sm text-foreground">No Audit Logs Found</h3>
-            <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-              No matching activity records recorded for the current filter criteria.
-            </p>
-          </div>
+          <EmptyState compact title="No Audit Logs Found" description="No matching activity records recorded for the current filter criteria." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">

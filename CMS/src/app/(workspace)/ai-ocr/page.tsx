@@ -44,6 +44,7 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 type OcrExtracted = {
   vendorName: string;
   vendorGst: string;
@@ -426,11 +427,7 @@ function AiOcrPage() {
           {/* HISTORY TAB */}
           <TabsContent value="history" className="mt-4">
             {records.length === 0 ? (
-              <div className="py-16 text-center text-muted-foreground space-y-2">
-                <History className="size-10 mx-auto opacity-20" />
-                <p className="font-bold text-foreground">No OCR records yet</p>
-                <p className="text-sm">Upload an invoice to get started.</p>
-              </div>
+              <EmptyState compact title="No OCR records yet" description="Upload an invoice to get started." />
             ) : (
               <div className="overflow-x-auto rounded-xl border">
                 <table className="w-full text-xs">

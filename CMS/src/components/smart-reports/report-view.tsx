@@ -48,6 +48,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -1553,9 +1554,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
                             ))
                         ) : (
                           <tr>
-                            <td colSpan={10} className="p-10 text-center text-muted-foreground">
-                              No records found for this report with active filters.
-                            </td>
+                            <td colSpan={10} className="p-10 text-center text-muted-foreground"><EmptyState compact title="No records found for this report with active filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                           </tr>
                         )}
                       </tbody>

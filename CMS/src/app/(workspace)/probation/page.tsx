@@ -34,6 +34,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { format, differenceInCalendarDays } from "date-fns";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -286,9 +287,7 @@ function ProbationPage() {
                 </TableRow>
               ) : records.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={11} className="h-32 text-center text-muted-foreground">
-                    No probation records found.
-                  </TableCell>
+                  <TableCell colSpan={11} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No probation records found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 records.map((r: any) => {

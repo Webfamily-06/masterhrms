@@ -28,6 +28,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export type ProposalRecord = {
   id: string;
   proposalNo?: string;
@@ -296,10 +297,7 @@ function ProposalsPage() {
                   <Loader2 className="size-6 animate-spin text-muted-foreground" />
                 </div>
               ) : proposals.length === 0 ? (
-                <div className="py-12 text-center text-xs text-muted-foreground italic space-y-1">
-                  <FileText className="size-8 mx-auto opacity-30" />
-                  <p>No proposals created yet. Create one using the form on the left.</p>
-                </div>
+                <EmptyState compact title="No proposals created yet. Create one using the form on the left." description="" />
               ) : (
                 <div className="divide-y text-xs">
                   {proposals.map((p) => (

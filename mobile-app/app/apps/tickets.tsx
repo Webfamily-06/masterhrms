@@ -1,7 +1,6 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -11,27 +10,15 @@ import {
 } from 'react-native';
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  Folder,
-  LifeBuoy,
-  MessageSquare,
-  Plus,
-  Search,
-  Send,
-  ShieldAlert,
-  UserCheck,
-  X,
-} from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
+import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { ScreenHeader } from '@/components/ui/screen-header';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
@@ -277,14 +264,14 @@ const TicketRow = memo(function TicketRow({
 
         <View style={styles.metaRow}>
           <View style={styles.metaInline}>
-            <Folder size={13} color={theme.textMuted} />
+            <AppSymbol name="folder" size={13} color={theme.textMuted}  weight="medium" />
             <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
               {ticket.category || 'General Support'}
             </AppText>
           </View>
           {ticket.assignedAgent ? (
             <View style={styles.metaInline}>
-              <UserCheck size={13} color={theme.textMuted} />
+              <AppSymbol name="person.check" size={13} color={theme.textMuted}  weight="medium" />
               <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
                 {ticket.assignedAgent}
               </AppText>
@@ -306,9 +293,9 @@ const TicketRow = memo(function TicketRow({
             ]}
           >
             {sla.breached ? (
-              <AlertTriangle size={12} color={theme.danger} />
+              <AppSymbol name="exclamationmark.triangle" size={12} color={theme.danger}  weight="medium" />
             ) : (
-              <Clock size={12} color={sla.met ? theme.success : theme.textSecondary} />
+              <AppSymbol name="clock" size={12} color={sla.met ? theme.success : theme.textSecondary}  weight="medium" />
             )}
             <AppText
               variant="micro"
@@ -326,7 +313,7 @@ const TicketRow = memo(function TicketRow({
 
           <View style={styles.footerRight}>
             <View style={styles.metaInline}>
-              <MessageSquare size={13} color={theme.textMuted} />
+              <AppSymbol name="bubble.and.bubble" size={13} color={theme.textMuted}  weight="medium" />
               <AppText variant="micro" color={theme.textSecondary} tabular>
                 {replyCount}
               </AppText>
@@ -345,6 +332,7 @@ const TicketRow = memo(function TicketRow({
 
 export default function SupportTicketsScreen() {
   const theme = useAppTheme();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const themeStyles = useMemo(() => createThemeStyles(theme), [theme]);
 
@@ -483,12 +471,8 @@ export default function SupportTicketsScreen() {
   });
 
   const handleSelectTicket = useCallback((ticket: MobileSupportTicket) => {
-    setSelectedTicketId(ticket.id);
-    setSelectedSnapshot(ticket);
-    setOptimisticComments([]);
-    setReplyText('');
-    setReplyError(null);
-  }, []);
+    router.push({ pathname: '/apps/ticket-detail', params: { id: ticket.id, code: ticket.ticketCode || '' } });
+  }, [router]);
 
   const handleCloseDetail = useCallback(() => {
     if (replyMutation.isPending) return;
@@ -500,9 +484,8 @@ export default function SupportTicketsScreen() {
   }, [replyMutation.isPending]);
 
   const handleOpenCreate = useCallback(() => {
-    setCreateError(null);
-    setCreateOpen(true);
-  }, []);
+    router.push('/sheets/create-ticket');
+  }, [router]);
 
   const handleCloseCreate = useCallback(() => {
     if (createTicketMutation.isPending) return;
@@ -561,26 +544,20 @@ export default function SupportTicketsScreen() {
   const activeSla = activeTicket ? computeSlaInfo(activeTicket) : null;
 
   return (
-    <SafeAreaView edges={['top']} style={[styles.safe, themeStyles.canvas]}>
-      <OfflineBanner />
-      <ScreenHeader
-        title="Support Tickets"
-        subtitle="Helpdesk queue, SLA status & instant replies"
-        rightSlot={
-          <Pressable
-            testID="tickets-new-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Create support ticket"
-            onPress={handleOpenCreate}
-            style={[styles.headerActionBtn, themeStyles.brandChip]}
-          >
-            <Plus size={16} color={theme.textOnBrand} />
-            <AppText variant="captionSemiBold" color={theme.textOnBrand}>
-              New Ticket
-            </AppText>
-          </Pressable>
-        }
+    <View style={[styles.safe, themeStyles.canvas]}>
+      <Stack.Screen options={{ title: 'Support Tickets' }} />
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'add-ticket',
+            icon: 'plus',
+            accessibilityLabel: 'Create support ticket',
+            onPress: handleOpenCreate,
+          },
+        ]}
       />
+      <OfflineBanner />
 
       <View style={styles.controlsContainer}>
         {/* 2x2 KPI Strip */}
@@ -588,7 +565,7 @@ export default function SupportTicketsScreen() {
           <View style={styles.kpiRow}>
             <AppCard padding={10} style={styles.kpiCard}>
               <View style={[styles.kpiIconWrap, themeStyles.kpiWarning]}>
-                <LifeBuoy size={16} color={theme.warning} />
+                <AppSymbol name="lifepreserver" size={16} color={theme.warning}  weight="medium" />
               </View>
               <View style={styles.flex}>
                 <AppText variant="h3" tabular>
@@ -602,7 +579,7 @@ export default function SupportTicketsScreen() {
 
             <AppCard padding={10} style={styles.kpiCard}>
               <View style={[styles.kpiIconWrap, themeStyles.kpiInfo]}>
-                <Clock size={16} color={theme.accentInfo} />
+                <AppSymbol name="clock" size={16} color={theme.accentInfo}  weight="medium" />
               </View>
               <View style={styles.flex}>
                 <AppText variant="h3" color={theme.accentInfo} tabular>
@@ -618,7 +595,7 @@ export default function SupportTicketsScreen() {
           <View style={styles.kpiRow}>
             <AppCard padding={10} style={styles.kpiCard}>
               <View style={[styles.kpiIconWrap, themeStyles.kpiDanger]}>
-                <ShieldAlert size={16} color={theme.danger} />
+                <AppSymbol name="shield.alert" size={16} color={theme.danger}  weight="medium" />
               </View>
               <View style={styles.flex}>
                 <AppText variant="h3" color={theme.danger} tabular>
@@ -632,7 +609,7 @@ export default function SupportTicketsScreen() {
 
             <AppCard padding={10} style={styles.kpiCard}>
               <View style={[styles.kpiIconWrap, themeStyles.kpiSuccess]}>
-                <CheckCircle2 size={16} color={theme.success} />
+                <AppSymbol name="checkmark.circle" size={16} color={theme.success}  weight="medium" filled />
               </View>
               <View style={styles.flex}>
                 <AppText variant="h3" color={theme.success} tabular>
@@ -648,7 +625,7 @@ export default function SupportTicketsScreen() {
 
         {/* Search Input */}
         <View style={[styles.searchBar, themeStyles.surface]}>
-          <Search size={17} color={theme.textMuted} />
+          <AppSymbol name="magnifyingglass" size={17} color={theme.textMuted}  weight="medium" />
           <TextInput
             testID="tickets-search-input"
             value={searchQuery}
@@ -665,7 +642,7 @@ export default function SupportTicketsScreen() {
               hitSlop={8}
               onPress={handleClearSearch}
             >
-              <X size={16} color={theme.textMuted} />
+              <AppSymbol name="xmark" size={16} color={theme.textMuted}  weight="medium" />
             </Pressable>
           ) : null}
         </View>
@@ -742,350 +719,7 @@ export default function SupportTicketsScreen() {
           />
         )}
       </View>
-
-      {/* Native Sheet Modal — Create Ticket */}
-      <Modal
-        visible={createOpen}
-        presentationStyle="pageSheet"
-        animationType="slide"
-        onRequestClose={handleCloseCreate}
-      >
-        <SafeAreaView style={[styles.modalSafe, themeStyles.canvas]}>
-          <View style={[styles.modalHeader, themeStyles.modalHeader]}>
-            <View style={styles.flex}>
-              <AppText variant="h3">Create Support Ticket</AppText>
-              <AppText variant="caption" color={theme.textSecondary}>
-                Route your issue directly to IT, HR, or Payroll specialists
-              </AppText>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close create ticket modal"
-              hitSlop={8}
-              onPress={handleCloseCreate}
-              style={[styles.modalCloseBtn, themeStyles.surface]}
-            >
-              <X size={18} color={theme.textPrimary} />
-            </Pressable>
-          </View>
-
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={styles.flex}
-          >
-            <ScrollView
-              contentContainerStyle={styles.modalScroll}
-              keyboardShouldPersistTaps="handled"
-            >
-              {createError ? (
-                <View style={[styles.errorBanner, themeStyles.errorBanner]}>
-                  <AppText variant="caption" color={theme.danger} style={styles.flex}>
-                    {createError}
-                  </AppText>
-                </View>
-              ) : null}
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Subject *</AppText>
-                <TextInput
-                  testID="ticket-input-subject"
-                  value={subject}
-                  onChangeText={setSubject}
-                  placeholder="e.g. Corporate VPN certificate renewal"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.modalInput, themeStyles.input]}
-                />
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Category</AppText>
-                <View style={styles.selectorWrap}>
-                  {TICKET_CATEGORIES.map((cat) => {
-                    const selected = category === cat;
-                    return (
-                      <Pressable
-                        key={cat}
-                        onPress={() => setCategory(cat)}
-                        style={[
-                          styles.selectorChip,
-                          selected ? themeStyles.brandChip : themeStyles.inactiveChip,
-                        ]}
-                      >
-                        <AppText
-                          variant="captionSemiBold"
-                          color={selected ? theme.textOnBrand : theme.textSecondary}
-                        >
-                          {cat}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Priority & SLA Target</AppText>
-                <View style={styles.selectorWrap}>
-                  {TICKET_PRIORITIES.map((opt) => {
-                    const selected = priority === opt.key;
-                    return (
-                      <Pressable
-                        key={opt.key}
-                        onPress={() => setPriority(opt.key)}
-                        style={[
-                          styles.selectorChip,
-                          selected ? themeStyles.brandChip : themeStyles.inactiveChip,
-                        ]}
-                      >
-                        <AppText
-                          variant="captionSemiBold"
-                          color={selected ? theme.textOnBrand : theme.textSecondary}
-                        >
-                          {`${opt.label} (${opt.slaLabel})`}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Description *</AppText>
-                <TextInput
-                  testID="ticket-input-description"
-                  value={description}
-                  onChangeText={setDescription}
-                  placeholder="Provide steps, context, or error details..."
-                  placeholderTextColor={theme.textMuted}
-                  multiline
-                  textAlignVertical="top"
-                  style={[styles.modalTextarea, themeStyles.input]}
-                />
-              </View>
-
-              <View style={styles.modalActions}>
-                <AppButton
-                  label="Cancel"
-                  variant="outline"
-                  onPress={handleCloseCreate}
-                  disabled={createTicketMutation.isPending}
-                  style={styles.flex}
-                />
-                <AppButton
-                  testID="ticket-submit-btn"
-                  label={createTicketMutation.isPending ? 'Submitting...' : 'Submit Ticket'}
-                  variant="primary"
-                  loading={createTicketMutation.isPending}
-                  onPress={handleSubmitTicket}
-                  icon={<Plus size={16} color={theme.textOnBrand} />}
-                  style={styles.flex}
-                />
-              </View>
-            </ScrollView>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </Modal>
-
-      {/* Native Sheet Modal — Ticket Detail & Reply Composer */}
-      <Modal
-        visible={Boolean(activeTicket)}
-        presentationStyle="pageSheet"
-        animationType="slide"
-        onRequestClose={handleCloseDetail}
-      >
-        <SafeAreaView style={[styles.modalSafe, themeStyles.canvas]}>
-          <View style={[styles.modalHeader, themeStyles.modalHeader]}>
-            <View style={styles.flex}>
-              <AppText variant="micro" color={theme.textMuted} tabular>
-                {activeTicket?.ticketCode || 'SUPPORT TICKET'}
-              </AppText>
-              <AppText variant="h3" numberOfLines={2}>
-                {activeTicket?.subject || 'Ticket Details'}
-              </AppText>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close ticket detail modal"
-              hitSlop={8}
-              onPress={handleCloseDetail}
-              style={[styles.modalCloseBtn, themeStyles.surface]}
-            >
-              <X size={18} color={theme.textPrimary} />
-            </Pressable>
-          </View>
-
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={styles.flex}
-          >
-            <ScrollView
-              contentContainerStyle={styles.modalScroll}
-              keyboardShouldPersistTaps="handled"
-            >
-              {activeTicket ? (
-                <>
-                  <AppCard padding={14} style={styles.detailCard}>
-                    <View style={styles.badgeWrapRow}>
-                      <AppBadge
-                        label={getStatusLabel(activeTicket.status)}
-                        tone={getStatusTone(activeTicket.status)}
-                      />
-                      <AppBadge
-                        label={(activeTicket.priority || 'medium').toUpperCase()}
-                        tone={getPriorityTone(activeTicket.priority)}
-                      />
-                      <AppBadge
-                        label={activeTicket.category || 'General'}
-                        tone="neutral"
-                      />
-                    </View>
-
-                    {activeSla ? (
-                      <View
-                        style={[
-                          styles.slaPill,
-                          activeSla.breached
-                            ? themeStyles.slaBreachPill
-                            : activeSla.met
-                              ? themeStyles.slaOkPill
-                              : themeStyles.slaNormalPill,
-                        ]}
-                      >
-                        {activeSla.breached ? (
-                          <AlertTriangle size={13} color={theme.danger} />
-                        ) : (
-                          <Clock
-                            size={13}
-                            color={activeSla.met ? theme.success : theme.textSecondary}
-                          />
-                        )}
-                        <AppText
-                          variant="micro"
-                          color={
-                            activeSla.breached
-                              ? theme.danger
-                              : activeSla.met
-                                ? theme.success
-                                : theme.textSecondary
-                          }
-                        >
-                          {activeSla.label}
-                        </AppText>
-                      </View>
-                    ) : null}
-
-                    <AppText variant="body" color={theme.textPrimary}>
-                      {activeTicket.description}
-                    </AppText>
-
-                    <View style={styles.metaRow}>
-                      {activeTicket.assignedAgent ? (
-                        <View style={styles.metaInline}>
-                          <UserCheck size={13} color={theme.textMuted} />
-                          <AppText variant="caption" color={theme.textSecondary}>
-                            {activeTicket.assignedAgent}
-                          </AppText>
-                        </View>
-                      ) : null}
-                      {activeTicket.createdAt ? (
-                        <AppText variant="caption" color={theme.textMuted}>
-                          {formatDateTime(activeTicket.createdAt)}
-                        </AppText>
-                      ) : null}
-                    </View>
-                  </AppCard>
-
-                  <View style={styles.threadSection}>
-                    <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                      {`CONVERSATION (${activeComments.length})`}
-                    </AppText>
-
-                    {activeComments.length === 0 ? (
-                      <AppCard padding={16} style={styles.emptyThreadCard}>
-                        <AppText variant="caption" color={theme.textSecondary}>
-                          No replies yet. Send a message below to update the support team.
-                        </AppText>
-                      </AppCard>
-                    ) : (
-                      activeComments.map((comment, idx) => (
-                        <View
-                          key={comment.id || `comment-${idx}`}
-                          style={[
-                            styles.commentBubble,
-                            comment.isStaff
-                              ? themeStyles.staffBubble
-                              : themeStyles.userBubble,
-                          ]}
-                        >
-                          <View style={styles.rowBetween}>
-                            <AppText
-                              variant="captionSemiBold"
-                              color={comment.isStaff ? theme.accentInfo : theme.textPrimary}
-                            >
-                              {comment.authorName || (comment.isStaff ? 'Support Agent' : 'You')}
-                            </AppText>
-                            {comment.createdAt ? (
-                              <AppText variant="micro" color={theme.textMuted}>
-                                {formatDateTime(comment.createdAt)}
-                              </AppText>
-                            ) : null}
-                          </View>
-                          <AppText variant="body" color={theme.textPrimary}>
-                            {comment.message}
-                          </AppText>
-                        </View>
-                      ))
-                    )}
-                  </View>
-                </>
-              ) : null}
-            </ScrollView>
-
-            {/* Reply Composer */}
-            <View style={[styles.replyComposerBar, themeStyles.replyBar]}>
-              {replyError ? (
-                <AppText variant="caption" color={theme.danger}>
-                  {replyError}
-                </AppText>
-              ) : null}
-              <View style={styles.replyRow}>
-                <TextInput
-                  testID="ticket-reply-input"
-                  value={replyText}
-                  onChangeText={setReplyText}
-                  placeholder="Write a reply..."
-                  placeholderTextColor={theme.textMuted}
-                  multiline
-                  style={[styles.replyInput, themeStyles.input]}
-                />
-                <Pressable
-                  testID="ticket-reply-send-btn"
-                  accessibilityRole="button"
-                  accessibilityLabel="Send ticket reply"
-                  disabled={!replyText.trim() || replyMutation.isPending}
-                  onPress={handleSendReply}
-                  style={[
-                    styles.sendBtn,
-                    !replyText.trim() || replyMutation.isPending
-                      ? themeStyles.surfaceAlt
-                      : themeStyles.brandChip,
-                  ]}
-                >
-                  <Send
-                    size={17}
-                    color={
-                      !replyText.trim() || replyMutation.isPending
-                        ? theme.textMuted
-                        : theme.textOnBrand
-                    }
-                  />
-                </Pressable>
-              </View>
-            </View>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1099,7 +733,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     minHeight: 38,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   controlsContainer: {
     paddingHorizontal: 16,
@@ -1124,13 +758,15 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: Radius.sm,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
   searchBar: {
     height: 44,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1149,7 +785,7 @@ const styles = StyleSheet.create({
     minHeight: 36,
     paddingHorizontal: 14,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1217,7 +853,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   modalSafe: {
     flex: 1,
@@ -1235,7 +872,8 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1250,14 +888,16 @@ const styles = StyleSheet.create({
   modalInput: {
     height: 46,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 14,
   },
   modalTextarea: {
     minHeight: 112,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
@@ -1271,7 +911,7 @@ const styles = StyleSheet.create({
     minHeight: 36,
     paddingHorizontal: 13,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1296,7 +936,8 @@ const styles = StyleSheet.create({
   },
   commentBubble: {
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     padding: 12,
     gap: 6,
   },
@@ -1316,7 +957,8 @@ const styles = StyleSheet.create({
     minHeight: 44,
     maxHeight: 100,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
@@ -1325,7 +967,8 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },

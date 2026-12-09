@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/dialog";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 function formatDurationMinutes(totalMinutes?: number | null): string {
   const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
   const h = String(Math.floor(mins / 60)).padStart(2, "0");
@@ -1052,9 +1053,7 @@ export default function HrAttendanceRecordsPage() {
                 </tr>
               ) : matrix.length === 0 ? (
                 <tr>
-                  <td colSpan={daysInMonth + 2} className="px-6 py-12 text-center text-muted-foreground text-sm">
-                    No employees found matching filter criteria.
-                  </td>
+                  <td colSpan={daysInMonth + 2} className="px-6 py-12 text-center text-muted-foreground text-sm"><EmptyState compact title="No employees found matching filter criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 matrix.map((row: any) => {

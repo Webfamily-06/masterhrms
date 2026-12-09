@@ -756,11 +756,71 @@ export class ChatService {
   }
 
   /**
-   * Sanitizes a message record for a specific viewer (redacting anonymous poll voters & signing private attachment download URLs).
+   * Batch-fetches live Profile.avatarUrl values for a set of userIds in one query.
    */
-  public static sanitizeMessageForViewer(msg: any, viewerUserId?: string, tenantId?: string): any {
+  public static async fetchLiveProfileAvatars(
+    tenantId: string,
+    userIds: Array<string | null | undefined>
+  ): Promise<Map<string, string | null>> {
+    const avatarMap = new Map<string, string | null>();
+    if (!tenantId) return avatarMap;
+    const uniqueIds = Array.from(
+      new Set(
+        userIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0 && id !== "system")
+      )
+    );
+    if (uniqueIds.length === 0) return avatarMap;
+    try {
+      const db = rawPrisma || prisma;
+      const profiles = await db.profile.findMany({
+        where: { tenantId, userId: { in: uniqueIds } },
+        select: { userId: true, avatarUrl: true },
+      });
+      for (const p of profiles) {
+        avatarMap.set(p.userId, p.avatarUrl || null);
+      }
+    } catch {
+      // Non-fatal in mocked or degraded environments
+    }
+    return avatarMap;
+  }
+
+  /**
+   * Sanitizes a message record for a specific viewer (redacting anonymous poll voters, hydrating live avatars & signing private attachment download URLs).
+   */
+  public static sanitizeMessageForViewer(
+    msg: any,
+    viewerUserId?: string,
+    tenantId?: string,
+    liveAvatarMap?: Map<string, string | null>
+  ): any {
     if (!msg) return msg;
     const out = { ...msg };
+
+    if (typeof out.replyTo === "string") {
+      try { out.replyTo = JSON.parse(out.replyTo); } catch {}
+    }
+
+    if (liveAvatarMap) {
+      if (out.senderId && out.senderId !== "system" && liveAvatarMap.has(out.senderId)) {
+        out.senderAvatar = liveAvatarMap.get(out.senderId) ?? null;
+      }
+      if (out.replyTo && typeof out.replyTo === "object") {
+        const replySenderId = out.replyTo.senderId;
+        if (replySenderId && replySenderId !== "system" && liveAvatarMap.has(replySenderId)) {
+          out.replyTo = {
+            ...out.replyTo,
+            senderAvatar: liveAvatarMap.get(replySenderId) ?? null,
+          };
+        } else if (out.replyTo.senderAvatar === undefined) {
+          out.replyTo = {
+            ...out.replyTo,
+            senderAvatar: null,
+          };
+        }
+      }
+    }
+
     if (out.isDeletedForEveryone) {
       out.content = "This message was deleted";
       out.attachments = null;
@@ -777,9 +837,43 @@ export class ChatService {
       try { out.eventMetadata = JSON.parse(out.eventMetadata); } catch {}
     }
 
+    if (liveAvatarMap && out.eventMetadata && typeof out.eventMetadata === "object") {
+      const meta = { ...out.eventMetadata };
+      let metaChanged = false;
+      if (meta.callerId && liveAvatarMap.has(meta.callerId)) {
+        const liveCallerAvatar = liveAvatarMap.get(meta.callerId) ?? null;
+        meta.callerAvatar = liveCallerAvatar;
+        meta.callerAvatarUrl = liveCallerAvatar;
+        metaChanged = true;
+      }
+      if (meta.receiverId && liveAvatarMap.has(meta.receiverId)) {
+        const liveTargetAvatar = liveAvatarMap.get(meta.receiverId) ?? null;
+        meta.targetAvatar = liveTargetAvatar;
+        meta.targetAvatarUrl = liveTargetAvatar;
+        metaChanged = true;
+      }
+      if (metaChanged) {
+        out.eventMetadata = meta;
+      }
+    }
+
     if (typeof out.reactions === "string") {
       try { out.reactions = JSON.parse(out.reactions); } catch {}
     }
+    if (liveAvatarMap && Array.isArray(out.reactions)) {
+      out.reactions = out.reactions.map((r: any) => {
+        if (!r || typeof r !== "object" || !Array.isArray(r.users)) return r;
+        return {
+          ...r,
+          users: r.users.map((u: any) =>
+            u?.userId && liveAvatarMap.has(u.userId)
+              ? { ...u, avatarUrl: liveAvatarMap.get(u.userId) ?? null }
+              : u
+          ),
+        };
+      });
+    }
+
     if (typeof out.attachments === "string") {
       try { out.attachments = JSON.parse(out.attachments); } catch {}
     }
@@ -847,6 +941,61 @@ export class ChatService {
     return out;
   }
 
+  /**
+   * Batch-hydrates live Profile.avatarUrl across an array of messages and sanitizes each for the viewer.
+   */
+  public static async sanitizeMessagesForViewer(
+    messages: any[],
+    viewerUserId?: string,
+    tenantId?: string
+  ): Promise<any[]> {
+    if (!Array.isArray(messages) || messages.length === 0) return [];
+    const effTenantId = tenantId || messages[0]?.tenantId;
+    const candidateUserIds: Array<string | null | undefined> = [];
+
+    for (const m of messages) {
+      if (!m) continue;
+      candidateUserIds.push(m.senderId);
+
+      let reply = m.replyTo;
+      if (typeof reply === "string") {
+        try { reply = JSON.parse(reply); } catch { reply = null; }
+      }
+      if (reply && typeof reply === "object" && reply.senderId) {
+        candidateUserIds.push(reply.senderId);
+      }
+
+      let reactions = m.reactions;
+      if (typeof reactions === "string") {
+        try { reactions = JSON.parse(reactions); } catch { reactions = null; }
+      }
+      if (Array.isArray(reactions)) {
+        for (const r of reactions) {
+          if (Array.isArray(r?.users)) {
+            for (const u of r.users) {
+              if (u?.userId) candidateUserIds.push(u.userId);
+            }
+          }
+        }
+      }
+
+      let meta = m.eventMetadata;
+      if (typeof meta === "string") {
+        try { meta = JSON.parse(meta); } catch { meta = null; }
+      }
+      if (meta && typeof meta === "object") {
+        if (meta.callerId) candidateUserIds.push(meta.callerId);
+        if (meta.receiverId) candidateUserIds.push(meta.receiverId);
+      }
+    }
+
+    const liveAvatarMap = effTenantId
+      ? await this.fetchLiveProfileAvatars(effTenantId, candidateUserIds)
+      : new Map<string, string | null>();
+
+    return messages.map((m) => this.sanitizeMessageForViewer(m, viewerUserId, effTenantId, liveAvatarMap));
+  }
+
   public static async resolveSenderIdentity(params: {
     tenantId: string;
     userId: string;
@@ -855,20 +1004,25 @@ export class ChatService {
     fallbackEmail?: string | null;
   }): Promise<{ senderName: string; senderAvatar: string | null }> {
     const { tenantId, userId, fallbackName, fallbackAvatar, fallbackEmail } = params;
-    if (fallbackName) {
-      return { senderName: cleanChatPersonName(fallbackName), senderAvatar: fallbackAvatar || null };
+    if (fallbackName && fallbackAvatar) {
+      return { senderName: cleanChatPersonName(fallbackName), senderAvatar: fallbackAvatar };
     }
     const cacheKey = `${tenantId}:${userId}`;
     const cached = profileCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      return { senderName: cached.fullName, senderAvatar: cached.avatarUrl };
+      return {
+        senderName: fallbackName ? cleanChatPersonName(fallbackName) : cached.fullName,
+        senderAvatar: cached.avatarUrl || fallbackAvatar || null,
+      };
     }
     const db = rawPrisma || prisma;
-    const prof = await db.profile.findFirst({
-      where: { userId, tenantId },
-      select: { fullName: true, avatarUrl: true },
-    });
-    const senderName = cleanChatPersonName(prof?.fullName || fallbackEmail?.split("@")[0] || "User");
+    const prof = await db.profile
+      .findFirst({
+        where: { userId, tenantId },
+        select: { fullName: true, avatarUrl: true },
+      })
+      .catch(() => null);
+    const senderName = cleanChatPersonName(fallbackName || prof?.fullName || fallbackEmail?.split("@")[0] || "User");
     const senderAvatar = prof?.avatarUrl || fallbackAvatar || null;
     profileCache.set(cacheKey, { fullName: senderName, avatarUrl: senderAvatar, expiresAt: Date.now() + 300_000 });
     return { senderName, senderAvatar };
@@ -1141,6 +1295,7 @@ export class ChatService {
           id: true,
           senderId: true,
           senderName: true,
+          senderAvatar: true,
           content: true,
           isDeletedForEveryone: true,
           attachments: true,
@@ -1148,11 +1303,23 @@ export class ChatService {
         },
       });
       if (parentMsg) {
+        let parentSenderAvatar = parentMsg.senderAvatar || null;
+        if (parentMsg.senderId && parentMsg.senderId !== "system") {
+          const parentIdentity = await this.resolveSenderIdentity({
+            tenantId,
+            userId: parentMsg.senderId,
+            fallbackAvatar: parentSenderAvatar,
+          }).catch(() => null);
+          if (parentIdentity) {
+            parentSenderAvatar = parentIdentity.senderAvatar;
+          }
+        }
         resolvedReplyToId = parentMsg.id;
         resolvedReplyTo = {
           id: parentMsg.id,
           senderId: parentMsg.senderId,
           senderName: parentMsg.senderName,
+          senderAvatar: parentSenderAvatar,
           content: parentMsg.isDeletedForEveryone
             ? "This message was deleted"
             : parentMsg.content ||
@@ -1363,7 +1530,7 @@ export class ChatService {
     };
   }
 
-  private static async dispatchMessageNotifications(params: {
+  public static async dispatchMessageNotifications(params: {
     tenantId: string;
     threadId: string;
     threadType: "direct" | "group";
@@ -1950,8 +2117,11 @@ export class ChatService {
             where: { id: rep.id },
             data: {
               replyTo: {
+                ...(rep.replyTo && typeof rep.replyTo === "object" ? (rep.replyTo as any) : {}),
                 id: messageId,
+                senderId: existing.senderId,
                 senderName: existing.senderName,
+                senderAvatar: existing.senderAvatar ?? null,
                 content: "This message was deleted",
                 isDeleted: true,
               },

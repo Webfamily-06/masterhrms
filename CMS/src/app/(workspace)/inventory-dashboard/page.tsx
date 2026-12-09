@@ -13,6 +13,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const Chart = lazy(() => import("react-apexcharts"));
 
 export default function InventoryDashboardPage() {
@@ -387,9 +388,7 @@ export default function InventoryDashboardPage() {
                 <tbody>
                   {warehouses.length === 0 ? (
                     <tr>
-                      <td className="py-4 text-center text-muted-foreground" colSpan={3}>
-                        No warehouse hubs registered.
-                      </td>
+                      <td className="py-4 text-center text-muted-foreground" colSpan={3}><EmptyState compact title="No warehouse hubs registered." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     warehouses.map((w: any) => (
@@ -582,9 +581,7 @@ export default function InventoryDashboardPage() {
               <tbody>
                 {products.length === 0 ? (
                   <tr>
-                    <td className="py-6 text-center text-muted-foreground" colSpan={8}>
-                      No products found. Add products in the Product Catalog.
-                    </td>
+                    <td className="py-6 text-center text-muted-foreground" colSpan={8}><EmptyState compact title="No products found" description="Add products in the Product Catalog." className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   products.slice(0, 6).map((p: any) => {

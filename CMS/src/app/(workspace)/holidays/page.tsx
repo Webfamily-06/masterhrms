@@ -53,6 +53,7 @@ import {
   Calendar as CalendarIcon,
   List,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -431,9 +432,7 @@ function HolidaysPage() {
                   </TableRow>
                 ) : filtered.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground">
-                      No holidays scheduled matching your filters.
-                    </TableCell>
+                    <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground"><EmptyState compact title="No holidays scheduled matching your filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   filtered.map((h) => {

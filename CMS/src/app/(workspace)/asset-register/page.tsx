@@ -23,6 +23,7 @@ import {
 import Link from 'next/link';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function AssetRegisterPage() {
   const { data: assets = [], isLoading } = useQuery<any[]>({
     queryKey: ['asset-register-list'],
@@ -66,7 +67,7 @@ export default function AssetRegisterPage() {
                 </TableRow>
               ) : assets.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No assets registered.</TableCell>
+                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No assets registered." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 assets.map((a) => (

@@ -54,6 +54,7 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 interface LeaveTypeFormState {
   name: string;
   code: string;
@@ -509,9 +510,7 @@ export default function HrLeaveTypesPage() {
                     </TableRow>
                   ) : paginatedTypes.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="py-12 text-center text-xs text-slate-400">
-                        No leave types found. Create one using the form.
-                      </TableCell>
+                      <TableCell colSpan={5} className="py-12 text-center text-xs text-slate-400"><EmptyState compact title="No leave types found" description="Create one using the form." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     paginatedTypes.map((item: any) => {

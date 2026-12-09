@@ -87,6 +87,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export type CartItem = {
   id: string;
   name: string;
@@ -1370,11 +1371,7 @@ function PosPage() {
           <TabsContent value="history" className="mt-4 space-y-3">
             <div className="text-sm font-bold">{salesHistory.length} Transactions Completed</div>
             {salesHistory.length === 0 ? (
-              <div className="py-16 text-center text-muted-foreground">
-                <History className="size-10 mx-auto opacity-20 mb-2" />
-                <p className="text-sm font-bold">No sales recorded yet</p>
-                <p className="text-xs">Complete a checkout in the POS terminal</p>
-              </div>
+              <EmptyState compact title="No sales recorded yet" description="Complete a checkout in the POS terminal" />
             ) : (
               <div className="overflow-x-auto rounded-xl border shadow-2xs">
                 <table className="w-full text-xs">

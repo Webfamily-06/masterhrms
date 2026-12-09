@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { UserCheck, CheckCircle2, Clock, Laptop, ShieldCheck, DollarSign, Building } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -127,9 +128,7 @@ export default function HrExitsPage() {
                 </TableRow>
               ) : exits.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                    No active exit cases on record.
-                  </TableCell>
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground"><EmptyState compact title="No active exit cases on record." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 exits.map((e: any) => {

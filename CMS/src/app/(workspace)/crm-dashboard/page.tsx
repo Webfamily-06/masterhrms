@@ -10,6 +10,7 @@ import { formatSystemAmount } from "@/lib/currency";
 import { initFlatpickr } from "@/lib/init-dashboard";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -347,9 +348,7 @@ export default function CrmDashboardPage() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={3} className="py-8 text-center text-xs text-muted-foreground">
-                        No recent leads or orders recorded in this workspace.
-                      </td>
+                      <td colSpan={3} className="py-8 text-center text-xs text-muted-foreground"><EmptyState compact title="No recent leads or orders recorded in this workspace." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   )}
                 </tbody>
@@ -637,9 +636,7 @@ export default function CrmDashboardPage() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={4} className="py-8 text-center text-xs text-muted-foreground">
-                        No customer accounts recorded in this workspace.
-                      </td>
+                      <td colSpan={4} className="py-8 text-center text-xs text-muted-foreground"><EmptyState compact title="No customer accounts recorded in this workspace." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   )}
                 </tbody>

@@ -68,6 +68,7 @@ import {
   Layers,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // ─── Domain Types Matching server/src/services/verticals/hospitality-property.service.ts ───
 
@@ -1804,9 +1805,7 @@ export default function HospitalityVerticalPage() {
                       </tr>
                     ) : reservations.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="p-8 text-center text-muted-foreground">
-                          No reservations recorded yet. Click Book Room to create a folio.
-                        </td>
+                        <td colSpan={7} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No reservations recorded yet" description="Click Book Room to create a folio." className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       reservations.map((r) => {
@@ -1968,13 +1967,7 @@ export default function HospitalityVerticalPage() {
                   Loading property units...
                 </div>
               ) : units.length === 0 ? (
-                <div className="py-8 text-center space-y-2 border border-dashed border-border rounded-xl">
-                  <Building2 className="size-8 text-muted-foreground/60 mx-auto" />
-                  <p className="text-sm font-semibold">No property units registered</p>
-                  <p className="text-xs text-muted-foreground">
-                    Register a property unit to issue leases, collect rent, and track maintenance.
-                  </p>
-                </div>
+                <EmptyState compact title="No property units registered" description="Register a property unit to issue leases, collect rent, and track maintenance." />
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {units.map((u) => (
@@ -2098,9 +2091,7 @@ export default function HospitalityVerticalPage() {
                       </tr>
                     ) : leases.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="p-8 text-center text-muted-foreground">
-                          No leases recorded yet.
-                        </td>
+                        <td colSpan={8} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No leases recorded yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       leases.map((lease) => (
@@ -2202,9 +2193,7 @@ export default function HospitalityVerticalPage() {
                     <tbody className="divide-y divide-border/70">
                       {rentPayments.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="p-6 text-center text-muted-foreground">
-                            No rent receipts logged yet.
-                          </td>
+                          <td colSpan={4} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No rent receipts logged yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       ) : (
                         rentPayments.map((p) => {
@@ -2275,9 +2264,7 @@ export default function HospitalityVerticalPage() {
                     <tbody className="divide-y divide-border/70">
                       {tickets.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="p-6 text-center text-muted-foreground">
-                            No open maintenance tickets.
-                          </td>
+                          <td colSpan={4} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No open maintenance tickets." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       ) : (
                         tickets.map((t) => {
@@ -2391,9 +2378,7 @@ export default function HospitalityVerticalPage() {
                       </tr>
                     ) : spaAppointments.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No spa appointments scheduled yet.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No spa appointments scheduled yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       spaAppointments.map((a) => (
@@ -2529,9 +2514,7 @@ export default function HospitalityVerticalPage() {
                       </tr>
                     ) : giftCards.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="p-8 text-center text-muted-foreground">
-                          No gift cards issued yet.
-                        </td>
+                        <td colSpan={7} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No gift cards issued yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       giftCards.map((gc) => {
@@ -2640,13 +2623,7 @@ export default function HospitalityVerticalPage() {
                   Loading coworking desks...
                 </div>
               ) : desks.length === 0 ? (
-                <div className="py-8 text-center space-y-2 border border-dashed border-border rounded-xl">
-                  <Layers className="size-8 text-muted-foreground/60 mx-auto" />
-                  <p className="text-sm font-semibold">No coworking desks registered</p>
-                  <p className="text-xs text-muted-foreground">
-                    Add hot-desks or conference rooms to enable credit-based member slot bookings.
-                  </p>
-                </div>
+                <EmptyState compact title="No coworking desks registered" description="Add hot-desks or conference rooms to enable credit-based member slot bookings." />
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {desks.map((desk) => (
@@ -2748,9 +2725,7 @@ export default function HospitalityVerticalPage() {
                   <tbody className="divide-y divide-border/70">
                     {deskReservations.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No coworking reservations booked yet.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No coworking reservations booked yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       deskReservations.map((resv) => (

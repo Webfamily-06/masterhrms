@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function BarcodePrintPage() {
   const [search, setSearch] = useState('');
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
@@ -115,7 +116,7 @@ export default function BarcodePrintPage() {
                     </TableRow>
                   ) : filtered.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No products found.</TableCell>
+                      <TableCell colSpan={5} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No products found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     filtered.map((p: any) => {

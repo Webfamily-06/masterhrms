@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function InterviewSchedulerPage() {
   const { data: candidates = [], isLoading } = useQuery<any[]>({
     queryKey: ['scheduled-interviews'],
@@ -61,7 +62,7 @@ export default function InterviewSchedulerPage() {
                 </TableRow>
               ) : candidates.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">No interviews scheduled today.</TableCell>
+                  <TableCell colSpan={6} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No interviews scheduled today." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 candidates.map((c) => (

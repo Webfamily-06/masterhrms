@@ -41,6 +41,7 @@ import {
   Building2,
   ExternalLink,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function HrDocumentCompliancePage() {
   const queryClient = useQueryClient();
@@ -279,9 +280,7 @@ export default function HrDocumentCompliancePage() {
                 </TableRow>
               ) : summary?.departmentBreakdown?.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
-                    No department data available.
-                  </TableCell>
+                  <TableCell colSpan={6} className="text-center py-6 text-muted-foreground"><EmptyState compact title="No department data available." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 summary?.departmentBreakdown?.map((dept: any, idx: number) => (
@@ -368,9 +367,7 @@ export default function HrDocumentCompliancePage() {
                 </TableRow>
               ) : expiringData?.items?.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                    No documents matching the selected filter.
-                  </TableCell>
+                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground"><EmptyState compact title="No documents matching the selected filter." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 expiringData?.items?.map((item: any) => {

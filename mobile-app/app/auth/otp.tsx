@@ -1,15 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck } from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { OtpInput } from '@/components/ui/otp-input';
-import { ScreenHeader } from '@/components/ui/screen-header';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -108,11 +106,12 @@ export default function OtpScreen() {
 
   if (status === 'verified') {
     return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: 'Verified' }} />
         <View style={styles.verifiedWrap}>
           <View style={[styles.verifiedOuter, { backgroundColor: theme.bgSuccessSoft }]}>
             <View style={[styles.verifiedInner, { backgroundColor: theme.success }]}>
-              <CheckCircle2 size={44} color="#FFFFFF" />
+              <AppSymbol name="checkmark.circle" size={44} color={theme.textOnBrand}  weight="medium" filled />
             </View>
           </View>
 
@@ -145,18 +144,20 @@ export default function OtpScreen() {
             style={styles.fullWidth}
           />
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <ScreenHeader
-        title={status === 'error' ? 'Wrong OTP Screen' : '2FA Verification'}
-        subtitle={status === 'error' ? 'Verification Error' : 'Security Checkpoint'}
+    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen
+        options={{
+          title: status === 'error' ? 'Verification Error' : '2FA Verification',
+        }}
       />
 
       <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -171,9 +172,9 @@ export default function OtpScreen() {
           ]}
         >
           {status === 'error' ? (
-            <ShieldAlert size={32} color={theme.danger} />
+            <AppSymbol name="shield.alert" size={32} color={theme.danger}  weight="medium" />
           ) : (
-            <ShieldCheck size={32} color={theme.accentInfo} />
+            <AppSymbol name="shield.checkmark" size={32} color={theme.accentInfo}  weight="medium" />
           )}
         </View>
 
@@ -219,7 +220,7 @@ export default function OtpScreen() {
             ]}
           >
             <View style={styles.errHead}>
-              <AlertTriangle size={16} color={theme.danger} />
+              <AppSymbol name="exclamationmark.triangle" size={16} color={theme.danger}  weight="medium" />
               <AppText variant="captionSemiBold" color={theme.danger}>
                 Invalid OTP · {attemptsLeft} attempt(s) remaining
               </AppText>
@@ -273,7 +274,7 @@ export default function OtpScreen() {
           </View>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -289,6 +290,7 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: Radius.xl,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
@@ -303,6 +305,7 @@ const styles = StyleSheet.create({
   errCard: {
     padding: 14,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     borderWidth: 1.2,
     gap: 6,
   },

@@ -68,6 +68,7 @@ import {
   Info,
   AlertTriangle,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const COMPETENCY_LEVELS = ["None", "Beginner", "Intermediate", "Advanced", "Expert"];
 
@@ -1005,9 +1006,7 @@ function PerformanceIndicatorPage() {
                       </TableRow>
                     ) : indicatorsList.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={6} className="h-32 text-center text-xs text-muted-foreground">
-                          No performance indicators found matching your filters.
-                        </TableCell>
+                        <TableCell colSpan={6} className="h-32 text-center text-xs text-muted-foreground"><EmptyState compact title="No performance indicators found matching your filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                       </TableRow>
                     ) : (
                       indicatorsList.map((ind) => (
@@ -1360,9 +1359,7 @@ function PerformanceIndicatorPage() {
                         </TableRow>
                       ) : filteredLeaderboard.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground">
-                            No ranked employees match the selected filters. Award Team Points to kick off the board.
-                          </TableCell>
+                          <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground"><EmptyState compact title="No ranked employees match the selected filters" description="Award Team Points to kick off the board." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                         </TableRow>
                       ) : (
                         filteredLeaderboard.map((entry) => {
@@ -1509,12 +1506,7 @@ function PerformanceIndicatorPage() {
               </CardHeader>
               <CardContent className="p-4">
                 {recentTransactions.length === 0 ? (
-                  <div className="py-10 text-center space-y-2">
-                    <Sparkles className="h-8 w-8 mx-auto text-muted-foreground/60" />
-                    <p className="text-xs text-muted-foreground">
-                      No gamification transactions recorded yet for this period.
-                    </p>
-                  </div>
+                  <EmptyState compact title="No gamification transactions recorded yet for this period." description="" />
                 ) : (
                   <ul className="space-y-3 max-h-[480px] overflow-y-auto pr-1">
                     {recentTransactions.map((tx) => (

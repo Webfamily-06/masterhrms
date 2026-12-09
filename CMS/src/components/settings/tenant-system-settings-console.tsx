@@ -53,6 +53,7 @@ import {
   normalizeTimeFormat,
   resolveIanaTimezone,
 } from "@/src/lib/constants/system-locale";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 type SectionId =
   | "system"
@@ -2197,9 +2198,7 @@ export function TenantSystemSettingsConsole({
                       <tbody className="divide-y divide-border/60">
                         {ipRestriction.allowedIps.length === 0 ? (
                           <tr>
-                            <td colSpan={4} className="p-6 text-center text-muted-foreground">
-                              No IP restrictions added. All IPs are currently permitted.
-                            </td>
+                            <td colSpan={4} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No IP restrictions added" description="All IPs are currently permitted." className="my-0 border-0 rounded-none bg-transparent" /></td>
                           </tr>
                         ) : (
                           ipRestriction.allowedIps.map((item, idx) => (

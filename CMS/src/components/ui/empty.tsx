@@ -1,6 +1,11 @@
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-
+import {
+  Empty as AnimatedEmpty,
+  getEmptyIllustrationComponent,
+  resolveEmptyIllustrationName,
+  type EmptyIllustrationName,
+} from "@/components/empty-states";
 import { cn } from "@/lib/utils";
 
 const emptyVariants = cva(
@@ -52,8 +57,29 @@ function EmptyHeader({ className, ...props }: React.ComponentProps<"div">) {
 function EmptyMedia({
   className,
   variant = "default",
+  illustration,
+  children,
   ...props
-}: React.ComponentProps<"div"> & { variant?: "default" | "soft" }) {
+}: React.ComponentProps<"div"> & {
+  variant?: "default" | "soft";
+  illustration?: EmptyIllustrationName;
+}) {
+  if (illustration) {
+    const Illustration = getEmptyIllustrationComponent(
+      resolveEmptyIllustrationName({ illustration })
+    );
+    return (
+      <div data-slot="empty-media" className={cn("w-full", className)} {...props}>
+        <AnimatedEmpty
+          appearance="filled"
+          accent="primary"
+          backdrop="floor"
+          image={<Illustration />}
+          className="empty--compact p-0"
+        />
+      </div>
+    );
+  }
   return (
     <div
       data-slot="empty-media"
@@ -65,7 +91,9 @@ function EmptyMedia({
         className
       )}
       {...props}
-    />
+    >
+      {children}
+    </div>
   );
 }
 

@@ -25,6 +25,7 @@ import {
   type ProjectOrgUser,
 } from "../types";
 import { InviteMembersDrawer } from "../drawers/invite-members-drawer";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface TeamMembersTabProps {
   projectId: string;
@@ -181,9 +182,7 @@ export function TeamMembersTab({
           <tbody className="divide-y divide-border/60">
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-6 text-center text-muted-foreground">
-                  No members found in this project.
-                </td>
+                <td colSpan={6} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No members found in this project." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
               </tr>
             ) : (
               filtered.map((m) => (

@@ -33,6 +33,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -311,9 +312,7 @@ function TicketReportsPage() {
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="h-32 text-center text-xs text-muted-foreground">
-                    No tickets found matching the specified filter criteria.
-                  </TableCell>
+                  <TableCell colSpan={8} className="h-32 text-center text-xs text-muted-foreground"><EmptyState compact title="No tickets found matching the specified filter criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filtered.map((t) => (

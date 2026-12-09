@@ -44,6 +44,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 interface TimesheetEntry {
   id: string;
   employeeId: string;
@@ -510,9 +511,7 @@ export default function HrAttendanceTimesheetsPage() {
                 </tr>
               ) : visibleEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="h-32 text-center text-sm text-muted-foreground">
-                    No employees found matching filters.
-                  </td>
+                  <td colSpan={9} className="h-32 text-center text-sm text-muted-foreground"><EmptyState compact title="No employees found matching filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 visibleEmployees.map((emp: any) => {

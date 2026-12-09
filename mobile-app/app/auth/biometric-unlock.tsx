@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Fingerprint, ScanFace, ShieldCheck } from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -130,7 +130,7 @@ export default function BiometricUnlockScreen() {
           <AppCard padding={14} style={styles.userCard}>
             <View style={styles.userRow}>
               <View style={[styles.avatar, { backgroundColor: theme.brandPrimary }]}>
-                <AppText variant="cardTitle" color="#FFFFFF">
+                <AppText variant="cardTitle" color={theme.textOnBrand}>
                   {initials}
                 </AppText>
               </View>
@@ -140,7 +140,7 @@ export default function BiometricUnlockScreen() {
                   {user.employeeCode || user.email}
                 </AppText>
               </View>
-              <ShieldCheck size={20} color={theme.success} />
+              <AppSymbol name="shield.checkmark" size={20} color={theme.success}  weight="medium" />
             </View>
           </AppCard>
         ) : null}
@@ -158,9 +158,9 @@ export default function BiometricUnlockScreen() {
           >
             <View style={[styles.core, { backgroundColor: theme.accentInfo }]}>
               {cap.hasFaceId ? (
-                <ScanFace size={40} color="#FFFFFF" />
+                <AppSymbol name="faceid" size={40} color={theme.textOnBrand}  weight="medium" />
               ) : (
-                <Fingerprint size={40} color="#FFFFFF" />
+                <AppSymbol name="touchid" size={40} color={theme.textOnBrand}  weight="medium" />
               )}
             </View>
           </View>
@@ -197,7 +197,7 @@ export default function BiometricUnlockScreen() {
           loading={unlocking}
           disabled={!token || !user}
           onPress={() => void handleUnlock()}
-          icon={<Fingerprint size={18} color="#FFFFFF" />}
+          icon={<AppSymbol name="touchid" size={18} color={theme.textOnBrand}  weight="medium" />}
         />
         <AppButton
           label="Sign in with Password"
@@ -267,6 +267,7 @@ const styles = StyleSheet.create({
     width: 96,
     height: 96,
     borderRadius: 28,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -280,7 +281,8 @@ const styles = StyleSheet.create({
   errBox: {
     padding: 12,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     width: '100%',
   },
   actions: {

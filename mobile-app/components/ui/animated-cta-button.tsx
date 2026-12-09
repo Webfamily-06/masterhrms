@@ -9,7 +9,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { ArrowRight, Sparkles } from 'lucide-react-native';
+import { AppSymbol } from './app-symbol';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -20,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Polygon, Rect, Stop } from 'react-native-svg';
 import { AppText } from '@/components/ui/app-text';
+import { useAppTheme } from '@/hooks/use-app-theme';
 import { Motion, Radius, Shadows } from '@/theme/tokens';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -47,6 +48,7 @@ export function AnimatedCtaButton({
   style,
   testID,
 }: AnimatedCtaButtonProps) {
+  const theme = useAppTheme();
   const isDisabled = disabled || loading;
   const [box, setBox] = useState({ w: 220, h: 54 });
   const pressScale = useSharedValue(1);
@@ -137,6 +139,7 @@ export function AnimatedCtaButton({
       ]}
     >
       <Svg
+        pointerEvents="none"
         style={StyleSheet.absoluteFill}
         width={box.w}
         height={box.h}
@@ -163,32 +166,32 @@ export function AnimatedCtaButton({
       <Animated.View pointerEvents="none" style={[styles.shimmer, shimmerStyle]} />
 
       {centerLabel ? (
-        <View style={styles.centeredInner}>
-          <AppText variant="bodySemiBold" color="#FFFFFF" style={styles.centeredLabel}>
+        <View pointerEvents="none" style={styles.centeredInner}>
+          <AppText variant="bodySemiBold" color={theme.textOnBrand} style={styles.centeredLabel}>
             {label}
           </AppText>
           <Animated.View style={[styles.iconCircle, styles.iconCircleRight, arrowStyle]}>
             {loading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={theme.textOnBrand} />
             ) : isFinal ? (
-              <Sparkles size={16} color="#FFFFFF" strokeWidth={2.3} />
+              <AppSymbol name="checkmark" size={16} color={theme.textOnBrand} weight="semibold" />
             ) : (
-              <ArrowRight size={17} color="#FFFFFF" strokeWidth={2.4} />
+              <AppSymbol name="arrow.right" size={16} color={theme.textOnBrand} weight="semibold" />
             )}
           </Animated.View>
         </View>
       ) : (
-        <View style={styles.inner}>
-          <AppText variant="bodySemiBold" color="#FFFFFF" style={styles.label}>
+        <View pointerEvents="none" style={styles.inner}>
+          <AppText variant="bodySemiBold" color={theme.textOnBrand} style={styles.label}>
             {label}
           </AppText>
           <Animated.View style={[styles.iconCircle, arrowStyle]}>
             {loading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={theme.textOnBrand} />
             ) : isFinal ? (
-              <Sparkles size={16} color="#FFFFFF" strokeWidth={2.3} />
+              <AppSymbol name="checkmark" size={16} color={theme.textOnBrand} weight="semibold" />
             ) : (
-              <ArrowRight size={17} color="#FFFFFF" strokeWidth={2.4} />
+              <AppSymbol name="arrow.right" size={16} color={theme.textOnBrand} weight="semibold" />
             )}
           </Animated.View>
         </View>
@@ -248,7 +251,7 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: Radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.22)',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255, 255, 255, 0.34)',
     alignItems: 'center',
     justifyContent: 'center',

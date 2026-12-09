@@ -61,6 +61,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const TERMINATION_TYPES = [
   "Layoff",
@@ -515,9 +516,7 @@ export default function HrTerminationsPage() {
                 </TableRow>
               ) : paginated.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-10 text-muted-foreground">
-                    No termination records found.
-                  </TableCell>
+                  <TableCell colSpan={8} className="text-center py-10 text-muted-foreground"><EmptyState compact title="No termination records found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 paginated.map((t: any, idx: number) => {

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const REGISTERS = [
   {
     code: "FORM_W",
@@ -247,9 +248,7 @@ export default function StatutoryRegistersPage() {
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-10 text-center text-muted-foreground">
-                    No active employees found for this period.
-                  </td>
+                  <td colSpan={9} className="py-10 text-center text-muted-foreground"><EmptyState compact title="No active employees found for this period." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 rows.map((row: any) => (

@@ -67,6 +67,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // ─── Domain Types Matching server/src/services/verticals/fleet-logistics-legal.service.ts ───
 
@@ -1475,9 +1476,7 @@ export default function FleetOpsVerticalPage() {
                         </tr>
                       ) : drivers.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="p-6 text-center text-muted-foreground">
-                            No drivers registered yet.
-                          </td>
+                          <td colSpan={4} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No drivers registered yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       ) : (
                         drivers.map((drv) => {
@@ -1568,9 +1567,7 @@ export default function FleetOpsVerticalPage() {
                         </tr>
                       ) : vehicles.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="p-6 text-center text-muted-foreground">
-                            No fleet vehicles registered yet.
-                          </td>
+                          <td colSpan={4} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No fleet vehicles registered yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       ) : (
                         vehicles.map((veh) => {
@@ -1672,9 +1669,7 @@ export default function FleetOpsVerticalPage() {
                   <tbody className="divide-y divide-border/70">
                     {bookings.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No trip bookings dispatched yet.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No trip bookings dispatched yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       bookings.map((bk) => (
@@ -1774,9 +1769,7 @@ export default function FleetOpsVerticalPage() {
                   <tbody className="divide-y divide-border/70">
                     {workOrders.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-6 text-center text-muted-foreground">
-                          No garage work orders logged yet.
-                        </td>
+                        <td colSpan={6} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No garage work orders logged yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       workOrders.map((wo) => (
@@ -1886,9 +1879,7 @@ export default function FleetOpsVerticalPage() {
                       </tr>
                     ) : shipments.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="p-8 text-center text-muted-foreground">
-                          No shipments booked yet. Click Create Shipment to generate an AWB waybill.
-                        </td>
+                        <td colSpan={7} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No shipments booked yet" description="Click Create Shipment to generate an AWB waybill." className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       shipments.map((shp) => {
@@ -2177,9 +2168,7 @@ export default function FleetOpsVerticalPage() {
                               <tbody className="divide-y divide-border/70">
                                 {site.boqItems.length === 0 ? (
                                   <tr>
-                                    <td colSpan={3} className="p-4 text-center text-muted-foreground">
-                                      No BOQ items added yet.
-                                    </td>
+                                    <td colSpan={3} className="p-4 text-center text-muted-foreground"><EmptyState compact title="No BOQ items added yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                                   </tr>
                                 ) : (
                                   site.boqItems.map((item) => (
@@ -2231,9 +2220,7 @@ export default function FleetOpsVerticalPage() {
                               <tbody className="divide-y divide-border/70">
                                 {site.progressLogs.length === 0 ? (
                                   <tr>
-                                    <td colSpan={3} className="p-4 text-center text-muted-foreground">
-                                      No daily site logs recorded yet.
-                                    </td>
+                                    <td colSpan={3} className="p-4 text-center text-muted-foreground"><EmptyState compact title="No daily site logs recorded yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                                   </tr>
                                 ) : (
                                   site.progressLogs.map((pl) => (
@@ -2355,9 +2342,7 @@ export default function FleetOpsVerticalPage() {
                       </tr>
                     ) : legalCases.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="p-8 text-center text-muted-foreground">
-                          No legal matters opened yet.
-                        </td>
+                        <td colSpan={7} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No legal matters opened yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       legalCases.map((lc) => (
@@ -2471,9 +2456,7 @@ export default function FleetOpsVerticalPage() {
                   <tbody className="divide-y divide-border/70">
                     {legalTimeEntries.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-6 text-center text-muted-foreground">
-                          No billable time entries logged yet.
-                        </td>
+                        <td colSpan={6} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No billable time entries logged yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       legalTimeEntries.map((te) => (
@@ -3040,9 +3023,7 @@ export default function FleetOpsVerticalPage() {
                   <tbody className="divide-y divide-border/70">
                     {(vehicleLogbooksQuery.data || []).length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="p-5 text-center text-muted-foreground">
-                          No logbook entries recorded for this vehicle yet.
-                        </td>
+                        <td colSpan={4} className="p-5 text-center text-muted-foreground"><EmptyState compact title="No logbook entries recorded for this vehicle yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       (vehicleLogbooksQuery.data || []).map((entry) => (

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -12,12 +12,14 @@ import Animated, {
 import Svg, { Defs, LinearGradient, Stop, Text as SvgText } from 'react-native-svg';
 import { AppText } from '@/components/ui/app-text';
 import { OpeningOrbitalStage } from '@/components/ui/opening-orbital-stage';
+import { useAppTheme } from '@/hooks/use-app-theme';
 import { useAppStore } from '@/store/app-store';
 import { FontFamily, Motion, Radius, Shadows } from '@/theme/tokens';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export default function OpeningScreen() {
+  const theme = useAppTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ manual?: string }>();
   const insets = useSafeAreaInsets();
@@ -28,6 +30,7 @@ export default function OpeningScreen() {
   const permissionsDone = useAppStore((s) => s.permissionsDone);
   const hasLoggedInBefore = useAppStore((s) => s.hasLoggedInBefore);
   const isManualReturn = params.manual === '1';
+  const [stageBox, setStageBox] = useState<{ width: number; height: number } | null>(null);
 
   const copyOpacity = useSharedValue(1);
   const copyTranslateY = useSharedValue(6);
@@ -83,20 +86,32 @@ export default function OpeningScreen() {
   }));
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>
       <StatusBar hidden />
 
       <View style={[styles.content, { paddingTop: Math.max(insets.top, 20), paddingBottom: Math.max(insets.bottom, 24) }]}>
-        <View style={styles.stageWrap}>
-          <OpeningOrbitalStage />
+        <View
+          style={styles.stageWrap}
+          onLayout={(e) => {
+            const { width, height } = e.nativeEvent.layout;
+            if (width > 0 && height > 0) {
+              setStageBox((prev) =>
+                prev && Math.abs(prev.width - width) < 2 && Math.abs(prev.height - height) < 2
+                  ? prev
+                  : { width, height }
+              );
+            }
+          }}
+        >
+          <OpeningOrbitalStage availableWidth={stageBox?.width} availableHeight={stageBox?.height} />
         </View>
 
         <Animated.View style={[styles.bottomBlock, copyStyle]}>
           <View style={styles.copyGroup}>
-            <AppText variant="bodySemiBold" color="#94A3B8" style={styles.eyebrow}>
+            <AppText variant="bodySemiBold" color={theme.textMuted} style={styles.eyebrow}>
               Master HRMS
             </AppText>
-            <AppText variant="display" color="#0F172A" style={styles.headline}>
+            <AppText variant="display" color={theme.textPrimary} style={styles.headline}>
               Smart Workforce
             </AppText>
             <Svg width={240} height={40} viewBox="0 0 240 40">
@@ -132,9 +147,14 @@ export default function OpeningScreen() {
             onPressOut={() => {
               btnScale.set(withTiming(1, { duration: Motion.pressDuration }));
             }}
-            style={[styles.ctaBtn, Shadows.elevatedMd, btnAnimStyle]}
+            style={[
+              styles.ctaBtn,
+              { backgroundColor: theme.brandPrimary },
+              Shadows.elevatedMd,
+              btnAnimStyle,
+            ]}
           >
-            <AppText variant="bodySemiBold" color="#FFFFFF" style={styles.ctaText}>
+            <AppText variant="bodySemiBold" color={theme.textOnBrand} style={styles.ctaText}>
               {token ? 'Continue' : 'Get Started'}
             </AppText>
           </AnimatedPressable>
@@ -147,20 +167,24 @@ export default function OpeningScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    width: '100%',
+    height: '100%',
+    overflow: 'hidden',
   },
   content: {
     flex: 1,
+    width: '100%',
     justifyContent: 'space-between',
-    paddingHorizontal: 24,
   },
   stageWrap: {
     flex: 1,
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
   },
   bottomBlock: {
     width: '100%',
+    paddingHorizontal: 24,
     alignItems: 'center',
     gap: 24,
     paddingBottom: 12,
@@ -184,7 +208,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 54,
     borderRadius: Radius.full,
-    backgroundColor: '#0F172A',
     alignItems: 'center',
     justifyContent: 'center',
   },

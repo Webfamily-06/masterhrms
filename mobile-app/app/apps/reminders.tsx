@@ -1,17 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Stack } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { BellRing, Check, Plus, Trash2 } from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
-import { ScreenHeader } from '@/components/ui/screen-header';
+import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
+import { notifyError, notifySuccess } from '@/utils/haptics';
 
 interface Reminder {
   id: string;
@@ -53,6 +55,8 @@ export default function RemindersAppScreen() {
   const [filter, setFilter] = useState<'PENDING' | 'COMPLETED' | 'ALL'>('PENDING');
   const [message, setMessage] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingDismiss, setPendingDismiss] = useState<{ id: string; message: string } | null>(null);
+  const dismissTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     data: rawReminders = [],
@@ -74,8 +78,9 @@ export default function RemindersAppScreen() {
     () =>
       reminders
         .filter((r) => r.status !== 'DISMISSED')
+        .filter((r) => r.id !== pendingDismiss?.id)
         .filter((r) => filter === 'ALL' || r.status === filter),
-    [reminders, filter]
+    [reminders, filter, pendingDismiss?.id]
   );
 
   const createMutation = useMutation({
@@ -86,11 +91,13 @@ export default function RemindersAppScreen() {
         dueAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
       }),
     onSuccess: async () => {
+      notifySuccess();
       setMessage('');
       setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['app-reminders'] });
     },
     onError: (err: unknown) => {
+      notifyError();
       setActionError(err instanceof Error ? err.message : 'Unable to save reminder.');
     },
   });
@@ -98,10 +105,12 @@ export default function RemindersAppScreen() {
   const completeMutation = useMutation({
     mutationFn: (id: string) => hrmsApi.completeReminder(id),
     onSuccess: async () => {
+      notifySuccess();
       setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['app-reminders'] });
     },
     onError: (err: unknown) => {
+      notifyError();
       setActionError(err instanceof Error ? err.message : 'Unable to complete reminder.');
     },
   });
@@ -109,13 +118,39 @@ export default function RemindersAppScreen() {
   const dismissMutation = useMutation({
     mutationFn: (id: string) => hrmsApi.dismissReminder(id),
     onSuccess: async () => {
+      notifySuccess();
       setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['app-reminders'] });
     },
     onError: (err: unknown) => {
+      notifyError();
       setActionError(err instanceof Error ? err.message : 'Unable to dismiss reminder.');
     },
   });
+
+  const scheduleDismiss = (item: { id: string; message: string }) => {
+    if (dismissTimerRef.current) {
+      clearTimeout(dismissTimerRef.current);
+      if (pendingDismiss) {
+        dismissMutation.mutate(pendingDismiss.id);
+      }
+    }
+    notifySuccess();
+    setPendingDismiss(item);
+    dismissTimerRef.current = setTimeout(() => {
+      dismissMutation.mutate(item.id);
+      setPendingDismiss(null);
+      dismissTimerRef.current = null;
+    }, 4500);
+  };
+
+  const handleUndoDismiss = () => {
+    if (dismissTimerRef.current) {
+      clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
+    setPendingDismiss(null);
+  };
 
   const handleAdd = () => {
     if (!message.trim() || createMutation.isPending) return;
@@ -124,14 +159,13 @@ export default function RemindersAppScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <ScreenHeader
-        title="My Reminders"
-        subtitle="Smart HR & Personal Follow-Ups"
-        rightSlot={<AppBadge label={`${filtered.length} Shown`} tone="warning" />}
-      />
+    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen options={{ title: 'My Reminders' }} />
 
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <KeyboardAwareScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.scroll}
+      >
         <View style={styles.filterRow}>
           {(['PENDING', 'COMPLETED', 'ALL'] as const).map((tab) => {
             const active = filter === tab;
@@ -147,7 +181,7 @@ export default function RemindersAppScreen() {
                   },
                 ]}
               >
-                <AppText variant="micro" color={active ? '#FFFFFF' : theme.textSecondary}>
+                <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
                   {tab}
                 </AppText>
               </Pressable>
@@ -161,6 +195,9 @@ export default function RemindersAppScreen() {
             onChangeText={setMessage}
             placeholder="Remind me to..."
             placeholderTextColor={theme.textMuted}
+            autoCapitalize="sentences"
+            returnKeyType="done"
+            onSubmitEditing={handleAdd}
             style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
           />
           <AppButton
@@ -168,7 +205,7 @@ export default function RemindersAppScreen() {
             variant="primary"
             loading={createMutation.isPending}
             onPress={handleAdd}
-            icon={<Plus size={16} color="#FFFFFF" />}
+            icon={<AppSymbol name="plus" size={16} color={theme.textOnBrand}  weight="medium" />}
             style={styles.addBtn}
           />
         </AppCard>
@@ -177,6 +214,29 @@ export default function RemindersAppScreen() {
           <AppText variant="caption" color={theme.danger}>
             {actionError}
           </AppText>
+        ) : null}
+
+        {pendingDismiss ? (
+          <View
+            style={[
+              styles.undoRow,
+              { backgroundColor: theme.bgSurface, borderColor: theme.border },
+            ]}
+          >
+            <AppText variant="caption" color={theme.textSecondary} style={styles.flex} numberOfLines={1}>
+              Dismissed “{pendingDismiss.message}”
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Undo dismiss reminder"
+              onPress={handleUndoDismiss}
+              hitSlop={8}
+            >
+              <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                Undo
+              </AppText>
+            </Pressable>
+          </View>
         ) : null}
 
         {isLoading ? (
@@ -192,48 +252,50 @@ export default function RemindersAppScreen() {
             message={`No ${filter === 'ALL' ? '' : filter.toLowerCase() + ' '}reminders found.`}
           />
         ) : (
-          filtered.map((item) => (
-            <AppCard key={item.id} padding={14} style={styles.remCard}>
-              <View style={styles.rowBetween}>
-                <AppBadge
-                  label={item.priority}
-                  tone={item.priority === 'URGENT' ? 'danger' : item.priority === 'HIGH' ? 'warning' : 'info'}
-                />
-                <AppText variant="micro" color={theme.textMuted}>
-                  {item.dueAt}
-                </AppText>
-              </View>
-              <View style={styles.msgRow}>
-                <BellRing size={18} color={theme.warning} />
-                <AppText variant="bodySemiBold" style={styles.flex}>
-                  {item.message}
-                </AppText>
-              </View>
-              {item.status === 'PENDING' ? (
-                <View style={styles.actions}>
-                  <AppButton
-                    label="Mark Done"
-                    variant="success"
-                    loading={completeMutation.isPending}
-                    onPress={() => completeMutation.mutate(item.id)}
-                    icon={<Check size={16} color="#FFFFFF" />}
-                    style={styles.flex}
+          <GroupedSection title="Reminders">
+            {filtered.map((item) => (
+              <GroupedRow key={item.id}>
+                <View style={styles.rowBetween}>
+                  <AppBadge
+                    label={item.priority}
+                    tone={item.priority === 'URGENT' ? 'danger' : item.priority === 'HIGH' ? 'warning' : 'info'}
                   />
-                  <AppButton
-                    label="Dismiss"
-                    variant="outline"
-                    loading={dismissMutation.isPending}
-                    onPress={() => dismissMutation.mutate(item.id)}
-                    icon={<Trash2 size={16} color={theme.textSecondary} />}
-                    style={styles.flex}
-                  />
+                  <AppText variant="micro" color={theme.textMuted}>
+                    {item.dueAt}
+                  </AppText>
                 </View>
-              ) : null}
-            </AppCard>
-          ))
+                <View style={styles.msgRow}>
+                  <AppSymbol name="bell.badge" size={18} color={theme.warning} weight="medium" />
+                  <AppText variant="bodySemiBold" style={styles.flex}>
+                    {item.message}
+                  </AppText>
+                </View>
+                {item.status === 'PENDING' ? (
+                  <View style={styles.actions}>
+                    <AppButton
+                      label="Mark Done"
+                      variant="success"
+                      loading={completeMutation.isPending}
+                      onPress={() => completeMutation.mutate(item.id)}
+                      icon={<AppSymbol name="checkmark" size={16} color={theme.textOnBrand} weight="semibold" />}
+                      style={styles.flex}
+                    />
+                    <AppButton
+                      label="Dismiss"
+                      variant="outline"
+                      loading={dismissMutation.isPending}
+                      onPress={() => scheduleDismiss({ id: item.id, message: item.message })}
+                      icon={<AppSymbol name="trash" size={16} color={theme.textSecondary} weight="medium" />}
+                      style={styles.flex}
+                    />
+                  </View>
+                ) : null}
+              </GroupedRow>
+            ))}
+          </GroupedSection>
         )}
-      </ScrollView>
-    </SafeAreaView>
+      </KeyboardAwareScrollView>
+    </View>
   );
 }
 
@@ -247,7 +309,7 @@ const styles = StyleSheet.create({
     minHeight: 40,
     justifyContent: 'center',
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
   },
   quickAdd: { flexDirection: 'row', gap: 10, alignItems: 'center' },
@@ -255,7 +317,8 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 46,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 14,
   },
@@ -264,4 +327,15 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   msgRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   actions: { flexDirection: 'row', gap: 10 },
+  undoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
 });

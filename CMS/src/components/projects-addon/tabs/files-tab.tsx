@@ -30,6 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatShortDate, type ProjectFileItem } from "../types";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function getFileTypeBadge(ext: string) {
   const e = (ext || "").toLowerCase();
@@ -190,9 +191,7 @@ export function FilesTab({ projectId, canCreate, canEdit, canDelete }: FilesTabP
               </tr>
             ) : files.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                  No files uploaded to this project yet.
-                </td>
+                <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No files uploaded to this project yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
               </tr>
             ) : (
               files.map((file) => {

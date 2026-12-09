@@ -1,0 +1,618 @@
+import React, { useState } from 'react';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { AppSymbol } from '@/components/ui/app-symbol';
+import { AppText } from '@/components/ui/app-text';
+import { HeaderToolbar } from '@/components/ui/header-toolbar';
+import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
+import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { UserAvatar } from '@/components/ui/user-avatar';
+import { useAppTheme } from '@/hooks/use-app-theme';
+import { getAuthHeaders } from '@/services/api';
+import { chatApi } from '@/services/chat-api';
+import { useAppStore } from '@/store/app-store';
+import { Radius } from '@/theme/tokens';
+import { notifyError, notifySuccess } from '@/utils/haptics';
+
+type ToolKey =
+  | 'poll'
+  | 'search'
+  | 'starred'
+  | 'thread'
+  | 'schedule'
+  | 'disappearing'
+  | 'schedule-meeting'
+  | 'export';
+
+const TITLES: Record<ToolKey, string> = {
+  poll: 'Create Poll',
+  search: 'Global Chat Search',
+  starred: 'Starred Messages',
+  thread: 'Thread Replies',
+  schedule: 'Schedule Message',
+  disappearing: 'Disappearing Messages',
+  'schedule-meeting': 'Schedule Meeting',
+  export: 'Export Conversation',
+};
+
+export default function ChatPowerToolsScreen() {
+  const theme = useAppTheme();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const userId = useAppStore((s) => s.user?.id ?? null);
+  const params = useLocalSearchParams<{ tool?: string; threadId?: string; messageId?: string }>();
+
+  const [tool, setTool] = useState<ToolKey>((params.tool as ToolKey) || 'search');
+  const [activeMessageId, setActiveMessageId] = useState(params.messageId || '');
+  const threadId = params.threadId || '';
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Poll state
+  const [pollQ, setPollQ] = useState('');
+  const [pollOpts, setPollOpts] = useState(['', '']);
+  const [allowMulti, setAllowMulti] = useState(false);
+  const [isAnon, setIsAnon] = useState(false);
+
+  // Search state
+  const [searchQ, setSearchQ] = useState('');
+
+  // Thread reply state
+  const [threadDraft, setThreadDraft] = useState('');
+
+  // Schedule message state
+  const [schedText, setSchedText] = useState('');
+  const [schedOffsetHrs, setSchedOffsetHrs] = useState(1);
+
+  // Disappearing TTL state
+  const [ttl, setTtl] = useState<number | null>(null);
+
+  // Schedule meeting state
+  const [meetTitle, setMeetTitle] = useState('');
+  const [meetDate, setMeetDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [meetStart, setMeetStart] = useState('10:00');
+  const [meetEnd, setMeetEnd] = useState('10:30');
+  const [meetAgenda, setMeetAgenda] = useState('');
+  const [meetAttendees, setMeetAttendees] = useState<string[]>([]);
+
+  const searchQuery = useQuery({
+    queryKey: ['chat-global-search', searchQ],
+    queryFn: () => chatApi.globalSearch({ q: searchQ.trim() }, userId),
+    enabled: tool === 'search' && searchQ.trim().length >= 2,
+  });
+
+  const starredQuery = useQuery({
+    queryKey: ['chat-starred'],
+    queryFn: () => chatApi.getStarredMessages(userId),
+    enabled: tool === 'starred',
+  });
+
+  const threadQuery = useQuery({
+    queryKey: ['chat-thread', activeMessageId],
+    queryFn: () => chatApi.getMessageThread(activeMessageId, userId),
+    enabled: tool === 'thread' && Boolean(activeMessageId),
+  });
+
+  const scheduledQuery = useQuery({
+    queryKey: ['chat-scheduled'],
+    queryFn: () => chatApi.getScheduledMessages(userId),
+    enabled: tool === 'schedule',
+  });
+
+  const contactsQuery = useQuery({
+    queryKey: ['chat-contacts'],
+    queryFn: () => chatApi.getContacts(),
+    enabled: tool === 'schedule-meeting',
+  });
+
+  const pollMutation = useMutation({
+    mutationFn: () =>
+      chatApi.sendMessage(
+        {
+          threadId,
+          content: pollQ.trim(),
+          poll: {
+            question: pollQ.trim(),
+            options: pollOpts.map((o) => o.trim()).filter(Boolean),
+            allowMultiple: allowMulti,
+            isAnonymous: isAnon,
+          },
+        },
+        userId
+      ),
+    onSuccess: () => {
+      void notifySuccess();
+      void queryClient.invalidateQueries({ queryKey: ['chat-messages', threadId] });
+      router.back();
+    },
+    onError: (e) => setFeedback(e instanceof Error ? e.message : 'Unable to create poll.'),
+  });
+
+  const replyThreadMutation = useMutation({
+    mutationFn: () => chatApi.replyMessageThread(activeMessageId, threadDraft.trim(), userId),
+    onSuccess: () => {
+      setThreadDraft('');
+      void notifySuccess();
+      void queryClient.invalidateQueries({ queryKey: ['chat-thread', activeMessageId] });
+    },
+  });
+
+  const scheduleMsgMutation = useMutation({
+    mutationFn: () =>
+      chatApi.scheduleMessage({
+        threadId,
+        content: schedText.trim(),
+        scheduledFor: new Date(Date.now() + schedOffsetHrs * 3600000).toISOString(),
+      }),
+    onSuccess: () => {
+      setSchedText('');
+      setFeedback('Message scheduled.');
+      void notifySuccess();
+      void queryClient.invalidateQueries({ queryKey: ['chat-scheduled'] });
+    },
+    onError: (e) => setFeedback(e instanceof Error ? e.message : 'Failed to schedule message.'),
+  });
+
+  const handleExport = async (format: 'xlsx' | 'csv' | 'json') => {
+    try {
+      const url = chatApi.getExportUrl(threadId, format);
+      if (Platform.OS === 'web') {
+        await Linking.openURL(url);
+        return;
+      }
+      const headers = await getAuthHeaders();
+      const target = new FileSystem.File(FileSystem.Paths.cache, `chat-export-${Date.now()}.${format}`);
+      const downloaded = await FileSystem.File.downloadFileAsync(url, target, { headers });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(downloaded.uri);
+      }
+      void notifySuccess();
+      setFeedback(`Exported .${format} transcript.`);
+    } catch (e) {
+      void notifyError();
+      setFeedback(e instanceof Error ? e.message : 'Export failed.');
+    }
+  };
+
+  return (
+    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen options={{ title: TITLES[tool] || 'Chat Tools' }} />
+      <HeaderToolbar
+        placement="left"
+        items={[
+          { key: 'close', icon: 'xmark', accessibilityLabel: 'Close', onPress: () => router.back() },
+        ]}
+      />
+
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        {feedback ? (
+          <View style={[styles.banner, { backgroundColor: theme.bgBrandSoft }]}>
+            <AppText variant="micro" color={theme.brandPrimary}>{feedback}</AppText>
+          </View>
+        ) : null}
+
+        {/* 1. CREATE POLL */}
+        {tool === 'poll' ? (
+          <View style={styles.stack}>
+            <TextInput
+              value={pollQ}
+              onChangeText={setPollQ}
+              placeholder="Ask a question..."
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            {pollOpts.map((opt, idx) => (
+              <View key={idx} style={styles.rowGap}>
+                <TextInput
+                  value={opt}
+                  onChangeText={(v) => setPollOpts((prev) => prev.map((x, i) => (i === idx ? v : x)))}
+                  placeholder={`Option ${idx + 1}`}
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, styles.flex, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+                />
+                {pollOpts.length > 2 ? (
+                  <Pressable onPress={() => setPollOpts((p) => p.filter((_, i) => i !== idx))}>
+                    <AppSymbol name="xmark.circle.fill" size={20} color={theme.textMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+            {pollOpts.length < 6 ? (
+              <Pressable onPress={() => setPollOpts((p) => [...p, ''])} style={styles.linkBtn}>
+                <AppSymbol name="plus.circle.fill" size={16} color={theme.brandPrimary} />
+                <AppText variant="micro" color={theme.brandPrimary}>Add Option</AppText>
+              </Pressable>
+            ) : null}
+            <View style={[styles.switchRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+              <AppText variant="body" style={styles.flex}>Allow Multiple Answers</AppText>
+              <Switch value={allowMulti} onValueChange={setAllowMulti} />
+            </View>
+            <View style={[styles.switchRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+              <AppText variant="body" style={styles.flex}>Anonymous Voting</AppText>
+              <Switch value={isAnon} onValueChange={setIsAnon} />
+            </View>
+            <Pressable
+              disabled={!pollQ.trim() || pollOpts.filter((o) => o.trim()).length < 2 || pollMutation.isPending}
+              onPress={() => pollMutation.mutate()}
+              style={[styles.primaryBtn, { backgroundColor: theme.brandPrimary }]}
+            >
+              <AppText variant="captionSemiBold" color={theme.textOnBrand}>
+                {pollMutation.isPending ? 'Creating...' : 'Send Poll'}
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* 2. GLOBAL SEARCH (Messages & Files WITH Employee Avatars) */}
+        {tool === 'search' ? (
+          <View style={styles.stack}>
+            <TextInput
+              value={searchQ}
+              onChangeText={setSearchQ}
+              placeholder="Search across all messages & files..."
+              placeholderTextColor={theme.textMuted}
+              autoFocus
+              style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            {searchQuery.isLoading ? <LoadingState message="Searching..." /> : null}
+            {(searchQuery.data?.messages || []).map((m) => (
+              <Pressable
+                key={m.id}
+                onPress={() =>
+                  router.replace({ pathname: '/chat/[threadId]' as never, params: { threadId: m.threadId } })
+                }
+                style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+              >
+                <UserAvatar name={m.senderName || 'Member'} avatarUrl={m.senderAvatar} size={38} />
+                <View style={styles.flex}>
+                  <AppText variant="captionSemiBold">{m.senderName || 'Colleague'}</AppText>
+                  <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>{m.content}</AppText>
+                </View>
+              </Pressable>
+            ))}
+            {(searchQuery.data?.files || []).map((f) => (
+              <Pressable
+                key={f.id}
+                onPress={() =>
+                  router.push({ pathname: '/chat/attachment-viewer' as never, params: { url: f.url, name: f.name, mimeType: f.mimeType } })
+                }
+                style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+              >
+                <UserAvatar name={f.senderName} avatarUrl={f.senderAvatar} size={38} />
+                <View style={styles.flex}>
+                  <AppText variant="captionSemiBold" numberOfLines={1}>{f.name}</AppText>
+                  <AppText variant="micro" color={theme.textMuted}>{`Shared by ${f.senderName}`}</AppText>
+                </View>
+                <AppSymbol name="doc" size={18} color={theme.brandPrimary} />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
+        {/* 3. STARRED MESSAGES */}
+        {tool === 'starred' ? (
+          starredQuery.isLoading ? (
+            <LoadingState message="Loading starred messages..." />
+          ) : (starredQuery.data || []).length === 0 ? (
+            <EmptyState title="No Starred Messages" message="Long-press any message and tap Star to bookmark it here." />
+          ) : (
+            <View style={styles.stack}>
+              {(starredQuery.data || []).map((m) => (
+                <View key={m.id} style={[styles.cardCol, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+                  <View style={styles.rowGap}>
+                    <UserAvatar name={m.senderName || 'Member'} avatarUrl={m.senderAvatar} size={34} />
+                    <AppText variant="captionSemiBold" style={styles.flex}>{m.senderName}</AppText>
+                    <Pressable
+                      onPress={async () => {
+                        await chatApi.toggleStarMessage(m.id);
+                        void queryClient.invalidateQueries({ queryKey: ['chat-starred'] });
+                      }}
+                    >
+                      <AppSymbol name="star.fill" size={16} color={theme.warning} />
+                    </Pressable>
+                  </View>
+                  <AppText variant="body">{m.content || 'Attachment'}</AppText>
+                  <Pressable
+                    onPress={() => {
+                      setActiveMessageId(m.id);
+                      setTool('thread');
+                    }}
+                  >
+                    <AppText variant="micro" color={theme.brandPrimary}>Open Thread Replies →</AppText>
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          )
+        ) : null}
+
+        {/* 4. THREAD REPLIES */}
+        {tool === 'thread' ? (
+          <View style={styles.stack}>
+            {threadQuery.data?.root ? (
+              <View style={[styles.cardCol, { backgroundColor: theme.bgBrandSoft, borderColor: theme.brandPrimary }]}>
+                <View style={styles.rowGap}>
+                  <UserAvatar name={threadQuery.data.root.senderName} avatarUrl={threadQuery.data.root.senderAvatar} size={32} />
+                  <AppText variant="captionSemiBold">{threadQuery.data.root.senderName}</AppText>
+                </View>
+                <AppText variant="body">{threadQuery.data.root.content}</AppText>
+              </View>
+            ) : null}
+            {(threadQuery.data?.replies || []).map((r) => (
+              <View key={r.id} style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+                <UserAvatar name={r.senderName} avatarUrl={r.senderAvatar} size={32} />
+                <View style={styles.flex}>
+                  <AppText variant="captionSemiBold">{r.senderName}</AppText>
+                  <AppText variant="body">{r.content}</AppText>
+                </View>
+              </View>
+            ))}
+            <View style={styles.rowGap}>
+              <TextInput
+                value={threadDraft}
+                onChangeText={setThreadDraft}
+                placeholder="Reply in thread..."
+                placeholderTextColor={theme.textMuted}
+                style={[styles.input, styles.flex, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              <Pressable
+                disabled={!threadDraft.trim() || replyThreadMutation.isPending}
+                onPress={() => replyThreadMutation.mutate()}
+                style={[styles.sendPill, { backgroundColor: theme.brandPrimary }]}
+              >
+                <AppSymbol name="paperplane.fill" size={16} color={theme.textOnBrand} />
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
+        {/* 5. SCHEDULE MESSAGE */}
+        {tool === 'schedule' ? (
+          <View style={styles.stack}>
+            <TextInput
+              value={schedText}
+              onChangeText={setSchedText}
+              placeholder="Write scheduled message..."
+              placeholderTextColor={theme.textMuted}
+              multiline
+              style={[styles.input, styles.multiline, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <View style={styles.chipsRow}>
+              {[
+                [1, '+1 Hour'],
+                [3, '+3 Hours'],
+                [24, 'Tomorrow'],
+              ].map(([hrs, lbl]) => {
+                const active = schedOffsetHrs === hrs;
+                return (
+                  <Pressable
+                    key={String(hrs)}
+                    onPress={() => setSchedOffsetHrs(Number(hrs))}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                      {String(lbl)}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Pressable
+              disabled={!schedText.trim() || scheduleMsgMutation.isPending}
+              onPress={() => scheduleMsgMutation.mutate()}
+              style={[styles.primaryBtn, { backgroundColor: theme.brandPrimary }]}
+            >
+              <AppText variant="captionSemiBold" color={theme.textOnBrand}>Schedule Message</AppText>
+            </Pressable>
+
+            <AppText variant="micro" color={theme.textMuted}>PENDING SCHEDULED</AppText>
+            {(scheduledQuery.data || []).map((m) => (
+              <View key={m.id} style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+                <View style={styles.flex}>
+                  <AppText variant="body">{m.content}</AppText>
+                  <AppText variant="micro" color={theme.textMuted}>
+                    {m.scheduledFor ? new Date(m.scheduledFor).toLocaleString() : 'Scheduled'}
+                  </AppText>
+                </View>
+                <Pressable
+                  onPress={async () => {
+                    await chatApi.cancelScheduledMessage(m.id);
+                    void queryClient.invalidateQueries({ queryKey: ['chat-scheduled'] });
+                  }}
+                >
+                  <AppSymbol name="trash" size={16} color={theme.danger} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {/* 6. DISAPPEARING MESSAGES */}
+        {tool === 'disappearing' ? (
+          <View style={styles.stack}>
+            {[
+              { label: 'Off', val: null },
+              { label: '1 Hour', val: 3600 },
+              { label: '24 Hours', val: 86400 },
+              { label: '7 Days', val: 604800 },
+              { label: '30 Days', val: 2592000 },
+            ].map((opt) => (
+              <Pressable
+                key={opt.label}
+                onPress={async () => {
+                  setTtl(opt.val);
+                  await chatApi.setDisappearingTtl(threadId, opt.val);
+                  void notifySuccess();
+                  setFeedback(`Disappearing timer set to ${opt.label}.`);
+                }}
+                style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+              >
+                <AppText variant="body" style={styles.flex}>{opt.label}</AppText>
+                <AppSymbol
+                  name={ttl === opt.val ? 'checkmark.circle.fill' : 'circle'}
+                  size={20}
+                  color={ttl === opt.val ? theme.brandPrimary : theme.textMuted}
+                />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
+        {/* 7. SCHEDULE MEETING */}
+        {tool === 'schedule-meeting' ? (
+          <View style={styles.stack}>
+            <TextInput
+              value={meetTitle}
+              onChangeText={setMeetTitle}
+              placeholder="Meeting title *"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <View style={styles.rowGap}>
+              <TextInput value={meetDate} onChangeText={setMeetDate} placeholder="YYYY-MM-DD" placeholderTextColor={theme.textMuted} style={[styles.input, styles.flex, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]} />
+              <TextInput value={meetStart} onChangeText={setMeetStart} placeholder="10:00" placeholderTextColor={theme.textMuted} style={[styles.input, { width: 82, backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]} />
+              <TextInput value={meetEnd} onChangeText={setMeetEnd} placeholder="10:30" placeholderTextColor={theme.textMuted} style={[styles.input, { width: 82, backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]} />
+            </View>
+            <TextInput
+              value={meetAgenda}
+              onChangeText={setMeetAgenda}
+              placeholder="Agenda (optional)"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <AppText variant="micro" color={theme.textMuted}>ATTENDEES</AppText>
+            {(contactsQuery.data || []).slice(0, 15).map((c) => {
+              const idKey = c.employeeId || c.userId;
+              const picked = meetAttendees.includes(idKey);
+              return (
+                <Pressable
+                  key={c.userId}
+                  onPress={() =>
+                    setMeetAttendees((prev) =>
+                      prev.includes(idKey) ? prev.filter((x) => x !== idKey) : [...prev, idKey]
+                    )
+                  }
+                  style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+                >
+                  <UserAvatar name={c.name} avatarUrl={c.avatarUrl} size={34} />
+                  <AppText variant="body" style={styles.flex}>{c.name}</AppText>
+                  <AppSymbol name={picked ? 'checkmark.circle.fill' : 'circle'} size={19} color={picked ? theme.brandPrimary : theme.textMuted} />
+                </Pressable>
+              );
+            })}
+            <Pressable
+              disabled={!meetTitle.trim()}
+              onPress={async () => {
+                await chatApi.scheduleMeeting({
+                  title: meetTitle.trim(),
+                  meetingDate: meetDate,
+                  startTime: meetStart,
+                  endTime: meetEnd,
+                  agenda: meetAgenda,
+                  attendeeEmployeeIds: meetAttendees,
+                });
+                void notifySuccess();
+                void queryClient.invalidateQueries({ queryKey: ['chat-upcoming-meetings'] });
+                router.back();
+              }}
+              style={[styles.primaryBtn, { backgroundColor: theme.brandPrimary, opacity: !meetTitle.trim() ? 0.5 : 1 }]}
+            >
+              <AppText variant="captionSemiBold" color={theme.textOnBrand}>Schedule Meeting</AppText>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* 8. EXPORT TRANSCRIPT */}
+        {tool === 'export' ? (
+          <View style={styles.stack}>
+            {(
+              [
+                ['xlsx', 'Excel Workbook (.xlsx)'],
+                ['csv', 'Comma Separated (.csv)'],
+                ['json', 'Structured JSON (.json)'],
+              ] as const
+            ).map(([fmt, lbl]) => (
+              <Pressable
+                key={fmt}
+                onPress={() => void handleExport(fmt)}
+                style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+              >
+                <AppSymbol name="arrow.down.circle" size={20} color={theme.brandPrimary} />
+                <AppText variant="body" style={styles.flex}>{lbl}</AppText>
+                <AppSymbol name="square.and.arrow.up" size={16} color={theme.textMuted} />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+      </ScrollView>
+      <KeyboardInsetSpacer />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  flex: { flex: 1 },
+  scroll: { padding: 16, gap: 12, paddingBottom: 40 },
+  stack: { gap: 10 },
+  banner: { padding: 10, borderRadius: Radius.md },
+  input: {
+    height: 44,
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    fontSize: 14,
+  },
+  multiline: { height: 96, textAlignVertical: 'top', paddingTop: 10 },
+  rowGap: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  linkBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  primaryBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 13,
+    borderRadius: Radius.md,
+  },
+  cardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  cardCol: {
+    padding: 12,
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  sendPill: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipsRow: { flexDirection: 'row', gap: 8 },
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+});

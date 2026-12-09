@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AccessDenied } from "@/components/access-denied";
 import { usePermissions } from "@/lib/permissions";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 type BillingInvoiceRow = {
   id: string;
@@ -120,9 +121,7 @@ export default function TenantBillingPage() {
               </tr>
             ) : invoices.length === 0 ? (
               <tr>
-                <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                  No billing invoices generated yet for this organization.
-                </td>
+                <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No billing invoices generated yet for this organization." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
               </tr>
             ) : (
               invoices.map((inv) => (

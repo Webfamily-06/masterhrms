@@ -44,6 +44,7 @@ import {
   Hash,
   Lock,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface MeetingRoomItem {
   id: string;
@@ -453,9 +454,7 @@ export default function HrMeetingRoomsPage() {
                 </tr>
               ) : paginated.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-10 text-center text-muted-foreground">
-                    No meeting rooms found.
-                  </td>
+                  <td colSpan={8} className="p-10 text-center text-muted-foreground"><EmptyState compact title="No meeting rooms found." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 paginated.map((room, idx) => {

@@ -54,6 +54,7 @@ import {
   Users,
   Wand2,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 type SourcingTab =
   | "dashboard"
@@ -697,9 +698,7 @@ export default function SourcingCampaignsPage() {
                 <TableBody>
                   {!activeCollection || (activeCollection.members || []).length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={4} className="h-28 text-center text-muted-foreground text-sm">
-                        No candidates saved to this collection yet. Use AI Sourcing to shortlist matches here.
-                      </TableCell>
+                      <TableCell colSpan={4} className="h-28 text-center text-muted-foreground text-sm"><EmptyState compact title="No candidates saved to this collection yet" description="Use AI Sourcing to shortlist matches here." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     activeCollection.members.map((m: any) => (
@@ -754,9 +753,7 @@ export default function SourcingCampaignsPage() {
               <TableBody>
                 {contacts.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="h-28 text-center text-muted-foreground text-sm">
-                      No external talent contacts added yet.
-                    </TableCell>
+                    <TableCell colSpan={5} className="h-28 text-center text-muted-foreground text-sm"><EmptyState compact title="No external talent contacts added yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   contacts.map((c: any) => (

@@ -43,6 +43,7 @@ import {
   ChevronUp,
   ArrowUpDown,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface DocCategoryItem {
   id: string;
@@ -422,9 +423,7 @@ export default function HrDocumentCategoriesPage() {
                     </tr>
                   ) : filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="p-10 text-center text-sm text-muted-foreground">
-                        No document categories found. Create one on the left.
-                      </td>
+                      <td colSpan={5} className="p-10 text-center text-sm text-muted-foreground"><EmptyState compact title="No document categories found" description="Create one on the left." className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     filtered.map((cat) => {

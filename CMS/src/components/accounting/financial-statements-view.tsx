@@ -15,6 +15,7 @@ import {
   Printer,
   Calendar,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export interface FinancialStatementsViewProps {
   statementsData: any;
@@ -323,9 +324,7 @@ export function FinancialStatementsView({
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={7} className="p-8 text-center text-muted-foreground text-xs italic font-sans">
-                      No trial balance accounts match your search query.
-                    </td>
+                    <td colSpan={7} className="p-8 text-center text-muted-foreground text-xs italic font-sans"><EmptyState compact title="No trial balance accounts match your search query." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 )}
               </tbody>

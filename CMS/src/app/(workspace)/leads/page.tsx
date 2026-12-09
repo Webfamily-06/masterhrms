@@ -23,6 +23,7 @@ import {
 import Link from 'next/link';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function LeadsPage() {
   const { data: leads = [], isLoading } = useQuery<any[]>({
     queryKey: ['crm-leads-list'],
@@ -61,7 +62,7 @@ export default function LeadsPage() {
                 </TableRow>
               ) : leads.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No active sales leads.</TableCell>
+                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No active sales leads." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 leads.map((l) => (

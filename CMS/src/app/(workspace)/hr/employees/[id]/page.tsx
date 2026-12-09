@@ -82,6 +82,7 @@ import {
   AlertTriangle,
   FileSignature,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function renderProfileAwardIcon(iconName?: string | null, className = "size-4") {
   switch ((iconName || "").toLowerCase()) {
@@ -1202,13 +1203,7 @@ function Employee360Page() {
                     </div>
 
                     {awards.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                        <Trophy className="size-8 text-muted-foreground/60 mb-2" />
-                        <p className="text-xs font-medium text-foreground">No Corporate Awards Conferred</p>
-                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                          Recognitions, quarterly excellence honors, and company awards will appear here once conferred.
-                        </p>
-                      </div>
+                      <EmptyState compact title="No Corporate Awards Conferred" description="Recognitions, quarterly excellence honors, and company awards will appear here once conferred." />
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {awards.map((award: any) => (
@@ -1447,13 +1442,7 @@ function Employee360Page() {
                   </div>
 
                   {companyDocs.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                      <FileText className="size-8 text-muted-foreground/60 mb-2" />
-                      <p className="text-xs font-medium text-foreground">No Uploaded Documents Found</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Documents uploaded for this employee will appear in this secure tenant vault.
-                      </p>
-                    </div>
+                    <EmptyState compact title="No Uploaded Documents Found" description="Documents uploaded for this employee will appear in this secure tenant vault." />
                   ) : (
                     <div className="divide-y rounded-lg border bg-card">
                       {companyDocs.map((doc: any) => {
@@ -1782,13 +1771,7 @@ function Employee360Page() {
                 </CardHeader>
                 <CardContent>
                   {attendanceRecords.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                      <Clock className="size-8 text-muted-foreground/60 mb-2" />
-                      <p className="text-xs font-medium text-foreground">No Attendance Logs Found</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Timesheet and punch records for this employee will appear here once registered.
-                      </p>
-                    </div>
+                    <EmptyState compact title="No Attendance Logs Found" description="Timesheet and punch records for this employee will appear here once registered." />
                   ) : (
                     <div className="rounded-lg border overflow-x-auto">
                       <table className="w-full text-xs text-left">
@@ -1871,13 +1854,7 @@ function Employee360Page() {
                 </CardHeader>
                 <CardContent>
                   {leaveRequests.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                      <CalendarOff className="size-8 text-muted-foreground/60 mb-2" />
-                      <p className="text-xs font-medium text-foreground">No Leave Requests Found</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Submitted leave applications will be listed here with approval workflow statuses.
-                      </p>
-                    </div>
+                    <EmptyState compact title="No Leave Requests Found" description="Submitted leave applications will be listed here with approval workflow statuses." />
                   ) : (
                     <div className="divide-y rounded-lg border bg-card">
                       {leaveRequests.map((lr: any) => (
@@ -1997,13 +1974,7 @@ function Employee360Page() {
                 </CardHeader>
                 <CardContent>
                   {payslips.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                      <FileSpreadsheet className="size-8 text-muted-foreground/60 mb-2" />
-                      <p className="text-xs font-medium text-foreground">No Payslips Generated Yet</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Monthly payroll disbursement statements will appear here upon payroll processing cycles.
-                      </p>
-                    </div>
+                    <EmptyState compact title="No Payslips Generated Yet" description="Monthly payroll disbursement statements will appear here upon payroll processing cycles." />
                   ) : (
                     <div className="divide-y rounded-lg border bg-card">
                       {payslips.map((ps: any) => (
@@ -2065,13 +2036,7 @@ function Employee360Page() {
                 </CardHeader>
                 <CardContent>
                   {assignedAssets.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                      <Laptop className="size-8 text-muted-foreground/60 mb-2" />
-                      <p className="text-xs font-medium text-foreground">No Company Assets Currently Assigned</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Laptops, access cards, and company equipment assigned to this employee will appear here.
-                      </p>
-                    </div>
+                    <EmptyState compact title="No Company Assets Currently Assigned" description="Laptops, access cards, and company equipment assigned to this employee will appear here." />
                   ) : (
                     <div className="divide-y rounded-lg border bg-card">
                       {assignedAssets.map((asset: any) => (
@@ -2205,13 +2170,7 @@ function Employee360Page() {
                 </CardHeader>
                 <CardContent>
                   {qualifications.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                      <BookOpen className="size-8 text-muted-foreground/60 mb-2" />
-                      <p className="text-xs font-medium text-foreground">No Educational Qualifications Logged</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Degrees and certifications added during onboarding will appear here.
-                      </p>
-                    </div>
+                    <EmptyState compact title="No Educational Qualifications Logged" description="Degrees and certifications added during onboarding will appear here." />
                   ) : (
                     <div className="divide-y rounded-lg border bg-card">
                       {qualifications.map((q: any, idx: number) => (
@@ -2248,13 +2207,7 @@ function Employee360Page() {
                 </CardHeader>
                 <CardContent>
                   {workExperience.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                      <Briefcase className="size-8 text-muted-foreground/60 mb-2" />
-                      <p className="text-xs font-medium text-foreground">No Prior Experience Records Logged</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Previous company tenures documented during candidate verification will appear here.
-                      </p>
-                    </div>
+                    <EmptyState compact title="No Prior Experience Records Logged" description="Previous company tenures documented during candidate verification will appear here." />
                   ) : (
                     <div className="divide-y rounded-lg border bg-card">
                       {workExperience.map((exp: any, idx: number) => (
@@ -2320,13 +2273,7 @@ function Employee360Page() {
                 </CardHeader>
                 <CardContent>
                   {familyMembers.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                      <Users className="size-8 text-muted-foreground/60 mb-2" />
-                      <p className="text-xs font-medium text-foreground">No Family Members Logged</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Spouse, children, and dependent parent records added for insurance benefits will appear here.
-                      </p>
-                    </div>
+                    <EmptyState compact title="No Family Members Logged" description="Spouse, children, and dependent parent records added for insurance benefits will appear here." />
                   ) : (
                     <div className="divide-y rounded-lg border bg-card">
                       {familyMembers.map((fam: any, idx: number) => (
@@ -2382,13 +2329,7 @@ function Employee360Page() {
                 </CardHeader>
                 <CardContent>
                   {auditLogs.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-8 rounded-lg border border-dashed text-center">
-                      <Activity className="size-8 text-muted-foreground/60 mb-2" />
-                      <p className="text-xs font-medium text-foreground">No Audit Events Logged</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        System changes and security mutations regarding this profile will appear here.
-                      </p>
-                    </div>
+                    <EmptyState compact title="No Audit Events Logged" description="System changes and security mutations regarding this profile will appear here." />
                   ) : (
                     <div className="divide-y rounded-lg border bg-card">
                       {auditLogs.map((log: any) => (

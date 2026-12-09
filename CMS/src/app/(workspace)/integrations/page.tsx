@@ -56,6 +56,7 @@ import { AddonNotInstalled } from "@/components/addon-not-installed";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function WooCommerceSettingsPage() {
   const queryClient = useQueryClient();
   const { isEntitled, isLoading: isNavLoading } = useNavigationResolver();
@@ -1004,9 +1005,7 @@ export default function WooCommerceSettingsPage() {
               <TableBody>
                 {filteredProducts.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground">
-                      No products found.
-                    </TableCell>
+                    <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground"><EmptyState compact title="No products found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   filteredProducts.map((p) => {
@@ -1183,9 +1182,7 @@ export default function WooCommerceSettingsPage() {
               <TableBody>
                 {!ordersData?.orders || ordersData.orders.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground">
-                      No WooCommerce orders imported yet. Click 'Sync Orders Now' to fetch live orders.
-                    </TableCell>
+                    <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground"><EmptyState compact title="No WooCommerce orders imported yet" description="Click 'Sync Orders Now' to fetch live orders." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   ordersData.orders.map((o) => (
@@ -1236,9 +1233,7 @@ export default function WooCommerceSettingsPage() {
               <TableBody>
                 {!logsData?.logs || logsData.logs.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={4} className="text-center py-8 text-xs text-muted-foreground">
-                      No logs recorded yet.
-                    </TableCell>
+                    <TableCell colSpan={4} className="text-center py-8 text-xs text-muted-foreground"><EmptyState compact title="No logs recorded yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   logsData.logs.map((log) => (

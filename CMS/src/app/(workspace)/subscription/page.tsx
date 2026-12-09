@@ -68,6 +68,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export type TenantInvoice = {
   id: string;
   invoiceNumber: string;
@@ -624,9 +625,7 @@ function SubscriptionPage() {
               <tbody className="divide-y">
                 {invoices.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="p-8 text-center text-muted-foreground text-xs">
-                      No invoices recorded yet. Upgrades and add-on purchases will appear here.
-                    </td>
+                    <td colSpan={8} className="p-8 text-center text-muted-foreground text-xs"><EmptyState compact title="No invoices recorded yet" description="Upgrades and add-on purchases will appear here." className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   invoices.map((inv: TenantInvoice) => (

@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { format, differenceInCalendarDays } from "date-fns";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function HrNoticePeriodTrackerPage() {
   const qc = useQueryClient();
@@ -298,9 +299,7 @@ export default function HrNoticePeriodTrackerPage() {
                 </TableRow>
               ) : filteredExits.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-12 text-xs text-muted-foreground italic">
-                    No active notice period records found.
-                  </TableCell>
+                  <TableCell colSpan={7} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No active notice period records found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filteredExits.map((exit: any) => {

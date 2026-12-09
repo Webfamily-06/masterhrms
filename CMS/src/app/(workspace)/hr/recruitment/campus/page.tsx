@@ -37,6 +37,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function getInitials(name?: string) {
   if (!name) return "ST";
@@ -444,9 +445,7 @@ export default function HrCampusHiringPage() {
                 </TableRow>
               ) : filteredList.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-12 text-xs text-muted-foreground italic">
-                    No campus candidates found matching your filter criteria.
-                  </TableCell>
+                  <TableCell colSpan={8} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No campus candidates found matching your filter criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filteredList.map((candidate: any) => (

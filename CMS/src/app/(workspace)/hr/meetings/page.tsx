@@ -69,6 +69,7 @@ import {
   CheckCircle2,
   Sparkles,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // ─── Preserved Internal HR Meetings Types ───────────────────────────
 
@@ -1614,9 +1615,7 @@ export default function HrMeetingsPage() {
                     <TableBody>
                       {appointments.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={6} className="text-center py-8 text-xs text-muted-foreground">
-                            No external appointments booked yet. Share a public booking page URL to start receiving bookings.
-                          </TableCell>
+                          <TableCell colSpan={6} className="text-center py-8 text-xs text-muted-foreground"><EmptyState compact title="No external appointments booked yet" description="Share a public booking page URL to start receiving bookings." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                         </TableRow>
                       ) : (
                         appointments.map((appt) => (

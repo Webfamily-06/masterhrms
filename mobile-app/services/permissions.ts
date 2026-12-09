@@ -1,4 +1,5 @@
 import { AppState, Linking, Platform } from 'react-native';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Camera } from 'expo-camera';
 import * as Location from 'expo-location';
@@ -6,8 +7,8 @@ import type { NotificationPermissionsStatus } from 'expo-notifications';
 import { getBiometricCapabilities, promptBiometricUnlock } from '@/services/biometric';
 import { getSecureItem, setSecureItem, STORAGE_KEYS } from '@/services/storage';
 
-function isAndroidExpoGo(): boolean {
-  if (Platform.OS !== 'android') return false;
+export function isExpoGo(): boolean {
+  if (Platform.OS === 'web') return false;
   const hasExpoGoModule = Boolean(
     (globalThis as { expo?: { modules?: { ExpoGo?: unknown } } }).expo?.modules?.ExpoGo
   );
@@ -18,7 +19,43 @@ function isAndroidExpoGo(): boolean {
   );
 }
 
-export type PermissionId = 'location' | 'camera' | 'biometrics' | 'notifications' | 'media';
+export function isAndroidExpoGo(): boolean {
+  return Platform.OS === 'android' && isExpoGo();
+}
+
+export async function ensureAndroidNotificationChannels(): Promise<void> {
+  if (Platform.OS !== 'android' || isExpoGo()) return;
+  try {
+    const {
+      AndroidImportance,
+      AndroidNotificationVisibility,
+      setNotificationChannelAsync,
+    } = await import('expo-notifications');
+
+    await setNotificationChannelAsync('default', {
+      name: 'Master HRMS Alerts',
+      importance: AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#FF6B00',
+    });
+
+    await setNotificationChannelAsync('incoming_calls', {
+      name: 'Incoming Calls',
+      importance: AndroidImportance.MAX,
+      vibrationPattern: [0, 500, 300, 500],
+      lightColor: '#0D6EFD',
+      bypassDnd: true,
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      sound: 'default',
+      enableVibrate: true,
+      enableLights: true,
+    });
+  } catch {
+    // Ignore channel setup errors in restricted runtimes
+  }
+}
+
+export type PermissionId = 'location' | 'camera' | 'microphone' | 'biometrics' | 'notifications' | 'media';
 
 export type PermissionStatus = 'undetermined' | 'granted' | 'denied' | 'blocked' | 'unavailable';
 
@@ -54,6 +91,12 @@ export const PERMISSION_DEFINITIONS: readonly PermissionDefinition[] = [
     tier: 'Required',
   },
   {
+    id: 'microphone',
+    title: 'Microphone Access',
+    description: 'Voice notes, audio calls & speech dictation',
+    tier: 'Recommended',
+  },
+  {
     id: 'biometrics',
     title: 'Face ID & Biometrics',
     description: 'Fast & secure workspace unlock',
@@ -76,6 +119,7 @@ export const PERMISSION_DEFINITIONS: readonly PermissionDefinition[] = [
 export const INITIAL_PERMISSION_MAP: PermissionMap = {
   location: { id: 'location', status: 'undetermined', canAskAgain: true },
   camera: { id: 'camera', status: 'undetermined', canAskAgain: true },
+  microphone: { id: 'microphone', status: 'undetermined', canAskAgain: true },
   biometrics: { id: 'biometrics', status: 'undetermined', canAskAgain: true },
   notifications: { id: 'notifications', status: 'undetermined', canAskAgain: true },
   media: { id: 'media', status: 'undetermined', canAskAgain: true },
@@ -185,6 +229,23 @@ export async function checkPermission(id: PermissionId): Promise<PermissionItemS
         return mapExpoPermission(id, res);
       }
 
+      case 'microphone': {
+        if (Platform.OS === 'web') {
+          const queried = await queryWebPermission(id, 'microphone');
+          if (queried) return queried;
+          if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+            return { id, status: 'unavailable', canAskAgain: false };
+          }
+          return { id, status: 'undetermined', canAskAgain: true };
+        }
+        if (!requireOptionalNativeModule('ExpoAudio')) {
+          return { id, status: 'unavailable', canAskAgain: false };
+        }
+        const { getRecordingPermissionsAsync } = await import('expo-audio');
+        const res = await getRecordingPermissionsAsync();
+        return mapExpoPermission(id, res);
+      }
+
       case 'biometrics': {
         const caps = await getBiometricCapabilities();
         if (!caps.supported) {
@@ -218,6 +279,14 @@ export async function checkPermission(id: PermissionId): Promise<PermissionItemS
             return { id, status: 'blocked', canAskAgain: false };
           }
           return { id, status: 'undetermined', canAskAgain: true };
+        }
+        if (isExpoGo()) {
+          return {
+            id,
+            status: 'unavailable',
+            canAskAgain: false,
+            detail: 'Push notifications require a development build (in-app real-time alerts stay active in Expo Go).',
+          };
         }
         const { getPermissionsAsync: getNotificationPermissionsAsync } = await import('expo-notifications');
         const res = await getNotificationPermissionsAsync();
@@ -322,6 +391,40 @@ export async function requestPermission(id: PermissionId): Promise<PermissionIte
         return mapExpoPermission(id, res);
       }
 
+      case 'microphone': {
+        if (Platform.OS === 'web') {
+          if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+            return { id, status: 'unavailable', canAskAgain: false };
+          }
+          const current = await queryWebPermission(id, 'microphone');
+          if (current?.status === 'granted') return current;
+          if (current?.status === 'blocked') return current;
+
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            stream.getTracks().forEach((track) => track.stop());
+            return { id, status: 'granted', canAskAgain: true };
+          } catch (err: unknown) {
+            const refreshed = await queryWebPermission(id, 'microphone');
+            if (refreshed && refreshed.status !== 'undetermined') return refreshed;
+            const errName = err instanceof Error ? err.name : '';
+            if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+              return { id, status: 'unavailable', canAskAgain: false };
+            }
+            if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+              return { id, status: 'blocked', canAskAgain: false };
+            }
+            return { id, status: 'denied', canAskAgain: true };
+          }
+        }
+        if (!requireOptionalNativeModule('ExpoAudio')) {
+          return { id, status: 'unavailable', canAskAgain: false };
+        }
+        const { requestRecordingPermissionsAsync } = await import('expo-audio');
+        const res = await requestRecordingPermissionsAsync();
+        return mapExpoPermission(id, res);
+      }
+
       case 'biometrics': {
         const caps = await getBiometricCapabilities();
         if (!caps.supported) {
@@ -369,20 +472,22 @@ export async function requestPermission(id: PermissionId): Promise<PermissionIte
           return { id, status: 'denied', canAskAgain: true };
         }
 
+        if (isExpoGo()) {
+          return {
+            id,
+            status: 'unavailable',
+            canAskAgain: false,
+            detail: 'Push notifications require a development build (in-app real-time alerts stay active in Expo Go).',
+          };
+        }
+
         const {
-          AndroidImportance,
           requestPermissionsAsync: requestNotificationPermissionsAsync,
-          setNotificationChannelAsync,
         } = await import('expo-notifications');
 
-        // Android 13+ requires creating at least one notification channel before requesting runtime permission
+        // Android 13+ requires creating notification channels before requesting runtime permission
         if (Platform.OS === 'android') {
-          await setNotificationChannelAsync('default', {
-            name: 'Master HRMS Alerts',
-            importance: AndroidImportance.MAX,
-            vibrationPattern: [0, 250, 250, 250],
-            lightColor: '#FF6B00',
-          });
+          await ensureAndroidNotificationChannels();
         }
         const res = await requestNotificationPermissionsAsync({
           ios: {
@@ -442,6 +547,7 @@ export function subscribePermissionChanges(
     const webPairs: readonly (readonly [PermissionId, string])[] = [
       ['location', 'geolocation'],
       ['camera', 'camera'],
+      ['microphone', 'microphone'],
       ['notifications', 'notifications'],
     ];
 

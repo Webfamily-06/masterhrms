@@ -66,6 +66,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const CATEGORY_COLORS: Record<string, { bg: string; text: string; border: string }> = {
   "Employment Contract": { bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30" },
   "NDA & IP Agreement": { bg: "bg-purple-500/10", text: "text-purple-600 dark:text-purple-400", border: "border-purple-500/30" },
@@ -717,9 +718,7 @@ function DocumentsPage() {
                 </TableRow>
               ) : letterRequests.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground py-12 text-xs italic">
-                    No letter requests submitted yet. Click one of the cards above to request Bonafide, NOC, or Salary Certificate.
-                  </TableCell>
+                  <TableCell colSpan={6} className="text-center text-muted-foreground py-12 text-xs italic"><EmptyState compact title="No letter requests submitted yet" description="Click one of the cards above to request Bonafide, NOC, or Salary Certificate." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 letterRequests.map((req: any) => {

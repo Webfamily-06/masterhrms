@@ -18,6 +18,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function HrCompensationPlanningPage() {
   const queryClient = useQueryClient();
@@ -534,7 +535,7 @@ export default function HrCompensationPlanningPage() {
                   {arrearsLoading ? (
                     <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">Loading arrears ledger...</td></tr>
                   ) : arrears.length === 0 ? (
-                    <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">No retroactive arrears queued yet.</td></tr>
+                    <tr><td colSpan={7} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No retroactive arrears queued yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td></tr>
                   ) : (
                     arrears.map((a) => (
                       <tr key={a.id} className="hover:bg-muted/40 transition-colors">

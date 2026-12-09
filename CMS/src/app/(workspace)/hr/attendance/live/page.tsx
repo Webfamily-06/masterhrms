@@ -20,6 +20,7 @@ import {
   Bell,
   CalendarCheck,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -173,9 +174,7 @@ export default function HrAttendanceLivePage() {
                   </tr>
                 ) : punches.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-6 py-8 text-center text-muted-foreground">
-                      No punches recorded yet today.
-                    </td>
+                    <td colSpan={7} className="px-6 py-8 text-center text-muted-foreground"><EmptyState compact title="No punches recorded yet today." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   punches.map((p: any) => (

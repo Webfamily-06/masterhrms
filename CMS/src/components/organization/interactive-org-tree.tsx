@@ -59,6 +59,7 @@ import {
   computeConnectorGeometry,
   exportOrganizationTreeVisual,
 } from "@/lib/org-tree-exporter";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // Types matching backend OrganizationTreeService
 export interface OrgTreeNode {
@@ -958,13 +959,7 @@ export function InteractiveOrgTree() {
                   </p>
                 </div>
               ) : orgChartNodes.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-20 px-8 text-center bg-card/90 rounded-xl border max-w-md shadow-sm">
-                  <Users className="h-10 w-10 text-muted-foreground/60 mb-3" />
-                  <h4 className="text-sm font-semibold text-foreground">No Reporting Trees Found</h4>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    No active employees matched the filter criteria or have been mapped to a reporting manager.
-                  </p>
-                </div>
+                <EmptyState compact title="No Reporting Trees Found" description="No active employees matched the filter criteria or have been mapped to a reporting manager." />
               ) : (
                 <div
                   ref={treeContainerRef}
@@ -1033,13 +1028,7 @@ export function InteractiveOrgTree() {
                   </p>
                 </div>
               ) : departmentNodes.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-20 px-8 text-center bg-card/90 rounded-xl border max-w-md shadow-sm">
-                  <Boxes className="h-10 w-10 text-muted-foreground/60 mb-3" />
-                  <h4 className="text-sm font-semibold text-foreground">No Departments Found</h4>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    No departments are registered for this workspace organization.
-                  </p>
-                </div>
+                <EmptyState compact title="No Departments Found" description="No departments are registered for this workspace organization." />
               ) : (
                 <div
                   ref={departmentExportWrapperRef}

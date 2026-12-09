@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Sliders,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -296,7 +297,7 @@ export default function ProjectDashboardPage() {
                   {wsLoading ? (
                     <tr><td colSpan={4} className="p-6 text-center text-muted-foreground">Loading live projects...</td></tr>
                   ) : allProjects.length === 0 ? (
-                    <tr><td colSpan={4} className="p-6 text-center text-muted-foreground">No projects created yet in this workspace.</td></tr>
+                    <tr><td colSpan={4} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No projects created yet in this workspace." description="" className="my-0 border-0 rounded-none bg-transparent" /></td></tr>
                   ) : (
                     allProjects.slice(0, 10).map((p: any) => (
                       <tr key={p.id} className="hover:bg-muted/30">

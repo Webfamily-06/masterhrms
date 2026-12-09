@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text, TextProps } from 'react-native';
+import { ColorValue, Text, TextProps } from 'react-native';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Typography } from '@/theme/tokens';
 
@@ -7,7 +7,7 @@ export type TextVariant = keyof typeof Typography;
 
 interface AppTextProps extends TextProps {
   variant?: TextVariant;
-  color?: string;
+  color?: ColorValue;
   tabular?: boolean;
 }
 

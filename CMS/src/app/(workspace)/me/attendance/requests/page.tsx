@@ -26,6 +26,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -156,9 +157,7 @@ export default function MeAttendanceRequestsPage() {
                   <tbody className="divide-y divide-border">
                     {overtime.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-12 text-center text-muted-foreground">
-                          No overtime requests submitted
-                        </td>
+                        <td colSpan={5} className="py-12 text-center text-muted-foreground"><EmptyState compact title="No overtime requests submitted" description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       overtime.map((o: any) => (
@@ -218,9 +217,7 @@ export default function MeAttendanceRequestsPage() {
                   <tbody className="divide-y divide-border">
                     {wfh.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="py-12 text-center text-muted-foreground">
-                          No WFH requests submitted
-                        </td>
+                        <td colSpan={4} className="py-12 text-center text-muted-foreground"><EmptyState compact title="No WFH requests submitted" description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       wfh.map((w: any) => (

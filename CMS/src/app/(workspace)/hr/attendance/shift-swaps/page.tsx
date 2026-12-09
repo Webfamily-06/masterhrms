@@ -38,6 +38,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function HrShiftSwapsPage() {
   const qc = useQueryClient();
@@ -283,9 +284,7 @@ export default function HrShiftSwapsPage() {
                 </TableRow>
               ) : filteredSwaps.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-12 text-xs text-muted-foreground italic">
-                    No shift swap requests found matching your filter.
-                  </TableCell>
+                  <TableCell colSpan={7} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No shift swap requests found matching your filter." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filteredSwaps.map((swap: any) => (

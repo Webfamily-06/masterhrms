@@ -14,7 +14,6 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Loader2,
-  Inbox,
 } from "lucide-react";
 import {
   Select,
@@ -23,13 +22,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Empty,
-  EmptyMedia,
-  EmptyHeader,
-  EmptyTitle,
-  EmptyDescription,
-} from "@/components/ui/empty";
+import { EmptyState } from "@/components/system-states/empty-state";
+import type { EmptyIllustrationName } from "@/components/empty-states";
 import { cn } from "@/lib/utils";
 
 export interface Column<T = any> {
@@ -52,6 +46,7 @@ export interface DataTableProps<T = any> {
   emptyTitle?: string;
   emptyMessage?: string;
   emptyIcon?: React.ReactNode;
+  emptyIllustration?: EmptyIllustrationName;
   className?: string;
 }
 
@@ -64,7 +59,7 @@ export function DataTable<T extends Record<string, any>>({
   loading = false,
   emptyTitle = "No records found",
   emptyMessage = "There are no records to display.",
-  emptyIcon,
+  emptyIllustration,
   className = "",
 }: DataTableProps<T>) {
   const [currentPage, setCurrentPage] = useState(1);
@@ -117,21 +112,15 @@ export function DataTable<T extends Record<string, any>>({
                   </TableCell>
                 </TableRow>
               ) : paginatedData.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={columns.length} className="h-36 text-center p-0">
-                    <Empty variant="plain" size="sm" className="py-8">
-                      <EmptyMedia variant="soft" className="size-10 rounded-xl mb-1">
-                        {emptyIcon || <Inbox className="size-5 text-muted-foreground/80" />}
-                      </EmptyMedia>
-                      <EmptyHeader>
-                        <EmptyTitle className="text-sm font-semibold text-foreground">
-                          {emptyTitle}
-                        </EmptyTitle>
-                        <EmptyDescription className="text-xs text-muted-foreground max-w-sm">
-                          {emptyMessage}
-                        </EmptyDescription>
-                      </EmptyHeader>
-                    </Empty>
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={columns.length} className="p-0 text-center">
+                    <EmptyState
+                      compact
+                      illustration={emptyIllustration}
+                      title={emptyTitle}
+                      description={emptyMessage}
+                      className="my-0 border-0 rounded-none bg-transparent"
+                    />
                   </TableCell>
                 </TableRow>
               ) : (

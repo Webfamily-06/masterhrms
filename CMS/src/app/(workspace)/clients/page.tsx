@@ -56,6 +56,7 @@ import { toast } from "sonner";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 interface CustomerItem {
   id: string;
   name: string;
@@ -504,10 +505,7 @@ function ClientsPage() {
               Loading clients...
             </div>
           ) : filteredClients.length === 0 ? (
-            <div className="col-span-full py-12 text-center text-muted-foreground bg-card border rounded-xl">
-              <Users className="h-8 w-8 mx-auto mb-2 opacity-40 text-muted-foreground" />
-              <p className="text-sm font-medium">No clients found</p>
-            </div>
+            <EmptyState compact title="No clients found" description="" />
           ) : (
             filteredClients.map((client) => (
               <div

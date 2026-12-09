@@ -25,6 +25,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function RetentionTab() {
   const qc = useQueryClient();
@@ -564,9 +565,7 @@ export default function RetentionTab() {
             <tbody className="divide-y divide-border/40">
               {legalHolds.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-xs text-muted-foreground">
-                    No active or released legal holds found for this organization.
-                  </td>
+                  <td colSpan={6} className="py-6 text-center text-xs text-muted-foreground"><EmptyState compact title="No active or released legal holds found for this organization." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 legalHolds.map((hold: any) => (
@@ -639,9 +638,7 @@ export default function RetentionTab() {
             <tbody className="divide-y divide-border/40 font-mono text-xs">
               {retentionJobs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-xs text-muted-foreground font-sans">
-                    No retention execution history yet. Generate a preview or execute a job.
-                  </td>
+                  <td colSpan={6} className="py-6 text-center text-xs text-muted-foreground font-sans"><EmptyState compact title="No retention execution history yet" description="Generate a preview or execute a job." className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 retentionJobs.map((job: any) => (

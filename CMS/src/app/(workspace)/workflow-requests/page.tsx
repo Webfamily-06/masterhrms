@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function WorkflowRequestsPage() {
   const { data: logs = [], isLoading } = useQuery<any[]>({
     queryKey: ['workflow-requests-list'],
@@ -56,7 +57,7 @@ export default function WorkflowRequestsPage() {
                 </TableRow>
               ) : logs.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={4} className="h-32 text-center text-muted-foreground">No submitted workflow requests on record.</TableCell>
+                  <TableCell colSpan={4} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No submitted workflow requests on record." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 logs.map((l) => (

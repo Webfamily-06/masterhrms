@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function OfferManagementPage() {
   const { data: offers = [], isLoading } = useQuery<any[]>({
     queryKey: ['offer-management-list'],
@@ -60,7 +61,7 @@ export default function OfferManagementPage() {
                 </TableRow>
               ) : offers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No pending offer letters on record.</TableCell>
+                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No pending offer letters on record." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 offers.map((o) => (

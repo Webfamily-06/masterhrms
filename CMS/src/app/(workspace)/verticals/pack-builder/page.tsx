@@ -84,6 +84,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // ─── Domain Types Matching server/src/services/verticals/vertical-pack-engine.service.ts ──
 
@@ -4171,9 +4172,7 @@ export default function ComposableVerticalPackBuilderPage() {
                                     <td
                                       colSpan={4}
                                       className="p-4 text-center text-muted-foreground"
-                                    >
-                                      No catalog packages declared on this storefront.
-                                    </td>
+                                    ><EmptyState compact title="No catalog packages declared on this storefront." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                                   </tr>
                                 ) : (
                                   publicStorefront.catalogItems.map((item) => {

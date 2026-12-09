@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function ResourceAllocationPage() {
   const { data: workloadData, isLoading } = useQuery<any>({
     queryKey: ['resource-workload-summary'],
@@ -64,7 +65,7 @@ export default function ResourceAllocationPage() {
                 </TableRow>
               ) : employees.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No team members currently loaded.</TableCell>
+                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No team members currently loaded." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 employees.map((e: any) => (

@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function WebdavTokensPage() {
   const [tokens, setTokens] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -186,9 +187,7 @@ export default function WebdavTokensPage() {
             <tbody>
               {tokens.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-muted-foreground text-sm">
-                    No active WebDAV tokens. Generate one above to mount the drive on your computer.
-                  </td>
+                  <td colSpan={5} className="p-8 text-center text-muted-foreground text-sm"><EmptyState compact title="No active WebDAV tokens" description="Generate one above to mount the drive on your computer." className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 tokens.map((tok) => (

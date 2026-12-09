@@ -84,6 +84,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const CATEGORY_ICON_MAP: Record<string, any> = {
   Plane: Plane,
   Coffee: Coffee,
@@ -712,9 +713,7 @@ function ExpensesPage() {
                     </TableRow>
                   ) : claims.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} className="text-center text-muted-foreground py-12 text-xs italic">
-                        No expense claims found matching filter.
-                      </TableCell>
+                      <TableCell colSpan={8} className="text-center text-muted-foreground py-12 text-xs italic"><EmptyState compact title="No expense claims found matching filter." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     claims.map((claim: any) => {

@@ -1,20 +1,16 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { CheckCircle2, KeyRound, Mail } from 'lucide-react-native';
+import { Stack, useRouter } from 'expo-router';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
+import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { OtpInput } from '@/components/ui/otp-input';
-import { ScreenHeader } from '@/components/ui/screen-header';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -31,6 +27,7 @@ export default function ForgotPasswordScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const confirmPasswordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const handleRequestCode = async () => {
     setError(null);
@@ -88,13 +85,12 @@ export default function ForgotPasswordScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <ScreenHeader title="Reset Password" subtitle="Account Recovery" />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}
+    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen options={{ title: 'Reset Password' }} />
+      <KeyboardAwareScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.scroll}
       >
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.stepRow}>
             {[
               [1, '1. Email'],
@@ -142,7 +138,7 @@ export default function ForgotPasswordScreen() {
           {done ? (
             <AppCard padding={24} style={styles.doneCard}>
               <View style={[styles.iconBox, { backgroundColor: theme.bgSuccessSoft }]}>
-                <CheckCircle2 size={32} color={theme.success} />
+                <AppSymbol name="checkmark.circle" size={32} color={theme.success}  weight="medium" filled />
               </View>
               <AppText variant="h2" style={styles.centerText}>
                 Password Updated
@@ -160,7 +156,7 @@ export default function ForgotPasswordScreen() {
           ) : (
             <>
               <View style={[styles.iconBox, { backgroundColor: theme.bgInfoSoft }]}>
-                <KeyRound size={26} color={theme.accentInfo} />
+                <AppSymbol name="key" size={26} color={theme.accentInfo}  weight="medium" />
               </View>
 
               <View style={styles.copy}>
@@ -203,7 +199,7 @@ export default function ForgotPasswordScreen() {
                         { backgroundColor: theme.bgCanvas, borderColor: theme.accentInfo },
                       ]}
                     >
-                      <Mail size={18} color={theme.accentInfo} />
+                      <AppSymbol name="envelope" size={18} color={theme.accentInfo}  weight="medium" />
                       <TextInput
                         value={email}
                         onChangeText={setEmail}
@@ -211,6 +207,11 @@ export default function ForgotPasswordScreen() {
                         placeholderTextColor={theme.textMuted}
                         keyboardType="email-address"
                         autoCapitalize="none"
+                        autoCorrect={false}
+                        autoComplete="email"
+                        textContentType="emailAddress"
+                        returnKeyType="done"
+                        onSubmitEditing={() => void handleRequestCode()}
                         style={[styles.input, { color: theme.textPrimary }]}
                       />
                     </View>
@@ -242,6 +243,12 @@ export default function ForgotPasswordScreen() {
                       value={newPassword}
                       onChangeText={setNewPassword}
                       secureTextEntry
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="new-password"
+                      textContentType="newPassword"
+                      returnKeyType="next"
+                      onSubmitEditing={() => confirmPasswordRef.current?.focus()}
                       placeholder="Minimum 8 characters"
                       placeholderTextColor={theme.textMuted}
                       style={[
@@ -255,9 +262,16 @@ export default function ForgotPasswordScreen() {
                     />
                     <AppText variant="captionSemiBold">Confirm Password</AppText>
                     <TextInput
+                      ref={confirmPasswordRef}
                       value={confirmPassword}
                       onChangeText={setConfirmPassword}
                       secureTextEntry
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="new-password"
+                      textContentType="newPassword"
+                      returnKeyType="done"
+                      onSubmitEditing={() => void handleResetPassword()}
                       placeholder="Repeat new password"
                       placeholderTextColor={theme.textMuted}
                       style={[
@@ -280,9 +294,8 @@ export default function ForgotPasswordScreen() {
               </AppCard>
             </>
           )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        </KeyboardAwareScrollView>
+    </View>
   );
 }
 
@@ -302,13 +315,15 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 9,
     borderRadius: Radius.sm + 2,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
   },
   iconBox: {
     width: 56,
     height: 56,
     borderRadius: Radius.lg,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -316,7 +331,8 @@ const styles = StyleSheet.create({
   errorBox: {
     padding: 12,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   formCard: {
     gap: 14,
@@ -324,6 +340,7 @@ const styles = StyleSheet.create({
   inputWrap: {
     height: 48,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
     paddingHorizontal: 14,
     flexDirection: 'row',
@@ -334,6 +351,7 @@ const styles = StyleSheet.create({
   plainInput: {
     height: 48,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     borderWidth: 1.2,
     paddingHorizontal: 14,
     fontSize: 14,

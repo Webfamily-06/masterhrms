@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const Chart = lazy(() => import("react-apexcharts"));
 
 
@@ -376,9 +377,7 @@ export default function HelpDeskDashboardPage() {
             <tbody>
               {filteredTickets.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-sm text-default">
-                    No tickets found matching your criteria.
-                  </td>
+                  <td colSpan={8} className="py-8 text-center text-sm text-default"><EmptyState compact title="No tickets found matching your criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 filteredTickets.map((ticket) => (

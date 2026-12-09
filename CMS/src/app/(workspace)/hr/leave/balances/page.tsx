@@ -51,6 +51,7 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function HrLeaveBalancesPage() {
   const queryClient = useQueryClient();
   const currentYear = new Date().getFullYear();
@@ -494,9 +495,7 @@ export default function HrLeaveBalancesPage() {
                           ))
                         ) : (
                           <TableRow>
-                            <TableCell colSpan={5} className="py-5 text-center text-xs text-slate-400">
-                              No active leave types configured yet.
-                            </TableCell>
+                            <TableCell colSpan={5} className="py-5 text-center text-xs text-slate-400"><EmptyState compact title="No active leave types configured yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                           </TableRow>
                         )}
                       </TableBody>

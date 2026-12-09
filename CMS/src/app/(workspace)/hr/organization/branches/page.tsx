@@ -49,6 +49,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface BranchRecord {
   id?: string;
@@ -288,13 +289,7 @@ export default function BranchesPage() {
                 </TableRow>
               ) : branches.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-32 text-center">
-                    <div className="flex flex-col items-center justify-center gap-1.5 text-muted-foreground">
-                      <MapPin className="h-7 w-7 opacity-50" />
-                      <p className="text-sm font-medium text-foreground">No branches found</p>
-                      <p className="text-xs">Add a branch to organize your locations.</p>
-                    </div>
-                  </TableCell>
+                  <TableCell colSpan={6} className="h-32 text-center"><EmptyState compact title="No branches found" description="Add a branch to organize your locations." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 branches.map((branch, idx) => {

@@ -83,6 +83,7 @@ import { cn } from "@/lib/utils";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 function BiometricPage() {
   const { user } = useSession();
   const { data: profile } = useCurrentProfile(user);
@@ -2005,9 +2006,7 @@ function BiometricPage() {
                             </TableRow>
                           ) : filteredHardwareUsers.length === 0 ? (
                             <TableRow>
-                              <TableCell colSpan={5} className="text-center text-muted-foreground py-12 text-xs italic">
-                                No enrolled users found on device.
-                              </TableCell>
+                              <TableCell colSpan={5} className="text-center text-muted-foreground py-12 text-xs italic"><EmptyState compact title="No enrolled users found on device." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                             </TableRow>
                           ) : (
                             filteredHardwareUsers.map((u: any) => (
@@ -2219,9 +2218,7 @@ function BiometricPage() {
                               </TableRow>
                             ) : deviceMappings.length === 0 ? (
                               <TableRow>
-                                <TableCell colSpan={6} className="text-center text-muted-foreground py-8 text-xs italic">
-                                  No PIN mappings configured for this device yet. Pushes without explicit mappings will match directly on employee code.
-                                </TableCell>
+                                <TableCell colSpan={6} className="text-center text-muted-foreground py-8 text-xs italic"><EmptyState compact title="No PIN mappings configured for this device yet" description="Pushes without explicit mappings will match directly on employee code." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                               </TableRow>
                             ) : (
                               deviceMappings

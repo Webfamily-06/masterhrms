@@ -1,11 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
+  Keyboard,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   TextInput,
   useWindowDimensions,
@@ -14,21 +12,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import {
-  AlertCircle,
-  Building2,
-  CheckCircle2,
-  Eye,
-  EyeOff,
-  Fingerprint,
-  Info,
-  Lock,
-  Mail,
-  ScanFace,
-  Server,
-  ShieldQuestionMark,
-  X,
-} from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
@@ -49,6 +33,8 @@ import Svg, {
 } from 'react-native-svg';
 import { AnimatedCtaButton } from '@/components/ui/animated-cta-button';
 import { AppText } from '@/components/ui/app-text';
+import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
+import { useAppTheme } from '@/hooks/use-app-theme';
 import { BrandLogo } from '@/components/ui/brand-logo';
 import { BiometricCapability, getBiometricCapabilities } from '@/services/biometric';
 import { getApiBaseUrl, setRuntimeApiOrigin } from '@/services/env';
@@ -137,12 +123,12 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
             <RadialGradient id="loginLogoHaloBlue" cx="42%" cy="46%" r="48%">
               <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.22} />
               <Stop offset="55%" stopColor="#7C3AED" stopOpacity={0.11} />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+              <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
             </RadialGradient>
             <RadialGradient id="loginLogoHaloOrange" cx="62%" cy="58%" r="46%">
               <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.2} />
               <Stop offset="60%" stopColor="#FB923C" stopOpacity={0.07} />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+              <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
             </RadialGradient>
           </Defs>
           <Circle cx={92} cy={92} r={84} fill="url(#loginLogoHaloBlue)" />
@@ -219,6 +205,7 @@ function FloatingAuthInput({
   editable = true,
   testID,
 }: FloatingAuthInputProps) {
+  const theme = useAppTheme();
   const showFloatingLabel = focused || value.length > 0;
 
   return (
@@ -226,18 +213,26 @@ function FloatingAuthInput({
       onPress={() => inputRef?.current?.focus()}
       style={[
         styles.inputBox,
-        focused ? styles.inputBoxFocused : styles.inputBoxDefault,
+        {
+          backgroundColor: theme.bgSurface,
+          borderColor: focused ? theme.accentInfo : theme.border,
+        },
       ]}
     >
       <View style={styles.inputIconWrap}>{renderIcon(focused)}</View>
 
-      <View style={[styles.inputSep, focused ? styles.inputSepFocused : undefined]} />
+      <View
+        style={[
+          styles.inputSep,
+          { backgroundColor: focused ? theme.accentInfo : theme.border },
+        ]}
+      />
 
       <View style={styles.inputFieldCol}>
         {showFloatingLabel ? (
           <AppText
             variant="micro"
-            color={focused ? '#1D6FD8' : '#64748B'}
+            color={focused ? theme.accentInfo : theme.textSecondary}
             style={styles.floatingLabel}
             numberOfLines={1}
           >
@@ -254,7 +249,7 @@ function FloatingAuthInput({
           onBlur={onBlur}
           editable={editable}
           placeholder={showFloatingLabel ? placeholderWhenFocused : label}
-          placeholderTextColor="#94A3B8"
+          placeholderTextColor={theme.textMuted}
           secureTextEntry={secureTextEntry}
           keyboardType={keyboardType}
           autoCapitalize={autoCapitalize}
@@ -262,9 +257,10 @@ function FloatingAuthInput({
           autoComplete={autoComplete}
           returnKeyType={returnKeyType}
           onSubmitEditing={onSubmitEditing}
-          selectionColor="#0D6EFD"
+          selectionColor={theme.accentInfo}
           style={[
             styles.textInput,
+            { color: theme.textPrimary },
             showFloatingLabel ? styles.textInputWithLabel : styles.textInputCentered,
             Platform.OS === 'web' ? (styles.textInputWebNoOutline as never) : undefined,
           ]}
@@ -277,6 +273,7 @@ function FloatingAuthInput({
 }
 
 export default function LoginScreen() {
+  const theme = useAppTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -353,6 +350,7 @@ export default function LoginScreen() {
   };
 
   const handleSignIn = async () => {
+    Keyboard.dismiss();
     setErrorMsg(null);
     setInfoMsg(null);
 
@@ -468,8 +466,8 @@ export default function LoginScreen() {
   const auroraHeight = Math.max(360, Math.round(height * 0.54));
 
   return (
-    <View style={styles.root}>
-      <StatusBar style="dark" />
+    <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>
+      <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
 
       {/* Top Pastel Aurora Glow Backdrop matching 04-login-screen.png */}
       <Svg
@@ -483,17 +481,17 @@ export default function LoginScreen() {
           <RadialGradient id="loginGlowBlue" cx="14%" cy="32%" r="58%">
             <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.28} />
             <Stop offset="48%" stopColor="#60A5FA" stopOpacity={0.11} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
           </RadialGradient>
           <RadialGradient id="loginGlowViolet" cx="48%" cy="16%" r="48%">
             <Stop offset="0%" stopColor="#A855F7" stopOpacity={0.2} />
             <Stop offset="54%" stopColor="#C084FC" stopOpacity={0.07} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
           </RadialGradient>
           <RadialGradient id="loginGlowPeach" cx="88%" cy="34%" r="54%">
             <Stop offset="0%" stopColor="#FB923C" stopOpacity={0.25} />
             <Stop offset="52%" stopColor="#FDBA74" stopOpacity={0.09} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Rect x={0} y={0} width={width} height={auroraHeight} fill="url(#loginGlowBlue)" />
@@ -501,30 +499,24 @@ export default function LoginScreen() {
         <Rect x={0} y={0} width={width} height={auroraHeight} fill="url(#loginGlowPeach)" />
       </Svg>
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <KeyboardAwareScrollView
         style={styles.flex}
+        extraScrollHeight={110}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: Math.max(insets.top + 8, 22),
+            paddingBottom: Math.max(insets.bottom + 16, 24),
+          },
+        ]}
       >
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={[
-            styles.scrollContent,
-            {
-              paddingTop: Math.max(insets.top + 8, 22),
-              paddingBottom: Math.max(insets.bottom + 16, 24),
-            },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          bounces={false}
-        >
           <Animated.View style={[styles.mainInner, contentAnimStyle]}>
             {/* Hero: Concentric Orbit Rings + Floating Dots + Frosted Brand Squircle */}
             <LoginOrbitalHero scale={heroScale} />
 
             {/* Headline Block */}
             <View style={styles.headlineBlock}>
-              <AppText variant="display" color="#0F172A" style={styles.welcomeTitle}>
+              <AppText variant="display" color={theme.textPrimary} style={styles.welcomeTitle}>
                 Welcome back
               </AppText>
 
@@ -560,19 +552,18 @@ export default function LoginScreen() {
                 </SvgText>
               </Svg>
 
-              <AppText variant="body" color="#475569" style={styles.subtitle}>
+              <AppText variant="body" color={theme.textSecondary} style={styles.subtitle}>
                 Sign in with your work email to continue
               </AppText>
 
               {tenant.resolved && tenant.slug ? (
                 <Pressable
                   onPress={() => {
-                    setOrgModalFeedback(null);
-                    setOrgModalVisible(true);
+                    router.push('/sheets/workspace-config');
                   }}
                   style={({ pressed }) => [styles.tenantChip, pressed ? styles.pressed : undefined]}
                 >
-                  <Building2 size={12.5} color="#0D6EFD" strokeWidth={2.2} />
+                  <AppSymbol name="building" size={12.5} color="#0D6EFD"  weight="semibold" />
                   <AppText variant="micro" color="#0D6EFD" style={styles.tenantChipText}>
                     {tenant.slug}.masterhrms.com
                   </AppText>
@@ -583,22 +574,22 @@ export default function LoginScreen() {
             {/* Inline Error / Info Feedback Banner */}
             {errorMsg ? (
               <View testID="login-error-banner" style={styles.errorBanner}>
-                <AlertCircle size={16} color="#E11D48" strokeWidth={2.2} />
+                <AppSymbol name="exclamationmark.circle" size={16} color="#E11D48"  weight="semibold" />
                 <AppText variant="captionSemiBold" color="#BE123C" style={styles.bannerText} selectable>
                   {errorMsg}
                 </AppText>
                 <Pressable onPress={() => setErrorMsg(null)} hitSlop={8}>
-                  <X size={15} color="#BE123C" strokeWidth={2.2} />
+                  <AppSymbol name="xmark" size={15} color="#BE123C"  weight="semibold" />
                 </Pressable>
               </View>
             ) : infoMsg ? (
               <View testID="login-info-banner" style={styles.infoBanner}>
-                <Info size={16} color="#0D6EFD" strokeWidth={2.2} />
+                <AppSymbol name="info.circle" size={16} color="#0D6EFD"  weight="semibold" />
                 <AppText variant="caption" color="#1E40AF" style={styles.bannerText}>
                   {infoMsg}
                 </AppText>
                 <Pressable onPress={() => setInfoMsg(null)} hitSlop={8}>
-                  <X size={15} color="#1E40AF" strokeWidth={2.2} />
+                  <AppSymbol name="xmark" size={15} color="#1E40AF"  weight="semibold" />
                 </Pressable>
               </View>
             ) : null}
@@ -625,11 +616,10 @@ export default function LoginScreen() {
                 editable={!loading}
                 onSubmitEditing={() => passwordRef.current?.focus()}
                 renderIcon={(isFocused) => (
-                  <Mail
+                  <AppSymbol name="envelope"
                     size={20}
                     color={isFocused ? '#1D6FD8' : '#64748B'}
-                    strokeWidth={1.9}
-                  />
+                   weight="medium" />
                 )}
               />
 
@@ -653,11 +643,10 @@ export default function LoginScreen() {
                 editable={!loading}
                 onSubmitEditing={() => void handleSignIn()}
                 renderIcon={(isFocused) => (
-                  <Lock
+                  <AppSymbol name="lock"
                     size={20}
                     color={isFocused ? '#1D6FD8' : '#64748B'}
-                    strokeWidth={1.9}
-                  />
+                   weight="medium" />
                 )}
                 rightAccessory={
                   <Pressable
@@ -668,9 +657,9 @@ export default function LoginScreen() {
                     style={({ pressed }) => [styles.eyeBtn, pressed ? styles.pressed : undefined]}
                   >
                     {showPassword ? (
-                      <Eye size={20} color="#475569" strokeWidth={1.9} />
+                      <AppSymbol name="eye" size={20} color="#475569"  weight="medium" />
                     ) : (
-                      <EyeOff size={20} color="#64748B" strokeWidth={1.9} />
+                      <AppSymbol name="eye.slash" size={20} color="#64748B"  weight="medium" />
                     )}
                   </Pressable>
                 }
@@ -707,11 +696,11 @@ export default function LoginScreen() {
 
             {/* "or" Divider */}
             <View style={styles.orRow}>
-              <View style={styles.orLine} />
-              <AppText variant="caption" color="#64748B" style={styles.orText}>
+              <View style={[styles.orLine, { backgroundColor: theme.border }]} />
+              <AppText variant="caption" color={theme.textSecondary} style={styles.orText}>
                 or
               </AppText>
-              <View style={styles.orLine} />
+              <View style={[styles.orLine, { backgroundColor: theme.border }]} />
             </View>
 
             {/* Biometric Quick Unlock Pill */}
@@ -722,15 +711,18 @@ export default function LoginScreen() {
               onPress={handleBiometricPress}
               style={({ pressed }) => [
                 styles.biometricBtn,
-                pressed ? styles.biometricBtnPressed : undefined,
+                {
+                  backgroundColor: pressed ? theme.bgSurfaceAlt : theme.bgSurface,
+                  borderColor: theme.border,
+                },
               ]}
             >
               {useFaceIcon ? (
-                <ScanFace size={22} color="#7C3AED" strokeWidth={2.05} />
+                <AppSymbol name="faceid" size={22} color={theme.accentViolet} weight="medium" />
               ) : (
-                <Fingerprint size={22} color="#7C3AED" strokeWidth={2.05} />
+                <AppSymbol name="touchid" size={22} color={theme.accentViolet} weight="medium" />
               )}
-              <AppText variant="bodySemiBold" color="#0F172A" style={styles.biometricLabel}>
+              <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.biometricLabel}>
                 Unlock with {bioShortLabel}
               </AppText>
             </Pressable>
@@ -741,152 +733,18 @@ export default function LoginScreen() {
               accessibilityRole="button"
               accessibilityLabel="Organization workspace and HR access info"
               onPress={() => {
-                setOrgModalFeedback(null);
-                setOrgModalVisible(true);
+                router.push('/sheets/workspace-config');
               }}
               hitSlop={8}
               style={({ pressed }) => [styles.footerRow, pressed ? styles.pressedOpacity : undefined]}
             >
-              <ShieldQuestionMark size={15} color="#64748B" strokeWidth={1.9} />
+              <AppSymbol name="questionmark.shield" size={15} color="#64748B"  weight="medium" />
               <AppText variant="caption" color="#64748B" style={styles.footerText}>
                 Managed by your organization · Contact HR for access
               </AppText>
             </Pressable>
           </Animated.View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-
-      {/* Organization Workspace & Connection Sheet Modal */}
-      <Modal
-        visible={orgModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setOrgModalVisible(false)}
-      >
-        <View style={styles.modalScrim}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setOrgModalVisible(false)} />
-          <View style={[styles.modalSheet, Shadows.elevatedMd]}>
-            <View style={styles.modalHeader}>
-              <View style={styles.modalTitleGroup}>
-                <View style={styles.modalIconBadge}>
-                  <Building2 size={18} color="#0D6EFD" strokeWidth={2.1} />
-                </View>
-                <View>
-                  <AppText variant="h3" color="#0F172A">
-                    Organization Workspace
-                  </AppText>
-                  <AppText variant="caption" color="#64748B">
-                    Tenant routing &amp; HR access
-                  </AppText>
-                </View>
-              </View>
-              <Pressable
-                onPress={() => setOrgModalVisible(false)}
-                hitSlop={10}
-                style={({ pressed }) => [styles.modalCloseBtn, pressed ? styles.pressed : undefined]}
-              >
-                <X size={18} color="#475569" strokeWidth={2.2} />
-              </Pressable>
-            </View>
-
-            <View style={styles.modalHrNote}>
-              <ShieldQuestionMark size={16} color="#475569" strokeWidth={2} />
-              <AppText variant="caption" color="#475569" style={styles.flex}>
-                Employee accounts are provisioned by your company HR administrator. Contact HR if you
-                need credentials or your workspace slug.
-              </AppText>
-            </View>
-
-            <View style={styles.modalFieldBlock}>
-              <AppText variant="captionSemiBold" color="#0F172A">
-                Company Workspace Slug (Optional)
-              </AppText>
-              <View style={styles.modalInputRow}>
-                <TextInput
-                  value={workspaceSlug}
-                  onChangeText={setWorkspaceSlug}
-                  placeholder="company-slug"
-                  placeholderTextColor="#94A3B8"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={styles.modalInput}
-                />
-                <Pressable
-                  disabled={resolvingTenant}
-                  onPress={() => void handleResolveTenant()}
-                  style={({ pressed }) => [
-                    styles.modalActionBtn,
-                    pressed ? styles.pressed : undefined,
-                  ]}
-                >
-                  {resolvingTenant ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <AppText variant="captionSemiBold" color="#FFFFFF">
-                      Resolve
-                    </AppText>
-                  )}
-                </Pressable>
-              </View>
-            </View>
-
-            <View style={styles.modalFieldBlock}>
-              <View style={styles.modalLabelInline}>
-                <Server size={13} color="#64748B" strokeWidth={2} />
-                <AppText variant="captionSemiBold" color="#0F172A">
-                  API Server Endpoint
-                </AppText>
-              </View>
-              <View style={styles.modalInputRow}>
-                <TextInput
-                  value={apiServerUrl}
-                  onChangeText={setApiServerUrl}
-                  placeholder="https://www.masterhrms.com"
-                  placeholderTextColor="#94A3B8"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={styles.modalInput}
-                />
-                <Pressable
-                  onPress={handleSaveServerUrl}
-                  style={({ pressed }) => [
-                    styles.modalActionBtnSecondary,
-                    pressed ? styles.pressed : undefined,
-                  ]}
-                >
-                  <AppText variant="captionSemiBold" color="#0F172A">
-                    Save
-                  </AppText>
-                </Pressable>
-              </View>
-            </View>
-
-            {orgModalFeedback ? (
-              <View
-                style={[
-                  styles.modalFeedback,
-                  orgModalFeedback.tone === 'success'
-                    ? styles.modalFeedbackSuccess
-                    : styles.modalFeedbackError,
-                ]}
-              >
-                {orgModalFeedback.tone === 'success' ? (
-                  <CheckCircle2 size={15} color="#15803D" strokeWidth={2.2} />
-                ) : (
-                  <AlertCircle size={15} color="#BE123C" strokeWidth={2.2} />
-                )}
-                <AppText
-                  variant="caption"
-                  color={orgModalFeedback.tone === 'success' ? '#15803D' : '#BE123C'}
-                  style={styles.flex}
-                >
-                  {orgModalFeedback.text}
-                </AppText>
-              </View>
-            ) : null}
-          </View>
-        </View>
-      </Modal>
+        </KeyboardAwareScrollView>
     </View>
   );
 }
@@ -894,7 +752,6 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
   },
   flex: {
     flex: 1,
@@ -978,7 +835,7 @@ const styles = StyleSheet.create({
     width: 96,
     height: 96,
     borderRadius: 27,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
     borderWidth: 1.5,
     borderColor: 'rgba(255, 255, 255, 0.96)',
     alignItems: 'center',
@@ -1022,7 +879,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4.5,
     borderRadius: Radius.full,
     backgroundColor: '#EFF6FF',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#DBEAFE',
   },
   tenantChipText: {
@@ -1035,9 +892,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 9,
     backgroundColor: '#FFF1F2',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#FECDD3',
     borderRadius: 14,
+    borderCurve: 'continuous',
     paddingHorizontal: 13,
     paddingVertical: 10,
     marginBottom: 14,
@@ -1047,9 +905,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 9,
     backgroundColor: '#EFF6FF',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#BFDBFE',
     borderRadius: 14,
+    borderCurve: 'continuous',
     paddingHorizontal: 13,
     paddingVertical: 10,
     marginBottom: 14,
@@ -1067,6 +926,7 @@ const styles = StyleSheet.create({
   inputBox: {
     height: 58,
     borderRadius: 15,
+    borderCurve: 'continuous',
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1077,7 +937,7 @@ const styles = StyleSheet.create({
     borderColor: '#D6DEE8',
   },
   inputBoxFocused: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
     borderWidth: 1.5,
     borderColor: '#1D6FD8',
     ...Platform.select({
@@ -1228,11 +1088,12 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 400,
     alignSelf: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
     borderRadius: 22,
+    borderCurve: 'continuous',
     padding: 20,
     gap: 15,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#E2E8F0',
   },
   modalHeader: {
@@ -1250,6 +1111,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
+    borderCurve: 'continuous',
     backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1267,9 +1129,10 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 9,
     backgroundColor: '#F8FAFC',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#E2E8F0',
     borderRadius: 12,
+    borderCurve: 'continuous',
     padding: 11,
   },
   modalFieldBlock: {
@@ -1289,6 +1152,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 44,
     borderRadius: 12,
+    borderCurve: 'continuous',
     borderWidth: 1.15,
     borderColor: '#CBD5E1',
     backgroundColor: '#F8FAFC',
@@ -1301,6 +1165,7 @@ const styles = StyleSheet.create({
     height: 44,
     minWidth: 78,
     borderRadius: 12,
+    borderCurve: 'continuous',
     backgroundColor: '#0D6EFD',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1310,8 +1175,9 @@ const styles = StyleSheet.create({
     height: 44,
     minWidth: 68,
     borderRadius: 12,
+    borderCurve: 'continuous',
     backgroundColor: '#F1F5F9',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#CBD5E1',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1322,9 +1188,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     borderRadius: 12,
+    borderCurve: 'continuous',
     paddingHorizontal: 12,
     paddingVertical: 9,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   modalFeedbackSuccess: {
     backgroundColor: '#ECFDF5',

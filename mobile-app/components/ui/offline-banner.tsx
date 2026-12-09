@@ -1,10 +1,10 @@
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { CloudOff, RefreshCw } from 'lucide-react-native';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { AppSymbol } from './app-symbol';
 import { AppText } from './app-text';
 
 export function OfflineBanner() {
@@ -28,9 +28,9 @@ export function OfflineBanner() {
     >
       <View style={styles.left}>
         {isOnline ? (
-          <RefreshCw size={16} color={theme.accentInfo} />
+          <AppSymbol name="arrow.clockwise" size={16} color={theme.accentInfo} weight="semibold" />
         ) : (
-          <CloudOff size={16} color={theme.warning} />
+          <AppSymbol name="icloud.slash" size={16} color={theme.warning} weight="semibold" />
         )}
         <AppText
           variant="captionSemiBold"
@@ -57,7 +57,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     marginHorizontal: 16,
     marginTop: 8,
   },

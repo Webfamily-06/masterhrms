@@ -1,0 +1,288 @@
+import React, { useMemo } from 'react';
+import { ColorValue, ScrollView, StyleSheet, View } from 'react-native';
+import { Stack, useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
+import { asNum } from '@/components/ess/helpers';
+import { AppCard } from '@/components/ui/app-card';
+import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
+import { AppText } from '@/components/ui/app-text';
+import { HeaderToolbar } from '@/components/ui/header-toolbar';
+import { AppBadge } from '@/components/ui/badge';
+import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { useAppTheme } from '@/hooks/use-app-theme';
+import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
+import { Radius } from '@/theme/tokens';
+import { isHrUser } from '@/utils/roles';
+
+interface HrSuiteRow {
+  key: string;
+  label: string;
+  subtitle: string;
+  symbol: AppSymbolName;
+  bg: ColorValue;
+  fg: ColorValue;
+}
+
+export default function HrCommandHubScreen() {
+  const theme = useAppTheme();
+  const router = useRouter();
+  const user = useAppStore((s) => s.user);
+  const allowed = isHrUser(user);
+
+  const dashQuery = useQuery({
+    queryKey: ['hr-dashboard'],
+    queryFn: () => hrmsApi.getHrDashboard(),
+    enabled: allowed,
+  });
+
+  const sections = useMemo(
+    (): Array<{ header: string; rows: HrSuiteRow[] }> => [
+      {
+        header: 'People & Daily Operations',
+        rows: [
+          {
+            key: 'approvals',
+            label: 'HR Approvals Hub',
+            subtitle: 'Leaves, regularizations, profile & claims',
+            symbol: 'checkmark.circle',
+            bg: theme.bgBrandSoft,
+            fg: theme.brandPrimary,
+          },
+          {
+            key: 'employees',
+            label: 'Employee Directory',
+            subtitle: 'Search workforce, status & contacts',
+            symbol: 'person.2',
+            bg: theme.bgInfoSoft,
+            fg: theme.accentInfo,
+          },
+          {
+            key: 'attendance',
+            label: 'Attendance & Shifts',
+            subtitle: 'Live check-ins, records, overtime & shifts',
+            symbol: 'clock',
+            bg: theme.bgSuccessSoft,
+            fg: theme.success,
+          },
+          {
+            key: 'leave',
+            label: 'Leave Management',
+            subtitle: 'Applications, balances & leave types',
+            symbol: 'calendar',
+            bg: theme.bgWarningSoft,
+            fg: theme.warning,
+          },
+        ],
+      },
+      {
+        header: 'Payroll & Talent',
+        rows: [
+          {
+            key: 'payroll',
+            label: 'Payroll, Claims & EWA',
+            subtitle: 'Runs, reimbursements, loans & drawdowns',
+            symbol: 'creditcard',
+            bg: theme.bgInfoSoft,
+            fg: theme.accentInfo,
+          },
+          {
+            key: 'recruitment',
+            label: 'Recruitment & ATS',
+            subtitle: 'Job postings, candidates, interviews & offers',
+            symbol: 'briefcase',
+            bg: theme.bgVioletSoft,
+            fg: theme.accentViolet,
+          },
+          {
+            key: 'performance',
+            label: 'Performance & Appraisals',
+            subtitle: 'Review cycles, ratings & goals',
+            symbol: 'target',
+            bg: theme.bgBrandSoft,
+            fg: theme.brandPrimary,
+          },
+          {
+            key: 'training',
+            label: 'Training & LMS',
+            subtitle: 'Programs, sessions & enrollments',
+            symbol: 'book',
+            bg: theme.bgSuccessSoft,
+            fg: theme.success,
+          },
+        ],
+      },
+      {
+        header: 'Lifecycle, Compliance & Insights',
+        rows: [
+          {
+            key: 'lifecycle',
+            label: 'Lifecycle & Exits',
+            subtitle: 'Resignations, probation, trips & grievances',
+            symbol: 'award',
+            bg: theme.bgWarningSoft,
+            fg: theme.warning,
+          },
+          {
+            key: 'assets',
+            label: 'Assets & Maintenance',
+            subtitle: 'Asset register & equipment requests',
+            symbol: 'laptop',
+            bg: theme.bgInfoSoft,
+            fg: theme.accentInfo,
+          },
+          {
+            key: 'documents',
+            label: 'Documents, Contracts & Letters',
+            subtitle: 'HR vault, contracts & issued letters',
+            symbol: 'folder.lock',
+            bg: theme.bgBrandSoft,
+            fg: theme.brandPrimary,
+          },
+          {
+            key: 'organization',
+            label: 'Organization & Broadcasts',
+            subtitle: 'Announcements & department structure',
+            symbol: 'megaphone',
+            bg: theme.bgVioletSoft,
+            fg: theme.accentViolet,
+          },
+          {
+            key: 'compliance',
+            label: 'POSH & Compliance',
+            subtitle: 'ICC cases & statutory compliance',
+            symbol: 'shield.alert',
+            bg: theme.bgDangerSoft,
+            fg: theme.danger,
+          },
+          {
+            key: 'reports',
+            label: 'Workforce Analytics',
+            subtitle: 'Headcount, attendance & attrition KPIs',
+            symbol: 'chart.line.uptrend',
+            bg: theme.bgSuccessSoft,
+            fg: theme.success,
+          },
+        ],
+      },
+    ],
+    [theme]
+  );
+
+  if (!allowed) {
+    return (
+      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: 'HR Command Hub' }} />
+        <View style={styles.padded}>
+          <EmptyState
+            title="HR Access Required"
+            message="This workspace is restricted to HR Managers and Workspace Administrators."
+          />
+        </View>
+      </View>
+    );
+  }
+
+  const headcount = (dashQuery.data?.headcount as Record<string, unknown> | undefined) || {};
+  const pendingCount = asNum(
+    (dashQuery.data?.approvals as Record<string, unknown> | undefined)?.pending ??
+      (dashQuery.data?.metrics as Record<string, unknown> | undefined)?.pendingApprovals,
+    0
+  );
+
+  return (
+    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen options={{ title: 'HR Command Hub' }} />
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'announce',
+            icon: 'megaphone',
+            accessibilityLabel: 'Broadcast HR Announcement',
+            onPress: () => router.push('/sheets/hr-announcement'),
+          },
+        ]}
+      />
+
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
+        {dashQuery.isLoading ? (
+          <LoadingState message="Syncing HR Command Hub..." />
+        ) : (
+          <View style={styles.kpiRow}>
+            <AppCard padding={14} style={styles.kpiCard}>
+              <AppText variant="h1" color={theme.brandPrimary} tabular>
+                {asNum(headcount.total, 0)}
+              </AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                Workforce
+              </AppText>
+            </AppCard>
+            <AppCard padding={14} style={styles.kpiCard}>
+              <AppText variant="h1" color={theme.success} tabular>
+                {asNum(headcount.presentToday, 0)}
+              </AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                Present
+              </AppText>
+            </AppCard>
+            <AppCard padding={14} style={styles.kpiCard}>
+              <AppText variant="h1" color={theme.warning} tabular>
+                {pendingCount}
+              </AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                Pending
+              </AppText>
+            </AppCard>
+          </View>
+        )}
+
+        {sections.map((section) => (
+          <GroupedSection key={section.header} header={section.header}>
+            {section.rows.map((row, idx) => (
+              <GroupedRow
+                key={row.key}
+                title={row.label}
+                subtitle={row.subtitle}
+                onPress={() => router.push(`/hr/${row.key}` as never)}
+                leading={
+                  <View style={[styles.iconTile, { backgroundColor: row.bg }]}>
+                    <AppSymbol name={row.symbol} size={18} color={row.fg} weight="semibold" />
+                  </View>
+                }
+                trailing={
+                  row.key === 'approvals' && pendingCount > 0 ? (
+                    <AppBadge label={String(pendingCount)} tone="warning" />
+                  ) : undefined
+                }
+                showChevron
+                isLast={idx === section.rows.length - 1}
+              />
+            ))}
+          </GroupedSection>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  padded: { padding: 16 },
+  scroll: { padding: 16, paddingBottom: 32, gap: 14 },
+  kpiRow: { flexDirection: 'row', gap: 10 },
+  kpiCard: { flex: 1, alignItems: 'center', gap: 4 },
+  iconTile: {
+    width: 34,
+    height: 34,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

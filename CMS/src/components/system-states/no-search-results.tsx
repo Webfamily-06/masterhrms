@@ -1,6 +1,9 @@
+"use client";
+
 import React from "react";
-import { SearchX, RotateCcw } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Empty as AnimatedEmpty, EmptyImageDots } from "@/components/empty-states";
 import { cn } from "@/lib/utils";
 
 export interface NoSearchResultsProps {
@@ -18,59 +21,48 @@ export function NoSearchResults({
   className,
   compact = false,
 }: NoSearchResultsProps) {
+  const description =
+    message ||
+    (searchTerm ? (
+      <>
+        No results found matching &ldquo;
+        <span className="font-semibold text-foreground">{searchTerm}</span>&rdquo;. Check your
+        spelling or try different keywords.
+      </>
+    ) : (
+      "No records match the applied filter criteria. Try resetting filters to view all entries."
+    ));
+
   return (
     <div
+      data-slot="no-search-results"
+      data-illustration="dots"
       className={cn(
-        "flex flex-col items-center justify-center text-center rounded-2xl border border-dashed border-border/80 bg-muted/15 text-muted-foreground select-none",
-        compact ? "py-8 px-4" : "py-16 px-6 my-4",
+        "w-full rounded-2xl border border-border/60 bg-card overflow-hidden flex items-center justify-center",
+        compact ? "min-h-[220px] my-1" : "min-h-[380px] flex-1 my-2",
         className
       )}
     >
-      <div
-        className={cn(
-          "rounded-3xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shadow-xs",
-          compact ? "size-12 mb-3" : "size-16 mb-4"
-        )}
+      <AnimatedEmpty
+        appearance="filled"
+        accent="primary"
+        backdrop="floor"
+        image={<EmptyImageDots />}
+        title="No matching records found"
+        description={description}
+        className={compact ? "empty--compact" : undefined}
       >
-        <SearchX className={cn(compact ? "size-6" : "size-8", "stroke-[1.75]")} />
-      </div>
-
-      <h3
-        className={cn(
-          "font-bold tracking-tight text-foreground",
-          compact ? "text-sm mb-1" : "text-base sm:text-lg mb-1"
-        )}
-      >
-        No matching records found
-      </h3>
-
-      <p
-        className={cn(
-          "text-muted-foreground max-w-sm mx-auto leading-relaxed",
-          compact ? "text-xs mb-3" : "text-xs sm:text-sm mb-4"
-        )}
-      >
-        {message || (
-          searchTerm ? (
-            <>
-              No results found matching &ldquo;<span className="font-semibold text-foreground">{searchTerm}</span>&rdquo;. Check your spelling or try different keywords.
-            </>
-          ) : (
-            "No records match the applied filter criteria. Try resetting filters to view all entries."
-          )
-        )}
-      </p>
-
-      {onClear && (
-        <Button
-          variant="outline"
-          size={compact ? "sm" : "default"}
-          onClick={onClear}
-          className="gap-1.5 text-xs font-semibold"
-        >
-          <RotateCcw className="size-3.5" /> Clear Filters & Reset
-        </Button>
-      )}
+        {onClear ? (
+          <Button
+            variant="outline"
+            size={compact ? "sm" : "default"}
+            onClick={onClear}
+            className="gap-1.5 text-xs font-semibold"
+          >
+            <RotateCcw className="size-3.5" /> Clear Filters &amp; Reset
+          </Button>
+        ) : null}
+      </AnimatedEmpty>
     </div>
   );
 }

@@ -69,6 +69,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const STATUS_CONFIG: Record<string, { bg: string; text: string; border: string; label: string }> = {
   serving_notice: { bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", border: "border-amber-500/30", label: "Serving Notice" },
   clearance_pending: { bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30", label: "Clearance In Progress" },
@@ -552,9 +553,7 @@ function OffboardingPage() {
                 <TableBody>
                   {exits.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={10} className="text-center text-muted-foreground py-12 text-xs italic">
-                        No employees currently serving notice period.
-                      </TableCell>
+                      <TableCell colSpan={10} className="text-center text-muted-foreground py-12 text-xs italic"><EmptyState compact title="No employees currently serving notice period." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     exits.map((exit: any) => {
@@ -683,9 +682,7 @@ function OffboardingPage() {
                 <TableBody>
                   {exits.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} className="text-center text-muted-foreground py-12 text-xs italic">
-                        No registry records logged.
-                      </TableCell>
+                      <TableCell colSpan={8} className="text-center text-muted-foreground py-12 text-xs italic"><EmptyState compact title="No registry records logged." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     exits.map((exit: any) => (

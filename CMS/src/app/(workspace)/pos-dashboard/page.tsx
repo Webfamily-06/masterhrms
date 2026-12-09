@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { initFlatpickr } from "@/lib/init-dashboard";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -298,10 +299,7 @@ export default function PosDashboardPage() {
                   </div>
                 ))
               ) : (
-                <div className="py-8 text-center text-muted-foreground">
-                  <i className="ph-duotone ph-package text-3xl mb-1 text-gray-400"></i>
-                  <p className="text-xs">No products found in catalogue</p>
-                </div>
+                <EmptyState compact title="No products found in catalogue" description="" />
               )}
             </div>
           </div>

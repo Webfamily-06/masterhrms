@@ -1,17 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Stack } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { CalendarDays, MapPin, Plus } from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
-import { ScreenHeader } from '@/components/ui/screen-header';
+import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
+import { notifyError, notifySuccess } from '@/utils/haptics';
 
 interface CalendarEventItem {
   id: string;
@@ -128,11 +130,13 @@ export default function CalendarAppScreen() {
       });
     },
     onSuccess: async () => {
+      notifySuccess();
       setNewTitle('');
       setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['app-calendar'] });
     },
     onError: (err: unknown) => {
+      notifyError();
       setActionError(err instanceof Error ? err.message : 'Unable to create calendar event.');
     },
   });
@@ -144,14 +148,19 @@ export default function CalendarAppScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <ScreenHeader
-        title="Calendar & Meetings"
-        subtitle={`${monthSubtitle} · Synced with HRMS`}
-        rightSlot={<AppBadge label={`${filteredEvents.length} Events`} tone="brand" />}
-      />
+    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen options={{ title: 'Calendar & Meetings' }} />
 
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <KeyboardAwareScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.scroll}
+      >
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <AppText variant="caption" color={theme.textSecondary}>
+            {`${monthSubtitle} · Synced with HRMS`}
+          </AppText>
+          <AppBadge label={`${filteredEvents.length} Events`} tone="brand" />
+        </View>
         <AppCard padding={14}>
           <View style={styles.weekRow}>
             {weekDays.map((d) => {
@@ -168,10 +177,10 @@ export default function CalendarAppScreen() {
                     },
                   ]}
                 >
-                  <AppText variant="micro" color={active ? '#FFFFFF' : theme.textSecondary}>
+                  <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
                     {d.label}
                   </AppText>
-                  <AppText variant="h3" color={active ? '#FFFFFF' : theme.textPrimary} tabular>
+                  <AppText variant="h3" color={active ? theme.textOnBrand : theme.textPrimary} tabular>
                     {d.dayNum}
                   </AppText>
                 </Pressable>
@@ -200,7 +209,7 @@ export default function CalendarAppScreen() {
                   },
                 ]}
               >
-                <AppText variant="micro" color={active ? '#FFFFFF' : theme.textSecondary}>
+                <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
                   {lbl}
                 </AppText>
               </Pressable>
@@ -214,6 +223,9 @@ export default function CalendarAppScreen() {
             onChangeText={setNewTitle}
             placeholder="Schedule meeting or event..."
             placeholderTextColor={theme.textMuted}
+            autoCapitalize="sentences"
+            returnKeyType="done"
+            onSubmitEditing={handleAddEvent}
             style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
           />
           <AppButton
@@ -221,7 +233,7 @@ export default function CalendarAppScreen() {
             variant="primary"
             loading={createMutation.isPending}
             onPress={handleAddEvent}
-            icon={<Plus size={16} color="#FFFFFF" />}
+            icon={<AppSymbol name="plus" size={16} color={theme.textOnBrand}  weight="medium" />}
             style={styles.addBtn}
           />
         </AppCard>
@@ -245,29 +257,31 @@ export default function CalendarAppScreen() {
             message="No meetings, trainings, or holidays are scheduled for the selected date."
           />
         ) : (
-          filteredEvents.map((ev) => (
-            <AppCard key={ev.id} padding={16} style={styles.eventCard}>
-              <View style={styles.rowBetween}>
-                <AppBadge label={ev.category.toUpperCase()} tone={ev.category === 'meeting' ? 'info' : 'violet'} />
-                <AppText variant="captionSemiBold" color={theme.brandPrimary} tabular>
-                  {ev.timeLabel}
-                </AppText>
-              </View>
-              <AppText variant="cardTitle">{ev.title}</AppText>
-              <View style={styles.rowBetween}>
-                <View style={styles.locRow}>
-                  <MapPin size={14} color={theme.textMuted} />
-                  <AppText variant="caption" color={theme.textSecondary}>
-                    {ev.location}
+          <GroupedSection title="Scheduled Agenda">
+            {filteredEvents.map((ev) => (
+              <GroupedRow key={ev.id}>
+                <View style={styles.rowBetween}>
+                  <AppBadge label={ev.category.toUpperCase()} tone={ev.category === 'meeting' ? 'info' : 'violet'} />
+                  <AppText variant="captionSemiBold" color={theme.brandPrimary} tabular>
+                    {ev.timeLabel}
                   </AppText>
                 </View>
-                <CalendarDays size={16} color={theme.textMuted} />
-              </View>
-            </AppCard>
-          ))
+                <AppText variant="cardTitle">{ev.title}</AppText>
+                <View style={styles.rowBetween}>
+                  <View style={styles.locRow}>
+                    <AppSymbol name="mappin.and.ellipse" size={14} color={theme.textMuted} weight="medium" />
+                    <AppText variant="caption" color={theme.textSecondary}>
+                      {ev.location}
+                    </AppText>
+                  </View>
+                  <AppSymbol name="calendar" size={16} color={theme.textMuted} weight="medium" />
+                </View>
+              </GroupedRow>
+            ))}
+          </GroupedSection>
         )}
-      </ScrollView>
-    </SafeAreaView>
+      </KeyboardAwareScrollView>
+    </View>
   );
 }
 
@@ -280,7 +294,8 @@ const styles = StyleSheet.create({
     minHeight: 58,
     paddingVertical: 10,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
@@ -290,14 +305,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   quickAdd: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   input: {
     flex: 1,
     height: 46,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 14,
   },

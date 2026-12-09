@@ -1,0 +1,634 @@
+import { Platform } from 'react-native';
+import Constants from 'expo-constants';
+import * as Crypto from 'expo-crypto';
+import type { Notification, NotificationResponse } from 'expo-notifications';
+import { apiRequest } from './api';
+import { ensureAndroidNotificationChannels, isExpoGo } from './permissions';
+import { deleteSecureItem, getSecureItem, setSecureItem, STORAGE_KEYS } from './storage';
+
+const PUSH_DEVICE_ID_KEY = 'mhrms_push_device_id';
+const REGISTERED_PUSH_TOKEN_KEY = 'mhrms_registered_push_token';
+
+export type NativePushTokenType = 'expo' | 'fcm' | 'apns';
+
+export interface RegisterDevicePushTokenOptions {
+  requestPermissions?: boolean;
+}
+
+export interface RegisterDevicePushTokenResult {
+  registered: boolean;
+  token?: string;
+  tokenType?: NativePushTokenType;
+  deviceId?: string;
+  reason?: string;
+}
+
+export interface PushRouterLike {
+  push: (href: never) => void;
+  replace?: (href: never) => void;
+}
+
+type ExpoNotificationsModule = typeof import('expo-notifications');
+
+async function getOrCreatePushDeviceId(): Promise<string> {
+  const existing = await getSecureItem(PUSH_DEVICE_ID_KEY);
+  if (existing && existing.trim().length > 0) {
+    return existing.trim();
+  }
+
+  let generated: string;
+  try {
+    generated = `mhrms_${Crypto.randomUUID()}`;
+  } catch {
+    generated = `mhrms_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+  await setSecureItem(PUSH_DEVICE_ID_KEY, generated);
+  return generated;
+}
+
+function getEasProjectId(): string | undefined {
+  const easConfigId = (Constants.easConfig as { projectId?: unknown } | null)?.projectId;
+  if (typeof easConfigId === 'string' && easConfigId.trim().length > 0) {
+    return easConfigId.trim();
+  }
+  const extraEasId = (
+    Constants.expoConfig?.extra as { eas?: { projectId?: unknown } } | undefined
+  )?.eas?.projectId;
+  if (typeof extraEasId === 'string' && extraEasId.trim().length > 0) {
+    return extraEasId.trim();
+  }
+  return undefined;
+}
+
+function isPermissionGranted(perms: {
+  granted?: boolean;
+  status?: string;
+  ios?: { status?: number };
+}): boolean {
+  const iosStatus = perms.ios?.status;
+  return Boolean(
+    perms.granted ||
+      perms.status === 'granted' ||
+      iosStatus === 2 ||
+      iosStatus === 3 ||
+      iosStatus === 4
+  );
+}
+
+/**
+ * Acquires the device's Expo Push Token (preferred) or native FCM/APNs token
+ * and registers it with POST /api/notifications/push/device-token.
+ * Skips cleanly on Web and Android Expo Go without throwing.
+ */
+export async function registerDevicePushToken(
+  options: RegisterDevicePushTokenOptions = {}
+): Promise<RegisterDevicePushTokenResult> {
+  if (Platform.OS === 'web') {
+    return { registered: false, reason: 'web-unsupported' };
+  }
+
+  if (isExpoGo()) {
+    return { registered: false, reason: 'expo-go-unsupported' };
+  }
+
+  const authToken = await getSecureItem(STORAGE_KEYS.AUTH_TOKEN);
+  if (!authToken) {
+    return { registered: false, reason: 'unauthenticated' };
+  }
+
+  try {
+    const Notifications = await import('expo-notifications');
+
+    if (Platform.OS === 'android') {
+      await ensureAndroidNotificationChannels();
+    }
+
+    let perms = await Notifications.getPermissionsAsync();
+    if (!isPermissionGranted(perms) && options.requestPermissions) {
+      perms = await Notifications.requestPermissionsAsync({
+        ios: {
+          allowAlert: true,
+          allowBadge: true,
+          allowSound: true,
+        },
+      });
+    }
+
+    if (!isPermissionGranted(perms)) {
+      return { registered: false, reason: 'permission-denied' };
+    }
+
+    let token: string | undefined;
+    let tokenType: NativePushTokenType | undefined;
+
+    const projectId = getEasProjectId();
+
+    try {
+      const expoToken = await Notifications.getExpoPushTokenAsync(
+        projectId ? { projectId } : undefined
+      );
+      if (expoToken?.data && typeof expoToken.data === 'string') {
+        token = expoToken.data;
+        tokenType = 'expo';
+      }
+    } catch {
+      // Fallback to native device token below (e.g. local dev builds without EAS projectId)
+    }
+
+    if (!token) {
+      try {
+        const deviceToken = await Notifications.getDevicePushTokenAsync();
+        if (deviceToken?.data && typeof deviceToken.data === 'string') {
+          token = deviceToken.data;
+          tokenType = Platform.OS === 'ios' ? 'apns' : 'fcm';
+        }
+      } catch {
+        // Simulators or unconfigured builds may not yield a device push token
+      }
+    }
+
+    if (!token || !tokenType) {
+      return { registered: false, reason: 'token-unavailable' };
+    }
+
+    const deviceId = await getOrCreatePushDeviceId();
+    const platform: 'ios' | 'android' = Platform.OS === 'ios' ? 'ios' : 'android';
+    const appVersion = Constants.expoConfig?.version || '2.0.0';
+
+    await apiRequest('/api/notifications/push/device-token', {
+      method: 'POST',
+      body: {
+        token,
+        platform,
+        tokenType,
+        deviceId,
+        appVersion,
+      },
+    });
+
+    await setSecureItem(REGISTERED_PUSH_TOKEN_KEY, token);
+
+    return {
+      registered: true,
+      token,
+      tokenType,
+      deviceId,
+    };
+  } catch (err: unknown) {
+    return {
+      registered: false,
+      reason: err instanceof Error ? err.message : 'push-registration-failed',
+    };
+  }
+}
+
+/**
+ * Revokes the current device push token on sign-out via DELETE /api/notifications/push/device-token.
+ */
+export async function revokeDevicePushToken(): Promise<{ revoked: boolean }> {
+  const [token, deviceId] = await Promise.all([
+    getSecureItem(REGISTERED_PUSH_TOKEN_KEY),
+    getSecureItem(PUSH_DEVICE_ID_KEY),
+  ]);
+
+  if (!token && !deviceId) {
+    return { revoked: false };
+  }
+
+  try {
+    await apiRequest('/api/notifications/push/device-token', {
+      method: 'DELETE',
+      body: {
+        ...(token ? { token } : {}),
+        ...(deviceId ? { deviceId } : {}),
+      },
+    });
+    return { revoked: true };
+  } catch {
+    return { revoked: false };
+  } finally {
+    await deleteSecureItem(REGISTERED_PUSH_TOKEN_KEY);
+  }
+}
+
+interface ParsedNotificationPayload {
+  type: string;
+  module: string;
+  callId?: string;
+  threadId?: string;
+  actionUrl?: string;
+}
+
+function readQueryParam(rawUrl: string | undefined, key: string): string | undefined {
+  if (!rawUrl) return undefined;
+  const queryIdx = rawUrl.indexOf('?');
+  if (queryIdx === -1) return undefined;
+  const search = rawUrl.slice(queryIdx + 1);
+  const pairs = search.split('&');
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf('=');
+    const k = eqIdx === -1 ? pair : pair.slice(0, eqIdx);
+    if (decodeURIComponent(k) === key) {
+      const v = eqIdx === -1 ? '' : pair.slice(eqIdx + 1);
+      const decoded = decodeURIComponent(v).trim();
+      return decoded.length > 0 ? decoded : undefined;
+    }
+  }
+  return undefined;
+}
+
+function asNonEmptyString(val: unknown): string | undefined {
+  return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
+}
+
+function parseNotificationData(raw: unknown): ParsedNotificationPayload {
+  const data =
+    raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : ({} as Record<string, unknown>);
+
+  const rawType = asNonEmptyString(data.type) || asNonEmptyString(data.eventType) || '';
+  const rawModule = asNonEmptyString(data.module) || '';
+  const actionUrl = asNonEmptyString(data.actionUrl) || asNonEmptyString(data.linkTo);
+
+  let callId = asNonEmptyString(data.callId) || readQueryParam(actionUrl, 'callId');
+  let threadId =
+    asNonEmptyString(data.threadId) ||
+    readQueryParam(actionUrl, 'threadId') ||
+    readQueryParam(actionUrl, 'thread');
+
+  if (!threadId && actionUrl) {
+    const cleanPath = actionUrl.split('?')[0];
+    const match = cleanPath.match(/^\/(?:me\/)?chat\/([^/]+)$/);
+    if (match?.[1]) {
+      threadId = decodeURIComponent(match[1]);
+    }
+  }
+
+  if (!callId && typeof data.metadata === 'string') {
+    try {
+      const parsedMeta = JSON.parse(data.metadata) as Record<string, unknown>;
+      callId = asNonEmptyString(parsedMeta.callId);
+      if (!threadId) threadId = asNonEmptyString(parsedMeta.threadId);
+    } catch {
+      // Ignore malformed JSON metadata
+    }
+  }
+
+  return {
+    type: rawType,
+    module: rawModule,
+    callId,
+    threadId,
+    actionUrl,
+  };
+}
+
+async function dismissCallNotifications(
+  Notifications: ExpoNotificationsModule,
+  callId?: string,
+  directIdentifier?: string
+): Promise<void> {
+  if (directIdentifier) {
+    await Notifications.dismissNotificationAsync(directIdentifier).catch(() => {});
+  }
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    for (const item of presented) {
+      const parsed = parseNotificationData(item.request.content.data);
+      const isCallPayload =
+        parsed.type === 'CALL_INCOMING' || parsed.type === 'CALL_CANCELLED';
+      if ((callId && parsed.callId === callId) || (!callId && isCallPayload)) {
+        await Notifications.dismissNotificationAsync(item.request.identifier).catch(() => {});
+      }
+    }
+  } catch {
+    // getPresentedNotificationsAsync unsupported on older Android APIs
+  }
+}
+
+function isChatNotification(parsed: ParsedNotificationPayload): boolean {
+  const t = parsed.type.toUpperCase();
+  const m = parsed.module.toUpperCase();
+  if (t === 'CHAT' || t === 'CHAT_MESSAGE' || t === 'CHAT_MISSED_CALL' || m === 'CHAT') {
+    return true;
+  }
+  if (parsed.threadId) return true;
+  if (parsed.actionUrl && (parsed.actionUrl.startsWith('/chat') || parsed.actionUrl.startsWith('/me/chat'))) {
+    return true;
+  }
+  return false;
+}
+
+export const INCOMING_CALL_CATEGORY_ID = 'INCOMING_CALL';
+export const INCOMING_CALL_ACTION_ACCEPT = 'ACCEPT_CALL';
+export const INCOMING_CALL_ACTION_DECLINE = 'DECLINE_CALL';
+const ONGOING_CALL_NOTIFICATION_ID = 'mhrms_ongoing_active_call';
+
+let callCategoryRegistered = false;
+
+async function ensureIncomingCallCategory(Notifications: ExpoNotificationsModule): Promise<void> {
+  if (callCategoryRegistered || Platform.OS === 'web') return;
+  callCategoryRegistered = true;
+  try {
+    await Notifications.setNotificationCategoryAsync(INCOMING_CALL_CATEGORY_ID, [
+      {
+        identifier: INCOMING_CALL_ACTION_ACCEPT,
+        buttonTitle: 'Accept',
+        options: { opensAppToForeground: true },
+      },
+      {
+        identifier: INCOMING_CALL_ACTION_DECLINE,
+        buttonTitle: 'Decline',
+        options: { isDestructive: true, opensAppToForeground: false },
+      },
+    ]);
+  } catch {
+    // ignore if unsupported on runtime
+  }
+}
+
+export async function presentIncomingCallLocalNotification(payload: {
+  callId: string;
+  callerName: string;
+  callType: 'audio' | 'video';
+  isGroupCall?: boolean;
+  groupName?: string | null;
+  threadId?: string | null;
+}): Promise<void> {
+  if (Platform.OS === 'web') {
+    try {
+      const g = globalThis as unknown as {
+        Notification?: {
+          permission?: string;
+          new (title: string, opts?: Record<string, unknown>): { close?: () => void };
+        };
+      };
+      if (g.Notification && g.Notification.permission === 'granted') {
+        const title = payload.isGroupCall
+          ? `${payload.groupName || 'Group Meeting'}`
+          : payload.callerName;
+        new g.Notification(`Incoming ${payload.callType === 'video' ? 'Video' : 'Voice'} Call`, {
+          body: `${title} is calling you on Master HRMS`,
+          tag: `incoming_call_${payload.callId}`,
+          requireInteraction: true,
+        });
+      }
+    } catch {
+      // ignore web notification errors
+    }
+    return;
+  }
+
+  if (isExpoGo()) {
+    return;
+  }
+
+  try {
+    const Notifications = await import('expo-notifications');
+    if (Platform.OS === 'android') {
+      await ensureAndroidNotificationChannels();
+    }
+    await ensureIncomingCallCategory(Notifications);
+
+    let perms = await Notifications.getPermissionsAsync();
+    if (!isPermissionGranted(perms)) {
+      perms = await Notifications.requestPermissionsAsync({
+        ios: { allowAlert: true, allowBadge: true, allowSound: true },
+      });
+    }
+    if (!isPermissionGranted(perms)) return;
+
+    const label = payload.callType === 'video' ? 'Video Call' : 'Voice Call';
+    const title = payload.isGroupCall
+      ? `${payload.groupName || 'Group Meeting'} · Incoming ${label}`
+      : `Incoming ${label}`;
+    const body = payload.isGroupCall
+      ? `${payload.callerName} invited you to join`
+      : `${payload.callerName} is calling you`;
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: `incoming_call_${payload.callId}`,
+      content: {
+        title,
+        body,
+        sound: 'default',
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        categoryIdentifier: INCOMING_CALL_CATEGORY_ID,
+        sticky: true,
+        autoDismiss: false,
+        data: {
+          type: 'CALL_INCOMING',
+          callId: payload.callId,
+          callType: payload.callType,
+          callerName: payload.callerName,
+          isGroupCall: Boolean(payload.isGroupCall),
+          threadId: payload.threadId || undefined,
+        },
+      },
+      trigger: Platform.OS === 'android' ? { channelId: 'incoming_calls' } : null,
+    });
+  } catch {
+    // ignore local notification failure
+  }
+}
+
+export async function dismissIncomingCallLocalNotification(callId?: string): Promise<void> {
+  if (Platform.OS === 'web' || isExpoGo()) return;
+  try {
+    const Notifications = await import('expo-notifications');
+    const directId = callId ? `incoming_call_${callId}` : undefined;
+    if (directId) {
+      await Notifications.cancelScheduledNotificationAsync(directId).catch(() => {});
+    }
+    await dismissCallNotifications(Notifications, callId, directId);
+  } catch {
+    // ignore
+  }
+}
+
+export async function presentOngoingCallNotification(payload: {
+  callId: string;
+  name: string;
+  callType: 'audio' | 'video';
+}): Promise<void> {
+  if (Platform.OS === 'web' || isExpoGo()) return;
+  try {
+    const Notifications = await import('expo-notifications');
+    if (Platform.OS === 'android') {
+      await ensureAndroidNotificationChannels();
+    }
+    const perms = await Notifications.getPermissionsAsync();
+    if (!isPermissionGranted(perms)) return;
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: ONGOING_CALL_NOTIFICATION_ID,
+      content: {
+        title: `Ongoing ${payload.callType === 'video' ? 'Video' : 'Voice'} Call`,
+        body: `${payload.name} · Tap to return to call`,
+        sound: false,
+        priority: Notifications.AndroidNotificationPriority.HIGH,
+        sticky: true,
+        autoDismiss: false,
+        data: {
+          type: 'CALL_ACTIVE',
+          callId: payload.callId,
+        },
+      },
+      trigger: Platform.OS === 'android' ? { channelId: 'incoming_calls' } : null,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function dismissOngoingCallNotification(): Promise<void> {
+  if (Platform.OS === 'web' || isExpoGo()) return;
+  try {
+    const Notifications = await import('expo-notifications');
+    await Notifications.cancelScheduledNotificationAsync(ONGOING_CALL_NOTIFICATION_ID).catch(() => {});
+    await Notifications.dismissNotificationAsync(ONGOING_CALL_NOTIFICATION_ID).catch(() => {});
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Subscribes to foreground notifications (auto-dismissing CALL_CANCELLED) and
+ * notification tap responses (routing CALL_INCOMING -> /chat?callId=...,
+ * CALL_ACTIVE -> restore minimized call, CALL_CANCELLED -> dismiss, and chat messages -> /chat/[threadId]).
+ */
+export function subscribePushNotificationTaps(
+  router: PushRouterLike,
+  handlers?: {
+    onAcceptIncomingCall?: (callId?: string) => void;
+    onDeclineIncomingCall?: (callId?: string) => void;
+    onResumeActiveCall?: () => void;
+  }
+): () => void {
+  if (Platform.OS === 'web' || isExpoGo()) {
+    return () => {};
+  }
+
+  let disposed = false;
+  const subscriptions: Array<{ remove: () => void }> = [];
+  const handledResponseIds = new Set<string>();
+
+  const handleResponse = async (
+    Notifications: ExpoNotificationsModule,
+    response: NotificationResponse | null
+  ) => {
+    if (!response || disposed) return;
+    const reqId = response.notification.request.identifier;
+    const actionId = response.actionIdentifier;
+    const dedupeKey = `${reqId}:${actionId}`;
+    if (handledResponseIds.has(dedupeKey)) return;
+    handledResponseIds.add(dedupeKey);
+
+    const parsed = parseNotificationData(response.notification.request.content.data);
+    const upperType = parsed.type.toUpperCase();
+
+    if (upperType === 'CALL_CANCELLED') {
+      await dismissCallNotifications(Notifications, parsed.callId, reqId);
+      return;
+    }
+
+    if (upperType === 'CALL_ACTIVE') {
+      handlers?.onResumeActiveCall?.();
+      return;
+    }
+
+    if (upperType === 'CALL_INCOMING') {
+      await dismissCallNotifications(Notifications, parsed.callId, reqId);
+      if (actionId === INCOMING_CALL_ACTION_DECLINE) {
+        handlers?.onDeclineIncomingCall?.(parsed.callId);
+        return;
+      }
+      if (actionId === INCOMING_CALL_ACTION_ACCEPT) {
+        handlers?.onAcceptIncomingCall?.(parsed.callId);
+      }
+      const target = parsed.callId
+        ? `/chat?callId=${encodeURIComponent(parsed.callId)}`
+        : '/chat';
+      router.push(target as never);
+      return;
+    }
+
+    if (isChatNotification(parsed)) {
+      if (parsed.threadId) {
+        router.push(`/chat/${encodeURIComponent(parsed.threadId)}` as never);
+      } else if (parsed.callId) {
+        router.push(`/chat?callId=${encodeURIComponent(parsed.callId)}` as never);
+      } else {
+        router.push('/chat' as never);
+      }
+      return;
+    }
+
+    if (parsed.actionUrl && parsed.actionUrl.startsWith('/')) {
+      router.push(parsed.actionUrl as never);
+    }
+  };
+
+  void (async () => {
+    try {
+      const Notifications = await import('expo-notifications');
+      if (disposed) return;
+
+      Notifications.setNotificationHandler({
+        handleNotification: async (notification: Notification) => {
+          const parsed = parseNotificationData(notification.request.content.data);
+          if (parsed.type.toUpperCase() === 'CALL_CANCELLED') {
+            return {
+              shouldShowBanner: false,
+              shouldShowList: false,
+              shouldPlaySound: false,
+              shouldSetBadge: false,
+            };
+          }
+          return {
+            shouldShowBanner: true,
+            shouldShowList: true,
+            shouldPlaySound: true,
+            shouldSetBadge: true,
+          };
+        },
+      });
+
+      const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+        if (disposed) return;
+        const parsed = parseNotificationData(notification.request.content.data);
+        if (parsed.type.toUpperCase() === 'CALL_CANCELLED') {
+          void dismissCallNotifications(
+            Notifications,
+            parsed.callId,
+            notification.request.identifier
+          );
+        }
+      });
+      subscriptions.push(receivedSub);
+
+      const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+        void handleResponse(Notifications, response);
+      });
+      subscriptions.push(responseSub);
+
+      const lastResponse = await Notifications.getLastNotificationResponseAsync();
+      if (lastResponse && !disposed) {
+        await handleResponse(Notifications, lastResponse);
+        await Notifications.clearLastNotificationResponseAsync?.().catch(() => {});
+      }
+    } catch {
+      // Guard against runtimes where remote notifications are unavailable (e.g. Expo Go)
+    }
+  })();
+
+  return () => {
+    disposed = true;
+    for (const sub of subscriptions) {
+      try {
+        sub.remove();
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  };
+}

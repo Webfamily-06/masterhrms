@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const STATUS_STYLE: Record<string, { label: string; badge: string; bar: string }> = {
   overloaded: {
@@ -224,7 +225,7 @@ export default function ProjectWorkloadPage() {
                   </tr>
                 ) : filteredMembers.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-6 text-center text-muted-foreground">No matching organization employees found.</td>
+                    <td colSpan={6} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No matching organization employees found." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   filteredMembers.map((m) => {

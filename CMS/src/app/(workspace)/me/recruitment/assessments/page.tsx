@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { FileCheck, CheckCircle2, Clock } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -52,9 +53,7 @@ export default function MeAssessmentsPage() {
             <TableBody>
               {assessments.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                    No candidate assessments in your review queue.
-                  </TableCell>
+                  <TableCell colSpan={5} className="text-center py-8 text-muted-foreground"><EmptyState compact title="No candidate assessments in your review queue." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 assessments.map((item: any) => (

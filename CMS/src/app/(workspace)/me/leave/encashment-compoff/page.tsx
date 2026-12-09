@@ -62,6 +62,7 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 type EssTab = "encashments" | "comp-offs" | "eligibility" | "team";
 
 function formatCurrencyDynamic(amount: number | string | null | undefined, currencyCode: string): string {
@@ -1007,9 +1008,7 @@ export default function MeLeaveEncashmentCompOffPage() {
                   </TableRow>
                 ) : teamRows.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-10 text-center text-xs text-slate-500">
-                      No direct-report requests found.
-                    </TableCell>
+                    <TableCell colSpan={7} className="py-10 text-center text-xs text-slate-500"><EmptyState compact title="No direct-report requests found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   teamRows.map((r: any) => {

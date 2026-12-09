@@ -29,6 +29,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function formatDate(dateStr?: string | Date | null) {
   if (!dateStr) return "—";
@@ -203,9 +204,7 @@ export default function EmployeeCertificationsPage() {
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-12 text-xs text-muted-foreground italic">
-                    No certifications found. Complete training programs to earn skill certificates.
-                  </TableCell>
+                  <TableCell colSpan={7} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No certifications found" description="Complete training programs to earn skill certificates." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filtered.map((c: any) => {

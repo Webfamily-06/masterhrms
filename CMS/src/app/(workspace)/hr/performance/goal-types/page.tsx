@@ -32,6 +32,7 @@ import {
   ChevronUp,
   ArrowUpDown,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface GoalTypeItem {
   id: string;
@@ -287,9 +288,7 @@ export default function HrPerformanceGoalTypesPage() {
                     </tr>
                   ) : filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={3} className="p-10 text-center text-sm text-muted-foreground">
-                        No goal types found. Create your first goal type on the left.
-                      </td>
+                      <td colSpan={3} className="p-10 text-center text-sm text-muted-foreground"><EmptyState compact title="No goal types found" description="Create your first goal type on the left." className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     filtered.map((gt) => {

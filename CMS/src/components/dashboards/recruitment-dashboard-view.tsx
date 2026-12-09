@@ -5,6 +5,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Link } from "@/src/lib/router-compat";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -831,10 +832,7 @@ export function RecruitmentDashboardView() {
                   </div>
 
                   {upcomingInterviews.length === 0 ? (
-                    <div className="text-center py-5 text-muted">
-                      <i className="ti ti-calendar-off fs-28 d-block mb-2"></i>
-                      <p className="mb-0 fs-13">No upcoming interviews scheduled.</p>
-                    </div>
+                    <EmptyState compact title="No upcoming interviews scheduled." description="" />
                   ) : (
                     upcomingInterviews.slice(0, 5).map((iv) => {
                       const md = formatMonthDay(iv.scheduledAt);
@@ -942,10 +940,7 @@ export function RecruitmentDashboardView() {
                   </div>
 
                   {recentApplications.length === 0 ? (
-                    <div className="text-center py-5 text-muted">
-                      <i className="ti ti-inbox fs-28 d-block mb-2"></i>
-                      <p className="fs-13 mb-0">No candidate applications submitted yet.</p>
-                    </div>
+                    <EmptyState compact title="No candidate applications submitted yet." description="" />
                   ) : (
                     recentApplications.slice(0, 4).map((c) => (
                       <div key={c.id} className="border bg-light rounded-3 p-3 mb-3">
@@ -1047,9 +1042,7 @@ export function RecruitmentDashboardView() {
                   <tbody>
                     {filteredOpenings.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="text-center py-4 text-muted">
-                          No published job openings match the selected filters.
-                        </td>
+                        <td colSpan={7} className="text-center py-4 text-muted"><EmptyState compact title="No published job openings match the selected filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       filteredOpenings.map((job) => (

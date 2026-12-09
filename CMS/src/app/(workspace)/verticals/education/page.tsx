@@ -62,6 +62,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // ─── Domain Types Matching server/src/services/verticals/education-vertical.service.ts ──
 
@@ -1463,9 +1464,7 @@ export default function EducationVerticalPage() {
                       </tr>
                     ) : admissions.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                          No admissions submitted yet.
-                        </td>
+                        <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No admissions submitted yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       admissions.map((adm) => (
@@ -1577,9 +1576,7 @@ export default function EducationVerticalPage() {
                         </tr>
                       ) : students.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                            No enrolled students yet. Approve a pending admission above to enroll students.
-                          </td>
+                          <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No enrolled students yet" description="Approve a pending admission above to enroll students." className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       ) : (
                         students.map((stu) => (
@@ -1673,9 +1670,7 @@ export default function EducationVerticalPage() {
                         </tr>
                       ) : alumni.length === 0 ? (
                         <tr>
-                          <td colSpan={2} className="p-6 text-center text-muted-foreground">
-                            No graduated alumni yet.
-                          </td>
+                          <td colSpan={2} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No graduated alumni yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       ) : (
                         alumni.map((alu) => (
@@ -1798,9 +1793,7 @@ export default function EducationVerticalPage() {
                       </tr>
                     ) : filteredTimetable.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No periods scheduled for the selected filters. Click Schedule Period to assign slots.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No periods scheduled for the selected filters" description="Click Schedule Period to assign slots." className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       filteredTimetable.map((p) => (
@@ -2026,9 +2019,7 @@ export default function EducationVerticalPage() {
                       </tr>
                     ) : examScores.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No exam scores recorded yet. Click Record Exam Score to log student grades.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No exam scores recorded yet" description="Click Record Exam Score to log student grades." className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       examScores.map((sc) => (
@@ -2154,9 +2145,7 @@ export default function EducationVerticalPage() {
                         </tr>
                       ) : scholarships.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="p-8 text-center text-muted-foreground">
-                            No scholarships granted yet.
-                          </td>
+                          <td colSpan={4} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No scholarships granted yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       ) : (
                         scholarships.map((sch) => (
@@ -2416,9 +2405,7 @@ export default function EducationVerticalPage() {
                       </tr>
                     ) : libraryBooks.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                          No books cataloged yet. Click Add Book to populate the campus library.
-                        </td>
+                        <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No books cataloged yet" description="Click Add Book to populate the campus library." className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       libraryBooks.map((book) => (
@@ -2512,9 +2499,7 @@ export default function EducationVerticalPage() {
                       </tr>
                     ) : libraryLoans.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No books checked out yet.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No books checked out yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       [...libraryLoans].reverse().map((loan) => (

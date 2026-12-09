@@ -65,6 +65,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const COMPLAINT_TYPES = [
   "Policy Violation",
@@ -601,9 +602,7 @@ export default function HrComplaintsPage() {
                 </TableRow>
               ) : paginatedComplaints.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-10 text-muted-foreground">
-                    No complaints found.
-                  </TableCell>
+                  <TableCell colSpan={7} className="text-center py-10 text-muted-foreground"><EmptyState compact title="No complaints found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 paginatedComplaints.map((c: any, idx: number) => {

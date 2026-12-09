@@ -22,6 +22,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface LoginHistoryItem {
   id: string;
@@ -321,9 +322,7 @@ export default function TenantAuditLogsPage() {
                   </tr>
                 ) : paginatedItems.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="p-10 text-center text-muted-foreground">
-                      No login history records found for your workspace yet.
-                    </td>
+                    <td colSpan={5} className="p-10 text-center text-muted-foreground"><EmptyState compact title="No login history records found for your workspace yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   paginatedItems.map((item) => (

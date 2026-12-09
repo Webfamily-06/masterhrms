@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Download, Search } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const ReactApexChart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
@@ -317,7 +318,7 @@ export default function ProjectPortfolioPage() {
                   </tr>
                 ) : filteredProjects.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="p-6 text-center text-muted-foreground">No matching projects found.</td>
+                    <td colSpan={8} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No matching projects found." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   filteredProjects.map((p) => {

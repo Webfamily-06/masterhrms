@@ -66,6 +66,7 @@ import { toast } from "sonner";
 import QRCode from "qrcode";
 import { resolveClientCertificateVerificationUrl } from "@/lib/certificate-verification-resolver";
 import { getCertificateAssetPreviewUrl } from "@/lib/certificate-asset-resolver";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // Curated fonts supported both in browser rendering and PDFKit vector output
 const FONT_FAMILIES = [
@@ -2598,13 +2599,7 @@ export default function CertificateDesignerPage() {
                   )}
                 </div>
               ) : (
-                <div className="h-full flex flex-col items-center justify-center text-center p-6 text-muted-foreground space-y-2">
-                  <Sliders className="h-8 w-8 text-muted-foreground/50" />
-                  <p className="text-xs font-medium">No element selected</p>
-                  <p className="text-[11px] text-muted-foreground/80">
-                    Click any element on the canvas to drag, resize, rotate, and customize its properties.
-                  </p>
-                </div>
+                <EmptyState compact title="No element selected" description="Click any element on the canvas to drag, resize, rotate, and customize its properties." />
               )}
             </TabsContent>
 

@@ -1,16 +1,14 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import * as Crypto from 'expo-crypto';
 import * as Location from 'expo-location';
 import NetInfo from '@react-native-community/netinfo';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { CloudOff, CreditCard, FileText, Fingerprint, RefreshCw } from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
-import { ScreenHeader } from '@/components/ui/screen-header';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -90,17 +88,16 @@ export default function OfflineScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <View style={[styles.topStrip, { backgroundColor: theme.bgWarningSoft }]}>
-        <CloudOff size={16} color={theme.warning} />
-        <AppText variant="captionSemiBold" color={theme.warning}>
-          Offline Mode · Local Punch Buffer
-        </AppText>
-      </View>
+    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen options={{ title: 'Offline Workspace' }} />
 
-      <ScreenHeader title="Offline Workspace" subtitle="Local Buffer & Saved Access" />
-
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.scroll}>
+        <View style={[styles.topStrip, { backgroundColor: theme.bgWarningSoft }]}>
+          <AppSymbol name="icloud.slash" size={16} color={theme.warning}  weight="medium" />
+          <AppText variant="captionSemiBold" color={theme.warning}>
+            Offline Mode · Local Punch Buffer
+          </AppText>
+        </View>
         <View style={styles.hero}>
           <View
             style={[
@@ -108,7 +105,7 @@ export default function OfflineScreen() {
               { backgroundColor: theme.bgSurface, borderColor: theme.warning },
             ]}
           >
-            <CloudOff size={34} color={theme.warning} />
+            <AppSymbol name="icloud.slash" size={34} color={theme.warning}  weight="medium" />
           </View>
           <AppText variant="h1" style={styles.centerText}>
             You&apos;re Offline
@@ -138,7 +135,7 @@ export default function OfflineScreen() {
           ]}
         >
           <View style={[styles.qBadge, { backgroundColor: theme.accentInfo }]}>
-            <AppText variant="h3" color="#FFFFFF" tabular>
+            <AppText variant="h3" color={theme.textOnBrand} tabular>
               {offlineQueue.length}
             </AppText>
           </View>
@@ -155,7 +152,7 @@ export default function OfflineScreen() {
         <AppCard padding={14} style={styles.actionCard}>
           <View style={styles.rowItem}>
             <View style={[styles.rowIcon, { backgroundColor: theme.bgBrandSoft }]}>
-              <Fingerprint size={20} color={theme.brandPrimary} />
+              <AppSymbol name="touchid" size={20} color={theme.brandPrimary}  weight="medium" />
             </View>
             <View style={styles.rowText}>
               <AppText variant="bodySemiBold">Offline Attendance Punch</AppText>
@@ -174,7 +171,7 @@ export default function OfflineScreen() {
 
         <AppCard padding={14} style={styles.rowItem}>
           <View style={[styles.rowIcon, { backgroundColor: theme.bgInfoSoft }]}>
-            <CreditCard size={20} color={theme.accentInfo} />
+            <AppSymbol name="creditcard" size={20} color={theme.accentInfo}  weight="medium" />
           </View>
           <View style={styles.rowText}>
             <AppText variant="bodySemiBold">Digital Employee ID Card</AppText>
@@ -186,7 +183,7 @@ export default function OfflineScreen() {
 
         <AppCard padding={14} style={styles.rowItem}>
           <View style={[styles.rowIcon, { backgroundColor: theme.bgSuccessSoft }]}>
-            <FileText size={20} color={theme.success} />
+            <AppSymbol name="doc" size={20} color={theme.success}  weight="medium" />
           </View>
           <View style={styles.rowText}>
             <AppText variant="bodySemiBold">Cached Workspace Session</AppText>
@@ -201,10 +198,10 @@ export default function OfflineScreen() {
           variant="primary"
           loading={syncing}
           onPress={() => void handleRetryConnection()}
-          icon={<RefreshCw size={18} color="#FFFFFF" />}
+          icon={<AppSymbol name="arrow.clockwise" size={18} color={theme.textOnBrand}  weight="medium" />}
         />
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -231,6 +228,7 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: Radius.xl,
+    borderCurve: 'continuous',
     borderWidth: 1.8,
     alignItems: 'center',
     justifyContent: 'center',
@@ -239,7 +237,8 @@ const styles = StyleSheet.create({
   noticeBox: {
     padding: 12,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   queueCard: {
     flexDirection: 'row',
@@ -247,12 +246,14 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 14,
     borderRadius: Radius.lg,
+    borderCurve: 'continuous',
     borderWidth: 1.2,
   },
   qBadge: {
     width: 40,
     height: 40,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -267,6 +268,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -16,6 +16,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Laptop, AlertTriangle, Send, CheckCircle2, ArrowRight } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -92,9 +93,7 @@ export default function MeAssetsDashboardPage() {
                 </TableRow>
               ) : !dashboard?.recentAssignments || dashboard.recentAssignments.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-6 text-muted-foreground">
-                    No hardware currently assigned to your account.
-                  </TableCell>
+                  <TableCell colSpan={5} className="text-center py-6 text-muted-foreground"><EmptyState compact title="No hardware currently assigned to your account." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 dashboard.recentAssignments.map((a: any) => (

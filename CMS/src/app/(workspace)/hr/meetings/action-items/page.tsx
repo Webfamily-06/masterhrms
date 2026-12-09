@@ -44,6 +44,7 @@ import {
   AlertTriangle,
   FileText,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface EmployeeOption {
   id: string;
@@ -628,9 +629,7 @@ export default function HrMeetingActionItemsPage() {
                 </tr>
               ) : paginated.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-10 text-center text-muted-foreground">
-                    No action items found.
-                  </td>
+                  <td colSpan={7} className="p-10 text-center text-muted-foreground"><EmptyState compact title="No action items found." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 paginated.map((item, idx) => {

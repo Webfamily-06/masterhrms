@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -724,9 +725,7 @@ export default function AssetDashboardPage() {
                 </tr>
               ) : filteredAssets.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-4 text-muted">
-                    No assets found matching your filters.
-                  </td>
+                  <td colSpan={7} className="text-center py-4 text-muted"><EmptyState compact title="No assets found matching your filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 filteredAssets.slice(0, 15).map((asset) => {

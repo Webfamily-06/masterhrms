@@ -62,6 +62,7 @@ import {
   Building2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // ─── Domain Types Matching server/src/services/verticals/healthcare-vertical.service.ts ──
 
@@ -1451,9 +1452,7 @@ export default function HealthcareVerticalPage() {
                       </tr>
                     ) : doctors.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                          No doctors registered yet. Click Register Doctor to link an HRMS employee with a medical license.
-                        </td>
+                        <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No doctors registered yet" description="Click Register Doctor to link an HRMS employee with a medical license." className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       doctors.map((doc) => (
@@ -1545,9 +1544,7 @@ export default function HealthcareVerticalPage() {
                       </tr>
                     ) : appointments.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No appointments scheduled yet.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No appointments scheduled yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       appointments.map((apt) => (
@@ -1657,9 +1654,7 @@ export default function HealthcareVerticalPage() {
                       </tr>
                     ) : patients.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No patients registered yet. Click Register Patient to create an encrypted clinical chart.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No patients registered yet" description="Click Register Patient to create an encrypted clinical chart." className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       patients.map((pat) => (
@@ -1777,9 +1772,7 @@ export default function HealthcareVerticalPage() {
                       </tr>
                     ) : phiAuditLogs.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                          No PHI access events logged yet.
-                        </td>
+                        <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No PHI access events logged yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       [...phiAuditLogs].reverse().map((entry) => (
@@ -2039,9 +2032,7 @@ export default function HealthcareVerticalPage() {
                   <tbody className="divide-y divide-border/60">
                     {bedAssignments.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-6 text-center text-muted-foreground">
-                          No inpatient admissions recorded yet.
-                        </td>
+                        <td colSpan={5} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No inpatient admissions recorded yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       [...bedAssignments].reverse().map((asgn) => (
@@ -2167,9 +2158,7 @@ export default function HealthcareVerticalPage() {
                       </tr>
                     ) : medicineBatches.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                          No medicine batches stocked yet. Click Add Medicine Batch to initialize FEFO pharmacy inventory.
-                        </td>
+                        <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No medicine batches stocked yet" description="Click Add Medicine Batch to initialize FEFO pharmacy inventory." className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       medicineBatches.map((batch) => (
@@ -2249,9 +2238,7 @@ export default function HealthcareVerticalPage() {
                   <tbody className="divide-y divide-border/60">
                     {dispensations.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-6 text-center text-muted-foreground">
-                          No medicines dispensed yet.
-                        </td>
+                        <td colSpan={5} className="p-6 text-center text-muted-foreground"><EmptyState compact title="No medicines dispensed yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       [...dispensations].reverse().map((disp) => (
@@ -2359,9 +2346,7 @@ export default function HealthcareVerticalPage() {
                       </tr>
                     ) : labOrders.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                          No lab or radiology orders placed yet.
-                        </td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No lab or radiology orders placed yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       labOrders.map((order) => {
@@ -2516,9 +2501,7 @@ export default function HealthcareVerticalPage() {
                       </tr>
                     ) : bloodUnits.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                          No blood bank bags registered yet.
-                        </td>
+                        <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No blood bank bags registered yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       bloodUnits.map((unit) => (
@@ -3216,9 +3199,7 @@ export default function HealthcareVerticalPage() {
                     <tbody className="divide-y divide-border/60">
                       {encounterBill.lineItems.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="p-4 text-center text-muted-foreground">
-                            No unbilled clinical items found for this patient.
-                          </td>
+                          <td colSpan={4} className="p-4 text-center text-muted-foreground"><EmptyState compact title="No unbilled clinical items found for this patient." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       ) : (
                         encounterBill.lineItems.map((item) => (

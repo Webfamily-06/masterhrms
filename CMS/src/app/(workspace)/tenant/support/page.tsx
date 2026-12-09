@@ -27,6 +27,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface TicketMessage {
   id: string;
@@ -244,13 +245,7 @@ export default function TenantSupportPage() {
             {isLoading ? (
               <div className="py-8 text-center text-xs text-muted-foreground">Loading support tickets...</div>
             ) : tickets.length === 0 ? (
-              <div className="py-10 text-center space-y-2 border border-dashed border-border rounded-lg">
-                <CheckCircle2 className="h-8 w-8 text-emerald-500 mx-auto" />
-                <p className="text-sm font-medium text-foreground">No support tickets logged yet</p>
-                <p className="text-xs text-muted-foreground">
-                  Use the form on the left if you need assistance from Platform Engineering.
-                </p>
-              </div>
+              <EmptyState compact title="No support tickets logged yet" description="Use the form on the left if you need assistance from Platform Engineering." />
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                 <div className="md:col-span-5 space-y-2 max-h-96 overflow-y-auto pr-1">

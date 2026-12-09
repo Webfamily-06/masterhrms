@@ -2,7 +2,6 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
-import { ArrowRight, Check, LogOut } from 'lucide-react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -11,6 +10,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Motion, Radius } from '@/theme/tokens';
+import { AppSymbol } from './app-symbol';
 import { AppText } from './app-text';
 
 interface SlideToPunchProps {
@@ -88,9 +88,9 @@ export function SlideToPunch({ checkedIn, loading = false, onPunch, testID }: Sl
             {loading ? (
               <ActivityIndicator size="small" color={theme.textOnBrand} />
             ) : checkedIn ? (
-              <LogOut size={20} color={theme.textOnBrand} />
+              <AppSymbol name="logout" size={19} color={theme.textOnBrand} weight="semibold" />
             ) : (
-              <ArrowRight size={20} color={theme.textOnBrand} />
+              <AppSymbol name="arrow.right" size={19} color={theme.textOnBrand} weight="semibold" />
             )}
           </Animated.View>
 
@@ -105,7 +105,7 @@ export function SlideToPunch({ checkedIn, loading = false, onPunch, testID }: Sl
           </View>
 
           <View style={styles.rightIcon} pointerEvents="none">
-            <Check size={16} color={fillColor} />
+            <AppSymbol name="checkmark" size={16} color={fillColor} weight="semibold" />
           </View>
         </Pressable>
       </GestureDetector>

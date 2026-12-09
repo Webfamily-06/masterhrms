@@ -54,6 +54,7 @@ import {
   FileText,
   X,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function formatDateSafe(val?: string | null) {
   if (!val) return "—";
@@ -421,9 +422,7 @@ export default function HrAwardsPage() {
                 </TableRow>
               ) : paginatedAwards.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-10 text-muted-foreground">
-                    No awards found matching your criteria.
-                  </TableCell>
+                  <TableCell colSpan={6} className="text-center py-10 text-muted-foreground"><EmptyState compact title="No awards found matching your criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 paginatedAwards.map((award: any, idx: number) => {

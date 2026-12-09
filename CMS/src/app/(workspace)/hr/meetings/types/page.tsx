@@ -33,6 +33,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface MeetingTypeItem {
   id: string;
@@ -368,9 +369,7 @@ export default function HrMeetingTypesPage() {
                     </tr>
                   ) : filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="p-10 text-center text-muted-foreground">
-                        No meeting types found.
-                      </td>
+                      <td colSpan={5} className="p-10 text-center text-muted-foreground"><EmptyState compact title="No meeting types found." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     filtered.map((item) => {

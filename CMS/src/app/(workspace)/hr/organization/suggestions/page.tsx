@@ -38,6 +38,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export type SuggestionStatus = "New" | "Under Review" | "Accepted" | "Rejected" | "Complete";
 
@@ -386,9 +387,7 @@ export default function HrSuggestionsPage() {
                     </TableRow>
                   ) : suggestions.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="text-center py-12 text-xs text-muted-foreground italic">
-                        No employee suggestions found.
-                      </TableCell>
+                      <TableCell colSpan={7} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No employee suggestions found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     suggestions.map((item) => (
@@ -530,9 +529,7 @@ export default function HrSuggestionsPage() {
               <TableBody>
                 {histories.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground italic">
-                      No decision history recorded yet.
-                    </TableCell>
+                    <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground italic"><EmptyState compact title="No decision history recorded yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   histories.map((h) => (

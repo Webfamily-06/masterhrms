@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function TaxSummaryPage() {
   const { data: salesList = [], isLoading } = useQuery<any[]>({
     queryKey: ['tax-summary-sales'],
@@ -93,7 +94,7 @@ export default function TaxSummaryPage() {
                 </TableRow>
               ) : salesList.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">No taxable transactions found.</TableCell>
+                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No taxable transactions found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 salesList.map((s) => {

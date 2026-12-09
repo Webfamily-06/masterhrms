@@ -23,6 +23,7 @@ import {
 import Link from 'next/link';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function DealsPage() {
   const { data: deals = [], isLoading } = useQuery<any[]>({
     queryKey: ['crm-deals-list'],
@@ -61,7 +62,7 @@ export default function DealsPage() {
                 </TableRow>
               ) : deals.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No CRM opportunities in pipeline.</TableCell>
+                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No CRM opportunities in pipeline." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 deals.map((d) => (

@@ -53,6 +53,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface DepartmentRecord {
   id?: string;
@@ -389,13 +390,7 @@ export default function DepartmentsPage() {
                 </TableRow>
               ) : departments.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-32 text-center">
-                    <div className="flex flex-col items-center justify-center gap-1.5 text-muted-foreground">
-                      <Building2 className="h-7 w-7 opacity-50" />
-                      <p className="text-sm font-medium text-foreground">No departments found</p>
-                      <p className="text-xs">Try adjusting filters or add a new department.</p>
-                    </div>
-                  </TableCell>
+                  <TableCell colSpan={6} className="h-32 text-center"><EmptyState compact title="No departments found" description="Try adjusting filters or add a new department." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 departments.map((dept, idx) => {

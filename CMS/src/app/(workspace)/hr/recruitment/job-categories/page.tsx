@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function HrJobCategoriesPage() {
   const queryClient = useQueryClient();
 
@@ -276,9 +277,7 @@ export default function HrJobCategoriesPage() {
                     ))
                   ) : filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={3} className="py-12 text-center text-xs text-muted-foreground">
-                        No job categories found. Use the form on the left to add one.
-                      </td>
+                      <td colSpan={3} className="py-12 text-center text-xs text-muted-foreground"><EmptyState compact title="No job categories found" description="Use the form on the left to add one." className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     filtered.map((cat: any) => {

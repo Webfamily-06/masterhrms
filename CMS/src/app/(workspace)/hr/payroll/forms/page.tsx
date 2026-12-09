@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -452,9 +453,7 @@ export default function HrPayrollFormsPage() {
                   </tr>
                 ) : filteredAuditEmployees.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="p-8 text-center text-muted-foreground">
-                      No employees match the selected compliance filter.
-                    </td>
+                    <td colSpan={8} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No employees match the selected compliance filter." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   filteredAuditEmployees.map((row) => (

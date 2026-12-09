@@ -49,6 +49,7 @@ import {
   ChevronRight,
   Globe,
 } from 'lucide-react';
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -837,9 +838,7 @@ export function SuperR2StorageTab({
             <tbody className="divide-y divide-border/60">
               {filteredOrgs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-muted-foreground">
-                    No organizations found matching your search.
-                  </td>
+                  <td colSpan={5} className="py-10 text-center text-muted-foreground"><EmptyState compact title="No organizations found matching your search." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 filteredOrgs.map((org) => (
@@ -1112,9 +1111,7 @@ export function SuperR2StorageTab({
                 ) : (explorerData?.folders?.length || 0) === 0 &&
                   (explorerData?.objects?.length || 0) === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-10 text-center text-muted-foreground">
-                      No objects found in this R2 bucket path yet.
-                    </td>
+                    <td colSpan={5} className="py-10 text-center text-muted-foreground"><EmptyState compact title="No objects found in this R2 bucket path yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   <>

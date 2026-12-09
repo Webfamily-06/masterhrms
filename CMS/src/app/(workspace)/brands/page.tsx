@@ -36,6 +36,7 @@ import {
 import { toast } from 'sonner';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function BrandsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
@@ -125,7 +126,7 @@ export default function BrandsPage() {
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={4} className="h-32 text-center text-muted-foreground">No brands registered.</TableCell>
+                  <TableCell colSpan={4} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No brands registered." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filtered.map((b) => (

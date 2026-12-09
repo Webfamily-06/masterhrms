@@ -1,13 +1,14 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ColorValue, StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { DarkTheme, LightTheme } from '@/theme/tokens';
 
 interface CircularProgressProps {
   size?: number;
   strokeWidth?: number;
   progress: number; // 0 to 1
-  color?: string;
+  color?: ColorValue;
   children?: React.ReactNode;
 }
 
@@ -19,6 +20,14 @@ export function CircularProgress({
   children,
 }: CircularProgressProps) {
   const theme = useAppTheme();
+  const fallbackPalette = theme.mode === 'dark' ? DarkTheme : LightTheme;
+  const resolvedTrack = typeof theme.bgSurfaceAlt === 'string' ? theme.bgSurfaceAlt : fallbackPalette.bgSurfaceAlt;
+  const resolvedStroke =
+    typeof color === 'string'
+      ? color
+      : typeof theme.brandPrimary === 'string'
+        ? theme.brandPrimary
+        : fallbackPalette.brandPrimary;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(1, progress));
@@ -31,7 +40,7 @@ export function CircularProgress({
           cx={size / 2}
           cy={size / 2}
           r={radius}
-          stroke={theme.bgSurfaceAlt}
+          stroke={resolvedTrack}
           strokeWidth={strokeWidth}
           fill="none"
         />
@@ -39,14 +48,13 @@ export function CircularProgress({
           cx={size / 2}
           cy={size / 2}
           r={radius}
-          stroke={color || theme.brandPrimary}
+          stroke={resolvedStroke}
           strokeWidth={strokeWidth}
           strokeDasharray={`${circumference} ${circumference}`}
           strokeDashoffset={strokeDashoffset}
           strokeLinecap="round"
           fill="none"
-          rotation="-90"
-          origin={`${size / 2}, ${size / 2}`}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
         />
       </Svg>
       <View style={styles.center}>{children}</View>

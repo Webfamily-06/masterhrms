@@ -12,6 +12,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -759,9 +760,7 @@ export function AssetDashboardView() {
             <tbody>
               {filteredAssets.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-sm text-default">
-                    No asset records found matching your filters.
-                  </td>
+                  <td colSpan={9} className="py-8 text-center text-sm text-default"><EmptyState compact title="No asset records found matching your filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 filteredAssets.map((asset) => (

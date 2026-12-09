@@ -1,0 +1,930 @@
+import React, { useMemo, useState } from 'react';
+import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AppButton } from '@/components/ui/app-button';
+import { AppCard } from '@/components/ui/app-card';
+import { AppSymbol } from '@/components/ui/app-symbol';
+import { AppText } from '@/components/ui/app-text';
+import { AppBadge } from '@/components/ui/badge';
+import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { useAppTheme } from '@/hooks/use-app-theme';
+import { hrmsApi } from '@/services/hrms-api';
+import { Radius } from '@/theme/tokens';
+import { notifyError, notifySuccess } from '@/utils/haptics';
+import { asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
+
+export function EssDocumentsPanel() {
+  const theme = useAppTheme();
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<'vault' | 'requests' | 'contracts' | 'policies'>('vault');
+  const [letterTitle, setLetterTitle] = useState('');
+  const [letterNotes, setLetterNotes] = useState('');
+  const [letterErr, setLetterErr] = useState<string | null>(null);
+  const [policyInput, setPolicyInput] = useState('');
+  const [policyAnswer, setPolicyAnswer] = useState<string | null>(null);
+
+  const docsQuery = useQuery({ queryKey: ['ess-documents'], queryFn: () => hrmsApi.getDocuments(), enabled: tab === 'vault' });
+  const reqsQuery = useQuery({ queryKey: ['ess-doc-requests'], queryFn: () => hrmsApi.getMyDocumentRequests(), enabled: tab === 'requests' });
+  const contractsQuery = useQuery({ queryKey: ['ess-contracts'], queryFn: () => hrmsApi.getMyContracts(), enabled: tab === 'contracts' });
+  const acksQuery = useQuery({ queryKey: ['ess-doc-acks'], queryFn: () => hrmsApi.getMyDocumentAcknowledgements(), enabled: tab === 'policies' });
+
+  const createReqMutation = useMutation({
+    mutationFn: () => hrmsApi.createMyDocumentRequest({ title: letterTitle.trim(), notes: letterNotes.trim() }),
+    onSuccess: async () => {
+      setLetterTitle('');
+      setLetterNotes('');
+      setLetterErr(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-doc-requests'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setLetterErr(err instanceof Error ? err.message : 'Unable to request HR letter.');
+    },
+  });
+
+  const ackMutation = useMutation({
+    mutationFn: (docId: string) => hrmsApi.acknowledgeMyDocument(docId),
+    onSuccess: async () => {
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-doc-acks'] });
+    },
+    onError: () => void notifyError(),
+  });
+
+  return (
+    <View style={styles.stack}>
+      <SegmentedControl
+        scrollable
+        value={tab}
+        onChange={setTab}
+        options={[
+          { key: 'vault', label: 'Vault' },
+          { key: 'requests', label: 'Letters' },
+          { key: 'contracts', label: 'Contracts' },
+          { key: 'policies', label: 'Policies' },
+        ]}
+      />
+
+      {tab === 'vault' ? (
+        docsQuery.isLoading ? (
+          <LoadingState message="Loading HR document vault..." />
+        ) : (docsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Documents Shared" message="Employment letters and policies will appear here." />
+        ) : (
+          <GroupedSection header="My Documents">
+            {(docsQuery.data || []).map((doc, idx) => (
+              <GroupedRow
+                key={asStr(doc.id) || String(idx)}
+                title={asStr(doc.title || doc.name || doc.fileName, 'Document')}
+                subtitle={asStr(doc.category || doc.documentType, 'HR Document')}
+                leading={
+                  <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
+                    <AppSymbol name="doc" size={18} color={theme.brandPrimary} weight="medium" />
+                  </View>
+                }
+                trailing={<AppBadge label={asStr(doc.status, 'VERIFIED').toUpperCase()} tone={statusTone(doc.status)} />}
+                isLast={idx === (docsQuery.data || []).length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'requests' ? (
+        <>
+          <AppCard padding={16} style={styles.formCard}>
+            <AppText variant="cardTitle">Request HR Letter (NOC / Experience / Address Proof)</AppText>
+            <TextInput
+              value={letterTitle}
+              onChangeText={setLetterTitle}
+              placeholder="Letter type (e.g. Employment Verification / NOC)"
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="sentences"
+              returnKeyType="next"
+              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <TextInput
+              value={letterNotes}
+              onChangeText={setLetterNotes}
+              placeholder="Purpose or recipient details..."
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="sentences"
+              returnKeyType="done"
+              multiline
+              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            {letterErr ? <AppText variant="caption" color={theme.danger}>{letterErr}</AppText> : null}
+            <AppButton
+              label={createReqMutation.isPending ? 'Submitting...' : 'Request Letter'}
+              variant="primary"
+              loading={createReqMutation.isPending}
+              disabled={!letterTitle.trim()}
+              onPress={() => createReqMutation.mutate()}
+            />
+          </AppCard>
+          {(reqsQuery.data || []).length > 0 ? (
+            <GroupedSection header="Letter Requests">
+              {(reqsQuery.data || []).map((r, idx) => (
+                <GroupedRow
+                  key={asStr(r.id) || String(idx)}
+                  title={asStr(r.title || r.documentType || r.letterType, 'Letter Request')}
+                  subtitle={formatShortDate(r.createdAt)}
+                  trailing={<AppBadge label={asStr(r.status, 'PENDING').toUpperCase()} tone={statusTone(r.status)} />}
+                  isLast={idx === (reqsQuery.data || []).length - 1}
+                />
+              ))}
+            </GroupedSection>
+          ) : null}
+        </>
+      ) : null}
+
+      {tab === 'contracts' ? (
+        contractsQuery.isLoading ? (
+          <LoadingState message="Loading contracts..." />
+        ) : (contractsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Active Contracts" message="Signed employment agreements will appear here." />
+        ) : (
+          <GroupedSection header="Employment Contracts">
+            {(contractsQuery.data || []).map((c, idx) => (
+              <GroupedRow
+                key={asStr(c.id) || String(idx)}
+                title={asStr(c.title || c.contractName, 'Employment Contract')}
+                subtitle={`${formatShortDate(c.startDate)} → ${formatShortDate(c.endDate, 'Ongoing')}`}
+                trailing={<AppBadge label={asStr(c.status, 'ACTIVE').toUpperCase()} tone={statusTone(c.status)} />}
+                isLast={idx === (contractsQuery.data || []).length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'policies' ? (
+        <>
+          <AppCard padding={14} style={styles.formCard}>
+            <AppText variant="cardTitle">Ask HR Policy Assistant</AppText>
+            <TextInput
+              value={policyInput}
+              onChangeText={setPolicyInput}
+              placeholder="Ask about leave carryover, WFH, or notice period..."
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="sentences"
+              returnKeyType="send"
+              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <AppButton
+              label="Ask Assistant"
+              variant="info"
+              disabled={!policyInput.trim()}
+              onPress={async () => {
+                try {
+                  const res = await hrmsApi.askPolicyAssistant(policyInput.trim());
+                  const ans = asStr(res.answer) || asStr(res.reply) || asStr((res.data as Record<string, unknown> | undefined)?.answer, 'Guidance received.');
+                  setPolicyAnswer(ans);
+                  void notifySuccess();
+                } catch (e: unknown) {
+                  void notifyError();
+                  setPolicyAnswer(e instanceof Error ? e.message : 'Assistant unavailable.');
+                }
+              }}
+            />
+            {policyAnswer ? <AppText variant="body" color={theme.textPrimary}>{policyAnswer}</AppText> : null}
+          </AppCard>
+          {(acksQuery.data || []).length > 0 ? (
+            <GroupedSection header="Policy Acknowledgements">
+              {(acksQuery.data || []).map((a, idx) => {
+                const docId = asStr(a.documentId || a.id);
+                const acked = Boolean(a.acknowledgedAt || asStr(a.status).toLowerCase() === 'acknowledged');
+                return (
+                  <GroupedRow
+                    key={docId || String(idx)}
+                    title={asStr(a.title || (a.document as Record<string, unknown> | undefined)?.title, 'Company Policy')}
+                    subtitle={acked ? `Acknowledged ${formatShortDate(a.acknowledgedAt)}` : 'Acknowledgement required'}
+                    trailing={
+                      acked ? (
+                        <AppBadge label="SIGNED" tone="success" />
+                      ) : docId ? (
+                        <Pressable
+                          onPress={() => ackMutation.mutate(docId)}
+                          style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}
+                        >
+                          <AppText variant="micro" color={theme.brandPrimary}>
+                            Acknowledge
+                          </AppText>
+                        </Pressable>
+                      ) : null
+                    }
+                    isLast={idx === (acksQuery.data || []).length - 1}
+                  />
+                );
+              })}
+            </GroupedSection>
+          ) : null}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+export function EssAssetsPanel() {
+  const theme = useAppTheme();
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<'assigned' | 'requests'>('assigned');
+  const [assetType, setAssetType] = useState('');
+  const [reason, setReason] = useState('');
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const assetsQuery = useQuery({ queryKey: ['ess-assets'], queryFn: () => hrmsApi.getAssets(), enabled: tab === 'assigned' });
+  const reqsQuery = useQuery({ queryKey: ['ess-asset-requests'], queryFn: () => hrmsApi.getMyAssetRequests(), enabled: tab === 'requests' });
+
+  const ackMutation = useMutation({
+    mutationFn: (id: string) => hrmsApi.acknowledgeMyAsset(id),
+    onSuccess: async () => {
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-assets'] });
+    },
+    onError: () => void notifyError(),
+  });
+
+  const reqMutation = useMutation({
+    mutationFn: () => hrmsApi.createMyAssetRequest({ assetType: assetType.trim(), reason: reason.trim() }),
+    onSuccess: async () => {
+      setAssetType('');
+      setReason('');
+      setErrMsg(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-asset-requests'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setErrMsg(err instanceof Error ? err.message : 'Unable to submit asset request.');
+    },
+  });
+
+  return (
+    <View style={styles.stack}>
+      <SegmentedControl
+        value={tab}
+        onChange={setTab}
+        options={[
+          { key: 'assigned', label: 'Assigned Assets' },
+          { key: 'requests', label: 'Requests' },
+        ]}
+      />
+
+      {tab === 'assigned' ? (
+        assetsQuery.isLoading ? (
+          <LoadingState message="Loading assigned assets..." />
+        ) : (assetsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Assets Assigned" message="Company laptops and accessories assigned to you will appear here." />
+        ) : (
+          <GroupedSection header="Assigned Equipment">
+            {(assetsQuery.data || []).map((asset, idx) => {
+              const id = asStr(asset.assignmentId || asset.id);
+              const name = asStr(asset.name || asset.assetName || (asset.asset as Record<string, unknown> | undefined)?.name, 'Hardware Asset');
+              const tag = asStr(asset.assetTag || asset.serialNumber, 'Assigned');
+              const acked = Boolean(asset.acknowledgedAt);
+              return (
+                <GroupedRow
+                  key={id || String(idx)}
+                  title={name}
+                  subtitle={`Tag: ${tag}`}
+                  leading={
+                    <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
+                      <AppSymbol name="laptop" size={18} color={theme.accentInfo} weight="medium" />
+                    </View>
+                  }
+                  trailing={
+                    acked ? (
+                      <AppBadge label="ASSIGNED" tone="success" />
+                    ) : id ? (
+                      <Pressable onPress={() => ackMutation.mutate(id)} style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}>
+                        <AppText variant="micro" color={theme.brandPrimary}>
+                          Ack
+                        </AppText>
+                      </Pressable>
+                    ) : (
+                      <AppBadge label="ASSIGNED" tone="info" />
+                    )
+                  }
+                  isLast={idx === (assetsQuery.data || []).length - 1}
+                />
+              );
+            })}
+          </GroupedSection>
+        )
+      ) : (
+        <>
+          <AppCard padding={16} style={styles.formCard}>
+            <AppText variant="cardTitle">Request Equipment or Repair</AppText>
+            <TextInput
+              value={assetType}
+              onChangeText={setAssetType}
+              placeholder="Equipment (e.g. External Monitor, Keyboard)"
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="words"
+              returnKeyType="next"
+              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <TextInput
+              value={reason}
+              onChangeText={setReason}
+              placeholder="Business justification or issue details..."
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="sentences"
+              returnKeyType="done"
+              multiline
+              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            {errMsg ? <AppText variant="caption" color={theme.danger}>{errMsg}</AppText> : null}
+            <AppButton
+              label={reqMutation.isPending ? 'Submitting...' : 'Submit Asset Request'}
+              variant="primary"
+              loading={reqMutation.isPending}
+              disabled={!assetType.trim() || !reason.trim()}
+              onPress={() => reqMutation.mutate()}
+            />
+          </AppCard>
+          {(reqsQuery.data || []).length > 0 ? (
+            <GroupedSection header="My Asset Requests">
+              {(reqsQuery.data || []).map((r, idx) => (
+                <GroupedRow
+                  key={asStr(r.id) || String(idx)}
+                  title={asStr(r.assetType || r.title, 'Asset Request')}
+                  subtitle={asStr(r.reason, formatShortDate(r.createdAt))}
+                  trailing={<AppBadge label={asStr(r.status, 'PENDING').toUpperCase()} tone={statusTone(r.status)} />}
+                  isLast={idx === (reqsQuery.data || []).length - 1}
+                />
+              ))}
+            </GroupedSection>
+          ) : null}
+        </>
+      )}
+    </View>
+  );
+}
+
+export function EssPeoplePanel() {
+  const theme = useAppTheme();
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<'directory' | 'announcements' | 'holidays' | 'kudos'>('directory');
+  const [search, setSearch] = useState('');
+
+  const dirQuery = useQuery({ queryKey: ['ess-directory'], queryFn: () => hrmsApi.getDirectory(), enabled: tab === 'directory' });
+  const annQuery = useQuery({ queryKey: ['ess-announcements'], queryFn: () => hrmsApi.getOrgAnnouncements(), enabled: tab === 'announcements' });
+  const holQuery = useQuery({ queryKey: ['ess-holidays'], queryFn: () => hrmsApi.getOrgHolidays(), enabled: tab === 'holidays' });
+  const engQuery = useQuery({ queryKey: ['ess-engagement'], queryFn: () => hrmsApi.getMyEngagementHub(), enabled: tab === 'kudos' });
+
+  const ackAnnMutation = useMutation({
+    mutationFn: (id: string) => hrmsApi.acknowledgeAnnouncement(id),
+    onSuccess: async () => {
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-announcements'] });
+    },
+    onError: () => void notifyError(),
+  });
+
+  const filteredDirectory = useMemo(() => {
+    const list = dirQuery.data || [];
+    const q = search.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((p) =>
+      `${employeeDisplayName(p)} ${asStr(p.designation)} ${asStr(p.email)}`.toLowerCase().includes(q)
+    );
+  }, [dirQuery.data, search]);
+
+  const kudosFeed = useMemo(() => {
+    const raw = engQuery.data || {};
+    const list = (raw.kudos || raw.wallPosts || raw.feed || []) as Record<string, unknown>[];
+    return Array.isArray(list) ? list : [];
+  }, [engQuery.data]);
+
+  return (
+    <View style={styles.stack}>
+      <SegmentedControl
+        scrollable
+        value={tab}
+        onChange={setTab}
+        options={[
+          { key: 'directory', label: 'Directory' },
+          { key: 'announcements', label: 'News' },
+          { key: 'holidays', label: 'Holidays' },
+          { key: 'kudos', label: 'Kudos' },
+        ]}
+      />
+
+      {tab === 'directory' ? (
+        <>
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search colleagues by name or role..."
+            placeholderTextColor={theme.textMuted}
+            autoComplete="off"
+            textContentType="none"
+            autoCapitalize="none"
+            returnKeyType="search"
+            style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+          />
+          {dirQuery.isLoading ? (
+            <LoadingState message="Loading colleague directory..." />
+          ) : filteredDirectory.length === 0 ? (
+            <EmptyState title="No Colleagues Found" message="Try another name or department search." />
+          ) : (
+            <GroupedSection header={`Directory (${filteredDirectory.length})`}>
+              {filteredDirectory.slice(0, 40).map((person, idx) => {
+                const name = employeeDisplayName(person, 'Colleague');
+                const role = asStr(person.designation || person.jobTitle || person.department, 'Employee');
+                const email = asStr(person.email);
+                const phone = asStr(person.phone || person.mobile);
+                return (
+                  <GroupedRow
+                    key={asStr(person.id) || String(idx)}
+                    title={name}
+                    subtitle={role}
+                    leading={
+                      <View style={[styles.avatar, { backgroundColor: theme.bgBrandSoft }]}>
+                        <AppText variant="bodySemiBold" color={theme.brandPrimary}>
+                          {name.charAt(0).toUpperCase()}
+                        </AppText>
+                      </View>
+                    }
+                    trailing={
+                      <View style={styles.trailingRow}>
+                        {phone ? (
+                          <Pressable
+                            accessibilityLabel={`Call ${name}`}
+                            onPress={() => void Linking.openURL(`tel:${phone}`)}
+                            style={[styles.contactBtn, { backgroundColor: theme.bgSuccessSoft }]}
+                          >
+                            <AppSymbol name="phone" size={16} color={theme.success} weight="medium" />
+                          </Pressable>
+                        ) : null}
+                        {email ? (
+                          <Pressable
+                            accessibilityLabel={`Email ${name}`}
+                            onPress={() => void Linking.openURL(`mailto:${email}`)}
+                            style={[styles.contactBtn, { backgroundColor: theme.bgInfoSoft }]}
+                          >
+                            <AppSymbol name="envelope" size={16} color={theme.accentInfo} weight="medium" />
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    }
+                    isLast={idx === Math.min(filteredDirectory.length, 40) - 1}
+                  />
+                );
+              })}
+            </GroupedSection>
+          )}
+        </>
+      ) : null}
+
+      {tab === 'announcements' ? (
+        annQuery.isLoading ? (
+          <LoadingState message="Loading company announcements..." />
+        ) : (annQuery.data || []).length === 0 ? (
+          <EmptyState title="No Announcements" message="Company-wide broadcasts from HR will appear here." />
+        ) : (
+          <GroupedSection header="Announcements">
+            {(annQuery.data || []).map((ann, idx) => {
+              const id = asStr(ann.id);
+              const acked = Boolean(ann.acknowledged || ann.isAcknowledged);
+              return (
+                <GroupedRow
+                  key={id || String(idx)}
+                  title={asStr(ann.title, 'Announcement')}
+                  subtitle={asStr(ann.summary || ann.content, formatShortDate(ann.publishDate || ann.createdAt))}
+                  leading={
+                    <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
+                      <AppSymbol name="megaphone" size={18} color={theme.brandPrimary} weight="medium" />
+                    </View>
+                  }
+                  trailing={
+                    acked ? (
+                      <AppBadge label="READ" tone="success" />
+                    ) : id ? (
+                      <Pressable onPress={() => ackAnnMutation.mutate(id)} style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}>
+                        <AppText variant="micro" color={theme.brandPrimary}>
+                          Ack
+                        </AppText>
+                      </Pressable>
+                    ) : null
+                  }
+                  isLast={idx === (annQuery.data || []).length - 1}
+                />
+              );
+            })}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'holidays' ? (
+        holQuery.isLoading ? (
+          <LoadingState message="Loading holiday calendar..." />
+        ) : (holQuery.data || []).length === 0 ? (
+          <EmptyState title="No Holidays Listed" message="Upcoming company holidays will appear here." />
+        ) : (
+          <GroupedSection header="Holiday Calendar">
+            {(holQuery.data || []).map((h, idx) => (
+              <GroupedRow
+                key={asStr(h.id) || String(idx)}
+                title={asStr(h.name || h.title, 'Holiday')}
+                subtitle={formatShortDate(h.date || h.holidayDate)}
+                leading={
+                  <View style={[styles.iconTile, { backgroundColor: theme.bgSuccessSoft }]}>
+                    <AppSymbol name="calendar" size={18} color={theme.success} weight="medium" />
+                  </View>
+                }
+                trailing={<AppBadge label={asStr(h.type, 'PUBLIC').toUpperCase()} tone="info" />}
+                isLast={idx === (holQuery.data || []).length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'kudos' ? (
+        engQuery.isLoading ? (
+          <LoadingState message="Loading social kudos feed..." />
+        ) : kudosFeed.length === 0 ? (
+          <EmptyState title="No Kudos Posted Yet" message="Peer shoutouts and team celebrations will appear here." />
+        ) : (
+          <GroupedSection header="Peer Kudos & Social Wall">
+            {kudosFeed.map((k, idx) => (
+              <GroupedRow
+                key={asStr(k.id) || String(idx)}
+                title={asStr(k.coreValue || k.title, 'Peer Recognition')}
+                subtitle={asStr(k.message || k.content, 'Team appreciation')}
+                leading={
+                  <View style={[styles.iconTile, { backgroundColor: theme.bgVioletSoft }]}>
+                    <AppSymbol name="star" size={18} color={theme.accentViolet} weight="medium" filled />
+                  </View>
+                }
+                trailing={<AppBadge label={`+${asStr(String(k.points || 25))} pts`} tone="violet" />}
+                isLast={idx === kudosFeed.length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+    </View>
+  );
+}
+
+export function EssSupportPanel() {
+  const theme = useAppTheme();
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<'helpdesk' | 'posh'>('helpdesk');
+  const [subject, setSubject] = useState('');
+  const [desc, setDesc] = useState('');
+  const [ticketErr, setTicketErr] = useState<string | null>(null);
+
+  // POSH Safe Space fields
+  const [respondent, setRespondent] = useState('');
+  const [incidentDate, setIncidentDate] = useState(todayIsoDate);
+  const [summary, setSummary] = useState('');
+  const [poshErr, setPoshErr] = useState<string | null>(null);
+
+  const ticketsQuery = useQuery({ queryKey: ['ess-tickets'], queryFn: () => hrmsApi.getTickets(), enabled: tab === 'helpdesk' });
+  const poshQuery = useQuery({ queryKey: ['ess-posh-cases'], queryFn: () => hrmsApi.getMyPoshCases(), enabled: tab === 'posh' });
+
+  const ticketMutation = useMutation({
+    mutationFn: () => hrmsApi.createTicket(subject.trim(), desc.trim() || subject.trim()),
+    onSuccess: async () => {
+      setSubject('');
+      setDesc('');
+      setTicketErr(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-tickets'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setTicketErr(err instanceof Error ? err.message : 'Unable to create ticket.');
+    },
+  });
+
+  const poshMutation = useMutation({
+    mutationFn: () =>
+      hrmsApi.createMyPoshCase({
+        respondentName: respondent.trim(),
+        incidentDate: incidentDate.trim(),
+        summary: summary.trim(),
+      }),
+    onSuccess: async () => {
+      setRespondent('');
+      setSummary('');
+      setPoshErr(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-posh-cases'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setPoshErr(err instanceof Error ? err.message : 'Unable to submit confidential POSH case.');
+    },
+  });
+
+  return (
+    <View style={styles.stack}>
+      <SegmentedControl
+        value={tab}
+        onChange={setTab}
+        options={[
+          { key: 'helpdesk', label: 'HR / IT Helpdesk' },
+          { key: 'posh', label: 'POSH Safe Space' },
+        ]}
+      />
+
+      {tab === 'helpdesk' ? (
+        <>
+          <AppCard padding={16} style={styles.formCard}>
+            <AppText variant="cardTitle">Raise HR / IT Support Ticket</AppText>
+            <TextInput
+              value={subject}
+              onChangeText={setSubject}
+              placeholder="Ticket subject"
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="sentences"
+              returnKeyType="next"
+              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <TextInput
+              value={desc}
+              onChangeText={setDesc}
+              placeholder="Describe your request..."
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="sentences"
+              returnKeyType="done"
+              multiline
+              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            {ticketErr ? <AppText variant="caption" color={theme.danger}>{ticketErr}</AppText> : null}
+            <AppButton
+              label={ticketMutation.isPending ? 'Submitting...' : 'Submit Ticket'}
+              variant="primary"
+              loading={ticketMutation.isPending}
+              disabled={!subject.trim()}
+              onPress={() => ticketMutation.mutate()}
+            />
+          </AppCard>
+          {(ticketsQuery.data || []).length > 0 ? (
+            <GroupedSection header="Recent Tickets">
+              {(ticketsQuery.data || []).map((tk, idx) => (
+                <GroupedRow
+                  key={asStr(tk.id) || String(idx)}
+                  title={asStr(tk.subject || tk.title, 'Support Ticket')}
+                  subtitle={formatShortDate(tk.createdAt)}
+                  trailing={<AppBadge label={asStr(tk.status, 'OPEN').toUpperCase()} tone={statusTone(tk.status)} />}
+                  isLast={idx === (ticketsQuery.data || []).length - 1}
+                />
+              ))}
+            </GroupedSection>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <AppCard padding={16} style={styles.formCard}>
+            <View style={styles.rowGap}>
+              <AppSymbol name="shield.alert" size={20} color={theme.danger} weight="semibold" />
+              <AppText variant="cardTitle">Confidential POSH ICC Filing</AppText>
+            </View>
+            <AppText variant="caption" color={theme.textSecondary}>
+              Submissions go directly to the Internal Complaints Committee (ICC) with strict confidentiality.
+            </AppText>
+            <TextInput
+              value={respondent}
+              onChangeText={setRespondent}
+              placeholder="Respondent name"
+              placeholderTextColor={theme.textMuted}
+              autoComplete="name"
+              textContentType="name"
+              autoCapitalize="words"
+              returnKeyType="next"
+              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <TextInput
+              value={incidentDate}
+              onChangeText={setIncidentDate}
+              placeholder="Incident Date (YYYY-MM-DD)"
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              keyboardType="numbers-and-punctuation"
+              autoCapitalize="none"
+              returnKeyType="next"
+              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <TextInput
+              value={summary}
+              onChangeText={setSummary}
+              placeholder="Incident summary & details..."
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="sentences"
+              returnKeyType="done"
+              multiline
+              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            {poshErr ? <AppText variant="caption" color={theme.danger}>{poshErr}</AppText> : null}
+            <AppButton
+              label={poshMutation.isPending ? 'Filing...' : 'Submit Confidential Report'}
+              variant="danger"
+              loading={poshMutation.isPending}
+              disabled={!respondent.trim() || !summary.trim()}
+              onPress={() => poshMutation.mutate()}
+            />
+          </AppCard>
+          {(poshQuery.data || []).length > 0 ? (
+            <GroupedSection header="My Confidential Filings">
+              {(poshQuery.data || []).map((c, idx) => (
+                <GroupedRow
+                  key={asStr(c.id) || String(idx)}
+                  title={asStr(c.caseNumber || c.caseCode, 'ICC Case')}
+                  subtitle={formatShortDate(c.incidentDate || c.createdAt)}
+                  trailing={<AppBadge label={asStr(c.status, 'FILED').toUpperCase()} tone={statusTone(c.status)} />}
+                  isLast={idx === (poshQuery.data || []).length - 1}
+                />
+              ))}
+            </GroupedSection>
+          ) : null}
+        </>
+      )}
+    </View>
+  );
+}
+
+export function EssProfileRequestsPanel() {
+  const theme = useAppTheme();
+  const queryClient = useQueryClient();
+  const [category, setCategory] = useState<'phone' | 'address' | 'bank' | 'emergency'>('phone');
+  const [proposedValue, setProposedValue] = useState('');
+  const [reason, setReason] = useState('');
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const reqsQuery = useQuery({
+    queryKey: ['ess-profile-requests'],
+    queryFn: () => hrmsApi.getMyProfileChangeRequests(),
+  });
+
+  const submitMutation = useMutation({
+    mutationFn: () =>
+      hrmsApi.createMyProfileChangeRequest({
+        fieldCategory: category,
+        proposedValue: proposedValue.trim(),
+        reason: reason.trim(),
+      }),
+    onSuccess: async () => {
+      setProposedValue('');
+      setReason('');
+      setErrMsg(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-profile-requests'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setErrMsg(err instanceof Error ? err.message : 'Unable to submit profile update request.');
+    },
+  });
+
+  return (
+    <View style={styles.stack}>
+      <AppCard padding={16} style={styles.formCard}>
+        <AppText variant="cardTitle">Request Profile Update</AppText>
+        <SegmentedControl
+          scrollable
+          value={category}
+          onChange={setCategory}
+          options={[
+            { key: 'phone', label: 'Phone' },
+            { key: 'address', label: 'Address' },
+            { key: 'bank', label: 'Bank' },
+            { key: 'emergency', label: 'Emergency' },
+          ]}
+        />
+        <TextInput
+          value={proposedValue}
+          onChangeText={setProposedValue}
+          placeholder={`New ${category} details`}
+          placeholderTextColor={theme.textMuted}
+          autoComplete={category === 'phone' ? 'tel' : 'off'}
+          textContentType={category === 'phone' ? 'telephoneNumber' : 'none'}
+          keyboardType={category === 'phone' ? 'phone-pad' : 'default'}
+          autoCapitalize={category === 'phone' ? 'none' : 'sentences'}
+          returnKeyType="next"
+          style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+        />
+        <TextInput
+          value={reason}
+          onChangeText={setReason}
+          placeholder="Reason for profile change..."
+          placeholderTextColor={theme.textMuted}
+          autoComplete="off"
+          textContentType="none"
+          autoCapitalize="sentences"
+          returnKeyType="done"
+          multiline
+          style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+        />
+        {errMsg ? <AppText variant="caption" color={theme.danger}>{errMsg}</AppText> : null}
+        <AppButton
+          label={submitMutation.isPending ? 'Submitting...' : 'Submit Change Request'}
+          variant="primary"
+          loading={submitMutation.isPending}
+          disabled={!proposedValue.trim() || !reason.trim()}
+          onPress={() => submitMutation.mutate()}
+        />
+      </AppCard>
+
+      {reqsQuery.isLoading ? (
+        <LoadingState message="Loading profile change requests..." />
+      ) : reqsQuery.isError ? (
+        <ErrorState message="Unable to load profile requests." onRetry={() => void reqsQuery.refetch()} />
+      ) : (reqsQuery.data || []).length === 0 ? (
+        <EmptyState title="No Change Requests" message="Submitted HR profile updates will appear here." />
+      ) : (
+        <GroupedSection header="My Profile Change Requests">
+          {(reqsQuery.data || []).map((r, idx) => (
+            <GroupedRow
+              key={asStr(r.id) || String(idx)}
+              title={asStr(r.fieldCategory || r.category, 'Profile Field').toUpperCase()}
+              subtitle={asStr(r.reason, formatShortDate(r.createdAt))}
+              trailing={<AppBadge label={asStr(r.status, 'PENDING').toUpperCase()} tone={statusTone(r.status)} />}
+              isLast={idx === (reqsQuery.data || []).length - 1}
+            />
+          ))}
+        </GroupedSection>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  stack: { gap: 12 },
+  formCard: { gap: 12 },
+  rowGap: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  trailingRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  iconTile: {
+    width: 34,
+    height: 34,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatar: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  contactBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  input: {
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 15,
+  },
+  textArea: {
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    minHeight: 82,
+    textAlignVertical: 'top',
+    fontSize: 15,
+  },
+  miniBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+  },
+});

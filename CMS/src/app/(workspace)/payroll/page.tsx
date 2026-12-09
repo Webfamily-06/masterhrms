@@ -97,6 +97,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"
@@ -1040,9 +1041,7 @@ function Payroll() {
                 <TableBody>
                   {payrollEmployees.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="text-center py-8 text-muted-foreground text-xs italic">
-                        No employees found.
-                      </TableCell>
+                      <TableCell colSpan={7} className="text-center py-8 text-muted-foreground text-xs italic"><EmptyState compact title="No employees found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     payrollEmployees.map((emp: any) => (
@@ -1169,9 +1168,7 @@ function Payroll() {
                 <TableBody>
                   {filteredPayslips.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-8 text-muted-foreground text-xs italic">
-                        No payslips found for this period.
-                      </TableCell>
+                      <TableCell colSpan={6} className="text-center py-8 text-muted-foreground text-xs italic"><EmptyState compact title="No payslips found for this period." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     filteredPayslips.map((slip: any) => (

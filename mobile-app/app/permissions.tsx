@@ -14,18 +14,8 @@ import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import {
-  ArrowLeft,
-  Bell,
-  Camera,
-  Check,
-  Image as ImageIcon,
-  Info,
-  Lock,
-  MapPin,
-  ScanFace,
-  Settings,
-} from 'lucide-react-native';
+import { SymbolView } from 'expo-symbols';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
@@ -46,6 +36,7 @@ import Svg, {
 } from 'react-native-svg';
 import { AnimatedCtaButton } from '@/components/ui/animated-cta-button';
 import { AppText } from '@/components/ui/app-text';
+import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   checkAllPermissions,
   INITIAL_PERMISSION_MAP,
@@ -82,6 +73,12 @@ const PERMISSION_STYLES: Record<PermissionId, PermissionVisualStyle> = {
     tagBg: '#FFF4ED',
     tagColor: '#EA580C',
   },
+  microphone: {
+    iconBg: '#F0F9FF',
+    iconColor: '#0284C7',
+    tagBg: '#F0F9FF',
+    tagColor: '#0284C7',
+  },
   biometrics: {
     iconBg: '#F5F3FF',
     iconColor: '#7C3AED',
@@ -105,15 +102,25 @@ const PERMISSION_STYLES: Record<PermissionId, PermissionVisualStyle> = {
 function PermissionIcon({ id, color }: { id: PermissionId; color: string }) {
   switch (id) {
     case 'location':
-      return <MapPin size={21} color={color} strokeWidth={2.1} />;
+      return <AppSymbol name="mappin.and.ellipse" size={21} color={color}  weight="medium" />;
     case 'camera':
-      return <Camera size={21} color={color} strokeWidth={2.1} />;
+      return <AppSymbol name="camera" size={21} color={color}  weight="medium" />;
+    case 'microphone':
+      return (
+        <SymbolView
+          name={{ ios: 'mic', android: 'mic', web: 'mic' }}
+          size={21}
+          tintColor={color}
+          weight="medium"
+          resizeMode="scaleAspectFit"
+        />
+      );
     case 'biometrics':
-      return <ScanFace size={21} color={color} strokeWidth={2.1} />;
+      return <AppSymbol name="faceid" size={21} color={color}  weight="medium" />;
     case 'notifications':
-      return <Bell size={21} color={color} strokeWidth={2.1} />;
+      return <AppSymbol name="bell" size={21} color={color}  weight="medium" />;
     case 'media':
-      return <ImageIcon size={21} color={color} strokeWidth={2.1} />;
+      return <AppSymbol name="photo" size={21} color={color}  weight="medium" />;
   }
 }
 
@@ -131,12 +138,12 @@ function GradientShieldBadge() {
           <RadialGradient id="shieldHaloBlue" cx="44%" cy="44%" r="44%">
             <Stop offset="0%" stopColor="#0D6EFD" stopOpacity={0.2} />
             <Stop offset="55%" stopColor="#7C3AED" stopOpacity={0.07} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
           </RadialGradient>
           <RadialGradient id="shieldHaloOrange" cx="58%" cy="58%" r="42%">
             <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.2} />
             <Stop offset="58%" stopColor="#FB923C" stopOpacity={0.06} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Circle cx={56} cy={56} r={52} fill="url(#shieldHaloBlue)" />
@@ -185,6 +192,7 @@ function PermissionRowCard({
   onAllow: (id: PermissionId) => void;
   onOpenSettings: (item: PermissionDefinition) => void;
 }) {
+  const theme = useAppTheme();
   const palette = PERMISSION_STYLES[item.id];
   const isGranted = state.status === 'granted';
   const isBlocked = state.status === 'blocked';
@@ -195,26 +203,38 @@ function PermissionRowCard({
       testID={`permission-card-${item.id}`}
       style={[
         styles.card,
-        Shadows.cardSm,
-        isGranted ? styles.cardGranted : styles.cardDefault,
+        {
+          backgroundColor: theme.bgSurface,
+          borderColor: isGranted ? theme.success : theme.border,
+        },
       ]}
     >
-      <View style={[styles.iconTile, { backgroundColor: palette.iconBg }]}>
+      <View
+        style={[
+          styles.iconTile,
+          { backgroundColor: theme.mode === 'dark' ? theme.bgSurfaceAlt : palette.iconBg },
+        ]}
+      >
         <PermissionIcon id={item.id} color={palette.iconColor} />
       </View>
 
       <View style={styles.cardCopy}>
         <View style={styles.cardTitleRow}>
-          <AppText variant="cardTitle" color="#0F172A" style={styles.cardTitle}>
+          <AppText variant="cardTitle" color={theme.textPrimary} style={styles.cardTitle}>
             {item.title}
           </AppText>
-          <View style={[styles.tierPill, { backgroundColor: palette.tagBg }]}>
-            <AppText variant="micro" color={palette.tagColor} style={styles.tierText}>
+          <View
+            style={[
+              styles.tierPill,
+              { backgroundColor: theme.mode === 'dark' ? theme.bgSurfaceAlt : palette.tagBg },
+            ]}
+          >
+            <AppText variant="micro" color={theme.mode === 'dark' ? theme.textSecondary : palette.tagColor} style={styles.tierText}>
               {item.tier}
             </AppText>
           </View>
         </View>
-        <AppText variant="caption" color="#64748B" style={styles.cardDesc} numberOfLines={2}>
+        <AppText variant="caption" color={theme.textSecondary} style={styles.cardDesc} numberOfLines={2}>
           {item.description}
         </AppText>
       </View>
@@ -231,7 +251,7 @@ function PermissionRowCard({
             style={styles.allowedPill}
           >
             <View style={styles.allowedCheckCircle}>
-              <Check size={10} color="#FFFFFF" strokeWidth={3.2} />
+              <AppSymbol name="checkmark" size={10} color={theme.textOnBrand}  weight="semibold" />
             </View>
             <AppText variant="captionSemiBold" color="#15803D" style={styles.allowedLabel}>
               Allowed
@@ -245,7 +265,7 @@ function PermissionRowCard({
             onPress={() => onOpenSettings(item)}
             style={({ pressed }) => [styles.settingsPill, pressed ? styles.pressed : undefined]}
           >
-            <Settings size={12} color="#B45309" strokeWidth={2.4} />
+            <AppSymbol name="gear" size={12} color="#B45309"  weight="semibold" />
             <AppText variant="captionSemiBold" color="#B45309" style={styles.settingsLabel}>
               Settings
             </AppText>
@@ -262,9 +282,13 @@ function PermissionRowCard({
             accessibilityRole="button"
             accessibilityLabel={`Allow ${item.title}`}
             onPress={() => onAllow(item.id)}
-            style={({ pressed }) => [styles.allowPill, pressed ? styles.pressed : undefined]}
+            style={({ pressed }) => [
+              styles.allowPill,
+              { backgroundColor: theme.bgInfoSoft, borderColor: theme.border },
+              pressed ? styles.pressed : undefined,
+            ]}
           >
-            <AppText variant="captionSemiBold" color="#0D6EFD" style={styles.allowLabel}>
+            <AppText variant="captionSemiBold" color={theme.accentInfo} style={styles.allowLabel}>
               Allow
             </AppText>
           </Pressable>
@@ -275,6 +299,7 @@ function PermissionRowCard({
 }
 
 export default function PermissionsScreen() {
+  const theme = useAppTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -508,8 +533,8 @@ export default function PermissionsScreen() {
       : 'Allow All & Continue';
 
   return (
-    <View style={styles.root}>
-      <StatusBar style="dark" />
+    <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>
+      <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
 
       {/* Ultra-soft editorial ambient radial tint matching 01 & 03 mockups */}
       <Svg
@@ -523,16 +548,16 @@ export default function PermissionsScreen() {
           <RadialGradient id="permGlowTopLeft" cx="12%" cy="14%" r="52%">
             <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.11} />
             <Stop offset="55%" stopColor="#7C3AED" stopOpacity={0.045} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
           </RadialGradient>
           <RadialGradient id="permGlowRight" cx="92%" cy="22%" r="48%">
             <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.095} />
             <Stop offset="60%" stopColor="#FB923C" stopOpacity={0.035} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
           </RadialGradient>
           <RadialGradient id="permGlowBottom" cx="84%" cy="94%" r="42%">
             <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.06} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Rect x={0} y={0} width={width} height={height} fill="url(#permGlowTopLeft)" />
@@ -557,18 +582,18 @@ export default function PermissionsScreen() {
             accessibilityLabel="Back to Onboarding"
             onPress={handleBack}
             hitSlop={10}
-            style={({ pressed }) => [styles.backCircle, pressed ? styles.pressed : undefined]}
+            style={({ pressed }) => [styles.backCircle, { backgroundColor: theme.bgSurface, borderColor: theme.border }, pressed ? styles.pressed : undefined]}
           >
-            <ArrowLeft size={18} color="#0F172A" strokeWidth={2.2} />
+            <AppSymbol name="arrow.left" size={18} color={theme.textPrimary} weight="semibold" />
           </Pressable>
 
           <View
             testID="permissions-ready-pill"
-            style={[styles.readyPill, allGranted ? styles.readyPillComplete : undefined]}
+            style={[styles.readyPill, { backgroundColor: allGranted ? theme.bgSuccessSoft : theme.bgInfoSoft, borderColor: theme.border }]}
           >
             <AppText
               variant="captionSemiBold"
-              color={allGranted ? '#15803D' : '#0D6EFD'}
+              color={allGranted ? theme.success : theme.accentInfo}
               style={styles.readyText}
             >
               {grantedCount} of {totalCount} Ready
@@ -587,7 +612,7 @@ export default function PermissionsScreen() {
             <GradientShieldBadge />
 
             <View style={styles.headlineWrap}>
-              <AppText variant="display" color="#0F172A" style={styles.headlineLine1}>
+              <AppText variant="display" color={theme.textPrimary} style={styles.headlineLine1}>
                 Workspace Access
               </AppText>
               <Svg width={250} height={36} viewBox="0 0 250 36">
@@ -619,7 +644,7 @@ export default function PermissionsScreen() {
               </Svg>
             </View>
 
-            <AppText variant="body" color="#475569" style={styles.subtitle}>
+            <AppText variant="body" color={theme.textSecondary} style={styles.subtitle}>
               Enable these permissions once for smooth geofence punch-in, selfie attendance, and
               instant HR alerts.
             </AppText>
@@ -628,7 +653,7 @@ export default function PermissionsScreen() {
             <View
               testID="permissions-progress-bar"
               onLayout={handleTrackLayout}
-              style={styles.progressTrack}
+              style={[styles.progressTrack, { backgroundColor: theme.bgSurfaceAlt }]}
             >
               <Animated.View style={[styles.progressFillWrap, progressFillStyle]}>
                 <Svg
@@ -666,7 +691,7 @@ export default function PermissionsScreen() {
 
           {feedback ? (
             <View testID="permissions-feedback-banner" style={styles.feedbackBanner}>
-              <Info size={14} color="#B45309" strokeWidth={2.2} />
+              <AppSymbol name="info.circle" size={14} color="#B45309"  weight="semibold" />
               <AppText variant="caption" color="#92400E" style={styles.feedbackText}>
                 {feedback}
               </AppText>
@@ -676,11 +701,11 @@ export default function PermissionsScreen() {
 
         {/* Bottom Dock */}
         <View style={styles.bottomDock}>
-          <View style={styles.divider} />
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
           <View style={styles.privacyRow}>
-            <Lock size={12} color="#64748B" strokeWidth={2.2} />
-            <AppText variant="caption" color="#64748B" style={styles.privacyText}>
+            <AppSymbol name="lock" size={12} color={theme.textSecondary} weight="semibold" />
+            <AppText variant="caption" color={theme.textSecondary} style={styles.privacyText}>
               Manage anytime in your device settings
             </AppText>
           </View>
@@ -694,11 +719,12 @@ export default function PermissionsScreen() {
               onPress={() => void proceedToLogin()}
               style={({ pressed }) => [
                 styles.skipPill,
+                { backgroundColor: theme.bgSurfaceAlt, borderColor: theme.border },
                 pressed ? styles.pressed : undefined,
                 requestingAll ? styles.disabledOpacity : undefined,
               ]}
             >
-              <AppText variant="bodySemiBold" color="#0F172A" style={styles.skipLabel}>
+              <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.skipLabel}>
                 Skip
               </AppText>
             </Pressable>
@@ -722,7 +748,6 @@ export default function PermissionsScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
   },
   container: {
     flex: 1,
@@ -740,7 +765,7 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: Radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.92)',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
@@ -750,7 +775,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: Radius.full,
     backgroundColor: '#EFF6FF',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#DBEAFE',
   },
   readyPillComplete: {
@@ -789,8 +814,9 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 16,
+    borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.96)',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
@@ -833,11 +859,12 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
     borderRadius: 18,
+    borderCurve: 'continuous',
     paddingHorizontal: 11,
     paddingVertical: 11,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },
   cardDefault: {
@@ -845,12 +872,13 @@ const styles = StyleSheet.create({
   },
   cardGranted: {
     borderColor: '#BBF7D0',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
   },
   iconTile: {
     width: 40,
     height: 40,
     borderRadius: 12,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -912,7 +940,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6.5,
     borderRadius: Radius.full,
     backgroundColor: '#ECFDF5',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#A7F3D0',
   },
   allowedCheckCircle: {
@@ -935,7 +963,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6.5,
     borderRadius: Radius.full,
     backgroundColor: '#FFFBEB',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#FDE68A',
   },
   settingsLabel: {
@@ -953,7 +981,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6.5,
     borderRadius: Radius.full,
     backgroundColor: '#F8FAFC',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#E2E8F0',
   },
   naLabel: {
@@ -964,9 +992,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     backgroundColor: '#FFFBEB',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#FDE68A',
     borderRadius: 12,
+    borderCurve: 'continuous',
     paddingHorizontal: 12,
     paddingVertical: 8,
   },

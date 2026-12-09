@@ -18,6 +18,7 @@ export const STORAGE_KEYS = {
   OFFLINE_PUNCH_QUEUE: 'mhrms_offline_punch_queue',
   DASHBOARD_CACHE: 'mhrms_dashboard_cache',
   MOBILE_BOOTSTRAP: 'mhrms_mobile_bootstrap',
+  API_ORIGIN_OVERRIDE: 'mhrms_api_origin_override',
 } as const;
 
 export async function setSecureItem(key: string, value: string): Promise<void> {
@@ -25,9 +26,15 @@ export async function setSecureItem(key: string, value: string): Promise<void> {
     await AsyncStorage.setItem(key, value);
     return;
   }
-  await SecureStore.setItemAsync(key, value, {
-    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-  });
+  try {
+    await SecureStore.setItemAsync(key, value, {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
+    await AsyncStorage.removeItem(key).catch(() => {});
+  } catch {
+    // Fallback to AsyncStorage when Android KeyStore fails or value exceeds 2048 bytes
+    await AsyncStorage.setItem(key, value);
+  }
 }
 
 export async function getSecureItem(key: string): Promise<string | null> {
@@ -35,7 +42,13 @@ export async function getSecureItem(key: string): Promise<string | null> {
     return AsyncStorage.getItem(key);
   }
   try {
-    return await SecureStore.getItemAsync(key);
+    const secureVal = await SecureStore.getItemAsync(key);
+    if (secureVal !== null) return secureVal;
+  } catch {
+    // fall through to AsyncStorage fallback
+  }
+  try {
+    return await AsyncStorage.getItem(key);
   } catch {
     return null;
   }
@@ -46,11 +59,10 @@ export async function deleteSecureItem(key: string): Promise<void> {
     await AsyncStorage.removeItem(key);
     return;
   }
-  try {
-    await SecureStore.deleteItemAsync(key);
-  } catch {
-    // ignore
-  }
+  await Promise.all([
+    SecureStore.deleteItemAsync(key).catch(() => {}),
+    AsyncStorage.removeItem(key).catch(() => {}),
+  ]);
 }
 
 export async function setJsonItem<T>(key: string, value: T): Promise<void> {

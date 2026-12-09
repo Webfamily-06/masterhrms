@@ -30,6 +30,7 @@ import {
 import Link from 'next/link';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function PurchaseOrdersPage() {
   const [search, setSearch] = useState('');
 
@@ -142,7 +143,7 @@ export default function PurchaseOrdersPage() {
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">No purchase orders found.</TableCell>
+                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No purchase orders found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filtered.map((p) => (

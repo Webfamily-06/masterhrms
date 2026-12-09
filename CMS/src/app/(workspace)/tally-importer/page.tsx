@@ -40,6 +40,7 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 type ImportRecord = {
   id: string;
   fileName: string;
@@ -395,9 +396,7 @@ function TallyImporterPage() {
                     <tbody>
                       {parsedRows.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                            No imported transaction rows available for preview. Please upload and map an XML file.
-                          </td>
+                          <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No imported transaction rows available for preview" description="Please upload and map an XML file." className="my-0 border-0 rounded-none bg-transparent" /></td>
                         </tr>
                       ) : (
                         parsedRows.slice(0, 15).map((r, i) => (
@@ -471,11 +470,7 @@ function TallyImporterPage() {
           {/* HISTORY TAB */}
           <TabsContent value="history" className="mt-4">
             {importHistory.length === 0 ? (
-              <div className="py-16 text-center text-muted-foreground space-y-2">
-                <History className="size-10 mx-auto opacity-20" />
-                <p className="font-bold text-foreground">No import history</p>
-                <p className="text-sm">Complete your first import using the wizard.</p>
-              </div>
+              <EmptyState compact title="No import history" description="Complete your first import using the wizard." />
             ) : (
               <div className="overflow-x-auto rounded-xl border">
                 <table className="w-full text-xs">

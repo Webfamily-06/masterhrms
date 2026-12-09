@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 interface EmployeeOption {
   id: string;
   firstName: string;
@@ -307,9 +308,7 @@ export default function HrReimbursementsLoansPage() {
                   </tr>
                 ) : filteredLoans.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-muted-foreground">
-                      No employee loans recorded yet.
-                    </td>
+                    <td colSpan={7} className="py-10 text-center text-muted-foreground"><EmptyState compact title="No employee loans recorded yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   filteredLoans.map((loan: any) => (
@@ -393,9 +392,7 @@ export default function HrReimbursementsLoansPage() {
                   </tr>
                 ) : filteredClaims.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-muted-foreground">
-                      No payroll reimbursements queued yet.
-                    </td>
+                    <td colSpan={6} className="py-10 text-center text-muted-foreground"><EmptyState compact title="No payroll reimbursements queued yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   filteredClaims.map((claim: any) => (

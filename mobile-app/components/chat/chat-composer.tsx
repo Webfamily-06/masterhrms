@@ -1,0 +1,553 @@
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import { useRouter } from 'expo-router';
+import { ChatEmojiPicker } from '@/components/chat/message-context-sheets';
+import {
+  useSpeechDictation,
+  VoiceRecorderBar,
+} from '@/components/chat/voice-note-controls';
+import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
+import { AppText } from '@/components/ui/app-text';
+import { UserAvatar } from '@/components/ui/user-avatar';
+import { useAppTheme } from '@/hooks/use-app-theme';
+import { chatApi } from '@/services/chat-api';
+import { Radius } from '@/theme/tokens';
+import type {
+  ChatAttachment,
+  ChatGroupMember,
+  ChatMessage,
+  ChatVoiceNote,
+} from '@/types/chat';
+import { impactLight, notifyError } from '@/utils/haptics';
+
+const BLOCKED_EXTENSIONS = new Set([
+  'exe', 'bat', 'cmd', 'sh', 'bin', 'msi', 'apk', 'com', 'vbs', 'ps1', 'scr',
+  'pif', 'app', 'dmg', 'pkg', 'deb', 'rpm', 'env', 'json', 'js', 'mjs', 'cjs',
+  'jsx', 'ts', 'tsx', 'php', 'py', 'pyc', 'rb', 'go', 'java', 'class', 'jar',
+  'c', 'cpp', 'h', 'hpp', 'cs', 'sql', 'bash', 'zsh', 'lua', 'pl', 'asp',
+  'aspx', 'jsp', 'wasm', 'yaml', 'yml', 'pem', 'key', 'crt', 'cer', 'pfx',
+  'p12', 'svg', 'svgz', 'html', 'htm', 'xhtml', 'hta',
+]);
+
+const MAX_FILE_BYTES = 30 * 1024 * 1024;
+const MAX_FILES = 10;
+
+interface StagedFile {
+  uri: string;
+  name: string;
+  type: string;
+  size?: number;
+  file?: File | Blob;
+}
+
+function validateFile(file: StagedFile): string | null {
+  const lower = file.name.toLowerCase();
+  if (lower.startsWith('.env') || lower.endsWith('.env')) {
+    return `${file.name}: prohibited file type`;
+  }
+  const ext = lower.includes('.') ? lower.split('.').pop() || '' : '';
+  if (ext && BLOCKED_EXTENSIONS.has(ext)) {
+    return `${file.name}: .${ext} files are blocked by security policy`;
+  }
+  if (file.size && file.size > MAX_FILE_BYTES) {
+    return `${file.name}: exceeds 30 MB limit`;
+  }
+  return null;
+}
+
+export function ChatComposer({
+  threadId,
+  isGroup,
+  groupMembers,
+  draft,
+  onChangeDraft,
+  replyTo,
+  editingMsg,
+  onClearContext,
+  sending,
+  onSendMessage,
+  onSendVoiceNote,
+}: {
+  threadId: string;
+  isGroup: boolean;
+  groupMembers: ChatGroupMember[];
+  draft: string;
+  onChangeDraft: (text: string) => void;
+  replyTo: ChatMessage | null;
+  editingMsg: ChatMessage | null;
+  onClearContext: () => void;
+  sending: boolean;
+  onSendMessage: (payload: {
+    content: string;
+    attachments: ChatAttachment[];
+    mentions: string[];
+  }) => void;
+  onSendVoiceNote: (voiceNote: ChatVoiceNote) => void;
+}) {
+  const theme = useAppTheme();
+  const router = useRouter();
+  const [staged, setStaged] = useState<StagedFile[]>([]);
+  const [mentions, setMentions] = useState<string[]>([]);
+  const [recording, setRecording] = useState(false);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+
+  const dictation = useSpeechDictation((transcript) => {
+    onChangeDraft(draft ? `${draft} ${transcript}` : transcript);
+  });
+
+  // Detect active @mention token at end of draft
+  const mentionQuery = useMemo(() => {
+    if (!isGroup || groupMembers.length === 0) return null;
+    const match = draft.match(/(?:^|\s)@([a-zA-Z0-9._-]{0,24})$/);
+    return match ? match[1].toLowerCase() : null;
+  }, [draft, groupMembers.length, isGroup]);
+
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    return groupMembers
+      .filter((m) => m.name.toLowerCase().includes(mentionQuery))
+      .slice(0, 6);
+  }, [groupMembers, mentionQuery]);
+
+  const addStagedFiles = (incoming: StagedFile[]) => {
+    setPolicyError(null);
+    const valid: StagedFile[] = [];
+    for (const f of incoming) {
+      const err = validateFile(f);
+      if (err) {
+        setPolicyError(err);
+        void notifyError();
+        continue;
+      }
+      valid.push(f);
+    }
+    setStaged((prev) => {
+      const merged = [...prev, ...valid];
+      if (merged.length > MAX_FILES) {
+        setPolicyError(`Maximum ${MAX_FILES} attachments per message.`);
+        return merged.slice(0, MAX_FILES);
+      }
+      return merged;
+    });
+  };
+
+  const pickCamera = async () => {
+    setAttachOpen(false);
+    const res = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images', 'videos'],
+      quality: 0.85,
+    });
+    if (res.canceled) return;
+    addStagedFiles(
+      res.assets.map((a, i) => ({
+        uri: a.uri,
+        name: a.fileName || `capture-${Date.now()}-${i}.${a.type === 'video' ? 'mp4' : 'jpg'}`,
+        type: a.mimeType || (a.type === 'video' ? 'video/mp4' : 'image/jpeg'),
+        size: a.fileSize,
+        file: (a as unknown as { file?: File }).file,
+      }))
+    );
+  };
+
+  const pickGallery = async () => {
+    setAttachOpen(false);
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images', 'videos'],
+      allowsMultipleSelection: true,
+      selectionLimit: Math.max(1, MAX_FILES - staged.length),
+      quality: 0.85,
+    });
+    if (res.canceled) return;
+    addStagedFiles(
+      res.assets.map((a, i) => ({
+        uri: a.uri,
+        name: a.fileName || `media-${Date.now()}-${i}.${a.type === 'video' ? 'mp4' : 'jpg'}`,
+        type: a.mimeType || (a.type === 'video' ? 'video/mp4' : 'image/jpeg'),
+        size: a.fileSize,
+        file: (a as unknown as { file?: File }).file,
+      }))
+    );
+  };
+
+  const pickDocument = async () => {
+    setAttachOpen(false);
+    const res = await DocumentPicker.getDocumentAsync({
+      multiple: true,
+      copyToCacheDirectory: true,
+    });
+    if (res.canceled) return;
+    addStagedFiles(
+      res.assets.map((a) => ({
+        uri: a.uri,
+        name: a.name || `document-${Date.now()}`,
+        type: a.mimeType || 'application/octet-stream',
+        size: a.size,
+        file: (a as unknown as { file?: File }).file,
+      }))
+    );
+  };
+
+  const handleSubmit = async () => {
+    const text = draft.trim();
+    if (!text && staged.length === 0) return;
+    if (uploading || sending) return;
+
+    setPolicyError(null);
+    let uploaded: ChatAttachment[] = [];
+    if (staged.length > 0) {
+      setUploading(true);
+      try {
+        uploaded = await chatApi.uploadAttachments(staged, threadId);
+      } catch (e) {
+        void notifyError();
+        setPolicyError(e instanceof Error ? e.message : 'Attachment upload failed.');
+        setUploading(false);
+        return;
+      } finally {
+        setUploading(false);
+      }
+    }
+
+    const sendMentions = [...mentions];
+    setStaged([]);
+    setMentions([]);
+    onSendMessage({ content: text, attachments: uploaded, mentions: sendMentions });
+  };
+
+  const insertMention = (member: ChatGroupMember) => {
+    const next = draft.replace(/(?:^|\s)@([a-zA-Z0-9._-]{0,24})$/, (m) => {
+      const prefix = m.startsWith(' ') ? ' ' : '';
+      return `${prefix}@${member.name} `;
+    });
+    onChangeDraft(next);
+    setMentions((prev) => (prev.includes(member.userId) ? prev : [...prev, member.userId]));
+  };
+
+  const hasSendable = draft.trim().length > 0 || staged.length > 0;
+
+  const attachMenu: Array<{ label: string; icon: AppSymbolName; onPress: () => void }> = [
+    { label: 'Camera', icon: 'camera.fill', onPress: () => void pickCamera() },
+    { label: 'Photos', icon: 'photo', onPress: () => void pickGallery() },
+    { label: 'File', icon: 'doc', onPress: () => void pickDocument() },
+    {
+      label: 'Location',
+      icon: 'mappin.and.ellipse',
+      onPress: () => {
+        setAttachOpen(false);
+        router.push({ pathname: '/chat/location-picker' as never, params: { threadId } });
+      },
+    },
+    {
+      label: 'Poll',
+      icon: 'chart.bar.fill',
+      onPress: () => {
+        setAttachOpen(false);
+        router.push({ pathname: '/chat/power-tools' as never, params: { tool: 'poll', threadId } });
+      },
+    },
+    {
+      label: 'Schedule',
+      icon: 'calendar.badge.clock',
+      onPress: () => {
+        setAttachOpen(false);
+        router.push({ pathname: '/chat/power-tools' as never, params: { tool: 'schedule', threadId } });
+      },
+    },
+  ];
+
+  return (
+    <View style={[styles.wrap, { backgroundColor: theme.bgSurface, borderTopColor: theme.border }]}>
+      {/* @Mention Autocomplete Popover WITH Real Employee Avatars */}
+      {mentionCandidates.length > 0 ? (
+        <View style={[styles.mentionBox, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+          {mentionCandidates.map((m) => (
+            <Pressable
+              key={m.userId}
+              onPress={() => insertMention(m)}
+              style={({ pressed }) => [
+                styles.mentionRow,
+                { backgroundColor: pressed ? theme.bgSurfaceAlt : 'transparent' },
+              ]}
+            >
+              <UserAvatar name={m.name} avatarUrl={m.avatarUrl} size={28} online={m.isOnline} />
+              <AppText variant="captionSemiBold" style={styles.flex} numberOfLines={1}>
+                {m.name}
+              </AppText>
+              <AppText variant="micro" color={theme.textMuted}>
+                {m.role}
+              </AppText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {/* Attachment Quick Grid Drawer */}
+      {attachOpen ? (
+        <View style={[styles.attachGrid, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+          {attachMenu.map((item) => (
+            <Pressable
+              key={item.label}
+              onPress={item.onPress}
+              style={[styles.attachTile, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+            >
+              <AppSymbol name={item.icon} size={20} color={theme.brandPrimary} />
+              <AppText variant="micro" color={theme.textSecondary}>
+                {item.label}
+              </AppText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {/* Policy / Upload Error */}
+      {policyError ? (
+        <AppText variant="micro" color={theme.danger}>
+          {policyError}
+        </AppText>
+      ) : null}
+
+      {/* Reply / Edit Context Banner WITH Avatar */}
+      {replyTo || editingMsg ? (
+        <View style={[styles.replyStrip, { backgroundColor: theme.bgCanvas, borderLeftColor: theme.brandPrimary }]}>
+          {replyTo ? (
+            <UserAvatar name={replyTo.senderName || 'Colleague'} avatarUrl={replyTo.senderAvatar} size={24} />
+          ) : null}
+          <View style={styles.flex}>
+            <AppText variant="micro" color={theme.brandPrimary}>
+              {editingMsg ? 'Editing message' : `Replying to ${replyTo?.senderName || 'Colleague'}`}
+            </AppText>
+            <AppText variant="micro" color={theme.textMuted} numberOfLines={1}>
+              {(editingMsg || replyTo)?.content || 'Attachment'}
+            </AppText>
+          </View>
+          <Pressable onPress={onClearContext}>
+            <AppSymbol name="xmark.circle.fill" size={18} color={theme.textMuted} />
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Staged Attachment Preview Strip */}
+      {staged.length > 0 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stagedStrip}>
+          {staged.map((f, idx) => {
+            const isImg = f.type.startsWith('image/');
+            return (
+              <View key={`${f.uri}-${idx}`} style={[styles.stagedCard, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+                {isImg ? (
+                  <Image source={{ uri: f.uri }} style={styles.stagedThumb} contentFit="cover" />
+                ) : (
+                  <View style={styles.stagedDoc}>
+                    <AppSymbol name="doc" size={20} color={theme.brandPrimary} />
+                    <AppText variant="micro" numberOfLines={1}>{f.name}</AppText>
+                  </View>
+                )}
+                <Pressable
+                  onPress={() => setStaged((prev) => prev.filter((_, i) => i !== idx))}
+                  style={[styles.removeBadge, { backgroundColor: theme.danger }]}
+                >
+                  <AppSymbol name="xmark" size={10} color={theme.textOnBrand} />
+                </Pressable>
+              </View>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
+      {/* Voice Recorder OR Standard Composer Row */}
+      {recording ? (
+        <VoiceRecorderBar
+          threadId={threadId}
+          onCancel={() => setRecording(false)}
+          onSendVoiceNote={(vn) => {
+            setRecording(false);
+            onSendVoiceNote(vn);
+          }}
+        />
+      ) : (
+        <View style={styles.row}>
+          <Pressable
+            accessibilityLabel="Attach media, file, location, or poll"
+            onPress={() => {
+              void impactLight();
+              setAttachOpen((v) => !v);
+            }}
+            style={[styles.iconBtn, { backgroundColor: attachOpen ? theme.bgBrandSoft : theme.bgCanvas }]}
+          >
+            <AppSymbol name={attachOpen ? 'xmark' : 'plus'} size={18} color={theme.brandPrimary} />
+          </Pressable>
+
+          <View style={[styles.inputBox, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+            <Pressable
+              onPress={() => {
+                setAttachOpen(false);
+                setEmojiOpen((v) => !v);
+              }}
+              accessibilityLabel="Open emoji picker"
+            >
+              <AppSymbol
+                name="face"
+                size={19}
+                color={emojiOpen ? theme.brandPrimary : theme.textMuted}
+              />
+            </Pressable>
+            <TextInput
+              value={draft}
+              onChangeText={onChangeDraft}
+              placeholder={uploading ? 'Uploading attachments...' : 'Message...'}
+              placeholderTextColor={theme.textMuted}
+              multiline
+              style={[styles.input, { color: theme.textPrimary }]}
+            />
+            {dictation.isAvailable ? (
+              <Pressable
+                onPress={() => void dictation.toggle()}
+                accessibilityLabel="Speech to text dictation"
+              >
+                <AppSymbol
+                  name="waveform"
+                  size={18}
+                  color={dictation.isListening ? theme.danger : theme.textMuted}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+
+          {hasSendable ? (
+            <Pressable
+              accessibilityLabel="Send message"
+              onPress={() => void handleSubmit()}
+              disabled={uploading || sending}
+              style={[
+                styles.sendBtn,
+                { backgroundColor: theme.brandPrimary, opacity: uploading || sending ? 0.6 : 1 },
+              ]}
+            >
+              <AppSymbol name="paperplane.fill" size={17} color={theme.textOnBrand} />
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityLabel="Record voice note"
+              onPress={() => {
+                void impactLight();
+                setAttachOpen(false);
+                setRecording(true);
+              }}
+              style={[styles.sendBtn, { backgroundColor: theme.brandPrimary }]}
+            >
+              <AppSymbol name="mic.fill" size={18} color={theme.textOnBrand} />
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      <ChatEmojiPicker
+        visible={emojiOpen}
+        inline
+        onClose={() => setEmojiOpen(false)}
+        onSelect={(em) => onChangeDraft(`${draft}${em}`)}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  wrap: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  mentionBox: {
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  mentionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  attachGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    padding: 8,
+    borderRadius: Radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  attachTile: {
+    width: '31%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 10,
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  replyStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 8,
+    borderRadius: Radius.md,
+    borderLeftWidth: 3,
+  },
+  stagedStrip: { gap: 8, paddingVertical: 2 },
+  stagedCard: {
+    width: 66,
+    height: 66,
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  stagedThumb: { width: '100%', height: '100%' },
+  stagedDoc: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 4, gap: 3 },
+  removeBadge: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  row: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inputBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 42,
+    maxHeight: 112,
+    borderRadius: Radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  input: { flex: 1, fontSize: 14, maxHeight: 96, paddingVertical: 4 },
+  sendBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

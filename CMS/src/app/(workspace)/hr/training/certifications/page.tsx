@@ -37,6 +37,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function getInitials(first?: string, last?: string) {
   return `${first?.[0] ?? ""}${last?.[0] ?? ""}`.toUpperCase() || "CT";
@@ -399,9 +400,7 @@ export default function HrCertificationsPage() {
                 </TableRow>
               ) : filteredCerts.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="text-center py-12 text-xs text-muted-foreground italic">
-                    No certification credentials found matching your criteria.
-                  </TableCell>
+                  <TableCell colSpan={9} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No certification credentials found matching your criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filteredCerts.map((c: any) => {

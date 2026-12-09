@@ -4,6 +4,7 @@ import React, { useState, useMemo } from "react";
 import { PreviewCard } from "@/components/ui/preview-card";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 interface EmployeeRecord {
   id: string;
   name: string;
@@ -172,9 +173,7 @@ export default function DataTablesPage() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={6} className="p-6 text-center text-xs text-muted-foreground">
-                      No matching records found.
-                    </td>
+                    <td colSpan={6} className="p-6 text-center text-xs text-muted-foreground"><EmptyState compact title="No matching records found." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 )}
               </tbody>

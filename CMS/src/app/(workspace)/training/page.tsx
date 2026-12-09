@@ -75,6 +75,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -1525,9 +1526,7 @@ function TrainingPage() {
                 <TableBody>
                   {enrollments.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center text-muted-foreground py-12 text-xs italic">
-                        No enrollments found. Enroll staff from the Courses tab.
-                      </TableCell>
+                      <TableCell colSpan={6} className="text-center text-muted-foreground py-12 text-xs italic"><EmptyState compact title="No enrollments found" description="Enroll staff from the Courses tab." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     enrollments.map((enr: any) => {
@@ -1700,9 +1699,7 @@ function TrainingPage() {
                     </TableRow>
                   ) : lmsCourses.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center text-muted-foreground py-10 text-xs">
-                        No LMS courses published yet. Click Publish Course to create your first self-paced course.
-                      </TableCell>
+                      <TableCell colSpan={5} className="text-center text-muted-foreground py-10 text-xs"><EmptyState compact title="No LMS courses published yet" description="Click Publish Course to create your first self-paced course." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     lmsCourses.map((course: any) => (
@@ -1820,9 +1817,7 @@ function TrainingPage() {
                 <TableBody>
                   {certifiedEnrollments.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center text-muted-foreground py-8 text-xs">
-                        No certificates issued yet. Complete an assessment to generate a verifiable MH-CERT credential.
-                      </TableCell>
+                      <TableCell colSpan={5} className="text-center text-muted-foreground py-8 text-xs"><EmptyState compact title="No certificates issued yet" description="Complete an assessment to generate a verifiable MH-CERT credential." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     certifiedEnrollments.map((enr: any) => (

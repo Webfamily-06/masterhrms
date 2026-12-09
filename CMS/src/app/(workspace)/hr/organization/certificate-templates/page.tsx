@@ -23,6 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const CATEGORIES = [
   "All",
   "Employee Appreciation",
@@ -239,13 +240,7 @@ export default function CertificateTemplatesPage() {
           Loading certificate templates library...
         </div>
       ) : templates.length === 0 ? (
-        <div className="border border-dashed rounded-xl p-16 text-center space-y-3 bg-muted/20">
-          <Award className="h-12 w-12 text-muted-foreground mx-auto" />
-          <h3 className="font-semibold text-lg">No certificate templates found</h3>
-          <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            Try adjusting your search query or category filters to explore the library.
-          </p>
-        </div>
+        <EmptyState compact title="No certificate templates found" description="Try adjusting your search query or category filters to explore the library." />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6">
           {templates.map((tpl: any) => {

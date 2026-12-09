@@ -69,6 +69,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -517,13 +518,7 @@ function ContactsPage() {
               Loading enterprise contacts...
             </div>
           ) : filteredContacts.length === 0 ? (
-            <div className="h-48 flex flex-col items-center justify-center gap-2 text-center p-6">
-              <User className="w-8 h-8 text-muted-foreground/40" />
-              <p className="text-sm font-medium text-foreground">No contacts found</p>
-              <p className="text-xs text-muted-foreground">
-                No CRM contacts match your current search or status filters.
-              </p>
-            </div>
+            <EmptyState compact title="No contacts found" description="No CRM contacts match your current search or status filters." />
           ) : viewMode === "table" ? (
             /* TABLE VIEW matching ui-2/contacts.html */
             <div className="overflow-x-auto">

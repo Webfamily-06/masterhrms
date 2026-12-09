@@ -60,6 +60,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -293,9 +294,7 @@ function OvertimePage() {
                 </TableRow>
               ) : records.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={10} className="h-32 text-center text-muted-foreground">
-                    No overtime requests found.
-                  </TableCell>
+                  <TableCell colSpan={10} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No overtime requests found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 records.map((r: any) => {

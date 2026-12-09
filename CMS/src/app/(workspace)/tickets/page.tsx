@@ -22,6 +22,7 @@ import {
 import Link from 'next/link';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function TicketsPage() {
   const { data: ticketsData, isLoading } = useQuery<any>({
     queryKey: ['helpdesk-tickets-list'],
@@ -66,7 +67,7 @@ export default function TicketsPage() {
                 </TableRow>
               ) : tickets.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No support tickets opened.</TableCell>
+                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No support tickets opened." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 tickets.map((t: any) => (

@@ -84,6 +84,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const PIPELINE_STAGES = [
   { key: "applied", label: "Applied", color: "border-blue-500/30 bg-blue-500/5 text-blue-600", dot: "bg-blue-500" },
   { key: "screening", label: "Screening", color: "border-amber-500/30 bg-amber-500/5 text-amber-600", dot: "bg-amber-500" },
@@ -763,9 +764,7 @@ function RecruitmentHub() {
                     </TableRow>
                   ) : filteredCandidates.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} className="text-center text-muted-foreground py-10 text-xs italic">
-                        No candidates match filter.
-                      </TableCell>
+                      <TableCell colSpan={8} className="text-center text-muted-foreground py-10 text-xs italic"><EmptyState compact title="No candidates match filter." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     filteredCandidates.map((c: any) => (
@@ -1009,9 +1008,7 @@ function RecruitmentHub() {
                   <TableBody className="text-xs">
                     {jobs.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={5} className="text-center py-8 text-muted-foreground italic">
-                          No active job postings to analyze. Create a job opening to generate hiring forecasts.
-                        </TableCell>
+                        <TableCell colSpan={5} className="text-center py-8 text-muted-foreground italic"><EmptyState compact title="No active job postings to analyze" description="Create a job opening to generate hiring forecasts." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                       </TableRow>
                     ) : (
                       jobs.map((j: any) => {

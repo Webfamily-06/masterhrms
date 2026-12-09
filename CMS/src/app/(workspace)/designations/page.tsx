@@ -52,6 +52,7 @@ import {
   AlertTriangle,
   Loader2,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -447,9 +448,7 @@ function DesignationsPage() {
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground">
-                    No designations found matching your criteria.
-                  </TableCell>
+                  <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground"><EmptyState compact title="No designations found matching your criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filtered.map((desig) => {

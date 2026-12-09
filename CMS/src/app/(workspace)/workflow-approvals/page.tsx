@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function WorkflowApprovalsPage() {
   const { data: logs = [], isLoading } = useQuery<any[]>({
     queryKey: ['workflow-approvals-list'],
@@ -59,7 +60,7 @@ export default function WorkflowApprovalsPage() {
                 </TableRow>
               ) : logs.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No pending approvals requiring sign-off.</TableCell>
+                  <TableCell colSpan={5} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No pending approvals requiring sign-off." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 logs.map((l) => (

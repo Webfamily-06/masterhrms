@@ -1,17 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Stack } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { CheckCircle2, Circle, Plus } from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
-import { ScreenHeader } from '@/components/ui/screen-header';
+import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
+import { notifyError, notifySuccess } from '@/utils/haptics';
 
 interface TaskItem {
   id: string;
@@ -77,11 +79,13 @@ export default function TasksAppScreen() {
   const createMutation = useMutation({
     mutationFn: (title: string) => hrmsApi.createTask({ title, priority: 'MEDIUM' }),
     onSuccess: async () => {
+      notifySuccess();
       setNewTitle('');
       setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['app-tasks'] });
     },
     onError: (err: unknown) => {
+      notifyError();
       setActionError(err instanceof Error ? err.message : 'Unable to create task.');
     },
   });
@@ -90,6 +94,7 @@ export default function TasksAppScreen() {
     mutationFn: ({ id, completed }: { id: string; completed: boolean }) =>
       hrmsApi.toggleTask(id, completed),
     onSuccess: async () => {
+      notifySuccess();
       setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['app-tasks'] });
     },
@@ -105,14 +110,13 @@ export default function TasksAppScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <ScreenHeader
-        title="Tasks & Projects"
-        subtitle="Workspace Tasks · Live Sync"
-        rightSlot={<AppBadge label={`${openCount} Open`} tone="violet" />}
-      />
+    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen options={{ title: 'Tasks & Projects' }} />
 
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <KeyboardAwareScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.scroll}
+      >
         <View style={[styles.segment, { backgroundColor: theme.bgSurfaceAlt }]}>
           {[
             ['list', 'All Tasks'],
@@ -140,6 +144,9 @@ export default function TasksAppScreen() {
             onChangeText={setNewTitle}
             placeholder="Add new task..."
             placeholderTextColor={theme.textMuted}
+            autoCapitalize="sentences"
+            returnKeyType="done"
+            onSubmitEditing={handleAdd}
             style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
           />
           <AppButton
@@ -147,7 +154,7 @@ export default function TasksAppScreen() {
             variant="primary"
             loading={createMutation.isPending}
             onPress={handleAdd}
-            icon={<Plus size={16} color="#FFFFFF" />}
+            icon={<AppSymbol name="plus" size={16} color={theme.textOnBrand}  weight="medium" />}
             style={styles.addBtn}
           />
         </AppCard>
@@ -171,49 +178,51 @@ export default function TasksAppScreen() {
             message="Create a task above to track your daily deliverables."
           />
         ) : (
-          visibleTasks.map((t) => (
-            <AppCard key={t.id} padding={14} style={styles.taskCard}>
-              <View style={styles.rowBetween}>
-                <AppBadge label={t.project} tone="info" />
-                <AppBadge
-                  label={t.completed ? 'COMPLETED' : t.priority}
-                  tone={t.completed ? 'success' : 'warning'}
-                />
-              </View>
-              <Pressable
-                onPress={() => toggleMutation.mutate({ id: t.id, completed: !t.completed })}
-                style={styles.taskTitleRow}
-              >
-                {t.completed ? (
-                  <CheckCircle2 size={20} color={theme.success} />
-                ) : (
-                  <Circle size={20} color={theme.textMuted} />
-                )}
-                <AppText variant="cardTitle" style={styles.flex}>
-                  {t.title}
-                </AppText>
-              </Pressable>
-              <View style={styles.progRow}>
-                <View style={[styles.track, { backgroundColor: theme.bgSurfaceAlt }]}>
-                  <View
-                    style={[
-                      styles.fill,
-                      {
-                        width: `${t.progress}%`,
-                        backgroundColor: t.completed ? theme.success : theme.accentViolet,
-                      },
-                    ]}
+          <GroupedSection title="Tasks">
+            {visibleTasks.map((t) => (
+              <GroupedRow key={t.id}>
+                <View style={styles.rowBetween}>
+                  <AppBadge label={t.project} tone="info" />
+                  <AppBadge
+                    label={t.completed ? 'COMPLETED' : t.priority}
+                    tone={t.completed ? 'success' : 'warning'}
                   />
                 </View>
-                <AppText variant="micro" color={theme.textSecondary} tabular>
-                  {t.progress}%
-                </AppText>
-              </View>
-            </AppCard>
-          ))
+                <Pressable
+                  onPress={() => toggleMutation.mutate({ id: t.id, completed: !t.completed })}
+                  style={styles.taskTitleRow}
+                >
+                  {t.completed ? (
+                    <AppSymbol name="checkmark.circle" size={20} color={theme.success} weight="medium" filled />
+                  ) : (
+                    <AppSymbol name="circle" size={20} color={theme.textMuted} weight="medium" />
+                  )}
+                  <AppText variant="cardTitle" style={styles.flex}>
+                    {t.title}
+                  </AppText>
+                </Pressable>
+                <View style={styles.progRow}>
+                  <View style={[styles.track, { backgroundColor: theme.bgSurfaceAlt }]}>
+                    <View
+                      style={[
+                        styles.fill,
+                        {
+                          width: `${t.progress}%`,
+                          backgroundColor: t.completed ? theme.success : theme.accentViolet,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <AppText variant="micro" color={theme.textSecondary} tabular>
+                    {t.progress}%
+                  </AppText>
+                </View>
+              </GroupedRow>
+            ))}
+          </GroupedSection>
         )}
-      </ScrollView>
-    </SafeAreaView>
+      </KeyboardAwareScrollView>
+    </View>
   );
 }
 
@@ -221,14 +230,15 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
   scroll: { padding: 16, gap: 14 },
-  segment: { flexDirection: 'row', padding: 4, borderRadius: Radius.md, gap: 4 },
-  segBtn: { flex: 1, minHeight: 40, justifyContent: 'center', borderRadius: Radius.sm + 2, alignItems: 'center' },
+  segment: { flexDirection: 'row', padding: 4, borderRadius: Radius.md, borderCurve: 'continuous', gap: 4 },
+  segBtn: { flex: 1, minHeight: 40, justifyContent: 'center', borderRadius: Radius.sm + 2, borderCurve: 'continuous', alignItems: 'center' },
   quickAdd: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   input: {
     flex: 1,
     height: 46,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 14,
   },

@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { format, differenceInCalendarDays } from "date-fns";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function HrWorkFromHomePage() {
   const qc = useQueryClient();
@@ -305,9 +306,7 @@ export default function HrWorkFromHomePage() {
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-12 text-xs text-muted-foreground italic">
-                    No work from home applications found matching your criteria.
-                  </TableCell>
+                  <TableCell colSpan={8} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No work from home applications found matching your criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 filtered.map((record: any) => {

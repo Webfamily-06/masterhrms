@@ -71,6 +71,7 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 function OkrPerformancePage() {
   const queryClient = useQueryClient();
   const { isEntitled, isTrial, trialDaysLeft, startTrial, isStartingTrial, subscribe, isSubscribing } =
@@ -866,10 +867,7 @@ function OkrPerformancePage() {
                 ))}
               </div>
             ) : (
-              <div className="py-8 text-center space-y-2">
-                <GitFork className="size-8 text-muted-foreground/40 mx-auto" />
-                <p className="text-xs text-muted-foreground">No hierarchical OKR branches created yet.</p>
-              </div>
+              <EmptyState compact title="No hierarchical OKR branches created yet." description="" />
             )}
           </Card>
         </TabsContent>
@@ -945,10 +943,7 @@ function OkrPerformancePage() {
                 </table>
               </div>
             ) : (
-              <div className="py-8 text-center space-y-2">
-                <Sliders className="size-8 text-muted-foreground/40 mx-auto" />
-                <p className="text-xs text-muted-foreground">No check-in logs submitted yet.</p>
-              </div>
+              <EmptyState compact title="No check-in logs submitted yet." description="" />
             )}
           </Card>
         </TabsContent>

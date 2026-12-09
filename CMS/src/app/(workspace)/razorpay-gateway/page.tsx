@@ -75,6 +75,7 @@ import {
   Webhook,
   XCircle,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 type PaymentGatewayRegion =
   | "india"
@@ -1348,11 +1349,7 @@ function RazorpayGatewayPage() {
               </div>
 
               {transactions.length === 0 ? (
-                <div className="py-12 text-center text-muted-foreground space-y-2">
-                  <CreditCard className="size-9 mx-auto opacity-25" />
-                  <p className="font-semibold text-foreground text-sm">No direct Razorpay transactions yet</p>
-                  <p className="text-xs">Run a sandbox test payment above to verify GL posting.</p>
-                </div>
+                <EmptyState compact title="No direct Razorpay transactions yet" description="Run a sandbox test payment above to verify GL posting." />
               ) : (
                 <div
                   tabIndex={0}

@@ -366,8 +366,10 @@ export class ChatPreferencesService {
     threadId?: string | null;
     callerId?: string | null;
     callerName?: string | null;
+    callerAvatar?: string | null;
     receiverId?: string | null;
     targetName?: string | null;
+    targetAvatar?: string | null;
     callType?: string;
     status: "completed" | "missed" | "rejected" | "cancelled" | string;
     durationSeconds?: number;
@@ -411,8 +413,33 @@ export class ChatPreferencesService {
         summaryLabel = "Missed Call";
       }
 
+      const profileLookupIds = [callerId, receiverId].filter(
+        (id): id is string => Boolean(id && id !== "system")
+      );
+      const profileMap = new Map<string, { fullName: string | null; avatarUrl: string | null }>();
+      if (profileLookupIds.length > 0 && db.profile?.findMany) {
+        try {
+          const profiles = await db.profile.findMany({
+            where: { tenantId, userId: { in: Array.from(new Set(profileLookupIds)) } },
+            select: { userId: true, fullName: true, avatarUrl: true },
+          });
+          for (const p of profiles) {
+            profileMap.set(p.userId, { fullName: p.fullName || null, avatarUrl: p.avatarUrl || null });
+          }
+        } catch {
+          // Ignore profile lookup errors
+        }
+      }
+
+      const callerProfile = callerId ? profileMap.get(callerId) : undefined;
+      const targetProfile = receiverId ? profileMap.get(receiverId) : undefined;
+      const resolvedCallerName = params.callerName || callerProfile?.fullName || "Colleague";
+      const resolvedCallerAvatar = params.callerAvatar ?? callerProfile?.avatarUrl ?? null;
+      const resolvedTargetName = params.targetName || targetProfile?.fullName || null;
+      const resolvedTargetAvatar = params.targetAvatar ?? targetProfile?.avatarUrl ?? null;
+
       const senderId = callerId || "system";
-      const senderName = params.callerName || "Colleague";
+      const senderName = resolvedCallerName;
 
       const msg = await db.chatMessage.create({
         data: {
@@ -420,6 +447,7 @@ export class ChatPreferencesService {
           threadId: resolvedThreadId,
           senderId,
           senderName,
+          senderAvatar: resolvedCallerAvatar,
           content: summaryLabel,
           isSystemEvent: true,
           eventType: "call_event",
@@ -429,9 +457,13 @@ export class ChatPreferencesService {
             status: normalizedStatus,
             durationSeconds,
             callerId: callerId || null,
-            callerName: params.callerName || null,
+            callerName: resolvedCallerName,
+            callerAvatar: resolvedCallerAvatar,
+            callerAvatarUrl: resolvedCallerAvatar,
             receiverId: receiverId || null,
-            targetName: params.targetName || null,
+            targetName: resolvedTargetName,
+            targetAvatar: resolvedTargetAvatar,
+            targetAvatarUrl: resolvedTargetAvatar,
             label: summaryLabel,
             timestamp: new Date().toISOString(),
           },

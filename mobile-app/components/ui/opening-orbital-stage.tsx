@@ -22,6 +22,7 @@ import Svg, {
   Stop,
 } from 'react-native-svg';
 import { BrandLogo } from '@/components/ui/brand-logo';
+import { useAppTheme } from '@/hooks/use-app-theme';
 import { Motion } from '@/theme/tokens';
 
 interface OrbitNodeSpec {
@@ -121,7 +122,7 @@ function ColorfulCalendarIcon() {
           <Stop offset="100%" stopColor="#7C3AED" />
         </LinearGradient>
       </Defs>
-      <Rect x={8} y={13} width={52} height={47} rx={14} fill="#FFFFFF" stroke="#E2E8F0" strokeWidth={1.5} />
+      <Rect x={8} y={13} width={52} height={47} rx={14} fill="#F8FAFC" stroke="#E2E8F0" strokeWidth={1.5} />
       <Path
         d="M8 26 C8 18.8 13.8 13 21 13 L47 13 C54.2 13 60 18.8 60 26 L60 28 L8 28 Z"
         fill="url(#calRainbow)"
@@ -149,7 +150,7 @@ function ClockIcon() {
         </LinearGradient>
       </Defs>
       <Circle cx={32} cy={32} r={24} fill="url(#clkRing)" />
-      <Circle cx={32} cy={32} r={18} fill="#FFFFFF" />
+      <Circle cx={32} cy={32} r={18} fill="#F8FAFC" />
       <Line x1={32} y1={32} x2={32} y2={21} stroke="#0F172A" strokeWidth={3.2} strokeLinecap="round" />
       <Line x1={32} y1={32} x2={41} y2={35} stroke="#FF6B00" strokeWidth={3} strokeLinecap="round" />
       <Circle cx={32} cy={32} r={2.8} fill="#0D6EFD" />
@@ -280,9 +281,25 @@ function OrbitNode({
   );
 }
 
-export function OpeningOrbitalStage() {
-  const { width } = useWindowDimensions();
-  const stageScale = Math.min(1, width / 390);
+interface OpeningOrbitalStageProps {
+  availableWidth?: number;
+  availableHeight?: number;
+}
+
+const BASE_STAGE_WIDTH = 390;
+const BASE_STAGE_HEIGHT = 440;
+
+export function OpeningOrbitalStage({
+  availableWidth,
+  availableHeight,
+}: OpeningOrbitalStageProps = {}) {
+  const theme = useAppTheme();
+  const isDark = theme.mode === 'dark';
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const boxW = availableWidth && availableWidth > 0 ? availableWidth : winWidth;
+  const boxH = availableHeight && availableHeight > 0 ? availableHeight : Math.max(320, winHeight - 280);
+  const rawScale = Math.min(boxW / BASE_STAGE_WIDTH, boxH / BASE_STAGE_HEIGHT);
+  const stageScale = Math.max(0.76, Math.min(1.38, rawScale));
 
   const logoScale = useSharedValue(0.92);
   const ringScale = useSharedValue(0.88);
@@ -324,19 +341,30 @@ export function OpeningOrbitalStage() {
     { id: 'cal-br', angleDeg: 58, radius: 162, size: 54, delay: 395, render: () => <ColorfulCalendarIcon /> },
   ];
 
+  const ringStroke1 = isDark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.065)';
+  const ringStroke2 = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.06)';
+  const ringStroke3 = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.05)';
+
   return (
-    <View style={[styles.stage, { transform: [{ scale: stageScale }] }]}>
-      {/* Dual-Color Low-Gradient Aura behind orbital stage */}
-      <Svg style={styles.auraSvg} width={390} height={470} viewBox="0 0 390 470">
+    <View style={styles.fullFitWrap}>
+      {/* Edge-to-edge Dual-Color Aura filling full stage width & height */}
+      <Svg
+        pointerEvents="none"
+        style={StyleSheet.absoluteFill}
+        width="100%"
+        height="100%"
+        viewBox="0 0 390 470"
+        preserveAspectRatio="xMidYMid slice"
+      >
         <Defs>
-          <RadialGradient id="auraBlue" cx="22%" cy="42%" r="54%">
-            <Stop offset="0%" stopColor="#0D6EFD" stopOpacity={0.14} />
-            <Stop offset="50%" stopColor="#7C3AED" stopOpacity={0.07} />
+          <RadialGradient id="auraBlue" cx="22%" cy="42%" r="58%">
+            <Stop offset="0%" stopColor="#0D6EFD" stopOpacity={isDark ? 0.22 : 0.14} />
+            <Stop offset="50%" stopColor="#7C3AED" stopOpacity={isDark ? 0.11 : 0.07} />
             <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
           </RadialGradient>
-          <RadialGradient id="auraOrange" cx="82%" cy="44%" r="52%">
-            <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.14} />
-            <Stop offset="55%" stopColor="#FF6B00" stopOpacity={0.05} />
+          <RadialGradient id="auraOrange" cx="82%" cy="44%" r="56%">
+            <Stop offset="0%" stopColor="#FF6B00" stopOpacity={isDark ? 0.22 : 0.14} />
+            <Stop offset="55%" stopColor="#FF6B00" stopOpacity={isDark ? 0.08 : 0.05} />
             <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
           </RadialGradient>
         </Defs>
@@ -344,45 +372,49 @@ export function OpeningOrbitalStage() {
         <Rect x={0} y={0} width={390} height={470} fill="url(#auraOrange)" />
       </Svg>
 
-      {/* Concentric Thin Rings */}
-      <Animated.View style={[styles.ringsWrap, ringsStyle]} pointerEvents="none">
-        <View style={[styles.ring, styles.ring3]} />
-        <View style={[styles.ring, styles.ring2]} />
-        <View style={[styles.ring, styles.ring1]} />
-      </Animated.View>
+      <View style={[styles.stage, { transform: [{ scale: stageScale }] }]}>
+        {/* Concentric Thin Rings */}
+        <Animated.View style={[styles.ringsWrap, ringsStyle]} pointerEvents="none">
+          <View style={[styles.ring, styles.ring3, { borderColor: ringStroke3 }]} />
+          <View style={[styles.ring, styles.ring2, { borderColor: ringStroke2 }]} />
+          <View style={[styles.ring, styles.ring1, { borderColor: ringStroke1 }]} />
+        </Animated.View>
 
-      {/* Orbiting Nodes */}
-      <Animated.View
-        style={[styles.orbitLayer, orbitLayerStyle]}
-        pointerEvents="none"
-        renderToHardwareTextureAndroid
-        shouldRasterizeIOS
-      >
-        {nodes.map((spec) => (
-          <OrbitNode key={spec.id} spec={spec} orbitDeg={orbitDeg} />
-        ))}
-      </Animated.View>
+        {/* Orbiting Nodes */}
+        <Animated.View
+          style={[styles.orbitLayer, orbitLayerStyle]}
+          pointerEvents="none"
+          renderToHardwareTextureAndroid
+          shouldRasterizeIOS
+        >
+          {nodes.map((spec) => (
+            <OrbitNode key={spec.id} spec={spec} orbitDeg={orbitDeg} />
+          ))}
+        </Animated.View>
 
-      {/* Clear, Unobstructed Center Logo */}
-      <Animated.View style={[styles.centerLogo, logoStyle]}>
-        <BrandLogo size={166} />
-      </Animated.View>
+        {/* Clear, Unobstructed Center Logo */}
+        <Animated.View style={[styles.centerLogo, logoStyle]}>
+          <BrandLogo size={166} />
+        </Animated.View>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  fullFitWrap: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   stage: {
-    width: 390,
-    height: 460,
+    width: BASE_STAGE_WIDTH,
+    height: BASE_STAGE_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
-  },
-  auraSvg: {
-    position: 'absolute',
-    top: -10,
-    left: 0,
   },
   ringsWrap: {
     position: 'absolute',

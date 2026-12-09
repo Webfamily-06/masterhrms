@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function ProcurementAnalyticsPage() {
   const { data: purchases = [], isLoading } = useQuery<any[]>({
     queryKey: ['procurement-analytics-data'],
@@ -121,7 +122,7 @@ export default function ProcurementAnalyticsPage() {
                 </TableRow>
               ) : purchases.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">No procurement data available.</TableCell>
+                  <TableCell colSpan={6} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No procurement data available." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 purchases.slice(0, 10).map((p) => (

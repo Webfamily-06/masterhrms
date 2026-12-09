@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { AccessDenied } from "@/components/access-denied";
 import { usePermissions } from "@/lib/permissions";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export type WorkspaceUser = {
   id: string;
@@ -270,9 +271,7 @@ function UsersPage() {
                   </tr>
                 ) : filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-muted-foreground">
-                      No users found matching search criteria.
-                    </td>
+                    <td colSpan={6} className="py-10 text-center text-muted-foreground"><EmptyState compact title="No users found matching search criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   filteredUsers.map((u) => (

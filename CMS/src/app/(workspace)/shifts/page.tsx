@@ -72,6 +72,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const SHIFT_COLORS: Record<string, { bg: string; text: string; border: string }> = {
   blue: { bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30" },
   amber: { bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", border: "border-amber-500/30" },
@@ -789,9 +790,7 @@ function ShiftsPage() {
                     </TableRow>
                   ) : shiftSwaps.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center text-muted-foreground py-10 text-xs italic">
-                        No shift swap requests found.
-                      </TableCell>
+                      <TableCell colSpan={6} className="text-center text-muted-foreground py-10 text-xs italic"><EmptyState compact title="No shift swap requests found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     shiftSwaps.map((swap: any) => (

@@ -10,17 +10,26 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.masterhrms.app",
+      "googleServicesFile": "./GoogleService-Info.plist",
       "icon": "./assets/my-app-icons/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "infoPlist": {
         "NSFaceIDUsageDescription": "Unlock your Master HRMS employee workspace securely using Face ID.",
         "NSLocationWhenInUseUsageDescription": "Verify your office geofence or field visit location during attendance punch-in.",
         "NSCameraUsageDescription": "Capture smart attendance selfies and expense receipt photos.",
         "NSPhotoLibraryUsageDescription": "Allow Master HRMS to attach expense receipts, IDs, and HR documents from your photo library.",
-        "NSPhotoLibraryAddUsageDescription": "Allow Master HRMS to save payslips and HR documents to your photo library."
+        "NSPhotoLibraryAddUsageDescription": "Allow Master HRMS to save payslips and HR documents to your photo library.",
+        "NSMicrophoneUsageDescription": "Allow Master HRMS to record voice notes and join audio or video calls.",
+        "NSSpeechRecognitionUsageDescription": "Allow Master HRMS to transcribe your voice messages into chat text.",
+        "UIBackgroundModes": [
+          "audio",
+          "voip",
+          "remote-notification"
+        ]
       }
     },
     "android": {
       "package": "com.masterhrms.app",
+      "googleServicesFile": "./google-services.json",
       "icon": "./assets/my-app-icons/android/play-store-icon-512.png",
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
@@ -33,9 +42,20 @@
         "ACCESS_COARSE_LOCATION",
         "CAMERA",
         "POST_NOTIFICATIONS",
-        "READ_MEDIA_IMAGES"
+        "READ_MEDIA_IMAGES",
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS",
+        "BLUETOOTH_CONNECT",
+        "USE_FULL_SCREEN_INTENT",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_MICROPHONE",
+        "FOREGROUND_SERVICE_CAMERA",
+        "FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "READ_MEDIA_VIDEO",
+        "READ_MEDIA_AUDIO"
       ],
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
       "bundler": "metro",
@@ -53,8 +73,13 @@
         "expo-splash-screen",
         {
           "image": "./assets/my-app-icons/android/play-store-icon-512.png",
+          "imageWidth": 220,
           "resizeMode": "contain",
-          "backgroundColor": "#FFFFFF"
+          "backgroundColor": "#FFFFFF",
+          "dark": {
+            "image": "./assets/my-app-icons/android/play-store-icon-512.png",
+            "backgroundColor": "#000000"
+          }
         }
       ],
       "expo-secure-store",
@@ -81,7 +106,8 @@
         "expo-notifications",
         {
           "color": "#FF6B00",
-          "defaultChannel": "default"
+          "defaultChannel": "default",
+          "enableBackgroundRemoteNotifications": true
         }
       ],
       [
@@ -89,7 +115,48 @@
         {
           "photosPermission": "Allow Master HRMS to upload claim receipts, IDs, and HR documents.",
           "savePhotosPermission": "Allow Master HRMS to save payslips and HR documents.",
-          "granularPermissions": ["photo"]
+          "granularPermissions": [
+            "photo"
+          ]
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Master HRMS to record voice notes and join audio or video calls.",
+          "enableBackgroundPlayback": true,
+          "enableBackgroundRecording": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Master HRMS to pick photos and videos for team chat and expense claims.",
+          "cameraPermission": "Allow Master HRMS to capture photos and videos for team chat.",
+          "microphonePermission": "Allow Master HRMS to record audio with chat videos."
+        }
+      ],
+      "expo-document-picker",
+      "expo-sharing",
+      [
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": true,
+          "supportsPictureInPicture": true
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow Master HRMS to use the microphone for voice-to-text chat.",
+          "speechRecognitionPermission": "Allow Master HRMS to transcribe speech to text in chat."
+        }
+      ],
+      [
+        "@config-plugins/react-native-webrtc",
+        {
+          "cameraPermission": "Allow Master HRMS to access your camera during video calls.",
+          "microphonePermission": "Allow Master HRMS to access your microphone during audio and video calls."
         }
       ]
     ],

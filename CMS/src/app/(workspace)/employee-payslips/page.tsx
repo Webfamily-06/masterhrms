@@ -55,6 +55,7 @@ import { cn } from "@/lib/utils";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 const MONTH_NAMES = [
   "", "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"
@@ -326,9 +327,7 @@ function EmployeePayslipsPage() {
                     </TableRow>
                   ) : payslips.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-12 text-xs text-muted-foreground italic">
-                        No payslips generated yet for your account. Once your HR/Finance team executes a monthly payroll run, your itemized slips will appear here.
-                      </TableCell>
+                      <TableCell colSpan={6} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No payslips generated yet for your account" description="Once your HR/Finance team executes a monthly payroll run, your itemized slips will appear here." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     payslips.map((slip: any) => (

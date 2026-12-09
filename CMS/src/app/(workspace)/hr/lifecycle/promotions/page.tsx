@@ -62,6 +62,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function formatDateSafe(val?: string | null) {
   if (!val) return "—";
@@ -550,9 +551,7 @@ export default function HrPromotionsPage() {
                 </TableRow>
               ) : paginatedPromotions.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="text-center py-10 text-muted-foreground">
-                    No promotions found matching your criteria.
-                  </TableCell>
+                  <TableCell colSpan={9} className="text-center py-10 text-muted-foreground"><EmptyState compact title="No promotions found matching your criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 paginatedPromotions.map((p: any, idx: number) => {

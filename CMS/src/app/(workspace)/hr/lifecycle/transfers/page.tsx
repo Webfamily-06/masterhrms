@@ -64,6 +64,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function formatDateSafe(val?: string | null) {
   if (!val) return "—";
@@ -559,9 +560,7 @@ export default function HrTransfersPage() {
                 </TableRow>
               ) : paginatedTransfers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-10 text-muted-foreground">
-                    No employee transfers found.
-                  </TableCell>
+                  <TableCell colSpan={8} className="text-center py-10 text-muted-foreground"><EmptyState compact title="No employee transfers found." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 paginatedTransfers.map((t: any, idx: number) => {

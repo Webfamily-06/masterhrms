@@ -39,6 +39,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 function HrmHubPage() {
   const navigate = useNavigate();
   const { user } = useSession();
@@ -707,15 +708,7 @@ function HrmHubPage() {
                 </table>
               </div>
             ) : (
-              <div className="py-8 text-center space-y-2">
-                <i className="ph-duotone ph-tray text-3xl text-default/50 block"></i>
-                <p className="text-xs text-default font-medium">
-                  No recent HR activity found in the database.
-                </p>
-                <p className="text-[11px] text-default/70">
-                  Actions like clock-ins, leave submissions, and new employee onboarding will appear here in real-time.
-                </p>
-              </div>
+              <EmptyState compact title="No recent HR activity found in the database." description="Actions like clock-ins, leave submissions, and new employee onboarding will appear here in real-time." />
             )}
           </div>
         </div>

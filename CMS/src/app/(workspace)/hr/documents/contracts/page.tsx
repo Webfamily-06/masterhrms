@@ -51,6 +51,7 @@ import {
   XCircle,
   RotateCcw,
 } from "lucide-react";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 interface ContractTypeOption {
   id: string;
@@ -722,9 +723,7 @@ export default function HrEmployeeContractsPage() {
                 </tr>
               ) : paginated.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-10 text-center text-muted-foreground">
-                    No employee contracts found.
-                  </td>
+                  <td colSpan={8} className="p-10 text-center text-muted-foreground"><EmptyState compact title="No employee contracts found." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                 </tr>
               ) : (
                 paginated.map((c, idx) => {

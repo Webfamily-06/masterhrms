@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export interface SplitMasterConfig {
   pageTitle: string;
@@ -291,9 +292,7 @@ export function SplitMasterCrud({ config }: { config: SplitMasterConfig }) {
                     ))
                   ) : filteredItems.length === 0 ? (
                     <tr>
-                      <td colSpan={3} className="py-12 text-center text-xs text-muted-foreground">
-                        No records found. Use the form on the left to add one.
-                      </td>
+                      <td colSpan={3} className="py-12 text-center text-xs text-muted-foreground"><EmptyState compact title="No records found" description="Use the form on the left to add one." className="my-0 border-0 rounded-none bg-transparent" /></td>
                     </tr>
                   ) : (
                     filteredItems.map((item: any) => {

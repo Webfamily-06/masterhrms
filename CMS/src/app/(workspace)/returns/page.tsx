@@ -58,6 +58,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 // ==========================================
 // Types
 // ==========================================
@@ -639,10 +640,7 @@ function ReturnsPage() {
               {srLoading ? (
                 <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
               ) : salesReturns.length === 0 ? (
-                <div className="text-center py-12 text-muted-foreground">
-                  <RotateCcw className="h-10 w-10 mx-auto mb-3 opacity-30" />
-                  <p>No sales returns found</p>
-                </div>
+                <EmptyState compact title="No sales returns found" description="" />
               ) : (
                 <Table>
                   <TableHeader>
@@ -719,10 +717,7 @@ function ReturnsPage() {
               {prLoading ? (
                 <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
               ) : purchaseReturns.length === 0 ? (
-                <div className="text-center py-12 text-muted-foreground">
-                  <PackageX className="h-10 w-10 mx-auto mb-3 opacity-30" />
-                  <p>No purchase returns found</p>
-                </div>
+                <EmptyState compact title="No purchase returns found" description="" />
               ) : (
                 <Table>
                   <TableHeader>
@@ -799,10 +794,7 @@ function ReturnsPage() {
               {cnLoading ? (
                 <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
               ) : creditNotes.length === 0 ? (
-                <div className="text-center py-12 text-muted-foreground">
-                  <CreditCard className="h-10 w-10 mx-auto mb-3 opacity-30" />
-                  <p>No credit notes found. Approve a sales return to generate one.</p>
-                </div>
+                <EmptyState compact title="No credit notes found. Approve a sales return to generate one." description="" />
               ) : (
                 <Table>
                   <TableHeader>
@@ -846,10 +838,7 @@ function ReturnsPage() {
               {dnLoading ? (
                 <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
               ) : debitNotes.length === 0 ? (
-                <div className="text-center py-12 text-muted-foreground">
-                  <FileText className="h-10 w-10 mx-auto mb-3 opacity-30" />
-                  <p>No debit notes found. Approve a purchase return to generate one.</p>
-                </div>
+                <EmptyState compact title="No debit notes found. Approve a purchase return to generate one." description="" />
               ) : (
                 <Table>
                   <TableHeader>

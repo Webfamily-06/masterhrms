@@ -35,6 +35,7 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 type ConnectedAccount = {
   id: string;
   email: string;
@@ -428,11 +429,7 @@ function GoogleWorkspacePage() {
                 <p className="text-sm">Enable Google Drive in the OAuth Config tab to view shared files.</p>
               </div>
             ) : driveFiles.length === 0 ? (
-              <div className="py-16 text-center text-muted-foreground space-y-2">
-                <HardDrive className="size-10 mx-auto opacity-20" />
-                <p className="font-bold text-foreground">No documents in Drive</p>
-                <p className="text-sm">Upload company documents or connect Google Drive to populate files.</p>
-              </div>
+              <EmptyState compact title="No documents in Drive" description="Upload company documents or connect Google Drive to populate files." />
             ) : (
               <div className="overflow-x-auto rounded-xl border">
                 <table className="w-full text-xs">

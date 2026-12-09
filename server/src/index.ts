@@ -269,6 +269,10 @@ import { runProbationContractExpiryCron } from "./cron/probation-contract-expiry
 import { runReportingManagerChangeScheduler } from "./cron/reporting-manager-change.cron";
 import { runExpireTrialsCron, runRenewalsAndGraceCron } from "./cron/saas-billing.cron";
 import { runComplaintFollowUpReminderCron } from "./cron/complaint-followup-reminder.cron";
+import {
+  startChatScheduledMessagesCron,
+  stopChatScheduledMessagesCron,
+} from "./cron/chat-scheduled-messages";
 import { CalendarReminderScheduler } from "./services/calendar-reminder.scheduler";
 import { backgroundTaskMiddleware } from "./lib/background-tasks";
 import { managedSchedulerRouter } from "./routes/managed-scheduler.routes";
@@ -1124,6 +1128,11 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
   // Start Calendar & To-Do Reminder Scheduler
   CalendarReminderScheduler.start();
 
+  // Start Chat Scheduled Messages Dispatcher (Every 30 seconds, guarded out of Vercel serverless)
+  if (process.env.VERCEL !== "1") {
+    startChatScheduledMessagesCron();
+  }
+
   // Start DB-Backed Managed Async Job Scheduler (guarded out of serverless & NODE_ENV=test)
   ManagedSchedulerService.startAll();
 
@@ -1171,6 +1180,7 @@ const handleGracefulShutdown = async (signal: string) => {
         // 1. Terminate background workers & managed scheduler
         OutboxService.stopProcessor();
         CalendarReminderScheduler.stop();
+        stopChatScheduledMessagesCron();
         ManagedSchedulerService.stopAll();
         console.log("🛑 [SHUTDOWN] Background outbox, calendar reminder, and managed schedulers halted.");
 

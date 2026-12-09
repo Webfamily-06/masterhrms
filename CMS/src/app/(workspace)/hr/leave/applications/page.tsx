@@ -63,6 +63,7 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 interface MatrixDay {
   dayNumber: number;
   date: string;
@@ -977,9 +978,7 @@ export default function HrLeaveApplicationsPage() {
                   </TableRow>
                 ) : listApplications.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-12 text-center text-xs text-slate-400">
-                      No leave applications found matching your selected filters.
-                    </TableCell>
+                    <TableCell colSpan={7} className="py-12 text-center text-xs text-slate-400"><EmptyState compact title="No leave applications found matching your selected filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   listApplications.map((app: any) => (

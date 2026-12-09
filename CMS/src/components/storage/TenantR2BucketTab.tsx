@@ -26,6 +26,7 @@ import {
   Lock,
   ChevronRight,
 } from 'lucide-react';
+import { EmptyState } from "@/components/system-states/empty-state";
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -379,9 +380,7 @@ export function TenantR2BucketTab() {
                 ) : (objectsRes?.folders?.length || 0) === 0 &&
                   (objectsRes?.objects?.length || 0) === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-10 text-center text-muted-foreground">
-                      No objects stored in this bucket path yet. Uploads from File Manager, Documents, and HRMS modules appear here automatically.
-                    </td>
+                    <td colSpan={5} className="py-10 text-center text-muted-foreground"><EmptyState compact title="No objects stored in this bucket path yet" description="Uploads from File Manager, Documents, and HRMS modules appear here automatically." className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   <>

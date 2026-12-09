@@ -1114,9 +1114,7 @@ function AnnouncementsPage() {
                 <TableBody>
                   {selectedForAckView.acknowledgements?.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={4} className="text-center text-muted-foreground py-8 text-xs italic">
-                        No employees have acknowledged yet.
-                      </TableCell>
+                      <TableCell colSpan={4} className="text-center text-muted-foreground py-8 text-xs italic"><EmptyState compact title="No employees have acknowledged yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     selectedForAckView.acknowledgements?.map((ack: any) => (

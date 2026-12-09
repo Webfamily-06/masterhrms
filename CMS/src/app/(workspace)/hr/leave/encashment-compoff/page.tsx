@@ -73,6 +73,7 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 type OperationalTab = "encashment" | "comp-off" | "transactions" | "configuration";
 type ConfigSubTab = "encashment-policies" | "compoff-policies";
 
@@ -2613,13 +2614,7 @@ export default function HrLeaveEncashmentCompOffPage() {
               {isEncashCfgLoading ? (
                 <div className="h-36 bg-slate-100 dark:bg-slate-800 rounded-xl animate-pulse" />
               ) : encashConfigs.length === 0 ? (
-                <div className="col-span-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
-                  <Settings2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                  <p className="text-sm font-semibold">No Leave Encashment Policies configured yet</p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Create an encashment configuration to define eligible leave types, retained balance rules, and salary calculation divisors.
-                  </p>
-                </div>
+                <EmptyState compact title="No Leave Encashment Policies configured yet" description="Create an encashment configuration to define eligible leave types, retained balance rules, and salary calculation divisors." />
               ) : (
                 encashConfigs.map((cfg: any) => (
                   <div
@@ -2729,13 +2724,7 @@ export default function HrLeaveEncashmentCompOffPage() {
               {isCompOffCfgLoading ? (
                 <div className="h-36 bg-slate-100 dark:bg-slate-800 rounded-xl animate-pulse" />
               ) : compOffConfigs.length === 0 ? (
-                <div className="col-span-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
-                  <Coins className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                  <p className="text-sm font-semibold">No Comp-Off Policies configured yet</p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Create a Comp-Off configuration to define weekly-off, holiday, and approved overtime conversion thresholds and expiry horizons.
-                  </p>
-                </div>
+                <EmptyState compact title="No Comp-Off Policies configured yet" description="Create a Comp-Off configuration to define weekly-off, holiday, and approved overtime conversion thresholds and expiry horizons." />
               ) : (
                 compOffConfigs.map((cfg: any) => (
                   <div

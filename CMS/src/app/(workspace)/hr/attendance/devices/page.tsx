@@ -26,6 +26,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
@@ -158,9 +159,7 @@ export default function HrAttendanceDevicesPage() {
               <tbody className="divide-y divide-border">
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-muted-foreground">
-                      No biometric devices found
-                    </td>
+                    <td colSpan={8} className="py-12 text-center text-muted-foreground"><EmptyState compact title="No biometric devices found" description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                   </tr>
                 ) : (
                   filtered.map((d: any) => (

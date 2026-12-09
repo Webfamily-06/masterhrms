@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 import { Globe, Share2, ExternalLink, Eye, CheckCircle2, Copy } from "lucide-react";
 import { buildTenantCareerUrl } from "@/lib/career-tenant";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function HrCareerSitePage() {
   const { data: jobList = [] } = useQuery({
@@ -139,9 +140,7 @@ export default function HrCareerSitePage() {
             <TableBody>
               {publishedJobs.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                    No active published jobs on the career portal. Publish a job posting to show it here.
-                  </TableCell>
+                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground"><EmptyState compact title="No active published jobs on the career portal" description="Publish a job posting to show it here." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 publishedJobs.map((job: any) => (

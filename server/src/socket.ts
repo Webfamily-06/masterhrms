@@ -11,6 +11,7 @@ import { PusherService } from "./services/pusher.service";
 import { IncomingCallPushService } from "./services/incoming-call-push.service";
 import { CallLifecycleService } from "./services/call-lifecycle.service";
 import { ChatService } from "./services/chat.service";
+import { ChatPreferencesService } from "./services/chat-preferences.service";
 
 let ioInstance: SocketIOServer | null = null;
 const tenantPresence = new Map<string, Map<string, number>>();
@@ -148,7 +149,15 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
     cors: {
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
-        if (allowedOrigins.indexOf(origin) !== -1 || allowedOrigins.includes("*") || process.env.NODE_ENV === "development") {
+        const isLocalDevOrigin =
+          process.env.NODE_ENV !== "production" &&
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+        if (
+          allowedOrigins.indexOf(origin) !== -1 ||
+          allowedOrigins.includes("*") ||
+          process.env.NODE_ENV === "development" ||
+          isLocalDevOrigin
+        ) {
           return callback(null, true);
         }
         return callback(new Error("Origin not allowed"));
@@ -492,6 +501,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
           threadId,
           userId,
           name: socket.data.name,
+          avatarUrl: socket.data.avatar || null,
           isTyping: Boolean(payload.isTyping),
         },
         participantUserIds: authCheck.participantUserIds,
@@ -694,6 +704,18 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
       }
       targetUserId = targetUser.id;
 
+      const blockCheck = await ChatPreferencesService.isBlockedBetween(tenantId, socket.data.userId, targetUserId);
+      if (blockCheck.blocked) {
+        socket.emit("call:error", {
+          callId,
+          code: "CALL_USER_BLOCKED",
+          message: blockCheck.blockedByA
+            ? "You have blocked this user. Unblock them to place calls."
+            : "This colleague is unavailable for calls.",
+        });
+        return;
+      }
+
       // A user may be in only one live one-to-one call or group meeting. Check both sides here
       // instead of trusting client state, otherwise a caller could create concurrent peer connections.
       let busyUserId: string | null = null;
@@ -730,6 +752,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
           callId,
           targetUserId,
           busyUserId,
+          avatarUrl: socket.data.avatar || null,
           reason: busyUserId === targetUserId
             ? "User is currently on another call."
             : "You are already in another call.",
@@ -743,6 +766,8 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
             ...busyPayload,
             requestedBy: socket.data.userId,
             requestedByName: socket.data.name || "A colleague",
+            requestedByAvatar: socket.data.avatar || null,
+            avatarUrl: socket.data.avatar || null,
             reason: "Another incoming call was blocked because you are already in a call.",
           };
           ioInstance?.to(`user:${targetUserId}`).emit("call:busy", recipientNotice);
@@ -886,6 +911,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
                     callerAvatarUrl: callerAvatar || null,
                     receiverId: targetUserId,
                     receiverName: targetName || "Colleague",
+                    receiverAvatarUrl: targetAvatar || null,
                     direction: "outgoing",
                     callType,
                     status: "ringing",
@@ -1039,6 +1065,8 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         callId,
         acceptedBy: socket.data.userId,
         acceptedByName: socket.data.name || "Colleague",
+        acceptedByAvatar: socket.data.avatar || null,
+        avatarUrl: socket.data.avatar || null,
         answeredAt: acceptResult?.call?.answeredAt || new Date(),
       };
 
@@ -1127,6 +1155,8 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         callId,
         rejectedBy: socket.data.userId,
         rejectedByName: socket.data.name || "Colleague",
+        rejectedByAvatar: socket.data.avatar || null,
+        avatarUrl: socket.data.avatar || null,
         reason: payload?.reason || "declined",
       };
       ioInstance?.to(`user:${session.callerId}`).emit("call:rejected", rejectPayload);
@@ -1269,6 +1299,8 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         callId,
         cancelledBy: socket.data.userId,
         cancelledByName: socket.data.name || "Colleague",
+        cancelledByAvatar: socket.data.avatar || null,
+        avatarUrl: socket.data.avatar || null,
       };
       for (const peerId of getActiveCallParticipantIds(session)) {
         if (peerId !== socket.data.userId) {
@@ -1362,6 +1394,8 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         senderId: socket.data.userId,
         fromUserId: socket.data.userId,
         senderName: socket.data.name || "Colleague",
+        senderAvatar: socket.data.avatar || null,
+        avatarUrl: socket.data.avatar || null,
         signal: payload.signal,
       };
 
@@ -1407,6 +1441,8 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         active: !!payload?.active,
         fromUserId: socket.data.userId,
         fromUserName: socket.data.name || "Colleague",
+        fromUserAvatar: socket.data.avatar || null,
+        avatarUrl: socket.data.avatar || null,
       };
 
       const recipients = targetUserId
@@ -1474,6 +1510,8 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
           callId,
           userId: socket.data.userId,
           userName: actorName,
+          avatar: socket.data.avatar || null,
+          avatarUrl: socket.data.avatar || null,
           timestamp: new Date().toISOString(),
         };
         for (const peerId of otherParticipants) {
@@ -1530,6 +1568,8 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         callId,
         endedBy: socket.data.userId,
         endedByName: actorName,
+        endedByAvatar: socket.data.avatar || null,
+        avatarUrl: socket.data.avatar || null,
         durationSeconds,
       };
 
@@ -1858,6 +1898,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
             callId,
             message: "You are already in an active call. Please end your current call first.",
             busyUserId: socket.data.userId,
+            avatarUrl: socket.data.avatar || null,
           });
           acknowledge?.({ success: false, code: "CALL_BUSY", message: "You are already in an active call." });
           return;
@@ -1870,6 +1911,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
             callId,
             message: "You are already in another meeting. Leave it before starting a new one.",
             busyUserId: socket.data.userId,
+            avatarUrl: socket.data.avatar || null,
           });
           acknowledge?.({ success: false, code: "CALL_BUSY", message: "You are already in another meeting." });
           return;
@@ -1999,6 +2041,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
             callId,
             message: "You are already in an active 1-to-1 call. End it before joining the meeting.",
             busyUserId: socket.data.userId,
+            avatarUrl: socket.data.avatar || null,
           });
           return;
         }
@@ -2014,6 +2057,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
             callId,
             message: "You are already in another meeting. Leave it before joining this one.",
             busyUserId: socket.data.userId,
+            avatarUrl: socket.data.avatar || null,
           });
           return;
         }
@@ -2046,6 +2090,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         userId: socket.data.userId,
         name: participant.name,
         avatar: participant.avatar,
+        avatarUrl: participant.avatar ?? null,
         role: participant.role,
         isMuted: participant.isMuted,
         isCameraOff: participant.isCameraOff,
@@ -2064,6 +2109,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         userId: p.userId,
         name: p.name,
         avatar: p.avatar,
+        avatarUrl: p.avatar ?? null,
         role: p.role,
         isMuted: p.isMuted,
         isCameraOff: p.isCameraOff,
@@ -2074,6 +2120,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
       socket.emit("group-call:state_sync", {
         callId,
         groupId: session.groupId,
+        groupAvatarUrl: session.groupAvatarUrl || null,
         callType: session.callType,
         creatorId: session.creatorId,
         participants: roster,
@@ -2236,6 +2283,8 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
               callId,
               message: `You were invited to meeting '${session.groupName || "Group Meeting"}' while on another call.`,
               requestedByName: socket.data.name || "A colleague",
+              requestedByAvatar: socket.data.avatar || null,
+              avatarUrl: socket.data.avatar || null,
             };
             ioInstance?.to(`user:${u.id}`).emit("call:busy", busyNotice);
             void PusherService.triggerUserEvent(tenantId, u.id, "call:busy", busyNotice).catch(() => {});
@@ -2290,13 +2339,18 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         return;
       }
 
-      // Host or platform admin check
-      const isHost = socket.data.userId === session.creatorId || socket.data.isSuper;
+      // Host or workspace admin check (aligned with REST: creatorId OR super_admin/tenant_admin)
+      const roles: string[] = Array.isArray(socket.data.roles) ? socket.data.roles : [];
+      const isHost =
+        socket.data.userId === session.creatorId ||
+        socket.data.isSuper ||
+        roles.some((r) => ["super_admin", "tenant_admin"].includes(String(r).toLowerCase()));
       if (!isHost) {
         socket.emit("call:error", { code: "CALL_FORBIDDEN", message: "Only the meeting host can remove participants." });
         return;
       }
 
+      const removed = session.participants.get(targetUserId);
       session.participants.delete(targetUserId);
 
       ioInstance?.to(`user:${targetUserId}`).emit("group-call:removed", {
@@ -2308,6 +2362,9 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
       ioInstance?.to(`group_call_${callId}`).emit("group-call:user_left", {
         callId,
         userId: targetUserId,
+        userName: removed?.name || "Participant",
+        avatar: removed?.avatar || null,
+        avatarUrl: removed?.avatar || null,
         reason: "removed_by_host",
       });
     });
@@ -2348,6 +2405,9 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
       socket.to(`group_call_${callId}`).emit("group-call:user_left", {
         callId,
         userId: socket.data.userId,
+        userName: participant?.name || socket.data.name || "Participant",
+        avatar: participant?.avatar || socket.data.avatar || null,
+        avatarUrl: participant?.avatar || socket.data.avatar || null,
       });
 
       const room = ioInstance?.sockets.adapter.rooms.get(`group_call_${callId}`);
@@ -2410,7 +2470,11 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
         return;
       }
 
-      const isHost = socket.data.userId === session.creatorId || socket.data.isSuper;
+      const roles: string[] = Array.isArray(socket.data.roles) ? socket.data.roles : [];
+      const isHost =
+        socket.data.userId === session.creatorId ||
+        socket.data.isSuper ||
+        roles.some((r) => ["super_admin", "tenant_admin"].includes(String(r).toLowerCase()));
       if (!isHost) {
         socket.emit("call:error", { code: "CALL_FORBIDDEN", message: "Only the meeting host can end the meeting for everyone." });
         return;
@@ -2517,10 +2581,16 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
                 ioInstance?.to(`user:${peerId}`).emit("call:cancelled", {
                   callId,
                   cancelledBy: uId,
+                  cancelledByName: socket.data.name || "Colleague",
+                  cancelledByAvatar: socket.data.avatar || null,
+                  avatarUrl: socket.data.avatar || null,
                 });
                 ioInstance?.to(`user:${peerId}`).emit("call.cancelled", {
                   callId,
                   cancelledBy: uId,
+                  cancelledByName: socket.data.name || "Colleague",
+                  cancelledByAvatar: socket.data.avatar || null,
+                  avatarUrl: socket.data.avatar || null,
                 });
                 activeCalls.delete(callId);
                 void CallLifecycleService.cancelCallTransaction({
@@ -2595,6 +2665,9 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
                       const endedPayload = {
                         callId,
                         endedBy: uId,
+                        endedByName: socket.data.name || "Colleague",
+                        endedByAvatar: socket.data.avatar || null,
+                        avatarUrl: socket.data.avatar || null,
                         reason: "peer_disconnected",
                         durationSeconds: duration,
                       };

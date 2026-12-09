@@ -64,6 +64,7 @@ import {
   SkipForward,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 // ─── Legacy Rule & Log Types (Preserved) ────────────────────────────
 
@@ -1442,9 +1443,7 @@ function WorkflowsPage() {
                     <TableBody>
                       {logs.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground">
-                            No execution logs recorded yet. Trigger a rule test to record an execution.
-                          </TableCell>
+                          <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground"><EmptyState compact title="No execution logs recorded yet" description="Trigger a rule test to record an execution." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                         </TableRow>
                       ) : (
                         logs.map((log) => (

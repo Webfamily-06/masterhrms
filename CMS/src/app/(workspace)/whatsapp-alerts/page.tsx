@@ -57,6 +57,7 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 type WaTemplate = {
   id: string;
   name: string;
@@ -481,11 +482,7 @@ function WhatsAppAlertsPage() {
               </Button>
             </div>
             {templates.length === 0 ? (
-              <div className="py-20 text-center text-muted-foreground space-y-2 border rounded-2xl bg-secondary/10">
-                <MessageSquare className="size-10 mx-auto opacity-20" />
-                <p className="font-bold text-foreground">No templates yet</p>
-                <p className="text-sm">Create your first WhatsApp message template.</p>
-              </div>
+              <EmptyState compact title="No templates yet" description="Create your first WhatsApp message template." />
             ) : (
               <div className="space-y-3">
                 {templates.map((t) => (
@@ -541,11 +538,7 @@ function WhatsAppAlertsPage() {
           {/* DELIVERY LOGS TAB */}
           <TabsContent value="logs" className="mt-4">
             {logs.length === 0 ? (
-              <div className="py-20 text-center text-muted-foreground space-y-2 border rounded-2xl bg-secondary/10">
-                <Bell className="size-10 mx-auto opacity-20" />
-                <p className="font-bold text-foreground">No delivery logs</p>
-                <p className="text-sm">Logs will appear when messages are triggered or received.</p>
-              </div>
+              <EmptyState compact title="No delivery logs" description="Logs will appear when messages are triggered or received." />
             ) : (
               <div className="overflow-x-auto rounded-xl border bg-card">
                 <table className="w-full text-xs">

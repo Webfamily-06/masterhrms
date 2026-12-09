@@ -40,6 +40,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 interface WebhookEndpointItem {
   id: string;
   url: string;
@@ -313,13 +314,7 @@ function OutboundWebhooksPage() {
               <p className="text-xs text-muted-foreground mt-2">Loading delivery history...</p>
             </div>
           ) : logs.length === 0 ? (
-            <div className="p-16 text-center space-y-2">
-              <Activity className="size-10 text-muted-foreground/30 mx-auto" />
-              <h3 className="font-bold text-sm text-foreground">No Delivery Attempts Recorded</h3>
-              <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                Trigger a test ping or perform a workspace mutation to generate delivery traces.
-              </p>
-            </div>
+            <EmptyState compact title="No Delivery Attempts Recorded" description="Trigger a test ping or perform a workspace mutation to generate delivery traces." />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">

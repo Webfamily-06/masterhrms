@@ -1,0 +1,20 @@
+import { Platform } from 'react-native';
+import * as Haptics from 'expo-haptics';
+
+export function notifySuccess(): void {
+  if (Platform.OS !== 'web') {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  }
+}
+
+export function notifyError(): void {
+  if (Platform.OS !== 'web') {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+  }
+}
+
+export function impactLight(): void {
+  if (Platform.OS !== 'web') {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }
+}

@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ArrowLeft } from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Extrapolation,
@@ -23,6 +23,7 @@ import Animated, {
 import { AnimatedCtaButton } from '@/components/ui/animated-cta-button';
 import { AppText } from '@/components/ui/app-text';
 import { LottiePlayer } from '@/components/ui/lottie-player';
+import { useAppTheme } from '@/hooks/use-app-theme';
 import { useAppStore } from '@/store/app-store';
 import { BrandColors, Radius } from '@/theme/tokens';
 
@@ -95,6 +96,7 @@ function AnimatedPagerDot({
 }
 
 export default function OnboardingScreen() {
+  const theme = useAppTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ slide?: string }>();
   const insets = useSafeAreaInsets();
@@ -193,7 +195,7 @@ export default function OnboardingScreen() {
   const slide = SLIDES[index];
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>
       <StatusBar hidden />
 
       <View
@@ -225,10 +227,10 @@ export default function OnboardingScreen() {
             return (
               <View key={item.key} style={[styles.page, { width }]}>
                 <View style={styles.copyBlock}>
-                  <AppText variant="display" color="#0F172A" style={styles.titleText}>
+                  <AppText variant="display" color={theme.textPrimary} style={styles.titleText}>
                     {item.title}
                   </AppText>
-                  <AppText variant="body" color="#64748B" style={styles.descText}>
+                  <AppText variant="body" color={theme.textSecondary} style={styles.descText}>
                     {item.description}
                   </AppText>
                 </View>
@@ -266,7 +268,7 @@ export default function OnboardingScreen() {
             ))}
           </View>
 
-          <View style={styles.divider} />
+          <View style={[styles.divider, { backgroundColor: theme.borderSubtle }]} />
 
           <View style={styles.btnRow}>
             <Pressable
@@ -274,19 +276,19 @@ export default function OnboardingScreen() {
               onPress={handleLeftAction}
               style={({ pressed }) => [
                 styles.secondaryPill,
-                index > 0 ? styles.backPill : styles.skipPill,
+                { backgroundColor: theme.bgSurfaceAlt },
                 pressed ? styles.pressed : undefined,
               ]}
             >
               {index > 0 ? (
                 <View style={styles.backInner}>
-                  <ArrowLeft size={16} color="#0F172A" strokeWidth={2.2} />
-                  <AppText variant="bodySemiBold" color="#0F172A" style={styles.secLabel}>
+                  <AppSymbol name="arrow.left" size={16} color={theme.textPrimary} weight="semibold" />
+                  <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.secLabel}>
                     Back
                   </AppText>
                 </View>
               ) : (
-                <AppText variant="bodySemiBold" color="#475569" style={styles.secLabel}>
+                <AppText variant="bodySemiBold" color={theme.textSecondary} style={styles.secLabel}>
                   Skip
                 </AppText>
               )}
@@ -310,7 +312,6 @@ export default function OnboardingScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
   },
   container: {
     flex: 1,

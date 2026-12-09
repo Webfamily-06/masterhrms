@@ -64,6 +64,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 const WARNING_TYPES = ["Attendance", "Performance", "Conduct", "Safety", "Policy Violation", "Other"];
 const SEVERITIES = ["Verbal", "Written", "Final"];
@@ -619,9 +620,7 @@ export default function HrWarningsPage() {
                 </TableRow>
               ) : paginatedWarnings.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={10} className="text-center py-10 text-muted-foreground">
-                    No warnings found matching your criteria.
-                  </TableCell>
+                  <TableCell colSpan={10} className="text-center py-10 text-muted-foreground"><EmptyState compact title="No warnings found matching your criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 paginatedWarnings.map((w: any, idx: number) => {

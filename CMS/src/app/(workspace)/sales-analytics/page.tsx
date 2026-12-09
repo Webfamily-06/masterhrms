@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export default function SalesAnalyticsPage() {
   const { data: metrics, isLoading } = useQuery<any>({
     queryKey: ['sales-analytics-overview'],
@@ -132,7 +133,7 @@ export default function SalesAnalyticsPage() {
                 </TableRow>
               ) : salesList.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">No sales data available yet.</TableCell>
+                  <TableCell colSpan={6} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No sales data available yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
                 salesList.slice(0, 10).map((s) => (

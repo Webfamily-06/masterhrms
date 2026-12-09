@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { activeCalls, activeGroupCalls, getActiveCallParticipantIds, getIO, ActiveCallSession } from "../socket";
 import { rawPrisma, prisma } from "../prisma";
 import { IncomingCallPushService } from "../services/incoming-call-push.service";
@@ -9,6 +10,7 @@ import { CallLifecycleService, CallError, CallForbiddenError, CallConflictError,
 import { ChatPreferencesService } from "../services/chat-preferences.service";
 
 export const callRouter = Router();
+callRouter.use(requireAuth, resolveTenantContext);
 
 // Target user ID resolution helper (supports direct user.id or employee.id)
 async function resolveTargetUserId(tenantId: string, targetId: string): Promise<string | null> {
@@ -238,12 +240,24 @@ callRouter.post("/invite", requireAuth, async (req: AuthRequest, res: Response) 
           deduplicated: true,
           callId: passedCallId,
           status: existingActive.status,
+          targetUserId: existingActive.targetUserId,
+          targetName: existingActive.targetName || null,
+          targetAvatar: existingActive.targetAvatar || null,
+          targetAvatarUrl: existingActive.targetAvatar || null,
+          data: {
+            callId: passedCallId,
+            status: existingActive.status,
+            targetUserId: existingActive.targetUserId,
+            targetName: existingActive.targetName || null,
+            targetAvatar: existingActive.targetAvatar || null,
+            targetAvatarUrl: existingActive.targetAvatar || null,
+          },
         });
       }
       const [existingHistory, existingLifecycleCall] = await Promise.all([
         db.callHistoryRecord.findFirst({
           where: { tenantId, callSessionId: passedCallId },
-          select: { id: true, status: true },
+          select: { id: true, status: true, receiverId: true, receiverName: true, receiverAvatarUrl: true },
         }),
         db.call.findFirst({
           where: { tenantId, OR: [{ id: passedCallId }, { roomKey: passedCallId }] },
@@ -251,11 +265,28 @@ callRouter.post("/invite", requireAuth, async (req: AuthRequest, res: Response) 
         }),
       ]);
       if (existingHistory || existingLifecycleCall) {
+        const targetProf = await db.profile
+          .findFirst({ where: { tenantId, userId: resolvedTargetId }, select: { fullName: true, avatarUrl: true } })
+          .catch(() => null);
+        const dedupTargetAvatar = existingHistory?.receiverAvatarUrl ?? targetProf?.avatarUrl ?? null;
+        const dedupTargetName = existingHistory?.receiverName ?? targetProf?.fullName ?? null;
         return res.status(200).json({
           success: true,
           deduplicated: true,
           callId: passedCallId,
           status: existingHistory?.status || existingLifecycleCall?.status || "ringing",
+          targetUserId: existingHistory?.receiverId || resolvedTargetId,
+          targetName: dedupTargetName,
+          targetAvatar: dedupTargetAvatar,
+          targetAvatarUrl: dedupTargetAvatar,
+          data: {
+            callId: passedCallId,
+            status: existingHistory?.status || existingLifecycleCall?.status || "ringing",
+            targetUserId: existingHistory?.receiverId || resolvedTargetId,
+            targetName: dedupTargetName,
+            targetAvatar: dedupTargetAvatar,
+            targetAvatarUrl: dedupTargetAvatar,
+          },
         });
       }
     }
@@ -301,6 +332,7 @@ callRouter.post("/invite", requireAuth, async (req: AuthRequest, res: Response) 
           callId,
           targetUserId: resolvedTargetId,
           busyUserId,
+          avatarUrl: callerAvatar,
           reason: err.message,
         };
         if (busyUserId === resolvedTargetId) {
@@ -308,6 +340,8 @@ callRouter.post("/invite", requireAuth, async (req: AuthRequest, res: Response) 
             ...busyPayload,
             requestedBy: callerId,
             requestedByName: callerName,
+            requestedByAvatar: callerAvatar,
+            avatarUrl: callerAvatar,
             reason: "Another incoming call was blocked because you are already in a call.",
           };
           getIO()?.to("user:" + resolvedTargetId).emit("call:busy", recipientNotice);
@@ -331,6 +365,7 @@ callRouter.post("/invite", requireAuth, async (req: AuthRequest, res: Response) 
           callerAvatarUrl: callerAvatar,
           receiverId: resolvedTargetId,
           receiverName: targetName,
+          receiverAvatarUrl: targetAvatar,
           direction: "outgoing",
           callType: callType,
           status: "ringing",
@@ -431,6 +466,10 @@ callRouter.post("/invite", requireAuth, async (req: AuthRequest, res: Response) 
         status: "ringing",
         targetUserId: resolvedTargetId,
         targetName,
+        targetAvatar,
+        targetAvatarUrl: targetAvatar,
+        callerAvatar,
+        callerAvatarUrl: callerAvatar,
         callType,
         threadId: finalThreadId,
       },
@@ -591,6 +630,8 @@ callRouter.post("/:callId/media-state", requireAuth, async (req: AuthRequest, re
       active: Boolean(active),
       fromUserId: userId,
       fromUserName,
+      fromUserAvatar: actorUser?.profile?.avatarUrl ?? null,
+      avatarUrl: actorUser?.profile?.avatarUrl ?? null,
     };
 
     const io = getIO();
@@ -631,9 +672,12 @@ callRouter.get("/:callId/status", requireAuth, async (req: AuthRequest, res: Res
           callType: liveSession.callType,
           callerId: liveSession.callerId,
           callerName: liveSession.callerName,
-          callerAvatar: liveSession.callerAvatar,
+          callerAvatar: liveSession.callerAvatar ?? null,
+          callerAvatarUrl: liveSession.callerAvatar ?? null,
           targetUserId: liveSession.targetUserId,
           targetName: liveSession.targetName,
+          targetAvatar: liveSession.targetAvatar ?? null,
+          targetAvatarUrl: liveSession.targetAvatar ?? null,
           threadId: liveSession.threadId,
           startedAt: liveSession.startedAt,
           isPending: liveSession.status === "ringing",
@@ -676,6 +720,25 @@ callRouter.get("/:callId/status", requireAuth, async (req: AuthRequest, res: Res
 
       const callerPart = dbCall.participants.find((p: any) => p.role === "HOST") || dbCall.participants[0];
       const calleePart = dbCall.participants.find((p: any) => p.role !== "HOST") || dbCall.participants[1];
+      const callerIdResolved = callerPart?.userId || dbCall.startedBy;
+      const targetIdResolved = calleePart?.userId || null;
+
+      const statusUserIds = Array.from(
+        new Set([callerIdResolved, targetIdResolved, ...dbCall.participants.map((p: any) => p.userId)].filter(Boolean))
+      );
+      const statusProfiles = statusUserIds.length > 0
+        ? await db.profile
+            .findMany({
+              where: { tenantId, userId: { in: statusUserIds } },
+              select: { userId: true, fullName: true, avatarUrl: true },
+            })
+            .catch(() => [])
+        : [];
+      const statusProfMap = new Map<string, { userId: string; fullName: string | null; avatarUrl: string | null }>(
+        statusProfiles.map((p: any) => [p.userId, p])
+      );
+      const callerProf = callerIdResolved ? statusProfMap.get(callerIdResolved) : null;
+      const targetProf = targetIdResolved ? statusProfMap.get(targetIdResolved) : null;
 
       return res.json({
         success: true,
@@ -684,21 +747,33 @@ callRouter.get("/:callId/status", requireAuth, async (req: AuthRequest, res: Res
           dbCallId: dbCall.id,
           status: effectiveStatus.toLowerCase(),
           callType: dbCall.media.toLowerCase(),
-          callerId: callerPart?.userId || dbCall.startedBy,
-          targetUserId: calleePart?.userId,
+          callerId: callerIdResolved,
+          callerName: callerProf?.fullName || null,
+          callerAvatar: callerProf?.avatarUrl || null,
+          callerAvatarUrl: callerProf?.avatarUrl || null,
+          targetUserId: targetIdResolved,
+          targetName: targetProf?.fullName || null,
+          targetAvatar: targetProf?.avatarUrl || null,
+          targetAvatarUrl: targetProf?.avatarUrl || null,
           threadId: dbCall.threadId,
           startedAt: dbCall.startedAt,
           answeredAt: dbCall.answeredAt,
           endedAt: dbCall.endedAt,
           isPending: effectiveStatus === "RINGING",
-          participants: dbCall.participants.map((p: any) => ({
-            userId: p.userId,
-            role: p.role,
-            state: p.state,
-            joinedAt: p.joinedAt,
-            leftAt: p.leftAt,
-            reconnectGraceExpiresAt: p.reconnectGraceExpiresAt,
-          })),
+          participants: dbCall.participants.map((p: any) => {
+            const pProf = statusProfMap.get(p.userId);
+            return {
+              userId: p.userId,
+              name: pProf?.fullName || null,
+              avatar: pProf?.avatarUrl || null,
+              avatarUrl: pProf?.avatarUrl || null,
+              role: p.role,
+              state: p.state,
+              joinedAt: p.joinedAt,
+              leftAt: p.leftAt,
+              reconnectGraceExpiresAt: p.reconnectGraceExpiresAt,
+            };
+          }),
         },
       });
     }
@@ -733,6 +808,25 @@ callRouter.get("/:callId/status", requireAuth, async (req: AuthRequest, res: Res
         }).catch(() => { });
       }
 
+      const histLookupIds = [history.callerId, history.receiverId].filter(Boolean) as string[];
+      const histProfiles = histLookupIds.length > 0
+        ? await db.profile
+            .findMany({
+              where: { tenantId, userId: { in: histLookupIds } },
+              select: { userId: true, avatarUrl: true },
+            })
+            .catch(() => [])
+        : [];
+      const histProfMap = new Map<string, string | null>(histProfiles.map((p: any) => [p.userId, p.avatarUrl || null]));
+      const resolvedCallerAvatar =
+        (history.callerId && histProfMap.has(history.callerId)
+          ? histProfMap.get(history.callerId)
+          : history.callerAvatarUrl) ?? history.callerAvatarUrl ?? null;
+      const resolvedTargetAvatar =
+        (history.receiverId && histProfMap.has(history.receiverId)
+          ? histProfMap.get(history.receiverId)
+          : history.receiverAvatarUrl) ?? history.receiverAvatarUrl ?? null;
+
       return res.json({
         success: true,
         data: {
@@ -741,9 +835,12 @@ callRouter.get("/:callId/status", requireAuth, async (req: AuthRequest, res: Res
           callType: history.callType,
           callerId: history.callerId,
           callerName: history.callerName,
-          callerAvatar: history.callerAvatarUrl,
+          callerAvatar: resolvedCallerAvatar,
+          callerAvatarUrl: resolvedCallerAvatar,
           targetUserId: history.receiverId,
           targetName: history.receiverName,
+          targetAvatar: resolvedTargetAvatar,
+          targetAvatarUrl: resolvedTargetAvatar,
           startedAt: history.startedAt,
           isPending: effectiveStatus === "ringing",
         },
@@ -892,9 +989,15 @@ callRouter.post("/:callId/accept", requireAuth, async (req: AuthRequest, res: Re
       session.status = "connected";
     }
 
+    const actorProfile = await (rawPrisma || prisma).profile
+      .findFirst({ where: { tenantId, userId }, select: { fullName: true, avatarUrl: true } })
+      .catch(() => null);
     const acceptPayload = {
       callId,
       acceptedBy: userId,
+      acceptedByName: actorProfile?.fullName || (req.user as any)?.profile?.fullName || "Colleague",
+      acceptedByAvatar: actorProfile?.avatarUrl ?? (req.user as any)?.profile?.avatarUrl ?? null,
+      avatarUrl: actorProfile?.avatarUrl ?? (req.user as any)?.profile?.avatarUrl ?? null,
       status: "connected",
       answeredAt: acceptResult.call.answeredAt,
       timestamp: new Date().toISOString(),
@@ -1001,10 +1104,17 @@ callRouter.post("/:callId/reject", requireAuth, async (req: AuthRequest, res: Re
     }
 
     const callerId = rejectedCall.startedBy || session?.callerId;
+    const rejectorProfile = await db.profile
+      .findFirst({ where: { tenantId, userId }, select: { fullName: true, avatarUrl: true } })
+      .catch(() => null);
+    const rejectorAvatar = rejectorProfile?.avatarUrl ?? (req.user as any)?.profile?.avatarUrl ?? null;
     const io = getIO();
     const rejectPayload = {
       callId,
       rejectedBy: userId,
+      rejectedByName: rejectorProfile?.fullName || (req.user as any)?.profile?.fullName || "Colleague",
+      rejectedByAvatar: rejectorAvatar,
+      avatarUrl: rejectorAvatar,
       reason: reason || "declined",
       timestamp: new Date().toISOString(),
     };
@@ -1137,13 +1247,17 @@ callRouter.post("/:callId/cancel", requireAuth, async (req: AuthRequest, res: Re
       activeCalls.delete(callId);
     }
 
+    const actorAvatar = actorUser?.profile?.avatarUrl || null;
     const io = getIO();
     const cancelPayload = {
       callId,
       cancelledBy: userId,
       cancelledByName: endedByName,
+      cancelledByAvatar: actorAvatar,
       endedBy: userId,
       endedByName,
+      endedByAvatar: actorAvatar,
+      avatarUrl: actorAvatar,
       reason: terminatedActiveCall ? "ended" : "Caller cancelled",
       timestamp: new Date().toISOString(),
     };
@@ -1152,6 +1266,8 @@ callRouter.post("/:callId/cancel", requireAuth, async (req: AuthRequest, res: Re
       callId,
       endedBy: userId,
       endedByName,
+      endedByAvatar: actorAvatar,
+      avatarUrl: actorAvatar,
       reason: "ended",
       timestamp: new Date().toISOString(),
     };
@@ -1257,6 +1373,8 @@ callRouter.post("/:callId/end", requireAuth, async (req: AuthRequest, res: Respo
         callId,
         userId,
         userName: endedByName,
+        avatar: actorUser?.profile?.avatarUrl || null,
+        avatarUrl: actorUser?.profile?.avatarUrl || null,
         timestamp: new Date().toISOString(),
       };
       for (const peerId of recipientIds) {
@@ -1302,10 +1420,13 @@ callRouter.post("/:callId/end", requireAuth, async (req: AuthRequest, res: Respo
       ? termResult.durationSeconds
       : Math.max(0, Math.round(Number(reqDuration) || 0));
 
+    const endedByAvatar = actorUser?.profile?.avatarUrl || null;
     const endPayload = {
       callId,
       endedBy: userId,
       endedByName,
+      endedByAvatar,
+      avatarUrl: endedByAvatar,
       reason: reason || "ended",
       durationSeconds,
       timestamp: new Date().toISOString(),

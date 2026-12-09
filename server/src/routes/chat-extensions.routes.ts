@@ -6,6 +6,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware.js
 import { prisma } from "../prisma.js";
 import { getIO } from "../socket.js";
 import { ChatService } from "../services/chat.service.js";
+import { ChatPreferencesService } from "../services/chat-preferences.service.js";
 
 export const chatExtensionsRouter = Router();
 chatExtensionsRouter.use((req, res, next) => {
@@ -45,6 +46,20 @@ chatExtensionsRouter.delete(
       });
       if (!msg) return res.status(404).json({ error: "Message not found." });
 
+      const authCheck = await ChatService.authorizeThread({
+        threadId: msg.threadId,
+        tenantId,
+        userId,
+        roles: req.user?.roles,
+        allowAdminModeration: scope === "everyone" && msg.threadId.startsWith("group_"),
+      });
+      if (!authCheck.authorized) {
+        return res.status(authCheck.status || 403).json({
+          error: authCheck.reason || "Access denied: Unauthorized to modify attachments in this conversation.",
+          code: authCheck.code || "CHAT_UNAUTHORIZED",
+        });
+      }
+
       const currentAttachments = Array.isArray(msg.attachments) ? [...(msg.attachments as any[])] : [];
       if (idx >= currentAttachments.length) {
         return res.status(404).json({ error: "Attachment index out of range." });
@@ -75,10 +90,16 @@ chatExtensionsRouter.delete(
               content: "This message was deleted",
             },
           });
-          getIO()?.to(`tenant:${tenantId}`).emit("chat:message:deleted", {
-            messageId: msg.id,
+          await ChatService.emitToAuthorizedThread({
+            tenantId,
             threadId: msg.threadId,
-            scope: "everyone",
+            event: "chat:message:deleted",
+            payload: {
+              messageId: msg.id,
+              threadId: msg.threadId,
+              scope: "everyone",
+            },
+            participantUserIds: authCheck.participantUserIds,
           });
           return res.json({ success: true, scope: "everyone", messageDeleted: true, message: updated });
         }
@@ -87,10 +108,16 @@ chatExtensionsRouter.delete(
           where: { id: msg.id },
           data: { attachments: nextAttachments },
         });
-        getIO()?.to(`tenant:${tenantId}`).emit("chat:message:updated", {
-          messageId: msg.id,
+        await ChatService.emitToAuthorizedThread({
+          tenantId,
           threadId: msg.threadId,
-          attachments: nextAttachments,
+          event: "chat:message:updated",
+          payload: {
+            messageId: msg.id,
+            threadId: msg.threadId,
+            attachments: nextAttachments,
+          },
+          participantUserIds: authCheck.participantUserIds,
         });
         return res.json({ success: true, scope: "everyone", attachments: nextAttachments, message: updated });
       }
@@ -135,10 +162,12 @@ chatExtensionsRouter.get("/messages/starred", async (req: AuthRequest, res: Resp
       orderBy: { createdAt: "desc" },
       take: 400,
     });
-    const starred = all.filter((m) => {
+    const starredRaw = all.filter((m) => {
       const list = Array.isArray(m.isStarredBy) ? (m.isStarredBy as string[]) : [];
-      return list.includes(userId);
+      const deletedFor = Array.isArray(m.deletedForUserIds) ? (m.deletedForUserIds as string[]) : [];
+      return list.includes(userId) && !deletedFor.includes(userId);
     });
+    const starred = await ChatService.sanitizeMessagesForViewer(starredRaw, userId, tenantId);
     return res.json(starred);
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
@@ -153,6 +182,20 @@ chatExtensionsRouter.post("/messages/:id/star", async (req: AuthRequest, res: Re
       where: { id: req.params.id, tenantId },
     });
     if (!msg) return res.status(404).json({ error: "Message not found." });
+
+    const authCheck = await ChatService.authorizeThread({
+      threadId: msg.threadId,
+      tenantId,
+      userId,
+      roles: req.user?.roles,
+      allowAdminModeration: false,
+    });
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status || 403).json({
+        error: authCheck.reason || "Access denied: Unauthorized to star messages in this conversation.",
+        code: authCheck.code || "CHAT_UNAUTHORIZED",
+      });
+    }
 
     const list = Array.isArray(msg.isStarredBy) ? [...(msg.isStarredBy as string[])] : [];
     const exists = list.includes(userId);
@@ -180,6 +223,7 @@ chatExtensionsRouter.get("/messages/scheduled", async (req: AuthRequest, res: Re
       where: {
         tenantId,
         senderId: userId,
+        deliveryStatus: "scheduled",
         scheduledFor: { gt: now },
         isDeletedForEveryone: false,
       },
@@ -204,6 +248,38 @@ chatExtensionsRouter.post("/messages/schedule", async (req: AuthRequest, res: Re
       return res.status(400).json({ error: "scheduledFor must be a valid future date/time." });
     }
 
+    const authCheck = await ChatService.authorizeThread({
+      threadId: String(threadId).trim(),
+      tenantId,
+      userId,
+      roles: req.user?.roles,
+      allowAdminModeration: false,
+      requireWritePermission: true,
+    });
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status || 403).json({
+        error: authCheck.reason || "Access denied: You cannot schedule messages in this conversation.",
+        code: authCheck.code || "CHAT_UNAUTHORIZED",
+      });
+    }
+
+    if (authCheck.threadType === "direct" && authCheck.participantUserIds?.length) {
+      const peerId = authCheck.participantUserIds.find((id) => id && id !== userId);
+      if (peerId) {
+        const blockCheck = await ChatPreferencesService.isBlockedBetween(tenantId, userId, peerId);
+        if (blockCheck.blocked) {
+          return res.status(403).json({
+            error: blockCheck.blockedByA
+              ? "You have blocked this user. Unblock them to send messages."
+              : "Messaging is disabled because this user is unavailable.",
+            code: "CHAT_USER_BLOCKED",
+          });
+        }
+      }
+    }
+
+    const targetThreadId = authCheck.canonicalThreadId || String(threadId).trim();
+
     const me = await prisma.user.findUnique({
       where: { id: userId },
       select: { email: true, profile: { select: { fullName: true, avatarUrl: true } } },
@@ -212,7 +288,7 @@ chatExtensionsRouter.post("/messages/schedule", async (req: AuthRequest, res: Re
     const created = await prisma.chatMessage.create({
       data: {
         tenantId,
-        threadId: String(threadId),
+        threadId: targetThreadId,
         senderId: userId,
         senderName: me?.profile?.fullName || req.user?.email?.split("@")[0] || "User",
         senderAvatar: me?.profile?.avatarUrl || null,
@@ -233,7 +309,7 @@ chatExtensionsRouter.delete("/messages/scheduled/:id", async (req: AuthRequest, 
     const tenantId = req.user?.tenantId!;
     const userId = req.user?.userId!;
     const existing = await prisma.chatMessage.findFirst({
-      where: { id: req.params.id, tenantId, senderId: userId },
+      where: { id: req.params.id, tenantId, senderId: userId, deliveryStatus: "scheduled" },
     });
     if (!existing) return res.status(404).json({ error: "Scheduled message not found." });
     await prisma.chatMessage.delete({ where: { id: existing.id } });
@@ -254,6 +330,20 @@ chatExtensionsRouter.patch(
       const userId = req.user?.userId!;
       const threadId = req.params.threadId;
       const ttlSeconds = Math.max(0, Number(req.body?.ttlSeconds || 0));
+
+      const authCheck = await ChatService.authorizeThread({
+        threadId,
+        tenantId,
+        userId,
+        roles: req.user?.roles,
+        allowAdminModeration: false,
+      });
+      if (!authCheck.authorized) {
+        return res.status(authCheck.status || 403).json({
+          error: authCheck.reason || "Access denied: Unauthorized conversation.",
+          code: authCheck.code || "CHAT_UNAUTHORIZED",
+        });
+      }
 
       const pref = await prisma.chatConversationPreference.upsert({
         where: { tenantId_userId_threadId: { tenantId, userId, threadId } },
@@ -280,12 +370,27 @@ chatExtensionsRouter.patch(
 chatExtensionsRouter.get("/messages/:id/thread", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const userId = req.user?.userId!;
     const root = await prisma.chatMessage.findFirst({
       where: { id: req.params.id, tenantId },
     });
     if (!root) return res.status(404).json({ error: "Root message not found." });
 
-    const replies = await prisma.chatMessage.findMany({
+    const authCheck = await ChatService.authorizeThread({
+      threadId: root.threadId,
+      tenantId,
+      userId,
+      roles: req.user?.roles,
+      allowAdminModeration: false,
+    });
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status || 403).json({
+        error: authCheck.reason || "Access denied: Unauthorized to view this message thread.",
+        code: authCheck.code || "CHAT_UNAUTHORIZED",
+      });
+    }
+
+    const rawReplies = await prisma.chatMessage.findMany({
       where: {
         tenantId,
         OR: [{ threadRootId: root.id }, { replyToId: root.id }],
@@ -293,7 +398,28 @@ chatExtensionsRouter.get("/messages/:id/thread", async (req: AuthRequest, res: R
       },
       orderBy: { createdAt: "asc" },
     });
-    return res.json({ root, replies });
+    const visibleReplies = rawReplies.filter(
+      (r: any) => !((r.deletedForUserIds as string[]) || []).includes(userId)
+    );
+    const [hydratedRoot, ...hydratedReplies] = await ChatService.sanitizeMessagesForViewer(
+      [root, ...visibleReplies],
+      userId,
+      tenantId
+    );
+    const enrichedReplies = hydratedReplies.map((rep: any) => {
+      if (rep.replyTo && typeof rep.replyTo === "object") {
+        return {
+          ...rep,
+          replyTo: {
+            ...rep.replyTo,
+            senderId: rep.replyTo.senderId || hydratedRoot?.senderId,
+            senderAvatar: rep.replyTo.senderAvatar ?? hydratedRoot?.senderAvatar ?? null,
+          },
+        };
+      }
+      return rep;
+    });
+    return res.json({ root: hydratedRoot, replies: enrichedReplies });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -313,10 +439,36 @@ chatExtensionsRouter.post("/messages/:id/thread", async (req: AuthRequest, res: 
     });
     if (!root) return res.status(404).json({ error: "Root message not found." });
 
-    const me = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { email: true, profile: { select: { fullName: true, avatarUrl: true } } },
+    const authCheck = await ChatService.authorizeThread({
+      threadId: root.threadId,
+      tenantId,
+      userId,
+      roles: req.user?.roles,
+      allowAdminModeration: false,
+      requireWritePermission: true,
     });
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status || 403).json({
+        error: authCheck.reason || "Access denied: Unauthorized to reply in this thread.",
+        code: authCheck.code || "CHAT_UNAUTHORIZED",
+      });
+    }
+
+    const [me, rootIdentity] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { email: true, profile: { select: { fullName: true, avatarUrl: true } } },
+      }),
+      root.senderId && root.senderId !== "system"
+        ? ChatService.resolveSenderIdentity({
+            tenantId,
+            userId: root.senderId,
+            fallbackAvatar: root.senderAvatar,
+          }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const rootSenderAvatar = rootIdentity?.senderAvatar ?? root.senderAvatar ?? null;
 
     const created = await prisma.chatMessage.create({
       data: {
@@ -326,7 +478,9 @@ chatExtensionsRouter.post("/messages/:id/thread", async (req: AuthRequest, res: 
         replyToId: root.id,
         replyTo: {
           id: root.id,
+          senderId: root.senderId,
           senderName: root.senderName,
+          senderAvatar: rootSenderAvatar,
           content: root.content.slice(0, 140),
         },
         senderId: userId,
@@ -336,12 +490,19 @@ chatExtensionsRouter.post("/messages/:id/thread", async (req: AuthRequest, res: 
       },
     });
 
-    getIO()?.to(`tenant:${tenantId}`).emit("chat:thread:reply", {
-      rootId: root.id,
+    const sanitizedCreated = ChatService.sanitizeMessageForViewer(created, userId, tenantId);
+    await ChatService.emitToAuthorizedThread({
+      tenantId,
       threadId: root.threadId,
-      reply: created,
+      event: "chat:thread:reply",
+      payload: {
+        rootId: root.id,
+        threadId: root.threadId,
+        reply: ChatService.sanitizeMessageForViewer(created, undefined, tenantId),
+      },
+      participantUserIds: authCheck.participantUserIds,
     });
-    return res.status(201).json(created);
+    return res.status(201).json(sanitizedCreated);
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
   }
@@ -353,10 +514,25 @@ chatExtensionsRouter.post("/messages/:id/thread", async (req: AuthRequest, res: 
 chatExtensionsRouter.post("/messages/:id/transcribe", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const userId = req.user?.userId!;
     const msg = await prisma.chatMessage.findFirst({
       where: { id: req.params.id, tenantId },
     });
     if (!msg) return res.status(404).json({ error: "Message not found." });
+
+    const authCheck = await ChatService.authorizeThread({
+      threadId: msg.threadId,
+      tenantId,
+      userId,
+      roles: req.user?.roles,
+      allowAdminModeration: false,
+    });
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status || 403).json({
+        error: authCheck.reason || "Access denied: Unauthorized to transcribe voice notes in this conversation.",
+        code: authCheck.code || "CHAT_UNAUTHORIZED",
+      });
+    }
 
     const transcript = String(req.body?.transcript || "").trim();
     const existingVoice =
@@ -589,10 +765,26 @@ chatExtensionsRouter.get("/upcoming-meetings", async (req: AuthRequest, res: Res
       include: {
         room: { select: { id: true, name: true, bookingUrl: true } },
         type: { select: { id: true, name: true } },
-        organizer: { select: { id: true, firstName: true, lastName: true } },
+        organizer: {
+          select: {
+            id: true,
+            userId: true,
+            firstName: true,
+            lastName: true,
+            user: { select: { profile: { select: { avatarUrl: true } } } },
+          },
+        },
         attendees: {
           include: {
-            employee: { select: { id: true, firstName: true, lastName: true } },
+            employee: {
+              select: {
+                id: true,
+                userId: true,
+                firstName: true,
+                lastName: true,
+                user: { select: { profile: { select: { avatarUrl: true } } } },
+              },
+            },
           },
         },
       },
@@ -609,10 +801,21 @@ chatExtensionsRouter.get("/upcoming-meetings", async (req: AuthRequest, res: Res
       meetingUrl: m.meetingUrl || m.room?.bookingUrl || `/hr/chat/calls?meeting=${m.id}`,
       roomName: m.room?.name || "Online",
       typeName: m.type?.name || "Meeting",
+      organizerId: m.organizer?.id || null,
+      organizerUserId: m.organizer?.userId || null,
       organizerName: m.organizer
         ? `${m.organizer.firstName} ${m.organizer.lastName}`.trim()
         : "Organizer",
+      organizerAvatar: m.organizer?.user?.profile?.avatarUrl || null,
       attendeesCount: m.attendees.length,
+      attendees: m.attendees.map((a) => ({
+        id: a.employee?.id || a.employeeId,
+        userId: a.employee?.userId || null,
+        name: a.employee
+          ? `${a.employee.firstName} ${a.employee.lastName}`.trim()
+          : "Attendee",
+        avatarUrl: a.employee?.user?.profile?.avatarUrl || null,
+      })),
     }));
 
     return res.json(formatted);

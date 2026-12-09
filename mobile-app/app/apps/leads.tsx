@@ -2,7 +2,6 @@ import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -12,27 +11,15 @@ import {
 } from 'react-native';
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  ArrowRight,
-  Building2,
-  Mail,
-  MessageCircle,
-  Phone,
-  Plus,
-  Search,
-  TrendingUp,
-  Trophy,
-  User,
-  Users,
-  X,
-} from 'lucide-react-native';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
+import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { ScreenHeader } from '@/components/ui/screen-header';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
@@ -285,7 +272,7 @@ const LeadRow = memo(function LeadRow({
           </AppText>
           {companyDisplay ? (
             <View style={styles.metaInline}>
-              <Building2 size={13} color={theme.textMuted} />
+              <AppSymbol name="building" size={13} color={theme.textMuted}  weight="medium" />
               <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
                 {companyDisplay}
               </AppText>
@@ -298,7 +285,7 @@ const LeadRow = memo(function LeadRow({
       <View style={styles.leadMetaRow}>
         {contactDisplay ? (
           <View style={styles.metaInline}>
-            <User size={13} color={theme.textMuted} />
+            <AppSymbol name="person" size={13} color={theme.textMuted}  weight="medium" />
             <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
               {contactDisplay}
             </AppText>
@@ -345,7 +332,7 @@ const LeadRow = memo(function LeadRow({
               hasPhone ? themeStyles.actionSoftInfo : themeStyles.actionDisabled,
             ]}
           >
-            <Phone size={15} color={hasPhone ? theme.accentInfo : theme.textMuted} />
+            <AppSymbol name="phone" size={15} color={hasPhone ? theme.accentInfo : theme.textMuted}  weight="medium" />
             <AppText
               variant="micro"
               color={hasPhone ? theme.accentInfo : theme.textMuted}
@@ -364,7 +351,7 @@ const LeadRow = memo(function LeadRow({
               hasEmail ? themeStyles.actionSoftBrand : themeStyles.actionDisabled,
             ]}
           >
-            <Mail size={15} color={hasEmail ? theme.brandPrimary : theme.textMuted} />
+            <AppSymbol name="envelope" size={15} color={hasEmail ? theme.brandPrimary : theme.textMuted}  weight="medium" />
             <AppText
               variant="micro"
               color={hasEmail ? theme.brandPrimary : theme.textMuted}
@@ -383,10 +370,10 @@ const LeadRow = memo(function LeadRow({
               hasPhone ? themeStyles.actionSoftSuccess : themeStyles.actionDisabled,
             ]}
           >
-            <MessageCircle
+            <AppSymbol name="bubble"
               size={15}
               color={hasPhone ? theme.success : theme.textMuted}
-            />
+             weight="medium" />
             <AppText
               variant="micro"
               color={hasPhone ? theme.success : theme.textMuted}
@@ -410,7 +397,7 @@ const LeadRow = memo(function LeadRow({
             <AppText variant="micro" color={theme.textOnBrand}>
               {isAdvancing ? 'Saving...' : getStageLabel(nextStage)}
             </AppText>
-            <ArrowRight size={14} color={theme.textOnBrand} />
+            <AppSymbol name="arrow.right" size={14} color={theme.textOnBrand}  weight="medium" />
           </Pressable>
         ) : (
           <AppBadge
@@ -425,6 +412,7 @@ const LeadRow = memo(function LeadRow({
 
 export default function CrmLeadsScreen() {
   const theme = useAppTheme();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const themeStyles = useMemo(() => createThemeStyles(theme), [theme]);
 
@@ -616,9 +604,8 @@ export default function CrmLeadsScreen() {
   );
 
   const handleOpenCreateModal = useCallback(() => {
-    setFormError(null);
-    setModalOpen(true);
-  }, []);
+    router.push('/sheets/create-lead');
+  }, [router]);
 
   const handleCloseCreateModal = useCallback(() => {
     if (createLeadMutation.isPending) return;
@@ -701,33 +688,27 @@ export default function CrmLeadsScreen() {
   );
 
   return (
-    <SafeAreaView edges={['top']} style={[styles.safe, themeStyles.canvas]}>
-      <OfflineBanner />
-      <ScreenHeader
-        title="CRM Leads Pipeline"
-        subtitle="Capture, qualify & convert deals on the go"
-        rightSlot={
-          <Pressable
-            testID="leads-new-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Add new CRM lead"
-            onPress={handleOpenCreateModal}
-            style={[styles.headerActionBtn, themeStyles.brandChip]}
-          >
-            <Plus size={16} color={theme.textOnBrand} />
-            <AppText variant="captionSemiBold" color={theme.textOnBrand}>
-              Add Lead
-            </AppText>
-          </Pressable>
-        }
+    <View style={[styles.safe, themeStyles.canvas]}>
+      <Stack.Screen options={{ title: 'CRM Leads Pipeline' }} />
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'add-lead',
+            icon: 'plus',
+            accessibilityLabel: 'Add new CRM lead',
+            onPress: handleOpenCreateModal,
+          },
+        ]}
       />
+      <OfflineBanner />
 
       <View style={styles.controlsContainer}>
         {/* KPI Strip */}
         <View style={styles.kpiRow}>
           <AppCard padding={12} style={styles.kpiCard}>
             <View style={[styles.kpiIconWrap, themeStyles.kpiIconInfo]}>
-              <Users size={16} color={theme.accentInfo} />
+              <AppSymbol name="person.2" size={16} color={theme.accentInfo}  weight="medium" />
             </View>
             <AppText variant="h3" tabular>
               {stats.totalLeads}
@@ -739,7 +720,7 @@ export default function CrmLeadsScreen() {
 
           <AppCard padding={12} style={styles.kpiCard}>
             <View style={[styles.kpiIconWrap, themeStyles.kpiIconBrand]}>
-              <TrendingUp size={16} color={theme.brandPrimary} />
+              <AppSymbol name="chart.line.uptrend" size={16} color={theme.brandPrimary}  weight="medium" />
             </View>
             <AppText variant="h3" color={theme.brandPrimary} tabular numberOfLines={1}>
               {formatCompactCurrency(stats.totalPipeline)}
@@ -751,7 +732,7 @@ export default function CrmLeadsScreen() {
 
           <AppCard padding={12} style={styles.kpiCard}>
             <View style={[styles.kpiIconWrap, themeStyles.kpiIconSuccess]}>
-              <Trophy size={16} color={theme.success} />
+              <AppSymbol name="trophy" size={16} color={theme.success}  weight="medium" />
             </View>
             <AppText variant="h3" color={theme.success} tabular>
               {stats.wonDeals}
@@ -764,7 +745,7 @@ export default function CrmLeadsScreen() {
 
         {/* Search Input */}
         <View style={[styles.searchBar, themeStyles.surface]}>
-          <Search size={17} color={theme.textMuted} />
+          <AppSymbol name="magnifyingglass" size={17} color={theme.textMuted}  weight="medium" />
           <TextInput
             testID="leads-search-input"
             value={searchQuery}
@@ -781,7 +762,7 @@ export default function CrmLeadsScreen() {
               hitSlop={8}
               onPress={handleClearSearch}
             >
-              <X size={16} color={theme.textMuted} />
+              <AppSymbol name="xmark" size={16} color={theme.textMuted}  weight="medium" />
             </Pressable>
           ) : null}
         </View>
@@ -829,7 +810,7 @@ export default function CrmLeadsScreen() {
               hitSlop={8}
               onPress={handleDismissError}
             >
-              <X size={15} color={theme.danger} />
+              <AppSymbol name="xmark" size={15} color={theme.danger}  weight="medium" />
             </Pressable>
           </View>
         ) : null}
@@ -874,201 +855,7 @@ export default function CrmLeadsScreen() {
           />
         )}
       </View>
-
-      {/* Native Sheet Modal — New Lead */}
-      <Modal
-        visible={modalOpen}
-        presentationStyle="pageSheet"
-        animationType="slide"
-        onRequestClose={handleCloseCreateModal}
-      >
-        <SafeAreaView style={[styles.modalSafe, themeStyles.canvas]}>
-          <View style={[styles.modalHeader, themeStyles.modalHeader]}>
-            <View style={styles.flex}>
-              <AppText variant="h3">New CRM Lead</AppText>
-              <AppText variant="caption" color={theme.textSecondary}>
-                Capture prospect contact details and expected deal value
-              </AppText>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close new lead modal"
-              hitSlop={8}
-              onPress={handleCloseCreateModal}
-              style={[styles.modalCloseBtn, themeStyles.surface]}
-            >
-              <X size={18} color={theme.textPrimary} />
-            </Pressable>
-          </View>
-
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={styles.flex}
-          >
-            <ScrollView
-              contentContainerStyle={styles.modalScroll}
-              keyboardShouldPersistTaps="handled"
-            >
-              {formError ? (
-                <View style={[styles.errorBanner, themeStyles.errorBanner]}>
-                  <AppText variant="caption" color={theme.danger} style={styles.flex}>
-                    {formError}
-                  </AppText>
-                </View>
-              ) : null}
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Deal / Lead Title *</AppText>
-                <TextInput
-                  testID="lead-input-title"
-                  value={title}
-                  onChangeText={setTitle}
-                  placeholder="e.g. Enterprise HRMS Annual Rollout"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.modalInput, themeStyles.input]}
-                />
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Contact Name</AppText>
-                <TextInput
-                  testID="lead-input-contact"
-                  value={contactName}
-                  onChangeText={setContactName}
-                  placeholder="e.g. Aarav Sharma"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.modalInput, themeStyles.input]}
-                />
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Company</AppText>
-                <TextInput
-                  testID="lead-input-company"
-                  value={company}
-                  onChangeText={setCompany}
-                  placeholder="e.g. Acme Logistics Pvt Ltd"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.modalInput, themeStyles.input]}
-                />
-              </View>
-
-              <View style={styles.twoColRow}>
-                <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold">Phone</AppText>
-                  <TextInput
-                    testID="lead-input-phone"
-                    value={phone}
-                    onChangeText={setPhone}
-                    placeholder="+91 98765 43210"
-                    placeholderTextColor={theme.textMuted}
-                    keyboardType="phone-pad"
-                    style={[styles.modalInput, themeStyles.input]}
-                  />
-                </View>
-                <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold">Deal Value (INR)</AppText>
-                  <TextInput
-                    testID="lead-input-value"
-                    value={dealValue}
-                    onChangeText={setDealValue}
-                    placeholder="250000"
-                    placeholderTextColor={theme.textMuted}
-                    keyboardType="numeric"
-                    style={[styles.modalInput, themeStyles.input]}
-                  />
-                </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Email</AppText>
-                <TextInput
-                  testID="lead-input-email"
-                  value={email}
-                  onChangeText={setEmail}
-                  placeholder="contact@company.com"
-                  placeholderTextColor={theme.textMuted}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  style={[styles.modalInput, themeStyles.input]}
-                />
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Lead Source</AppText>
-                <View style={styles.selectorWrap}>
-                  {LEAD_SOURCE_OPTIONS.map((option) => {
-                    const selected = source === option;
-                    return (
-                      <Pressable
-                        key={option}
-                        onPress={() => setSource(option)}
-                        style={[
-                          styles.selectorChip,
-                          selected ? themeStyles.brandChip : themeStyles.inactiveChip,
-                        ]}
-                      >
-                        <AppText
-                          variant="captionSemiBold"
-                          color={selected ? theme.textOnBrand : theme.textSecondary}
-                        >
-                          {option}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold">Priority</AppText>
-                <View style={styles.selectorWrap}>
-                  {LEAD_PRIORITY_OPTIONS.map((opt) => {
-                    const selected = priority === opt.key;
-                    return (
-                      <Pressable
-                        key={opt.key}
-                        onPress={() => setPriority(opt.key)}
-                        style={[
-                          styles.selectorChip,
-                          selected ? themeStyles.brandChip : themeStyles.inactiveChip,
-                        ]}
-                      >
-                        <AppText
-                          variant="captionSemiBold"
-                          color={selected ? theme.textOnBrand : theme.textSecondary}
-                        >
-                          {opt.label}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.modalActions}>
-                <AppButton
-                  label="Cancel"
-                  variant="outline"
-                  onPress={handleCloseCreateModal}
-                  disabled={createLeadMutation.isPending}
-                  style={styles.flex}
-                />
-                <AppButton
-                  testID="lead-submit-btn"
-                  label={createLeadMutation.isPending ? 'Saving...' : 'Create Lead'}
-                  variant="primary"
-                  loading={createLeadMutation.isPending}
-                  onPress={handleSubmitLead}
-                  icon={<Plus size={16} color={theme.textOnBrand} />}
-                  style={styles.flex}
-                />
-              </View>
-            </ScrollView>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1082,7 +869,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     minHeight: 38,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   controlsContainer: {
     paddingHorizontal: 16,
@@ -1102,6 +889,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: Radius.sm,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 2,
@@ -1109,7 +897,8 @@ const styles = StyleSheet.create({
   searchBar: {
     height: 44,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1128,7 +917,7 @@ const styles = StyleSheet.create({
     minHeight: 36,
     paddingHorizontal: 14,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1139,7 +928,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   listContainer: {
     flex: 1,
@@ -1209,6 +999,7 @@ const styles = StyleSheet.create({
     minHeight: 36,
     paddingHorizontal: 10,
     borderRadius: Radius.sm,
+    borderCurve: 'continuous',
   },
   advanceBtn: {
     flexDirection: 'row',
@@ -1217,6 +1008,7 @@ const styles = StyleSheet.create({
     minHeight: 36,
     paddingHorizontal: 12,
     borderRadius: Radius.sm,
+    borderCurve: 'continuous',
   },
   modalSafe: {
     flex: 1,
@@ -1234,7 +1026,8 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1253,7 +1046,8 @@ const styles = StyleSheet.create({
   modalInput: {
     height: 46,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 14,
   },
@@ -1266,7 +1060,7 @@ const styles = StyleSheet.create({
     minHeight: 36,
     paddingHorizontal: 14,
     borderRadius: Radius.full,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },

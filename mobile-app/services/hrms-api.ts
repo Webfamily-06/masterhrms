@@ -1219,6 +1219,759 @@ export const hrmsApi = {
     }
   },
 
+  // ── Employee Self-Service Extended (/api/v1/me/*) ──────────────
+  // Attendance: Regularizations, WFH/Overtime/Shift Swaps, Shifts, Policies, Timesheets
+  async getMyRegularizations() {
+    const res = await apiRequest<unknown>('/api/v1/me/attendance/regularizations');
+    return asArray<Record<string, unknown>>(res, ['regularizations', 'items']);
+  },
+
+  async createMyRegularization(payload: {
+    attendanceDate: string;
+    proposedIn?: string;
+    proposedOut?: string;
+    reason: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/regularizations', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getMyAttendanceRequests() {
+    const res = await apiRequest<unknown>('/api/v1/me/attendance/requests');
+    if (Array.isArray(res)) return res as Record<string, unknown>[];
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    const combined: Record<string, unknown>[] = [];
+    for (const key of ['wfh', 'wfhRequests', 'overtime', 'overtimeRequests', 'shiftSwaps', 'requests', 'items']) {
+      if (Array.isArray(data[key])) {
+        combined.push(
+          ...(data[key] as Record<string, unknown>[]).map((r) => ({
+            ...r,
+            requestCategory: r.requestCategory || r.type || key,
+          }))
+        );
+      }
+    }
+    return combined.length > 0 ? combined : asArray<Record<string, unknown>>(res, ['requests', 'items']);
+  },
+
+  async createMyAttendanceRequest(payload: {
+    type: 'WFH' | 'OVERTIME' | 'SHIFT_SWAP';
+    date?: string;
+    fromDate?: string;
+    toDate?: string;
+    hours?: number;
+    reason: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/requests', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getMyShifts() {
+    const res = await apiRequest<unknown>('/api/v1/me/attendance/shifts');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getMyAttendancePolicies() {
+    const res = await apiRequest<unknown>('/api/v1/me/attendance/policies');
+    return asArray<Record<string, unknown>>(res, ['policies', 'items']);
+  },
+
+  async getMyTimesheets() {
+    const res = await apiRequest<unknown>('/api/v1/me/attendance/timesheets');
+    return asArray<Record<string, unknown>>(res, ['timesheets', 'items']);
+  },
+
+  async submitMyTimesheet(payload: { workDate: string; hours: number; project?: string; notes?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/timesheets', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  // Leave Extended: Team Calendar, Policies, Encashment & Comp-Off, Cancel
+  async getMyLeavePolicies() {
+    const res = await apiRequest<unknown>('/api/v1/me/leave/policies');
+    return asArray<Record<string, unknown>>(res, ['policies', 'items']);
+  },
+
+  async getMyTeamLeaveCalendar() {
+    const res = await apiRequest<unknown>('/api/v1/me/leave/team-calendar');
+    return asArray<Record<string, unknown>>(res, ['leaves', 'events', 'calendar', 'items']);
+  },
+
+  async getMyEncashmentCompOff() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/leave/encashment-compoff/overview');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async cancelMyLeaveApplication(id: string, reason?: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/me/leave/applications/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: reason ? { reason } : {},
+    });
+  },
+
+  // Payroll, Tax, Reimbursements, Loans & Benefits
+  async getMySalaryStructure() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/payroll/salary');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getMyTaxDeclaration() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/payroll/tax');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async submitMyTaxDeclaration(payload: {
+    financialYear: string;
+    taxRegime: 'old' | 'new';
+    section80C?: number;
+    section80D?: number;
+    houseRentPaid?: number;
+    homeLoanInterest?: number;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/payroll/tax/declare', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getMyReimbursementsAndLoans() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/payroll/reimbursements-loans');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async submitMyReimbursement(payload: {
+    title: string;
+    merchant?: string;
+    amount: number;
+    expenseDate: string;
+    description?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/payroll/reimbursements', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async requestMyLoan(payload: {
+    loanType?: string;
+    principal: number;
+    tenureMonths: number;
+    reason: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/payroll/loans/request', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getMyStatutoryForms() {
+    const res = await apiRequest<unknown>('/api/v1/me/payroll/statutory-forms');
+    return asArray<Record<string, unknown>>(res, ['forms', 'items']);
+  },
+
+  async getMyBenefits() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/benefits/my-benefits');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  // Performance & Training Extended
+  async getMyPerformanceReviews() {
+    const res = await apiRequest<unknown>('/api/v1/me/performance/reviews');
+    return asArray<Record<string, unknown>>(res, ['reviews', 'appraisals', 'items']);
+  },
+
+  async getMyPerformanceGoals() {
+    const res = await apiRequest<unknown>('/api/v1/me/performance/goals');
+    return asArray<Record<string, unknown>>(res, ['goals', 'items']);
+  },
+
+  async getMyPerformanceCycles() {
+    const res = await apiRequest<unknown>('/api/v1/me/performance/cycles');
+    return asArray<Record<string, unknown>>(res, ['cycles', 'items']);
+  },
+
+  async acknowledgeMyReview(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/me/performance/reviews/${encodeURIComponent(id)}/acknowledge`, {
+      method: 'PUT',
+      body: {},
+    });
+  },
+
+  async getMyTrainingPrograms() {
+    const res = await apiRequest<unknown>('/api/v1/me/training/programs');
+    return asArray<Record<string, unknown>>(res, ['programs', 'items']);
+  },
+
+  async getMyTrainingSessions() {
+    const res = await apiRequest<unknown>('/api/v1/me/training/sessions');
+    return asArray<Record<string, unknown>>(res, ['sessions', 'items']);
+  },
+
+  async registerTrainingSession(sessionId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/training/sessions/${encodeURIComponent(sessionId)}/register`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getMyCertifications() {
+    const res = await apiRequest<unknown>('/api/v1/me/training/certifications');
+    return asArray<Record<string, unknown>>(res, ['certifications', 'items']);
+  },
+
+  // Documents & Assets Extended
+  async getMyContracts() {
+    const res = await apiRequest<unknown>('/api/v1/me/documents/contracts');
+    return asArray<Record<string, unknown>>(res, ['contracts', 'items']);
+  },
+
+  async getMyDocumentAcknowledgements() {
+    const res = await apiRequest<unknown>('/api/v1/me/documents/acknowledgements');
+    return asArray<Record<string, unknown>>(res, ['acknowledgements', 'items']);
+  },
+
+  async acknowledgeMyDocument(documentId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/documents/acknowledgements/${encodeURIComponent(documentId)}`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getMyDocumentRequests() {
+    const res = await apiRequest<unknown>('/api/v1/me/documents/requests');
+    return asArray<Record<string, unknown>>(res, ['requests', 'items']);
+  },
+
+  async createMyDocumentRequest(payload: { title: string; documentType?: string; notes?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/documents/requests', {
+      method: 'POST',
+      body: {
+        title: payload.title,
+        documentType: payload.documentType || payload.title,
+        letterType: payload.documentType || payload.title,
+        notes: payload.notes || '',
+        reason: payload.notes || payload.title,
+      },
+    });
+  },
+
+  async getMyAssetRequests() {
+    const res = await apiRequest<unknown>('/api/v1/me/assets/requests');
+    return asArray<Record<string, unknown>>(res, ['requests', 'items']);
+  },
+
+  async createMyAssetRequest(payload: { assetType?: string; title?: string; reason: string; urgency?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/assets/requests', {
+      method: 'POST',
+      body: {
+        assetType: payload.assetType || payload.title || 'Laptop',
+        title: payload.title || payload.assetType || 'Asset Request',
+        reason: payload.reason,
+        urgency: payload.urgency || 'normal',
+      },
+    });
+  },
+
+  async acknowledgeMyAsset(assignmentId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/assets/assignments/${encodeURIComponent(assignmentId)}/acknowledge`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  // Lifecycle (Awards, Promotions, Transfers, Trips, Warnings, Resignation, Complaints)
+  async getMyAwards() {
+    const res = await apiRequest<unknown>('/api/v1/me/lifecycle/awards');
+    return asArray<Record<string, unknown>>(res, ['awards', 'items']);
+  },
+
+  async getMyPromotions() {
+    const res = await apiRequest<unknown>('/api/v1/me/lifecycle/promotions');
+    return asArray<Record<string, unknown>>(res, ['promotions', 'items']);
+  },
+
+  async getMyTransfers() {
+    const res = await apiRequest<unknown>('/api/v1/me/lifecycle/transfers');
+    return asArray<Record<string, unknown>>(res, ['transfers', 'items']);
+  },
+
+  async getMyWarnings() {
+    const res = await apiRequest<unknown>('/api/v1/me/lifecycle/warnings');
+    return asArray<Record<string, unknown>>(res, ['warnings', 'items']);
+  },
+
+  async acknowledgeMyWarning(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/me/lifecycle/warnings/${encodeURIComponent(id)}/acknowledge`, {
+      method: 'PUT',
+      body: {},
+    });
+  },
+
+  async getMyResignation() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/resignation');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async submitMyResignation(payload: { lastWorkingDate?: string; reason: string; comments?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/resignation', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getMyTrips() {
+    const res = await apiRequest<unknown>('/api/v1/me/lifecycle/trips');
+    return asArray<Record<string, unknown>>(res, ['trips', 'items']);
+  },
+
+  async createMyTrip(payload: {
+    purpose: string;
+    destination: string;
+    startDate: string;
+    endDate: string;
+    estimatedCost?: number;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/trips', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getMyComplaints() {
+    const res = await apiRequest<unknown>('/api/v1/me/lifecycle/complaints');
+    return asArray<Record<string, unknown>>(res, ['complaints', 'items']);
+  },
+
+  async createMyComplaint(payload: { subject: string; category?: string; description: string; isAnonymous?: boolean }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/complaints', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  // Internal Recruitment (Jobs, Interviews, Onboarding, Assessments)
+  async getInternalJobPostings() {
+    const res = await apiRequest<unknown>('/api/v1/me/recruitment/job-postings');
+    return asArray<Record<string, unknown>>(res, ['jobs', 'jobPostings', 'items']);
+  },
+
+  async applyInternalJob(jobId: string, notes?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/recruitment/job-postings/${encodeURIComponent(jobId)}/apply`,
+      { method: 'POST', body: notes ? { notes } : {} }
+    );
+  },
+
+  async getMyInterviews() {
+    const res = await apiRequest<unknown>('/api/v1/me/recruitment/interviews');
+    return asArray<Record<string, unknown>>(res, ['interviews', 'items']);
+  },
+
+  async getMyOnboarding() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/recruitment/onboarding');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getMyAssessments() {
+    const res = await apiRequest<unknown>('/api/v1/me/recruitment/assessments');
+    return asArray<Record<string, unknown>>(res, ['assessments', 'items']);
+  },
+
+  // Organization, Engagement, Profile Requests & POSH
+  async getOrgAnnouncements() {
+    const res = await apiRequest<unknown>('/api/v1/me/organization/announcements');
+    return asArray<Record<string, unknown>>(res, ['announcements', 'items']);
+  },
+
+  async acknowledgeAnnouncement(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/organization/announcements/${encodeURIComponent(id)}/acknowledge`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getOrgHolidays() {
+    const res = await apiRequest<unknown>('/api/v1/me/organization/holidays');
+    return asArray<Record<string, unknown>>(res, ['holidays', 'items']);
+  },
+
+  async getOrgStructure() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/organization/structure');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getMyEngagementHub() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/engagement/hub');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async postMyKudos(payload: { toEmployeeId: string; message: string; coreValue?: string; points?: number }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/engagement/kudos', {
+      method: 'POST',
+      body: {
+        toEmployeeId: payload.toEmployeeId,
+        message: payload.message,
+        coreValue: payload.coreValue || 'Teamwork',
+        points: payload.points ?? 25,
+      },
+    });
+  },
+
+  async getMyProfileChangeRequests() {
+    const res = await apiRequest<unknown>('/api/v1/me/profile/change-requests');
+    return asArray<Record<string, unknown>>(res, ['requests', 'changeRequests', 'items']);
+  },
+
+  async createMyProfileChangeRequest(payload: {
+    fieldCategory: string;
+    proposedValue: string;
+    reason: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/profile/change-requests', {
+      method: 'POST',
+      body: {
+        fieldCategory: payload.fieldCategory,
+        changes: { [payload.fieldCategory]: payload.proposedValue },
+        proposedValue: payload.proposedValue,
+        reason: payload.reason,
+      },
+    });
+  },
+
+  async getMyPoshCases() {
+    const res = await apiRequest<unknown>('/api/v1/me/posh/my-cases');
+    return asArray<Record<string, unknown>>(res, ['cases', 'items']);
+  },
+
+  async createMyPoshCase(payload: {
+    respondentName: string;
+    incidentDate: string;
+    summary: string;
+    isAnonymous?: boolean;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/posh/cases', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  // ── HR Management Suite (/api/v1/hr/*) — RBAC Protected ────────
+  async getHrDashboard() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/dashboard');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrEmployees(search?: string) {
+    const qs = buildQueryString(search ? { search } : undefined);
+    const res = await apiRequest<unknown>(`/api/v1/hr/employees${qs}`);
+    return asArray<Record<string, unknown>>(res, ['employees', 'items']);
+  },
+
+  async getHrEmployeeDetail(id: string) {
+    const res = await apiRequest<Record<string, unknown>>(`/api/v1/hr/employees/${encodeURIComponent(id)}`);
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  // HR Attendance
+  async getHrLiveAttendance() {
+    const res = await apiRequest<unknown>('/api/v1/hr/attendance/live');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrAttendanceRecords() {
+    const res = await apiRequest<unknown>('/api/v1/hr/attendance/records');
+    return asArray<Record<string, unknown>>(res, ['records', 'items']);
+  },
+
+  async getHrRegularizations() {
+    const res = await apiRequest<unknown>('/api/v1/hr/attendance/regularizations');
+    return asArray<Record<string, unknown>>(res, ['regularizations', 'items']);
+  },
+
+  async actionHrRegularization(id: string, action: 'approve' | 'reject', remarks?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/attendance/regularizations/${encodeURIComponent(id)}/action`,
+      { method: 'POST', body: { action, status: action === 'approve' ? 'approved' : 'rejected', remarks } }
+    );
+  },
+
+  async getHrOvertimeRequests() {
+    const res = await apiRequest<unknown>('/api/v1/hr/attendance/overtime');
+    return asArray<Record<string, unknown>>(res, ['overtime', 'requests', 'items']);
+  },
+
+  async actionHrOvertime(id: string, action: 'approve' | 'reject') {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/attendance/overtime/${encodeURIComponent(id)}/action`,
+      { method: 'POST', body: { action, status: action === 'approve' ? 'approved' : 'rejected' } }
+    );
+  },
+
+  async getHrShifts() {
+    const res = await apiRequest<unknown>('/api/v1/hr/attendance/shifts');
+    return asArray<Record<string, unknown>>(res, ['shifts', 'items']);
+  },
+
+  // HR Leave
+  async getHrLeaveApplications(status?: string) {
+    const qs = buildQueryString(status ? { status } : undefined);
+    const res = await apiRequest<unknown>(`/api/v1/hr/leave/applications${qs}`);
+    return asArray<Record<string, unknown>>(res, ['applications', 'leaves', 'items']);
+  },
+
+  async actionHrLeaveApplication(id: string, action: 'approve' | 'reject', remarks?: string) {
+    const encoded = encodeURIComponent(id);
+    return apiRequest<Record<string, unknown>>(`/api/leave/requests/${encoded}/${action}`, {
+      method: 'POST',
+      body: remarks ? { remarks, comment: remarks } : {},
+    });
+  },
+
+  async getHrLeaveBalances() {
+    const res = await apiRequest<unknown>('/api/v1/hr/leave/balances');
+    return asArray<Record<string, unknown>>(res, ['balances', 'items']);
+  },
+
+  async getHrLeaveTypes() {
+    const res = await apiRequest<unknown>('/api/v1/hr/leave/types');
+    return asArray<Record<string, unknown>>(res, ['types', 'leaveTypes', 'items']);
+  },
+
+  // HR Profile Change Requests
+  async getHrProfileChangeRequests() {
+    const res = await apiRequest<unknown>('/api/v1/hr/profile-changes');
+    return asArray<Record<string, unknown>>(res, ['requests', 'changeRequests', 'items']);
+  },
+
+  async actionHrProfileChangeRequest(id: string, action: 'approve' | 'reject', reviewComments?: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/profile-changes/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      body: { action, reviewComments },
+    });
+  },
+
+  // HR Payroll, Reimbursements, Loans & EWA
+  async getHrPayrollRuns() {
+    const res = await apiRequest<unknown>('/api/v1/hr/payroll/runs');
+    return asArray<Record<string, unknown>>(res, ['runs', 'items']);
+  },
+
+  async getHrReimbursements() {
+    const res = await apiRequest<unknown>('/api/v1/hr/payroll/reimbursements');
+    return asArray<Record<string, unknown>>(res, ['reimbursements', 'items']);
+  },
+
+  async actionHrReimbursement(id: string, status: 'approved' | 'rejected') {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/payroll/reimbursements/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { status },
+    });
+  },
+
+  async getHrLoans() {
+    const res = await apiRequest<unknown>('/api/v1/hr/payroll/loans');
+    return asArray<Record<string, unknown>>(res, ['loans', 'items']);
+  },
+
+  async actionHrLoan(id: string, status: 'approved' | 'rejected') {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/payroll/loans/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { status },
+    });
+  },
+
+  async getHrEwaOverview() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/ewa/overview');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async actionHrEwaRequest(id: string, action: 'approve' | 'reject') {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/ewa/requests/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      body: { action, status: action === 'approve' ? 'approved' : 'rejected' },
+    });
+  },
+
+  // HR Recruitment ATS
+  async getHrJobPostings() {
+    const res = await apiRequest<unknown>('/api/v1/hr/recruitment/job-postings');
+    return asArray<Record<string, unknown>>(res, ['jobPostings', 'jobs', 'items']);
+  },
+
+  async getHrCandidates() {
+    const res = await apiRequest<unknown>('/api/v1/hr/recruitment/candidates');
+    return asArray<Record<string, unknown>>(res, ['candidates', 'items']);
+  },
+
+  async getHrInterviews() {
+    const res = await apiRequest<unknown>('/api/v1/hr/recruitment/interviews');
+    return asArray<Record<string, unknown>>(res, ['interviews', 'items']);
+  },
+
+  async getHrOffers() {
+    const res = await apiRequest<unknown>('/api/v1/hr/recruitment/offers');
+    return asArray<Record<string, unknown>>(res, ['offers', 'items']);
+  },
+
+  async getHrPipelineStats() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/recruitment/pipeline/stats');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  // HR Performance & Training
+  async getHrPerformanceOverview() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/performance/overview');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrPerformanceCycles() {
+    const res = await apiRequest<unknown>('/api/v1/hr/performance/cycles');
+    return asArray<Record<string, unknown>>(res, ['cycles', 'items']);
+  },
+
+  async getHrPerformanceReviews() {
+    const res = await apiRequest<unknown>('/api/v1/hr/performance/reviews');
+    return asArray<Record<string, unknown>>(res, ['reviews', 'items']);
+  },
+
+  async getHrTrainingOverview() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/training/overview');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrTrainingPrograms() {
+    const res = await apiRequest<unknown>('/api/v1/hr/training/programs');
+    return asArray<Record<string, unknown>>(res, ['programs', 'items']);
+  },
+
+  async getHrTrainingSessions() {
+    const res = await apiRequest<unknown>('/api/v1/hr/training/sessions');
+    return asArray<Record<string, unknown>>(res, ['sessions', 'items']);
+  },
+
+  // HR Lifecycle (Resignations, Probation, Trips, Complaints, Promotions, Transfers)
+  async getHrLifecycleOverview() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/lifecycle/overview');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrResignations() {
+    const res = await apiRequest<unknown>('/api/v1/hr/lifecycle/resignations');
+    return asArray<Record<string, unknown>>(res, ['resignations', 'items']);
+  },
+
+  async actionHrResignation(id: string, status: 'approved' | 'rejected') {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/lifecycle/resignations/${encodeURIComponent(id)}/status`,
+      { method: 'PATCH', body: { status } }
+    );
+  },
+
+  async getHrProbations() {
+    const res = await apiRequest<unknown>('/api/v1/hr/lifecycle/probation');
+    return asArray<Record<string, unknown>>(res, ['probations', 'records', 'items']);
+  },
+
+  async confirmHrProbation(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/lifecycle/probation/${encodeURIComponent(id)}/confirm`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getHrTrips() {
+    const res = await apiRequest<unknown>('/api/v1/hr/lifecycle/trips');
+    return asArray<Record<string, unknown>>(res, ['trips', 'items']);
+  },
+
+  async approveHrTrip(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/lifecycle/trips/${encodeURIComponent(id)}/approve`,
+      { method: 'PUT', body: {} }
+    );
+  },
+
+  async getHrComplaints() {
+    const res = await apiRequest<unknown>('/api/v1/hr/lifecycle/complaints');
+    return asArray<Record<string, unknown>>(res, ['complaints', 'items']);
+  },
+
+  // HR Assets, Documents, Organization, Announcements, POSH & Analytics
+  async getHrAssetsOverview() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/assets/overview');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrAssets() {
+    const res = await apiRequest<unknown>('/api/v1/hr/assets');
+    return asArray<Record<string, unknown>>(res, ['assets', 'items']);
+  },
+
+  async getHrAssetRequests() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/assets/requests-maintenance');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async reviewHrAssetRequest(id: string, status: 'approved' | 'rejected') {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/assets/requests/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { status },
+    });
+  },
+
+  async getHrDocuments() {
+    const res = await apiRequest<unknown>('/api/v1/hr/documents');
+    return asArray<Record<string, unknown>>(res, ['documents', 'items']);
+  },
+
+  async getHrContracts() {
+    const res = await apiRequest<unknown>('/api/v1/hr/documents/contracts');
+    return asArray<Record<string, unknown>>(res, ['contracts', 'items']);
+  },
+
+  async getHrLetters() {
+    const res = await apiRequest<unknown>('/api/v1/hr/documents/letters');
+    return asArray<Record<string, unknown>>(res, ['letters', 'items']);
+  },
+
+  async getHrAnnouncements() {
+    const res = await apiRequest<unknown>('/api/announcements');
+    return asArray<Record<string, unknown>>(res, ['announcements', 'items']);
+  },
+
+  async createHrAnnouncement(payload: { title: string; content: string; priority?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/announcements', {
+      method: 'POST',
+      body: {
+        title: payload.title,
+        content: payload.content,
+        priority: payload.priority || 'normal',
+        status: 'published',
+      },
+    });
+  },
+
+  async getHrOrgStructure() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/organization/structure');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrPoshOverview() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/posh-compliance/overview');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrAnalyticsOverview() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/people-analytics-ai/overview');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
   mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {
     const u = (raw.user as Record<string, unknown>) || {};
     const p = (u.profile as Record<string, unknown>) || {};
@@ -1230,14 +1983,28 @@ export const hrmsApi = {
     return {
       id: String(u.id || ''),
       email: String(u.email || fallbackEmail),
-      fullName: String(p.fullName || p.full_name || fallbackEmail.split('@')[0] || 'Employee'),
+      fullName: String(
+        u.fullName || u.name || p.fullName || p.full_name || fallbackEmail.split('@')[0] || 'Employee'
+      ),
       employeeCode: String(p.employeeCode || ''),
       designation: String(u.designation || p.designation || 'Employee'),
       department: String(p.department || ''),
       managerName: String(p.managerName || ''),
       phone: String(p.phone || ''),
-      avatarUrl: typeof p.avatarUrl === 'string' ? p.avatarUrl : null,
-      tenantId: typeof p.tenantId === 'string' ? p.tenantId : null,
+      avatarUrl:
+        typeof p.avatarUrl === 'string'
+          ? p.avatarUrl
+          : typeof u.avatarUrl === 'string'
+            ? u.avatarUrl
+            : null,
+      tenantId:
+        typeof u.tenantId === 'string'
+          ? u.tenantId
+          : typeof p.tenantId === 'string'
+            ? p.tenantId
+            : typeof raw.tenantId === 'string'
+              ? raw.tenantId
+              : null,
       roles,
     };
   },

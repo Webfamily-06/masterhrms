@@ -39,6 +39,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function EmployeeShiftSwapsPage() {
   const qc = useQueryClient();
@@ -266,9 +267,7 @@ export default function EmployeeShiftSwapsPage() {
                     </TableRow>
                   ) : displayIncoming.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center py-12 text-xs text-muted-foreground italic">
-                        No incoming shift swap requests right now.
-                      </TableCell>
+                      <TableCell colSpan={5} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No incoming shift swap requests right now." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     displayIncoming.map((swap: any) => (

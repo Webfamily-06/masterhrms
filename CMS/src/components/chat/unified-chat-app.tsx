@@ -118,6 +118,7 @@ import {
   getDeterministicAvatarColor,
 } from "@/components/calling/adaptive-video-grid";
 import { ScreenShareStage } from "@/components/calling/screen-share-stage";
+import { EmptyState } from "@/components/system-states/empty-state";
 import { DreamsVideoCallScreen } from "@/components/calling/dreams-video-call-screen";
 import { DreamsVoiceCallScreen } from "@/components/calling/dreams-voice-call-screen";
 import { InCallInviteModal } from "@/components/calling/in-call-invite-modal";
@@ -8859,11 +8860,7 @@ export function UnifiedChatApp({
                   </Button>
                 </div>
               ) : filteredContacts.length === 0 ? (
-                <div className="p-8 text-center text-xs text-muted-foreground space-y-2">
-                  <User className="size-8 mx-auto text-muted-foreground/40" />
-                  <p className="font-semibold text-foreground">No contacts found</p>
-                  <p className="text-[11px]">No colleagues found in this tenant directory.</p>
-                </div>
+                <EmptyState compact title="No contacts found" description="No colleagues found in this tenant directory." />
               ) : (
                 filteredContacts.map((contact) => {
                   const isSelected = activeTargetUserId === contact.userId;

@@ -81,6 +81,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
 export type ItemType = "Product" | "Service" | "Part";
 
 export type WarehouseStock = {
@@ -298,11 +299,7 @@ function ProductStockMovementLedger({ productId }: { productId: string }) {
 
   if (movements.length === 0) {
     return (
-      <div className="py-8 text-center text-muted-foreground text-xs space-y-1 bg-secondary/10 rounded-xl border border-dashed p-6">
-        <History className="size-8 mx-auto opacity-30 text-primary" />
-        <p className="font-semibold text-foreground">No stock movements recorded yet</p>
-        <p className="text-[11px] text-muted-foreground">All purchases, sales, transfers, and adjustments will appear here with full audit trail.</p>
-      </div>
+      <EmptyState compact title="No stock movements recorded yet" description="All purchases, sales, transfers, and adjustments will appear here with full audit trail." />
     );
   }
 
