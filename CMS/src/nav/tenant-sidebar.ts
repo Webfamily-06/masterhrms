@@ -34,6 +34,48 @@ export interface TenantNavSection {
 
 export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
   {
+    key: "main",
+    title: "Main",
+    items: [
+      {
+        key: "dashboards",
+        label: "Dashboards",
+        icon: "ph-squares-four",
+        children: [
+          { key: "dash_tenant", label: "Workspace Dashboard", path: "/tenant/dashboard" },
+          { key: "dash_me", label: "Employee Dashboard", path: "/me/dashboard" },
+          { key: "dash_deals", label: "Deals Dashboard", path: "/deals-dashboard" },
+          { key: "dash_hr", label: "HR Dashboard", path: "/hr/dashboard" },
+          { key: "dash_payroll", label: "Payroll Dashboard", path: "/hr/payroll/dashboard" },
+          { key: "dash_recruitment", label: "Recruitment Dashboard", path: "/hr/recruitment/dashboard" },
+          { key: "dash_finance", label: "Finance Dashboard", path: "/finance-dashboard" },
+          { key: "dash_asset", label: "Asset Dashboard", path: "/asset-dashboard" },
+          { key: "dash_support", label: "Support Dashboard", path: "/support-dashboard" },
+          { key: "dash_inventory", label: "Inventory Dashboard", path: "/inventory-dashboard" },
+          { key: "dash_pos", label: "POS Dashboard", path: "/pos-dashboard" },
+          { key: "dash_sales", label: "Sales Dashboard", path: "/sales-dashboard" },
+          { key: "dash_procurement", label: "Procurement Dashboard", path: "/procurement-dashboard" },
+          { key: "dash_crm", label: "CRM Dashboard", path: "/crm-dashboard" },
+          { key: "dash_project", label: "Project Dashboard", path: "/project-dashboard" },
+          { key: "dash_analytics", label: "Analytics Hub", path: "/analytics" },
+        ],
+      },
+      {
+        key: "apps",
+        label: "Applications",
+        icon: "ph-app-window",
+        children: [
+          { key: "app_chat", label: "Chat", path: "/chat" },
+          { key: "app_email", label: "Email", path: "/email" },
+          { key: "app_notes", label: "Notes", path: "/notes" },
+          { key: "app_approvals", label: "Workflow Approvals", path: "/workflow-approvals" },
+          { key: "app_documents", label: "Document Repository", path: "/documents" },
+          { key: "app_todo", label: "To-Do & Tasks", path: "/hr/todo" },
+        ],
+      },
+    ],
+  },
+  {
     key: "sales_revenue",
     title: "Sales & Revenue",
     items: [
@@ -405,42 +447,6 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
  * Shown cleanly grouped under the "Undefined" heading at the bottom of the tenant sidebar.
  */
 export const TENANT_UNDEFINED_GROUPS: TenantNavItem[] = [
-  {
-    key: "undef_dashboards",
-    label: "Dashboards",
-    icon: "ph-squares-four",
-    children: [
-      { key: "ud_tenant", label: "Workspace Dashboard", path: "/tenant/dashboard" },
-      { key: "ud_me", label: "Employee Dashboard", path: "/me/dashboard" },
-      { key: "ud_deals", label: "Deals Dashboard", path: "/deals-dashboard" },
-      { key: "ud_hr", label: "HR Dashboard", path: "/hr/dashboard" },
-      { key: "ud_payroll", label: "Payroll Dashboard", path: "/hr/payroll/dashboard" },
-      { key: "ud_recruitment", label: "Recruitment Dashboard", path: "/hr/recruitment/dashboard" },
-      { key: "ud_finance", label: "Finance Dashboard", path: "/finance-dashboard" },
-      { key: "ud_asset", label: "Asset Dashboard", path: "/asset-dashboard" },
-      { key: "ud_support", label: "Support Dashboard", path: "/support-dashboard" },
-      { key: "ud_inventory", label: "Inventory Dashboard", path: "/inventory-dashboard" },
-      { key: "ud_pos", label: "POS Dashboard", path: "/pos-dashboard" },
-      { key: "ud_sales", label: "Sales Dashboard", path: "/sales-dashboard" },
-      { key: "ud_procurement", label: "Procurement Dashboard", path: "/procurement-dashboard" },
-      { key: "ud_crm", label: "CRM Dashboard", path: "/crm-dashboard" },
-      { key: "ud_project", label: "Project Dashboard", path: "/project-dashboard" },
-      { key: "ud_analytics", label: "Analytics Hub", path: "/analytics" },
-    ],
-  },
-  {
-    key: "undef_apps",
-    label: "Applications & Collaboration",
-    icon: "ph-app-window",
-    children: [
-      { key: "ua_chat", label: "Chat", path: "/chat" },
-      { key: "ua_email", label: "Email", path: "/email" },
-      { key: "ua_notes", label: "Notes", path: "/notes" },
-      { key: "ua_approvals", label: "Workflow Approvals", path: "/workflow-approvals" },
-      { key: "ua_documents", label: "Document Repository", path: "/documents" },
-      { key: "ua_todo", label: "To-Do & Tasks", path: "/hr/todo" },
-    ],
-  },
   {
     key: "undef_sales_inventory_extra",
     label: "Sales, Purchase & Inventory Extras",
