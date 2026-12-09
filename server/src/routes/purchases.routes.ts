@@ -5,6 +5,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { broadcastToTenant } from "../socket";
 import { autoPostPurchaseToLedger, autoPostSupplierPaymentToLedger } from "../services/ledger-posting.service";
 import { resolveTenantId } from "../lib/tenant";
+import { resolvePartnerScope } from "../services/partner-portal-auth.service";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { InventoryMovementService } from "../services/inventory-movement.service";
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
@@ -58,6 +59,13 @@ purchasesRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =>
     if (supplierId && supplierId !== "all") {
       where.supplierId = String(supplierId);
     }
+    const partnerScope = await resolvePartnerScope(req.user);
+    if (partnerScope.isPartner) {
+      if (partnerScope.blocked || partnerScope.kind !== "vendor" || !partnerScope.supplierId) {
+        return res.json(pagination.isPaginated ? formatPaginatedResponse([], 0, pagination) : { data: [] });
+      }
+      where.supplierId = partnerScope.supplierId;
+    }
     if (warehouseId && warehouseId !== "all") {
       where.warehouseId = String(warehouseId);
     }
@@ -108,8 +116,17 @@ purchasesRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response)
     if (!tenantId) return;
     const { id } = req.params;
 
+    const purchaseWhere: any = { id, tenantId };
+    const partnerScope = await resolvePartnerScope(req.user);
+    if (partnerScope.isPartner) {
+      if (partnerScope.blocked || partnerScope.kind !== "vendor" || !partnerScope.supplierId) {
+        return res.status(403).json({ error: "Access denied for this purchase record." });
+      }
+      purchaseWhere.supplierId = partnerScope.supplierId;
+    }
+
     const purchase = await prisma.purchase.findFirst({
-      where: { id, tenantId },
+      where: purchaseWhere,
       include: {
         supplier: true,
         warehouse: true,
@@ -438,8 +455,17 @@ purchasesRouter.get("/:id/payments", requireAuth, async (req: AuthRequest, res: 
     if (!tenantId) return;
     const { id } = req.params;
 
+    const purchaseWhere: any = { id, tenantId };
+    const partnerScope = await resolvePartnerScope(req.user);
+    if (partnerScope.isPartner) {
+      if (partnerScope.blocked || partnerScope.kind !== "vendor" || !partnerScope.supplierId) {
+        return res.status(403).json({ error: "Access denied for this purchase record." });
+      }
+      purchaseWhere.supplierId = partnerScope.supplierId;
+    }
+
     const purchase = await prisma.purchase.findFirst({
-      where: { id, tenantId },
+      where: purchaseWhere,
       select: { id: true },
     });
     if (!purchase) {
@@ -468,8 +494,17 @@ purchasesRouter.get("/:id/returns", requireAuth, async (req: AuthRequest, res: R
     if (!tenantId) return;
     const { id } = req.params;
 
+    const purchaseWhere: any = { id, tenantId };
+    const partnerScope = await resolvePartnerScope(req.user);
+    if (partnerScope.isPartner) {
+      if (partnerScope.blocked || partnerScope.kind !== "vendor" || !partnerScope.supplierId) {
+        return res.status(403).json({ error: "Access denied for this purchase record." });
+      }
+      purchaseWhere.supplierId = partnerScope.supplierId;
+    }
+
     const purchase = await prisma.purchase.findFirst({
-      where: { id, tenantId },
+      where: purchaseWhere,
       select: { id: true },
     });
     if (!purchase) {

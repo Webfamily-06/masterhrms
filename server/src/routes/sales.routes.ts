@@ -7,6 +7,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { broadcastToTenant } from "../socket";
 import { autoPostSaleToLedger, autoPostCustomerPaymentToLedger, PeriodPostingError } from "../services/ledger-posting.service";
 import { resolveTenantId } from "../lib/tenant";
+import { resolvePartnerScope } from "../services/partner-portal-auth.service";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { InventoryMovementService } from "../services/inventory-movement.service";
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
@@ -54,6 +55,13 @@ salesRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
     }
     if (customerId && customerId !== "all") {
       whereClause.customerId = String(customerId);
+    }
+    const partnerScope = await resolvePartnerScope(req.user);
+    if (partnerScope.isPartner) {
+      if (partnerScope.blocked || partnerScope.kind !== "customer" || !partnerScope.customerId) {
+        return res.json(pagination.isPaginated ? formatPaginatedResponse([], 0, pagination) : []);
+      }
+      whereClause.customerId = partnerScope.customerId;
     }
     if (warehouseId && warehouseId !== "all") {
       whereClause.warehouseId = String(warehouseId);

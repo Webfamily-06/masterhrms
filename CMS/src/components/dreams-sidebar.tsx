@@ -1010,6 +1010,9 @@ export function DreamsSidebar({
             </ul>
           ) : isClientOnly ? (
             <ul>
+              <li className="menu-title">
+                <span>ROLE: CUSTOMER PORTAL</span>
+              </li>
               {CUSTOMER_SIDEBAR_SECTIONS.map((section) => (
                 <Fragment key={section.key}>
                   <li className="menu-title">
@@ -1021,6 +1024,9 @@ export function DreamsSidebar({
             </ul>
           ) : isVendorOnly ? (
             <ul>
+              <li className="menu-title">
+                <span>ROLE: VENDOR PORTAL</span>
+              </li>
               {VENDOR_SIDEBAR_SECTIONS.map((section) => (
                 <Fragment key={section.key}>
                   <li className="menu-title">

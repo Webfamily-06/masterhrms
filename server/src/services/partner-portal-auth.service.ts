@@ -1,18 +1,40 @@
 import crypto from "crypto";
-import { prisma } from "../prisma";
+import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
+
+const prisma = rawPrisma || proxiedPrisma;
 
 export type PartnerKind = "customer" | "vendor";
 export type PartnerApprovalStatus = "pending" | "approved" | "suspended";
 
-const PARTNER_ROLE_META: Record<PartnerKind, { name: string; description: string }> = {
+const PARTNER_ROLE_META: Record<PartnerKind, { name: string; description: string; permissionCodes: string[] }> = {
   customer: {
     name: "Customer",
-    description: "Tenant-approved customer portal login account.",
+    description: "Tenant-approved customer portal login account (strictly scoped to own company & customer records).",
+    permissionCodes: [
+      "finance.invoices.view",
+      "sales.invoices.view",
+      "sales.proposals.view",
+      "sales.quotes.view",
+      "crm.view",
+      "projects.view",
+      "support.tickets.view",
+      "support.tickets.create",
+      "hrm.contracts.view",
+      "hrm.meetings.view",
+    ],
   },
   vendor: {
     name: "Vendor",
-    description: "Tenant-approved vendor / supplier portal login account.",
+    description: "Tenant-approved vendor / supplier portal login account (strictly scoped to own company & vendor records).",
+    permissionCodes: [
+      "purchase.view",
+      "purchases.view",
+      "commerce.purchases.view",
+      "finance.expenses.view",
+      "support.tickets.view",
+      "support.tickets.create",
+    ],
   },
 };
 
@@ -23,27 +45,46 @@ export function generateTemporaryPartnerPassword(): string {
 
 export async function ensurePartnerWorkspaceRole(tenantId: string, kind: PartnerKind) {
   const meta = PARTNER_ROLE_META[kind];
-  const existing = await prisma.workspaceRole.findUnique({
+  let role = await prisma.workspaceRole.findUnique({
     where: { tenantId_name: { tenantId, name: meta.name } },
   });
-  if (existing) {
-    if (!existing.isActive) {
-      return prisma.workspaceRole.update({
-        where: { id: existing.id },
-        data: { isActive: true },
-      });
-    }
-    return existing;
+  if (!role) {
+    role = await prisma.workspaceRole.create({
+      data: {
+        tenantId,
+        name: meta.name,
+        description: meta.description,
+        isSystem: true,
+        isActive: true,
+      },
+    });
+  } else if (!role.isActive) {
+    role = await prisma.workspaceRole.update({
+      where: { id: role.id },
+      data: { isActive: true },
+    });
   }
-  return prisma.workspaceRole.create({
-    data: {
-      tenantId,
-      name: meta.name,
-      description: meta.description,
-      isSystem: true,
-      isActive: true,
-    },
-  });
+
+  // Bind available portal read permissions (idempotent) so approved partners can access their scoped endpoints
+  try {
+    const matchingPerms = await prisma.permission.findMany({
+      where: { code: { in: meta.permissionCodes } },
+      select: { id: true },
+    });
+    for (const perm of matchingPerms) {
+      await prisma.rolePermission
+        .upsert({
+          where: { roleId_permissionId: { roleId: role.id, permissionId: perm.id } },
+          create: { roleId: role.id, permissionId: perm.id },
+          update: {},
+        })
+        .catch(() => {});
+    }
+  } catch {
+    // Non-fatal if permission catalog differs in test environments
+  }
+
+  return role;
 }
 
 export interface ProvisionPartnerLoginResult {
@@ -383,4 +424,82 @@ export async function checkPartnerLoginApproval(opts: {
     };
   }
   return { allowed: true, partnerType: "vendor", partnerId: supplier.id };
+}
+
+export interface ResolvedPartnerScope {
+  isPartner: boolean;
+  kind?: PartnerKind;
+  customerId?: string;
+  supplierId?: string;
+  blocked?: boolean;
+}
+
+/**
+ * Resolves strict tenant + record-level isolation for authenticated Customer and Vendor users.
+ * Internal staff/admins return `{ isPartner: false }`.
+ * Customers receive `{ isPartner: true, kind: "customer", customerId }` (strictly from their tenant).
+ * Vendors receive `{ isPartner: true, kind: "vendor", supplierId }` (strictly from their tenant).
+ */
+export async function resolvePartnerScope(user: {
+  userId?: string;
+  email?: string;
+  tenantId?: string | null;
+  roles?: string[];
+} | undefined): Promise<ResolvedPartnerScope> {
+  if (!user || !user.tenantId) return { isPartner: false };
+  const norm = (user.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+  const isStaff = norm.some((r) =>
+    [
+      "superadmin",
+      "admin",
+      "tenantadmin",
+      "workspaceadmin",
+      "organizationadmin",
+      "owner",
+      "hradmin",
+      "hrmanager",
+      "hr",
+      "manager",
+      "employee",
+      "staff",
+    ].includes(r)
+  );
+  if (isStaff) return { isPartner: false };
+
+  const isCustomer = norm.includes("customer") || norm.includes("client");
+  const isVendor = norm.includes("vendor") || norm.includes("supplier");
+  if (!isCustomer && !isVendor) return { isPartner: false };
+
+  const emailLower = String(user.email || "").trim().toLowerCase();
+  if (isCustomer) {
+    const customer = await prisma.customer.findFirst({
+      where: {
+        tenantId: user.tenantId,
+        portalApprovalStatus: "approved",
+        portalLoginEnabled: true,
+        OR: [
+          ...(user.userId ? [{ portalUserId: user.userId }] : []),
+          ...(emailLower ? [{ email: emailLower }] : []),
+        ],
+      },
+      select: { id: true },
+    });
+    if (!customer) return { isPartner: true, kind: "customer", blocked: true };
+    return { isPartner: true, kind: "customer", customerId: customer.id };
+  }
+
+  const supplier = await prisma.supplier.findFirst({
+    where: {
+      tenantId: user.tenantId,
+      portalApprovalStatus: "approved",
+      portalLoginEnabled: true,
+      OR: [
+        ...(user.userId ? [{ portalUserId: user.userId }] : []),
+        ...(emailLower ? [{ email: emailLower }] : []),
+      ],
+    },
+    select: { id: true },
+  });
+  if (!supplier) return { isPartner: true, kind: "vendor", blocked: true };
+  return { isPartner: true, kind: "vendor", supplierId: supplier.id };
 }

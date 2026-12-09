@@ -4,6 +4,7 @@ import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth"
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
+import { resolvePartnerScope } from "../services/partner-portal-auth.service";
 import {
   autoPostSalesReturnToLedger,
   autoPostPurchaseReturnToLedger,
@@ -51,6 +52,13 @@ returnsRouter.get(
       if (status) where.status = status;
       if (saleId) where.saleId = saleId;
       if (customerId) where.customerId = customerId;
+      const partnerScope = await resolvePartnerScope(req.user);
+      if (partnerScope.isPartner) {
+        if (partnerScope.blocked || partnerScope.kind !== "customer" || !partnerScope.customerId) {
+          return res.json({ data: [], total: 0, page, limit });
+        }
+        where.customerId = partnerScope.customerId;
+      }
 
       const [returns, total] = await Promise.all([
         prisma.salesReturn.findMany({
@@ -386,6 +394,13 @@ returnsRouter.get(
       const where: any = { tenantId };
       if (status) where.status = status;
       if (customerId) where.customerId = customerId;
+      const partnerScope = await resolvePartnerScope(req.user);
+      if (partnerScope.isPartner) {
+        if (partnerScope.blocked || partnerScope.kind !== "customer" || !partnerScope.customerId) {
+          return res.json([]);
+        }
+        where.customerId = partnerScope.customerId;
+      }
 
       const notes = await prisma.creditNote.findMany({
         where,
@@ -428,6 +443,13 @@ returnsRouter.get(
       if (status) where.status = status;
       if (purchaseId) where.purchaseId = purchaseId;
       if (supplierId) where.supplierId = supplierId;
+      const partnerScope = await resolvePartnerScope(req.user);
+      if (partnerScope.isPartner) {
+        if (partnerScope.blocked || partnerScope.kind !== "vendor" || !partnerScope.supplierId) {
+          return res.json({ data: [], total: 0, page, limit });
+        }
+        where.supplierId = partnerScope.supplierId;
+      }
 
       const [returns, total] = await Promise.all([
         prisma.purchaseReturn.findMany({
@@ -754,6 +776,13 @@ returnsRouter.get(
       const where: any = { tenantId };
       if (status) where.status = status;
       if (supplierId) where.supplierId = supplierId;
+      const partnerScope = await resolvePartnerScope(req.user);
+      if (partnerScope.isPartner) {
+        if (partnerScope.blocked || partnerScope.kind !== "vendor" || !partnerScope.supplierId) {
+          return res.json([]);
+        }
+        where.supplierId = partnerScope.supplierId;
+      }
 
       const notes = await prisma.debitNote.findMany({
         where,

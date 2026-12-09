@@ -82,7 +82,7 @@ export default function VendorDashboardPage() {
               Refresh
             </Button>
             <Button variant="primary" size="sm" asChild>
-              <Link to="/helpdesk">
+              <Link to="/vendor/tickets">
                 <i className="ph ph-lifebuoy me-1.5" />
                 Support Desk
               </Link>

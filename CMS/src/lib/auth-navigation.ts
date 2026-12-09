@@ -71,9 +71,9 @@ export function resolveDefaultRoute(
     : isTenantAdmin
     ? "/tenant/dashboard"
     : isCustomerRole
-    ? "/client-dashboard"
+    ? "/customer/dashboard"
     : isVendorRole
-    ? "/vendor-dashboard"
+    ? "/vendor/dashboard"
     : isHrAdmin || hasCustomRole
     ? "/hr/dashboard"
     : isRecruiter

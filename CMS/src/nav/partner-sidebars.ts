@@ -1,7 +1,7 @@
 import type { TenantNavSection } from "./tenant-sidebar";
 
 /**
- * Vendor Login — Exact Accessed Pages & Sidebar Hierarchy.
+ * Vendor Login (/vendor/*) — Exact Accessed Pages & Sidebar Hierarchy.
  */
 export const VENDOR_SIDEBAR_SECTIONS: TenantNavSection[] = [
   {
@@ -12,13 +12,13 @@ export const VENDOR_SIDEBAR_SECTIONS: TenantNavSection[] = [
         key: "vd_account_dashboard",
         label: "Account Dashboard",
         icon: "ph-squares-four",
-        path: "/vendor-dashboard",
+        path: "/vendor/dashboard",
       },
       {
         key: "vd_support_dashboard",
         label: "Support Dashboard",
         icon: "ph-headset",
-        path: "/support-dashboard",
+        path: "/vendor/support-dashboard",
       },
     ],
   },
@@ -31,8 +31,12 @@ export const VENDOR_SIDEBAR_SECTIONS: TenantNavSection[] = [
         label: "Purchase",
         icon: "ph-shopping-bag",
         children: [
-          { key: "vp_purchase_invoice", label: "Purchase Invoice", path: "/purchases" },
-          { key: "vp_purchase_returns", label: "Purchase Returns", path: "/purchase-return" },
+          { key: "vp_purchase_invoice", label: "Purchase Invoice", path: "/vendor/purchases" },
+          {
+            key: "vp_purchase_returns",
+            label: "Purchase Returns",
+            path: "/vendor/purchase-returns",
+          },
         ],
       },
     ],
@@ -46,8 +50,12 @@ export const VENDOR_SIDEBAR_SECTIONS: TenantNavSection[] = [
         label: "Accounting",
         icon: "ph-calculator",
         children: [
-          { key: "va_vendor_payments", label: "Vendor Payments", path: "/expenses-report" },
-          { key: "va_debit_notes", label: "Debit Notes", path: "/returns?tab=debit-notes" },
+          { key: "va_vendor_payments", label: "Vendor Payments", path: "/vendor/payments" },
+          {
+            key: "va_debit_notes",
+            label: "Debit Notes",
+            path: "/vendor/debit-notes?tab=debit-notes",
+          },
         ],
       },
     ],
@@ -60,26 +68,26 @@ export const VENDOR_SIDEBAR_SECTIONS: TenantNavSection[] = [
         key: "vs_support_ticket",
         label: "Support Ticket",
         icon: "ph-lifebuoy",
-        path: "/tickets",
+        path: "/vendor/tickets",
       },
       {
         key: "vs_chat",
         label: "Chat",
         icon: "ph-chat-circle-dots",
-        path: "/chat",
+        path: "/vendor/chat",
       },
       {
         key: "vs_file_manager",
         label: "File Manager",
         icon: "ph-folder-open",
-        path: "/me/files",
+        path: "/vendor/files",
       },
     ],
   },
 ];
 
 /**
- * Customer Login — Exact Accessed Pages & Sidebar Hierarchy.
+ * Customer Login (/customer/*) — Exact Accessed Pages & Sidebar Hierarchy.
  */
 export const CUSTOMER_SIDEBAR_SECTIONS: TenantNavSection[] = [
   {
@@ -90,19 +98,19 @@ export const CUSTOMER_SIDEBAR_SECTIONS: TenantNavSection[] = [
         key: "cd_account_dashboard",
         label: "Account Dashboard",
         icon: "ph-squares-four",
-        path: "/client-dashboard",
+        path: "/customer/dashboard",
       },
       {
         key: "cd_crm_dashboard",
         label: "CRM Dashboard",
         icon: "ph-users-three",
-        path: "/crm-dashboard",
+        path: "/customer/crm-dashboard",
       },
       {
         key: "cd_support_dashboard",
         label: "Support Dashboard",
         icon: "ph-headset",
-        path: "/support-dashboard",
+        path: "/customer/support-dashboard",
       },
     ],
   },
@@ -114,18 +122,18 @@ export const CUSTOMER_SIDEBAR_SECTIONS: TenantNavSection[] = [
         key: "cs_proposal",
         label: "Proposal",
         icon: "ph-file-text",
-        path: "/proposals",
+        path: "/customer/proposals",
       },
       {
         key: "cs_sales_invoices",
         label: "Sales Invoices",
         icon: "ph-receipt",
         children: [
-          { key: "cs_sales_invoice", label: "Sales Invoice", path: "/invoices" },
+          { key: "cs_sales_invoice", label: "Sales Invoice", path: "/customer/invoices" },
           {
             key: "cs_sales_invoice_returns",
             label: "Sales Invoice Returns",
-            path: "/returns?tab=sales-returns",
+            path: "/customer/sales-returns?tab=sales-returns",
           },
         ],
       },
@@ -133,13 +141,13 @@ export const CUSTOMER_SIDEBAR_SECTIONS: TenantNavSection[] = [
         key: "cs_quotation",
         label: "Quotation",
         icon: "ph-quotes",
-        path: "/sales-quotes",
+        path: "/customer/quotations",
       },
       {
         key: "cs_contract",
         label: "Contract",
         icon: "ph-file-signature",
-        path: "/hr/documents/contracts",
+        path: "/customer/contracts",
       },
     ],
   },
@@ -151,13 +159,13 @@ export const CUSTOMER_SIDEBAR_SECTIONS: TenantNavSection[] = [
         key: "cp_project",
         label: "Project",
         icon: "ph-kanban",
-        path: "/projects",
+        path: "/customer/projects",
       },
       {
         key: "cp_zoom_meeting",
         label: "Zoom Meeting",
         icon: "ph-video-camera",
-        path: "/hr/zoom-meetings",
+        path: "/customer/zoom-meetings",
       },
     ],
   },
@@ -173,9 +181,9 @@ export const CUSTOMER_SIDEBAR_SECTIONS: TenantNavSection[] = [
           {
             key: "ca_customer_payments",
             label: "Customer Payments (My Payments)",
-            path: "/payment-report",
+            path: "/customer/payments",
           },
-          { key: "ca_credit_notes", label: "Credit Notes", path: "/credit-notes" },
+          { key: "ca_credit_notes", label: "Credit Notes", path: "/customer/credit-notes" },
         ],
       },
     ],
@@ -188,84 +196,63 @@ export const CUSTOMER_SIDEBAR_SECTIONS: TenantNavSection[] = [
         key: "csc_tickets",
         label: "Tickets",
         icon: "ph-lifebuoy",
-        path: "/tickets",
+        path: "/customer/tickets",
       },
       {
         key: "csc_messenger",
         label: "Messenger",
         icon: "ph-chat-circle-dots",
-        path: "/chat",
+        path: "/customer/messenger",
       },
     ],
   },
 ];
 
-/** Strict route allowlist enforced by WorkspaceShell for Vendor sessions. */
+/** Strict route allowlist enforced by WorkspaceShell for Vendor sessions (/vendor/*). */
 export const VENDOR_ALLOWED_PREFIXES: string[] = [
-  "/vendor-dashboard",
-  "/support-dashboard",
-  "/purchases",
-  "/purchase-return",
-  "/expenses-report",
-  "/returns",
-  "/tickets",
-  "/chat",
-  "/me/files",
+  "/vendor",
   "/profile",
   "/portal",
   "/offline",
 ];
 
-/** Strict route allowlist enforced by WorkspaceShell for Customer sessions. */
+/** Strict route allowlist enforced by WorkspaceShell for Customer sessions (/customer/*). */
 export const CUSTOMER_ALLOWED_PREFIXES: string[] = [
-  "/client-dashboard",
-  "/crm-dashboard",
-  "/support-dashboard",
-  "/proposals",
-  "/invoices",
+  "/customer",
   "/invoice",
-  "/returns",
-  "/sales-quotes",
-  "/hr/documents/contracts",
-  "/projects",
   "/project",
-  "/hr/zoom-meetings",
-  "/payment-report",
-  "/credit-notes",
-  "/tickets",
-  "/chat",
   "/profile",
   "/portal",
   "/offline",
 ];
 
 export const VENDOR_SEARCH_ENTRIES = [
-  { title: "Account Dashboard", url: "/vendor-dashboard", group: "Vendor Portal" },
-  { title: "Support Dashboard", url: "/support-dashboard", group: "Vendor Portal" },
-  { title: "Purchase Invoice", url: "/purchases", group: "Purchase & Inventory" },
-  { title: "Purchase Returns", url: "/purchase-return", group: "Purchase & Inventory" },
-  { title: "Vendor Payments", url: "/expenses-report", group: "Accounting & Finance" },
-  { title: "Debit Notes", url: "/returns?tab=debit-notes", group: "Accounting & Finance" },
-  { title: "Support Ticket", url: "/tickets", group: "Support & Communication" },
-  { title: "Chat", url: "/chat", group: "Support & Communication" },
-  { title: "File Manager", url: "/me/files", group: "Support & Communication" },
+  { title: "Account Dashboard", url: "/vendor/dashboard", group: "Vendor Portal" },
+  { title: "Support Dashboard", url: "/vendor/support-dashboard", group: "Vendor Portal" },
+  { title: "Purchase Invoice", url: "/vendor/purchases", group: "Purchase & Inventory" },
+  { title: "Purchase Returns", url: "/vendor/purchase-returns", group: "Purchase & Inventory" },
+  { title: "Vendor Payments", url: "/vendor/payments", group: "Accounting & Finance" },
+  { title: "Debit Notes", url: "/vendor/debit-notes?tab=debit-notes", group: "Accounting & Finance" },
+  { title: "Support Ticket", url: "/vendor/tickets", group: "Support & Communication" },
+  { title: "Chat", url: "/vendor/chat", group: "Support & Communication" },
+  { title: "File Manager", url: "/vendor/files", group: "Support & Communication" },
   { title: "My Profile & 2FA", url: "/profile", group: "Account" },
 ];
 
 export const CUSTOMER_SEARCH_ENTRIES = [
-  { title: "Account Dashboard", url: "/client-dashboard", group: "Customer Portal" },
-  { title: "CRM Dashboard", url: "/crm-dashboard", group: "Customer Portal" },
-  { title: "Support Dashboard", url: "/support-dashboard", group: "Customer Portal" },
-  { title: "Proposal", url: "/proposals", group: "Sales & Revenue" },
-  { title: "Sales Invoice", url: "/invoices", group: "Sales & Revenue" },
-  { title: "Sales Invoice Returns", url: "/returns?tab=sales-returns", group: "Sales & Revenue" },
-  { title: "Quotation", url: "/sales-quotes", group: "Sales & Revenue" },
-  { title: "Contract", url: "/hr/documents/contracts", group: "Sales & Revenue" },
-  { title: "Project", url: "/projects", group: "Project Management" },
-  { title: "Zoom Meeting", url: "/hr/zoom-meetings", group: "Project Management" },
-  { title: "Customer Payments (My Payments)", url: "/payment-report", group: "Accounting & Finance" },
-  { title: "Credit Notes", url: "/credit-notes", group: "Accounting & Finance" },
-  { title: "Tickets", url: "/tickets", group: "Support & Communication" },
-  { title: "Messenger", url: "/chat", group: "Support & Communication" },
+  { title: "Account Dashboard", url: "/customer/dashboard", group: "Customer Portal" },
+  { title: "CRM Dashboard", url: "/customer/crm-dashboard", group: "Customer Portal" },
+  { title: "Support Dashboard", url: "/customer/support-dashboard", group: "Customer Portal" },
+  { title: "Proposal", url: "/customer/proposals", group: "Sales & Revenue" },
+  { title: "Sales Invoice", url: "/customer/invoices", group: "Sales & Revenue" },
+  { title: "Sales Invoice Returns", url: "/customer/sales-returns?tab=sales-returns", group: "Sales & Revenue" },
+  { title: "Quotation", url: "/customer/quotations", group: "Sales & Revenue" },
+  { title: "Contract", url: "/customer/contracts", group: "Sales & Revenue" },
+  { title: "Project", url: "/customer/projects", group: "Project Management" },
+  { title: "Zoom Meeting", url: "/customer/zoom-meetings", group: "Project Management" },
+  { title: "Customer Payments (My Payments)", url: "/customer/payments", group: "Accounting & Finance" },
+  { title: "Credit Notes", url: "/customer/credit-notes", group: "Accounting & Finance" },
+  { title: "Tickets", url: "/customer/tickets", group: "Support & Communication" },
+  { title: "Messenger", url: "/customer/messenger", group: "Support & Communication" },
   { title: "My Profile & 2FA", url: "/profile", group: "Account" },
 ];

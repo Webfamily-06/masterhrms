@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { prisma, rawPrisma } from "../prisma";
+import { resolvePartnerScope } from "../services/partner-portal-auth.service";
 import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { autoPostSaleToLedger, autoPostCustomerPaymentToLedger, PeriodPostingError } from "../services/ledger-posting.service";
@@ -45,9 +46,17 @@ invoicesRouter.use((req, res, next) => {
 invoicesRouter.get("/", requireAuth, requirePermission("finance.invoices.view"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const saleWhere: any = { tenantId };
+    const partnerScope = await resolvePartnerScope(req.user);
+    if (partnerScope.isPartner) {
+      if (partnerScope.blocked || partnerScope.kind !== "customer" || !partnerScope.customerId) {
+        return res.json([]);
+      }
+      saleWhere.customerId = partnerScope.customerId;
+    }
 
     const sales = await prisma.sale.findMany({
-      where: { tenantId },
+      where: saleWhere,
       include: {
         customer: true,
         details: true,
@@ -1684,9 +1693,17 @@ invoicesRouter.post("/:id/payments", requireAuth, async (req: AuthRequest, res: 
 invoicesRouter.get("/pos/sales", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const saleWhere: any = { tenantId };
+    const partnerScope = await resolvePartnerScope(req.user);
+    if (partnerScope.isPartner) {
+      if (partnerScope.blocked || partnerScope.kind !== "customer" || !partnerScope.customerId) {
+        return res.json([]);
+      }
+      saleWhere.customerId = partnerScope.customerId;
+    }
 
     const sales = await prisma.sale.findMany({
-      where: { tenantId },
+      where: saleWhere,
       include: {
         customer: true,
         details: true,

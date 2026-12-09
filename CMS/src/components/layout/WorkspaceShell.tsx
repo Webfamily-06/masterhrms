@@ -478,9 +478,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     : isTenantAdmin
       ? "/tenant/dashboard"
       : isClientOnly
-        ? "/client-dashboard"
+        ? "/customer/dashboard"
         : isVendorOnly
-          ? "/vendor-dashboard"
+          ? "/vendor/dashboard"
           : isEmployeeOnly
           ? "/me/dashboard"
           : isRecruiter && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
@@ -601,7 +601,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           (p) => path === p || path.startsWith(p + "/")
         );
         if (!isAllowed) {
-          navigate({ to: "/client-dashboard" });
+          navigate({ to: "/customer/dashboard" });
           return;
         }
       }
@@ -610,7 +610,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           (p) => path === p || path.startsWith(p + "/")
         );
         if (!isAllowed) {
-          navigate({ to: "/vendor-dashboard" });
+          navigate({ to: "/vendor/dashboard" });
           return;
         }
       }
@@ -732,7 +732,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const impersonationBannerRef = useRef<HTMLDivElement>(null);
-  const isChatRoute = /^\/(hr\/chat|me\/chat|tenant\/chat|chat)(\/|$)/.test(path);
+  const isChatRoute = /^\/(hr\/chat|me\/chat|tenant\/chat|vendor\/chat|customer\/messenger|chat)(\/|$)/.test(path);
 
   useEffect(() => {
     if (isChatRoute && typeof window !== "undefined") {
