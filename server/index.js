@@ -1,18 +1,27 @@
 let app;
 let initError = null;
+let pqcReadyPromise = Promise.resolve();
 
 try {
   const loaded = require("./dist/index.js");
   app = (loaded && typeof loaded === "object" && typeof loaded.default === "function")
     ? loaded.default
     : loaded;
+  try {
+    const pqc = require("./dist/lib/pqc-crypto.js");
+    if (pqc && typeof pqc.ensurePqcReady === "function") {
+      pqcReadyPromise = pqc.ensurePqcReady();
+    }
+  } catch (pqcErr) {
+    console.error("PQC preload warning:", pqcErr);
+  }
 } catch (err) {
   initError = err;
   console.error("FATAL INITIALIZATION ERROR:", err);
 }
 
 // Uncrashable Serverless Function handler
-const handler = (req, res) => {
+const handler = async (req, res) => {
   if (initError || typeof app !== "function") {
     res.statusCode = 500;
     res.setHeader("Content-Type", "application/json");
@@ -31,6 +40,7 @@ const handler = (req, res) => {
   }
 
   try {
+    await pqcReadyPromise;
     return app(req, res);
   } catch (err) {
     res.statusCode = 500;

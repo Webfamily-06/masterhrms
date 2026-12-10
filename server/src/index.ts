@@ -35,6 +35,7 @@ process.on("uncaughtException", (err: Error) => {
 });
 
 import { validateStartupCryptoConfig } from "./lib/crypto-config";
+import { ensurePqcReady } from "./lib/pqc-crypto";
 import { validateTenantModelClassifications } from "./config/tenant-models.config";
 
 const REQUIRED_ENV_VARS = ["DATABASE_URL", "JWT_SECRET"];
@@ -289,6 +290,16 @@ const HOST = process.env.HOST || "0.0.0.0";
 
 // Enable reverse-proxy header trust (X-Forwarded-For, X-Forwarded-Proto) for Nginx / Cloudflare
 app.set("trust proxy", 1);
+
+// Ensure ESM post-quantum crypto modules are loaded before any route runs (Vercel Node 24 CJS/ESM compat)
+app.use(async (_req, _res, next) => {
+  try {
+    await ensurePqcReady();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Serverless-safe realtime delivery: hold the response until tracked Pusher / Web Push work completes
 app.use(backgroundTaskMiddleware);

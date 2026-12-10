@@ -1,9 +1,9 @@
 import crypto from "crypto";
 import { getJwtSecret, timingSafeEqualString } from "./crypto-config";
 
-// Runtime CJS-compatible imports for ESM-packaged @noble/post-quantum subpaths.
-// Using require() avoids CommonJS tsc moduleResolution "node" subpath errors while
-// staying 100% synchronous and portable across Node 20/22/24/26 and Vercel.
+// Dual CJS/ESM loader for ESM-packaged @noble/post-quantum subpaths.
+// Tries synchronous require() first (local Node 20/22/24/26), and falls back to
+// native ESM dynamic import() when runtimes like Vercel's bytecode loader reject require(esm).
 type MlKem768Module = {
   ml_kem768: {
     keygen: (seed?: Uint8Array) => { publicKey: Uint8Array; secretKey: Uint8Array };
@@ -20,10 +20,71 @@ type MlDsa65Module = {
   };
 };
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { ml_kem768 } = require("@noble/post-quantum/ml-kem.js") as MlKem768Module;
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { ml_dsa65 } = require("@noble/post-quantum/ml-dsa.js") as MlDsa65Module;
+// Native ESM dynamic import preserved across CommonJS tsc compilation.
+const nativeDynamicImport = new Function("specifier", "return import(specifier);") as <T>(
+  specifier: string
+) => Promise<T>;
+
+let mlKem768Impl: MlKem768Module["ml_kem768"] | null = null;
+let mlDsa65Impl: MlDsa65Module["ml_dsa65"] | null = null;
+let pqcLoadPromise: Promise<void> | null = null;
+
+function tryLoadPqcSync(): boolean {
+  if (mlKem768Impl && mlDsa65Impl) return true;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const kemMod = require("@noble/post-quantum/ml-kem.js") as MlKem768Module;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const dsaMod = require("@noble/post-quantum/ml-dsa.js") as MlDsa65Module;
+    mlKem768Impl = kemMod.ml_kem768;
+    mlDsa65Impl = dsaMod.ml_dsa65;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function ensurePqcReady(): Promise<void> {
+  if (mlKem768Impl && mlDsa65Impl) {
+    return Promise.resolve();
+  }
+  if (tryLoadPqcSync()) {
+    return Promise.resolve();
+  }
+  if (!pqcLoadPromise) {
+    pqcLoadPromise = Promise.all([
+      nativeDynamicImport<MlKem768Module>("@noble/post-quantum/ml-kem.js"),
+      nativeDynamicImport<MlDsa65Module>("@noble/post-quantum/ml-dsa.js"),
+    ]).then(([kemMod, dsaMod]) => {
+      mlKem768Impl = kemMod.ml_kem768;
+      mlDsa65Impl = dsaMod.ml_dsa65;
+    });
+  }
+  return pqcLoadPromise;
+}
+
+// Eagerly initialize on module load (sync on local Node; async ESM import on Vercel)
+void ensurePqcReady();
+
+function getMlKem768(): MlKem768Module["ml_kem768"] {
+  if (!mlKem768Impl) {
+    tryLoadPqcSync();
+  }
+  if (!mlKem768Impl) {
+    throw new Error("PQC ML-KEM-768 module is still initializing; await ensurePqcReady() first.");
+  }
+  return mlKem768Impl;
+}
+
+function getMlDsa65(): MlDsa65Module["ml_dsa65"] {
+  if (!mlDsa65Impl) {
+    tryLoadPqcSync();
+  }
+  if (!mlDsa65Impl) {
+    throw new Error("PQC ML-DSA-65 module is still initializing; await ensurePqcReady() first.");
+  }
+  return mlDsa65Impl;
+}
 
 export const PQC_PROTOCOL_VERSION = "HYBRID-PQC-AUTH-V1" as const;
 export const PQC_KEM_ALGORITHM = "ML-KEM-768" as const;
@@ -120,8 +181,8 @@ function deriveKeyRingEntry(seedMaterial: string): PqcKeyRingEntry {
     )
   );
 
-  const kemPair = ml_kem768.keygen(new Uint8Array(kemSeed));
-  const dsaPair = ml_dsa65.keygen(new Uint8Array(dsaSeed));
+  const kemPair = getMlKem768().keygen(new Uint8Array(kemSeed));
+  const dsaPair = getMlDsa65().keygen(new Uint8Array(dsaSeed));
 
   const fingerprint = crypto
     .createHash("sha256")
@@ -255,7 +316,7 @@ export function decryptPqcLoginEnvelope(envelope: PqcAuthEnvelope): PqcDecrypted
     throw new Error("Invalid AES-256-GCM IV length");
   }
 
-  const sharedSecret = ml_kem768.decapsulate(
+  const sharedSecret = getMlKem768().decapsulate(
     new Uint8Array(encapsulatedKey),
     keyEntry.kemSecretKey
   );
@@ -324,7 +385,7 @@ export function signJwtWithPqc(token: string): PqcJwtProof {
   const active = getActivePqcKeyRing();
   const tokenDigest = computeTokenDigest(token);
   const msg = buildDsaTokenMessage(tokenDigest);
-  const sig = ml_dsa65.sign(msg, active.dsaSecretKey);
+  const sig = getMlDsa65().sign(msg, active.dsaSecretKey);
   const signatureB64u = Buffer.from(sig).toString("base64url");
   const sigHash = crypto.createHash("sha256").update(sig).digest("base64url");
 
@@ -374,7 +435,7 @@ export function verifyJwtWithPqc(
 
   for (const entry of ordered) {
     try {
-      if (ml_dsa65.verify(new Uint8Array(sigBuf), msg, entry.dsaPublicKey)) {
+      if (getMlDsa65().verify(new Uint8Array(sigBuf), msg, entry.dsaPublicKey)) {
         return { valid: true, keyId: entry.keyId };
       }
     } catch {
@@ -416,7 +477,7 @@ export function signMonolithicHybridJwt(
     .digest("base64url");
 
   const dsaSig = Buffer.from(
-    ml_dsa65.sign(new Uint8Array(Buffer.from(signingInput, "utf8")), active.dsaSecretKey)
+    getMlDsa65().sign(new Uint8Array(Buffer.from(signingInput, "utf8")), active.dsaSecretKey)
   ).toString("base64url");
 
   return `${signingInput}.${hsSig}~${dsaSig}`;
@@ -465,7 +526,7 @@ export function verifyMonolithicHybridJwt<T extends Record<string, unknown>>(tok
 
   const pqcOk = ordered.some((entry) => {
     try {
-      return ml_dsa65.verify(new Uint8Array(dsaSigBuf), msg, entry.dsaPublicKey);
+      return getMlDsa65().verify(new Uint8Array(dsaSigBuf), msg, entry.dsaPublicKey);
     } catch {
       return false;
     }

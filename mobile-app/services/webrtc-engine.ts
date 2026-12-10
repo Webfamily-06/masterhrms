@@ -187,8 +187,8 @@ class WebRtcCallingEngine {
     signal: Record<string, unknown>,
     isGroup: boolean
   ) {
-    // Use socket when live (single relay) and fall back to REST only if socket is offline
-    if (chatRealtime.getStatus() === 'connected') {
+    // Use Socket.IO only when a live WebSocket is actually open; otherwise relay via REST + Pusher (Vercel serverless)
+    if (chatRealtime.isSocketConnected()) {
       if (isGroup) {
         chatRealtime.emitCallEvent('group-call:signal', { callId, targetUserId: peerUserId, signal });
       } else {
