@@ -8,8 +8,8 @@ import {
   GroupsListView,
 } from '@/components/chat/chat-list-views';
 import { AppSymbol } from '@/components/ui/app-symbol';
-import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
+import { LiquidGlassSurface } from '@/components/ui/liquid-glass';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
@@ -88,13 +88,6 @@ export default function ChatHubScreen() {
         placement="right"
         items={[
           {
-            key: 'search',
-            icon: 'magnifyingglass',
-            accessibilityLabel: 'Global chat search',
-            onPress: () =>
-              router.push({ pathname: '/chat/power-tools' as never, params: { tool: 'search' } }),
-          },
-          {
             key: 'starred',
             icon: 'star',
             accessibilityLabel: 'Starred messages',
@@ -118,60 +111,30 @@ export default function ChatHubScreen() {
       />
 
       <View style={styles.topSection}>
-        <View style={styles.hubActionBar}>
-          <View style={[styles.searchBar, styles.flex, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
-            <AppSymbol name="magnifyingglass" size={16} color={theme.textMuted} />
-            <TextInput
-              value={search}
-              onChangeText={setSearch}
-              placeholder={
-                mode === 'contacts'
-                  ? 'Search colleagues...'
-                  : mode === 'calls'
-                    ? 'Search calls...'
-                    : mode === 'groups'
-                      ? 'Search groups...'
-                      : 'Search chats...'
-              }
-              placeholderTextColor={theme.textMuted}
-              returnKeyType="search"
-              style={[styles.searchInput, { color: theme.textPrimary }]}
-            />
-            {search.length > 0 ? (
-              <Pressable onPress={() => setSearch('')} accessibilityLabel="Clear search">
-                <AppSymbol name="xmark.circle.fill" size={16} color={theme.textMuted} />
-              </Pressable>
-            ) : null}
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Starred messages"
-            onPress={() =>
-              router.push({ pathname: '/chat/power-tools' as never, params: { tool: 'starred' } })
+        <LiquidGlassSurface variant="pill" glassEffectStyle="regular" isInteractive style={styles.searchBar}>
+          <AppSymbol name="magnifyingglass" size={16} color={theme.textMuted} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder={
+              mode === 'contacts'
+                ? 'Search colleagues...'
+                : mode === 'calls'
+                  ? 'Search calls...'
+                  : mode === 'groups'
+                    ? 'Search groups...'
+                    : 'Search chats...'
             }
-            style={[styles.hubIconBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
-          >
-            <AppSymbol name="star" size={17} color={theme.warning} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Chat preferences"
-            onPress={() =>
-              router.push({ pathname: '/chat/preferences' as never, params: { scope: 'global' } })
-            }
-            style={[styles.hubIconBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
-          >
-            <AppSymbol name="slider.horizontal.3" size={17} color={theme.textPrimary} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="New chat or group"
-            onPress={() => router.push('/chat/new-chat' as never)}
-            style={[styles.hubIconBtn, { backgroundColor: theme.brandPrimary, borderColor: theme.brandPrimary }]}
-          >
-            <AppSymbol name="plus" size={18} color={theme.textOnBrand} />
-          </Pressable>
-        </View>
+            placeholderTextColor={theme.textMuted}
+            returnKeyType="search"
+            style={[styles.searchInput, { color: theme.textPrimary }]}
+          />
+          {search.length > 0 ? (
+            <Pressable onPress={() => setSearch('')} accessibilityLabel="Clear search">
+              <AppSymbol name="xmark.circle.fill" size={16} color={theme.textMuted} />
+            </Pressable>
+          ) : null}
+        </LiquidGlassSurface>
 
         <SegmentedControl
           value={mode}
@@ -202,26 +165,11 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     gap: 10,
   },
-  hubActionBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  hubIconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   searchBar: {
     height: 42,
-    borderRadius: Radius.md,
+    borderRadius: Radius.full,
     borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

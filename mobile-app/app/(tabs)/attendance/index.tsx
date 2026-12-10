@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,7 +14,6 @@ import { DateTileBadge } from '@/components/ui/date-tile-badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { LiquidScrollView } from '@/components/ui/motion-primitives';
-import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { AttendanceLogSkeleton } from '@/components/ui/skeletons';
@@ -76,13 +75,16 @@ export default function AttendanceTabScreen() {
     const canSeeRollCall = canAccessHrModule(user, 'attendance');
     return (
       <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-        <LiquidGlassBackdrop />
         <Stack.Screen options={{ title: 'People' }} />
-        <OfflineBanner />
-        <KeyboardAwareScrollView
+        <LiquidScrollView
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         >
+          <OfflineBanner />
           {canSeeRollCall ? (
             <SegmentedControl
               value={hrView}
@@ -94,7 +96,8 @@ export default function AttendanceTabScreen() {
             />
           ) : null}
           {hrView === 'rollcall' && canSeeRollCall ? <HrAttendancePanel /> : <HrEmployeesPanel />}
-        </KeyboardAwareScrollView>
+        </LiquidScrollView>
+        <LiquidGlassBackdrop />
       </View>
     );
   }
@@ -177,15 +180,14 @@ export default function AttendanceTabScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'Attendance' }} />
-      <OfflineBanner />
 
       <LiquidScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
       >
+        <OfflineBanner />
         {/* Shift Progress Card */}
         <AppCard padding={16} style={styles.heroCard}>
           <View style={styles.heroRow}>
@@ -333,6 +335,7 @@ export default function AttendanceTabScreen() {
           </GroupedSection>
         )}
       </LiquidScrollView>
+      <LiquidGlassBackdrop />
     </View>
   );
 }

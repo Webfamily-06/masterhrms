@@ -39,6 +39,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { openMailInbox } from '@/utils/external-links';
 import Svg, {
   Circle,
   Defs,
@@ -1075,7 +1076,7 @@ export default function ForgotPasswordScreen({
       void Promise.resolve(on.openMailApp()).catch(() => {});
       return;
     }
-    void Linking.openURL('mailto:').catch(() => {});
+    void openMailInbox();
   };
 
   const isWide = width > 600;

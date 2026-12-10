@@ -17,6 +17,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { getAuthHeaders } from '@/services/api';
 import { chatApi } from '@/services/chat-api';
 import { useAppStore } from '@/store/app-store';
+import { useChatViewerStore } from '@/store/chat-viewer-store';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 
@@ -203,8 +204,13 @@ export default function ChatPowerToolsScreen() {
   };
 
   return (
-    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <LiquidGlassBackdrop />
+    <View
+      style={[
+        styles.safe,
+        Platform.OS !== 'ios' ? { backgroundColor: theme.bgCanvas } : undefined,
+      ]}
+    >
+      {Platform.OS !== 'ios' ? <LiquidGlassBackdrop /> : null}
       <Stack.Screen options={{ title: TITLES[tool] || 'Chat Tools' }} />
       <HeaderToolbar
         placement="left"
@@ -213,7 +219,11 @@ export default function ChatPowerToolsScreen() {
         ]}
       />
 
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+      >
         {feedback ? (
           <View style={[styles.banner, { backgroundColor: theme.bgBrandSoft }]}>
             <AppText variant="micro" color={theme.brandPrimary}>{feedback}</AppText>
@@ -299,12 +309,41 @@ export default function ChatPowerToolsScreen() {
                 </View>
               </Pressable>
             ))}
-            {(searchQuery.data?.files || []).map((f) => (
+            {(searchQuery.data?.files || []).map((f, fIdx, allFiles) => (
               <Pressable
                 key={f.id}
-                onPress={() =>
-                  router.push({ pathname: '/chat/attachment-viewer' as never, params: { url: f.url, name: f.name, mimeType: f.mimeType } })
-                }
+                onPress={() => {
+                  useChatViewerStore.getState().openGallery({
+                    threadId: f.threadId || '',
+                    items: allFiles.map((file, idx) => ({
+                      key: `${file.messageId || file.id}:${idx}`,
+                      messageId: file.messageId || '',
+                      attachmentIndex: 0,
+                      attachment: {
+                        id: file.id,
+                        name: file.name,
+                        url: file.url,
+                        signedPreviewUrl: file.url,
+                        signedDownloadUrl: file.url,
+                        mimeType: file.mimeType,
+                        size: file.size,
+                        category: file.mimeType.startsWith('image/')
+                          ? 'image'
+                          : file.mimeType.startsWith('video/')
+                            ? 'video'
+                            : 'document',
+                      },
+                      senderName: file.senderName,
+                      senderAvatar: file.senderAvatar,
+                      createdAt: file.createdAt,
+                      mine: false,
+                      canDeleteEveryone: false,
+                      reactions: [],
+                    })),
+                    initialIndex: fIdx,
+                  });
+                  router.push('/chat/attachment-viewer' as never);
+                }}
                 style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
               >
                 <UserAvatar name={f.senderName} avatarUrl={f.senderAvatar} size={38} />
@@ -590,8 +629,8 @@ export default function ChatPowerToolsScreen() {
             ))}
           </View>
         ) : null}
+        <KeyboardInsetSpacer />
       </ScrollView>
-      <KeyboardInsetSpacer />
     </View>
   );
 }

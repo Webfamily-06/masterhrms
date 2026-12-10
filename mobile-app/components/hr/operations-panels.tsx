@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Href, useRouter } from 'expo-router';
 import {
@@ -29,6 +29,7 @@ import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { useSheetStore } from '@/store/sheet-store';
 import { Radius } from '@/theme/tokens';
+import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 
@@ -713,7 +714,11 @@ export function HrEmployeesPanel() {
                               <Pressable
                                 accessibilityRole="button"
                                 accessibilityLabel={`Call ${name}`}
-                                onPress={() => void Linking.openURL(`tel:${phone}`)}
+                                onPress={() => {
+                                  void openPhoneDialer(phone).then((res) => {
+                                    if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
+                                  });
+                                }}
                                 style={[styles.gridActionBtn, { backgroundColor: theme.bgSuccessSoft }]}
                               >
                                 <AppSymbol name="phone" size={14} color={theme.success} weight="medium" />
@@ -723,7 +728,11 @@ export function HrEmployeesPanel() {
                               <Pressable
                                 accessibilityRole="button"
                                 accessibilityLabel={`Email ${name}`}
-                                onPress={() => void Linking.openURL(`mailto:${email}`)}
+                                onPress={() => {
+                                  void openMailComposer(email).then((res) => {
+                                    if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
+                                  });
+                                }}
                                 style={[styles.gridActionBtn, { backgroundColor: theme.bgInfoSoft }]}
                               >
                                 <AppSymbol name="envelope" size={14} color={theme.accentInfo} weight="medium" />
@@ -788,7 +797,11 @@ export function HrEmployeesPanel() {
                             <Pressable
                               accessibilityRole="button"
                               accessibilityLabel={`Call ${name}`}
-                              onPress={() => void Linking.openURL(`tel:${phone}`)}
+                              onPress={() => {
+                                  void openPhoneDialer(phone).then((res) => {
+                                    if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
+                                  });
+                                }}
                               style={[styles.actionBtn, { backgroundColor: theme.bgSuccessSoft }]}
                             >
                               <AppSymbol name="phone" size={14} color={theme.success} weight="medium" />
@@ -798,7 +811,11 @@ export function HrEmployeesPanel() {
                             <Pressable
                               accessibilityRole="button"
                               accessibilityLabel={`Email ${name}`}
-                              onPress={() => void Linking.openURL(`mailto:${email}`)}
+                              onPress={() => {
+                                  void openMailComposer(email).then((res) => {
+                                    if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
+                                  });
+                                }}
                               style={[styles.actionBtn, { backgroundColor: theme.bgInfoSoft }]}
                             >
                               <AppSymbol name="envelope" size={14} color={theme.accentInfo} weight="medium" />

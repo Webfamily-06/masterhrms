@@ -255,14 +255,12 @@ export default function AppsHubScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: isHrMode ? 'Modules' : 'Explore' }} />
       <Stack.SearchBar
         placeholder="Search Projects, Sales, Leads, Tickets, Payslips..."
         onChangeText={(event) => setQuery(event.nativeEvent.text)}
         onCancelButtonPress={() => setQuery('')}
       />
-      <OfflineBanner />
       <LiquidScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
@@ -271,6 +269,7 @@ export default function AppsHubScreen() {
         decelerationRate="normal"
         keyboardDismissMode="on-drag"
       >
+        <OfflineBanner />
         {Platform.OS === 'web' ? (
           <View
             style={[
@@ -470,6 +469,7 @@ export default function AppsHubScreen() {
           );
         })}
       </LiquidScrollView>
+      <LiquidGlassBackdrop />
     </View>
   );
 }

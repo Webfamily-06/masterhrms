@@ -13,13 +13,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
+  ApprovalStatusCardModal,
+  resolveApprovalVisualState,
+  type ApprovalVisualState,
+} from "@/components/approvals/approval-status-card";
 import {
   CheckCircle2,
   XCircle,
@@ -63,6 +60,8 @@ function MeApprovalsPage() {
     title: "",
   });
   const [decisionComments, setDecisionComments] = useState("");
+  const [decisionCompleted, setDecisionCompleted] = useState<ApprovalVisualState | null>(null);
+  const [statusPreviewReq, setStatusPreviewReq] = useState<any | null>(null);
 
   // 1. Fetch team approvals from manager-hub API
   const { data: teamApprovalsRes, isLoading: isTeamLoading } = useQuery({
@@ -113,7 +112,7 @@ function MeApprovalsPage() {
       toast.success(vars.action === "approve" ? "Leave request approved successfully" : "Leave request rejected");
       queryClient.invalidateQueries({ queryKey: ["me-team-approvals"] });
       invalidateLeaveApplications(queryClient);
-      closeDecisionModal();
+      setDecisionCompleted(vars.action === "approve" ? "approved" : "rejected");
     },
     onError: (err: any) => {
       toast.error(err.message || "Failed to process leave decision");
@@ -128,7 +127,7 @@ function MeApprovalsPage() {
       toast.success(vars.action === "approve" ? "Regularization approved & sync complete" : "Regularization rejected");
       queryClient.invalidateQueries({ queryKey: ["me-team-approvals"] });
       invalidateLeaveApplications(queryClient);
-      closeDecisionModal();
+      setDecisionCompleted(vars.action === "approve" ? "approved" : "rejected");
     },
     onError: (err: any) => {
       toast.error(err.message || "Failed to process regularization decision");
@@ -143,7 +142,7 @@ function MeApprovalsPage() {
       toast.success(vars.action === "approve" ? "Profile update approved" : "Profile update rejected");
       queryClient.invalidateQueries({ queryKey: ["me-team-approvals"] });
       invalidateLeaveApplications(queryClient);
-      closeDecisionModal();
+      setDecisionCompleted(vars.action === "approve" ? "approved" : "rejected");
     },
     onError: (err: any) => {
       toast.error(err.message || "Failed to process profile change decision");
@@ -157,7 +156,7 @@ function MeApprovalsPage() {
     onSuccess: (_, vars) => {
       toast.success(vars.action === "approve" ? "Approval recorded" : "Request rejected");
       queryClient.invalidateQueries({ queryKey: ["me-platform-approvals"] });
-      closeDecisionModal();
+      setDecisionCompleted(vars.action === "approve" ? "approved" : "rejected");
     },
     onError: (err: any) => {
       toast.error(err.message || "Failed to process approval");
@@ -165,11 +164,13 @@ function MeApprovalsPage() {
   });
 
   function openDecisionModal(type: any, action: "approve" | "reject", id: string, title: string) {
+    setDecisionCompleted(null);
     setDecisionModal({ isOpen: true, type, action, id, title });
     setDecisionComments("");
   }
 
   function closeDecisionModal() {
+    setDecisionCompleted(null);
     setDecisionModal({ isOpen: false, type: "generic", action: "approve", id: "", title: "" });
     setDecisionComments("");
   }
@@ -486,13 +487,18 @@ function MeApprovalsPage() {
               ) : (
                 <div className="space-y-2">
                   {submittedRequests.map((req: any) => (
-                    <div key={req.id} className="flex items-center justify-between rounded-lg border border-border/80 p-3 text-xs">
+                    <button
+                      type="button"
+                      key={req.id}
+                      onClick={() => setStatusPreviewReq(req)}
+                      className="w-full text-left flex items-center justify-between rounded-xl border border-border/80 p-3 text-xs hover:bg-muted/40 transition-colors cursor-pointer"
+                    >
                       <div>
                         <p className="font-semibold text-foreground">{req.entityType || "Workflow Request"}</p>
                         <p className="text-muted-foreground">{req.notes || req.entityId}</p>
                       </div>
                       <Badge variant="outline" className="uppercase text-[10px]">{req.status}</Badge>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -517,24 +523,64 @@ function MeApprovalsPage() {
         </TabsContent>
       </Tabs>
 
-      {/* Decision Dialog */}
-      <Dialog open={decisionModal.isOpen} onOpenChange={(open) => !open && closeDecisionModal()}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {decisionModal.action === "approve" ? "Approve Request" : "Reject Request"}
-            </DialogTitle>
-            <DialogDescription>
-              {decisionModal.title}. Add optional review remarks or reasons for this decision.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3 py-2">
-            <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+      {/* Animated Liquid Glass Decision Modal (Approve / Reject + Stamped Result) */}
+      <ApprovalStatusCardModal
+        open={decisionModal.isOpen}
+        onOpenChange={(open) => !open && closeDecisionModal()}
+        state={decisionCompleted || (decisionModal.action === "approve" ? "approved" : "rejected")}
+        title={
+          decisionCompleted === "approved"
+            ? "Application approved"
+            : decisionCompleted === "rejected"
+            ? "Application rejected"
+            : decisionModal.action === "approve"
+            ? "Approve request"
+            : "Reject request"
+        }
+        subtitle={
+          decisionCompleted === "approved"
+            ? `${decisionModal.title} has been approved and synced.`
+            : decisionCompleted === "rejected"
+            ? `${decisionModal.title} was rejected and the employee has been notified.`
+            : `${decisionModal.title}. Add review remarks or reasons for this decision.`
+        }
+        primaryLabel={
+          decisionCompleted
+            ? "Done"
+            : decisionModal.action === "approve"
+            ? "Confirm Approval"
+            : "Confirm Rejection"
+        }
+        primaryVariant={
+          decisionCompleted
+            ? "dark"
+            : decisionModal.action === "approve"
+            ? "approve"
+            : "reject"
+        }
+        primaryLoading={isSubmitting}
+        primaryDisabled={
+          !decisionCompleted &&
+          (isSubmitting || (decisionModal.action === "reject" && !decisionComments.trim()))
+        }
+        secondaryLabel={decisionCompleted ? undefined : "Cancel"}
+        onSecondaryClick={closeDecisionModal}
+        onPrimaryClick={() => {
+          if (decisionCompleted) {
+            closeDecisionModal();
+            return;
+          }
+          handleExecuteDecision();
+        }}
+      >
+        {!decisionCompleted ? (
+          <div className="space-y-2">
+            <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
               {decisionModal.action === "approve" ? "Approval Remarks (Optional)" : "Rejection Reason (Required)"}
             </label>
             <Textarea
               rows={3}
+              className="rounded-2xl"
               placeholder={
                 decisionModal.action === "approve"
                   ? "e.g., Approved as per discussion"
@@ -544,25 +590,30 @@ function MeApprovalsPage() {
               onChange={(e) => setDecisionComments(e.target.value)}
             />
           </div>
+        ) : undefined}
+      </ApprovalStatusCardModal>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={closeDecisionModal} disabled={isSubmitting}>
-              Cancel
-            </Button>
-            <Button
-              className={
-                decisionModal.action === "approve"
-                  ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                  : "bg-rose-600 hover:bg-rose-700 text-white"
-              }
-              onClick={handleExecuteDecision}
-              disabled={isSubmitting || (decisionModal.action === "reject" && !decisionComments.trim())}
-            >
-              {isSubmitting ? "Processing..." : decisionModal.action === "approve" ? "Confirm Approval" : "Confirm Rejection"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Submitted Request Animated Status Popup (Pending / Approved / Rejected) */}
+      <ApprovalStatusCardModal
+        open={Boolean(statusPreviewReq)}
+        onOpenChange={(open) => !open && setStatusPreviewReq(null)}
+        state={resolveApprovalVisualState(statusPreviewReq?.status)}
+        title={
+          resolveApprovalVisualState(statusPreviewReq?.status) === "approved"
+            ? "Application approved"
+            : resolveApprovalVisualState(statusPreviewReq?.status) === "rejected"
+            ? "Application rejected"
+            : "Application pending"
+        }
+        subtitle={
+          statusPreviewReq
+            ? statusPreviewReq.notes || `Status update for ${statusPreviewReq.entityType || "your application"}.`
+            : undefined
+        }
+        metaPill={statusPreviewReq?.entityType || undefined}
+        primaryLabel="Done"
+        onPrimaryClick={() => setStatusPreviewReq(null)}
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -19,9 +19,12 @@ import { AppBadge } from '@/components/ui/badge';
 import { DateTileBadge } from '@/components/ui/date-tile-badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
-import { getLiquidGlassStyle, LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
+import {
+  LiquidGlassBackdrop,
+  LiquidGlassContainer,
+  LiquidGlassSurface,
+} from '@/components/ui/liquid-glass';
 import { AnimatedCounter, LiquidScrollView, StaggerReveal } from '@/components/ui/motion-primitives';
-import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ApprovalCardSkeleton, PayrollSkeleton } from '@/components/ui/skeletons';
@@ -48,6 +51,7 @@ export default function PayrollAndRequestsTabScreen() {
   const user = useAppStore((s) => s.user);
   const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
   const setApprovalConfirm = useSheetStore((s) => s.setApprovalConfirm);
+  const setApplicationStatus = useSheetStore((s) => s.setApplicationStatus);
   const canAccessHr = isHrUser(user);
   const isHrMode = activeWorkspaceMode === 'hr' && canAccessHr;
 
@@ -98,15 +102,19 @@ export default function PayrollAndRequestsTabScreen() {
   if (isHrMode) {
     return (
       <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-        <LiquidGlassBackdrop />
         <Stack.Screen options={{ title: 'Approvals' }} />
-        <OfflineBanner />
-        <KeyboardAwareScrollView
+        <LiquidScrollView
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         >
+          <OfflineBanner />
           <HrApprovalsPanel />
-        </KeyboardAwareScrollView>
+        </LiquidScrollView>
+        <LiquidGlassBackdrop />
       </View>
     );
   }
@@ -154,7 +162,6 @@ export default function PayrollAndRequestsTabScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'Requests' }} />
       <HeaderToolbar
         placement="right"
@@ -167,8 +174,6 @@ export default function PayrollAndRequestsTabScreen() {
           },
         ]}
       />
-
-      <OfflineBanner />
 
       <LiquidScrollView
         contentInsetAdjustmentBehavior="automatic"
@@ -189,6 +194,7 @@ export default function PayrollAndRequestsTabScreen() {
           />
         }
       >
+        <OfflineBanner />
         <SegmentedControl
           value={scope}
           onChange={setScope}
@@ -202,14 +208,9 @@ export default function PayrollAndRequestsTabScreen() {
         {/* ── MY REQUESTS ── */}
         {scope === 'mine' ? (
           <>
-            <View style={styles.summaryPair}>
+            <LiquidGlassContainer spacing={12} style={styles.summaryPair}>
               <StaggerReveal index={0} style={styles.flex}>
-                <View
-                  style={[
-                    styles.summaryTile,
-                    getLiquidGlassStyle(theme, 'card'),
-                  ]}
-                >
+                <LiquidGlassSurface variant="card" glassEffectStyle="regular" isInteractive style={styles.summaryTile}>
                   <View style={styles.summaryTopRow}>
                     <AppText variant="captionSemiBold" color={theme.textSecondary}>
                       Pending
@@ -222,15 +223,10 @@ export default function PayrollAndRequestsTabScreen() {
                   <AppText variant="micro" color={theme.textMuted}>
                     Awaiting decision
                   </AppText>
-                </View>
+                </LiquidGlassSurface>
               </StaggerReveal>
               <StaggerReveal index={1} style={styles.flex}>
-                <View
-                  style={[
-                    styles.summaryTile,
-                    getLiquidGlassStyle(theme, 'card'),
-                  ]}
-                >
+                <LiquidGlassSurface variant="card" glassEffectStyle="regular" isInteractive style={styles.summaryTile}>
                   <View style={styles.summaryTopRow}>
                     <AppText variant="captionSemiBold" color={theme.textSecondary}>
                       Approved
@@ -243,9 +239,9 @@ export default function PayrollAndRequestsTabScreen() {
                   <AppText variant="micro" color={theme.textMuted}>
                     {`${leaveCounts.total} total requests`}
                   </AppText>
-                </View>
+                </LiquidGlassSurface>
               </StaggerReveal>
-            </View>
+            </LiquidGlassContainer>
 
             <View style={styles.quickActionRow}>
               <AppButton
@@ -293,21 +289,67 @@ export default function PayrollAndRequestsTabScreen() {
               />
             ) : (
               <GroupedSection header="My Leave Applications">
-                {(myLeavesQuery.data || []).map((req, idx, arr) => (
-                  <GroupedRow
-                    key={asStr(req.id) || String(idx)}
-                    leading={<DateTileBadge date={asStr(req.startDate)} size={42} />}
-                    title={asStr(
-                      (req.leaveType as Record<string, unknown> | undefined)?.name || req.leaveTypeName,
-                      'Leave'
-                    )}
-                    subtitle={`${formatShortDate(req.startDate)} → ${formatShortDate(req.endDate)} · ${asStr(req.reason, 'Personal')}`}
-                    trailing={
-                      <AppBadge label={asStr(req.status, 'PENDING').toUpperCase()} tone={statusTone(req.status)} />
-                    }
-                    isLast={idx === arr.length - 1}
-                  />
-                ))}
+                {(myLeavesQuery.data || []).map((req, idx, arr) => {
+                  const rawStatus = asStr(req.status, 'PENDING').toUpperCase();
+                  const visualState: 'approved' | 'pending' | 'rejected' = rawStatus.includes('APPROV')
+                    ? 'approved'
+                    : rawStatus.includes('REJECT') || rawStatus.includes('DECLIN') || rawStatus.includes('CANCEL')
+                      ? 'rejected'
+                      : 'pending';
+                  const leaveName = asStr(
+                    (req.leaveType as Record<string, unknown> | undefined)?.name || req.leaveTypeName,
+                    'Leave'
+                  );
+                  const dateRange = `${formatShortDate(req.startDate)} → ${formatShortDate(req.endDate)}`;
+                  const reasonText = asStr(req.reason, 'Personal');
+                  return (
+                    <GroupedRow
+                      key={asStr(req.id) || String(idx)}
+                      leading={<DateTileBadge date={asStr(req.startDate)} size={42} />}
+                      title={leaveName}
+                      subtitle={`${dateRange} · ${reasonText}`}
+                      trailing={
+                        <AppBadge label={rawStatus} tone={statusTone(req.status)} />
+                      }
+                      showChevron
+                      onPress={() => {
+                        setApplicationStatus({
+                          state: visualState,
+                          title:
+                            visualState === 'approved'
+                              ? 'Application approved'
+                              : visualState === 'rejected'
+                                ? 'Application rejected'
+                                : 'Application pending',
+                          subtitle:
+                            visualState === 'approved'
+                              ? `${leaveName} (${dateRange}) has been approved.`
+                              : visualState === 'rejected'
+                                ? `${leaveName} (${dateRange}) could not be approved based on the provided details.`
+                                : `We are currently reviewing your ${leaveName.toLowerCase()} request (${dateRange}).`,
+                          requestType: leaveName,
+                          referenceId: asStr(req.id).slice(0, 8).toUpperCase() || undefined,
+                          helperNote:
+                            visualState === 'rejected'
+                              ? 'For any questions, please reach out to HR or your reporting manager.'
+                              : visualState === 'approved'
+                                ? 'Your leave balance and attendance calendar have been updated.'
+                                : 'You will be notified immediately once your manager responds.',
+                          ctaLabel:
+                            visualState === 'rejected'
+                              ? 'Open Help Center'
+                              : 'Done',
+                          onCtaPress:
+                            visualState === 'rejected'
+                              ? () => router.push('/apps/tickets' as Href)
+                              : undefined,
+                        });
+                        router.push('/sheets/application-status' as Href);
+                      }}
+                      isLast={idx === arr.length - 1}
+                    />
+                  );
+                })}
               </GroupedSection>
             )}
           </>
@@ -442,6 +484,7 @@ export default function PayrollAndRequestsTabScreen() {
           </>
         ) : null}
       </LiquidScrollView>
+      <LiquidGlassBackdrop />
     </View>
   );
 }

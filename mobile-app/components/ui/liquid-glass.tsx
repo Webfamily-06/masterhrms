@@ -1,5 +1,23 @@
-import React, { useEffect } from 'react';
-import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  AccessibilityInfo,
+  type ColorValue,
+  Platform,
+  Pressable,
+  type StyleProp,
+  StyleSheet,
+  View,
+  type ViewProps,
+  type ViewStyle,
+} from 'react-native';
+import {
+  GlassContainer,
+  GlassView,
+  isGlassEffectAPIAvailable,
+  isLiquidGlassAvailable,
+  type GlassEffectStyleConfig,
+  type GlassStyle,
+} from 'expo-glass-effect';
 import Animated, {
   Easing,
   interpolate,
@@ -18,6 +36,149 @@ import { impactLight } from '@/utils/haptics';
 export type LiquidGlassVariant = 'card' | 'pill' | 'sheet' | 'chip' | 'tile';
 
 export type ListViewMode = 'list' | 'grid';
+
+let cachedNativeGlassAvailable: boolean | null = null;
+
+/**
+ * Runtime check for Apple iOS 26+ UIKit `UIGlassEffect` & `UIGlassContainerEffect`
+ * via `expo-glass-effect`. Safe on Android, Web, Expo Go, and iOS < 26.
+ */
+export function canUseNativeLiquidGlass(): boolean {
+  if (Platform.OS !== 'ios') return false;
+  if (cachedNativeGlassAvailable !== null) return cachedNativeGlassAvailable;
+  try {
+    cachedNativeGlassAvailable = Boolean(isLiquidGlassAvailable() && isGlassEffectAPIAvailable());
+  } catch {
+    cachedNativeGlassAvailable = false;
+  }
+  return cachedNativeGlassAvailable;
+}
+
+/**
+ * Tracks iOS Accessibility "Reduce Transparency" setting so Liquid Glass gracefully
+ * falls back to high-contrast translucent surfaces when requested by the user.
+ */
+export function useReduceTransparency(): boolean {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let active = true;
+    void AccessibilityInfo.isReduceTransparencyEnabled()
+      .then((val) => {
+        if (active) setReduced(Boolean(val));
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceTransparencyChanged', (val) => {
+      setReduced(Boolean(val));
+    });
+    return () => {
+      active = false;
+      sub?.remove?.();
+    };
+  }, []);
+
+  return reduced;
+}
+
+export interface LiquidGlassContainerProps extends ViewProps {
+  /**
+   * Proximity merge threshold (in points) for Apple `UIGlassContainerEffect.spacing`.
+   * Child `LiquidGlassSurface` views closer than `spacing` fluidly morph & merge together on iOS 26+.
+   */
+  spacing?: number;
+  disableNativeGlass?: boolean;
+  children?: React.ReactNode;
+}
+
+/**
+ * Native Apple `UIGlassContainerEffect` container (via `expo-glass-effect` `GlassContainer`).
+ * Wrap sibling glass pills, footer dock items, popup buttons, or grid tiles so iOS 26+
+ * composites them in a single refractive pass and merges adjacent glass shapes smoothly.
+ */
+export function LiquidGlassContainer({
+  spacing = 16,
+  disableNativeGlass = false,
+  style,
+  children,
+  ...rest
+}: LiquidGlassContainerProps) {
+  const reduceTransparency = useReduceTransparency();
+  const useNative = !disableNativeGlass && !reduceTransparency && canUseNativeLiquidGlass();
+
+  if (useNative) {
+    return (
+      <GlassContainer spacing={spacing} style={style} {...rest}>
+        {children}
+      </GlassContainer>
+    );
+  }
+
+  return (
+    <View style={style} {...rest}>
+      {children}
+    </View>
+  );
+}
+
+export interface LiquidGlassSurfaceProps extends ViewProps {
+  variant?: LiquidGlassVariant;
+  /** Apple `UIGlassEffect.Style` ('regular' | 'clear' | 'none') or animated config object. */
+  glassEffectStyle?: GlassStyle | GlassEffectStyleConfig;
+  /** Opts into iOS 26 interactive touch/pointer glass refraction & specular expansion. */
+  isInteractive?: boolean;
+  /** Optional semantic tint color applied to the refractive glass material. */
+  tintColor?: ColorValue;
+  /** Disable native UIKit glass effect (forces cross-platform translucent fallback). */
+  disableNativeGlass?: boolean;
+  style?: StyleProp<ViewStyle>;
+  children?: React.ReactNode;
+}
+
+/**
+ * Native Apple `UIGlassEffect` surface (via `expo-glass-effect` `GlassView`) for iOS 26+,
+ * with seamless frosted fallback on Android, Web, older iOS, and Reduce Transparency mode.
+ * Use for footer docks, popups, floating pills, sheets, and grouped box containers.
+ */
+export function LiquidGlassSurface({
+  variant = 'card',
+  glassEffectStyle = 'regular',
+  isInteractive = false,
+  tintColor,
+  disableNativeGlass = false,
+  style,
+  children,
+  ...rest
+}: LiquidGlassSurfaceProps) {
+  const theme = useAppTheme();
+  const reduceTransparency = useReduceTransparency();
+  const useNative = !disableNativeGlass && !reduceTransparency && canUseNativeLiquidGlass();
+
+  if (useNative) {
+    const isDark = theme.mode === 'dark';
+    // Apple iOS 26+ UIGlassEffect renders its own GPU-accelerated optical shadow & specular edge.
+    // Never attach CoreAnimation shadowOpacity to GlassView (avoids offscreen shadow rasterization warnings).
+    return (
+      <GlassView
+        glassEffectStyle={glassEffectStyle}
+        isInteractive={isInteractive}
+        tintColor={tintColor}
+        colorScheme={isDark ? 'dark' : 'light'}
+        style={[{ borderCurve: 'continuous' }, style, { shadowOpacity: 0 }]}
+        {...rest}
+      >
+        {children}
+      </GlassView>
+    );
+  }
+
+  const fallbackGlass = getLiquidGlassStyle(theme, variant);
+  return (
+    <View style={[fallbackGlass, { borderCurve: 'continuous' }, style]} {...rest}>
+      {children}
+    </View>
+  );
+}
 
 /**
  * Returns unified iOS 26 Liquid Glass Morphism surface styles for Web, iOS & Android:
@@ -89,32 +250,23 @@ export function getLiquidGlassStyle(
     } as ViewStyle;
   }
 
-  // Android: NEVER apply native `elevation > 0` to semi-transparent glass views,
-  // because Material OutlineProvider draws a dark inner rectangle straight through the translucent fill.
-  // Use RN 0.88 outset `boxShadow` + luminous glass rim instead for genuine Liquid Glass depth.
-  if (isAndroid) {
-    const androidBoxShadow = isDark
-      ? variant === 'sheet'
-        ? '0px 14px 36px rgba(0, 0, 0, 0.50)'
-        : '0px 6px 18px rgba(0, 0, 0, 0.24)'
-      : variant === 'sheet'
-        ? '0px 14px 36px rgba(15, 23, 42, 0.16)'
-        : '0px 4px 16px rgba(15, 23, 42, 0.05)';
-    return {
-      ...base,
-      elevation: 0,
-      shadowOpacity: 0,
-      boxShadow: androidBoxShadow,
-    } as ViewStyle;
-  }
-
+  // Native iOS & Android: NEVER apply CoreAnimation `shadowOpacity` or Android `elevation > 0`
+  // to semi-transparent glass views — on iOS Fabric it triggers offscreen alpha shadow rasterization
+  // warnings, and on Android it draws a dark Material shadow through the translucent fill.
+  // Use RN 0.88 geometry-based `boxShadow` instead for zero-overhead 120fps Liquid Glass depth.
+  const nativeBoxShadow = isDark
+    ? variant === 'sheet'
+      ? '0px 14px 36px rgba(0, 0, 0, 0.50)'
+      : '0px 6px 18px rgba(0, 0, 0, 0.24)'
+    : variant === 'sheet'
+      ? '0px 14px 36px rgba(15, 23, 42, 0.16)'
+      : '0px 4px 16px rgba(15, 23, 42, 0.06)';
   return {
     ...base,
-    shadowColor: isDark ? '#000000' : '#0F172A',
-    shadowOffset: { width: 0, height: variant === 'sheet' ? 14 : 6 },
-    shadowOpacity: isDark ? 0.34 : 0.06,
-    shadowRadius: variant === 'sheet' ? 26 : 14,
-  };
+    elevation: 0,
+    shadowOpacity: 0,
+    boxShadow: nativeBoxShadow,
+  } as ViewStyle;
 }
 
 /**
@@ -182,7 +334,6 @@ export function ViewModeToggle({
 }: ViewModeToggleProps) {
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
-  const glassStyle = getLiquidGlassStyle(theme, 'pill');
   const slideX = useSharedValue(value === 'grid' ? TOGGLE_SLOT : 0);
   const stretch = useSharedValue(0);
 
@@ -216,10 +367,13 @@ export function ViewModeToggle({
   };
 
   return (
-    <View
+    <LiquidGlassSurface
       testID={`${testIDPrefix}-toggle`}
+      variant="pill"
+      glassEffectStyle="regular"
+      isInteractive
       accessibilityRole="tablist"
-      style={[styles.toggleWrap, glassStyle]}
+      style={styles.toggleWrap}
     >
       <Animated.View
         pointerEvents="none"
@@ -260,7 +414,7 @@ export function ViewModeToggle({
           filled={value === 'grid'}
         />
       </Pressable>
-    </View>
+    </LiquidGlassSurface>
   );
 }
 
@@ -271,7 +425,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    zIndex: 0,
+    zIndex: -1,
   },
   toggleWrap: {
     flexDirection: 'row',

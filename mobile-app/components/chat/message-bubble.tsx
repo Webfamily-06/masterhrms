@@ -1,5 +1,5 @@
 import React, { memo, useRef } from 'react';
-import { Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -15,6 +15,7 @@ import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Radius } from '@/theme/tokens';
 import type { ChatMessage } from '@/types/chat';
+import { openNativeMaps } from '@/utils/external-links';
 import { impactLight } from '@/utils/haptics';
 
 export interface MessageBubbleProps {
@@ -42,55 +43,6 @@ function formatMsgTime(raw: string): string {
   const dt = new Date(raw);
   if (Number.isNaN(dt.getTime())) return '';
   return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-async function openExternalMaps(lat: number, lng: number, label?: string) {
-  const encoded = encodeURIComponent(label || 'Shared Location');
-  const webUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
-
-  if (Platform.OS === 'web') {
-    try {
-      const opened = globalThis.window?.open?.(webUrl, '_blank', 'noopener,noreferrer');
-      if (opened) return;
-    } catch {
-      // fall through
-    }
-    void Linking.openURL(webUrl);
-    return;
-  }
-
-  if (Platform.OS === 'android') {
-    const geoUrl = `geo:${lat},${lng}?q=${lat},${lng}(${encoded})`;
-    try {
-      const canGeo = await Linking.canOpenURL(geoUrl);
-      if (canGeo) {
-        await Linking.openURL(geoUrl);
-        return;
-      }
-    } catch {
-      // fallback to web URL
-    }
-    void Linking.openURL(webUrl);
-    return;
-  }
-
-  // iOS: prefer Google Maps app if installed, else Apple Maps app, else browser
-  const iosCandidates = [
-    `comgooglemaps://?q=${lat},${lng}&center=${lat},${lng}`,
-    `maps://?ll=${lat},${lng}&q=${encoded}`,
-    `https://maps.apple.com/?ll=${lat},${lng}&q=${encoded}`,
-  ];
-  for (const candidate of iosCandidates) {
-    try {
-      if (await Linking.canOpenURL(candidate)) {
-        await Linking.openURL(candidate);
-        return;
-      }
-    } catch {
-      // try next
-    }
-  }
-  void Linking.openURL(webUrl);
 }
 
 function GoogleMapPreview({
@@ -128,6 +80,9 @@ function GoogleMapPreview({
       <AppSymbol name="mappin.and.ellipse" size={28} color={theme.danger} />
       <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
         {placeName || 'Shared Location'}
+      </AppText>
+      <AppText variant="micro" color={theme.textSecondary} tabular numberOfLines={1}>
+        {`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`}
       </AppText>
     </View>
   );
@@ -382,14 +337,31 @@ export const MessageBubble = memo(function MessageBubble({
                 {message.attachments.length > 0 && renderAttachments ? renderAttachments(message) : null}
                 {message.voiceNote && renderVoiceNote ? renderVoiceNote(message) : null}
 
-                {/* Location Card (Interactive Google Maps iframe on Web + Native Pin Card + Open Maps) */}
+                {/* Location Card (Interactive Map iframe on Web + Tappable Native Apple/Google Maps Card) */}
                 {message.location ? (
-                  <View
-                    style={[
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      Platform.OS === 'ios'
+                        ? `Open ${message.location.placeName || 'Shared Location'} in Apple Maps`
+                        : `Open ${message.location.placeName || 'Shared Location'} in Google Maps`
+                    }
+                    onPress={() => {
+                      impactLight();
+                      void openNativeMaps(
+                        message.location!.latitude,
+                        message.location!.longitude,
+                        message.location!.placeName || message.location!.address
+                      );
+                    }}
+                    onLongPress={triggerLongPress}
+                    delayLongPress={320}
+                    style={({ pressed }) => [
                       styles.locationCard,
                       {
                         backgroundColor: mine ? 'rgba(255,255,255,0.14)' : theme.bgCanvas,
                         borderColor: mine ? 'rgba(255,255,255,0.22)' : theme.border,
+                        opacity: pressed ? 0.85 : 1,
                       },
                     ]}
                   >
@@ -398,18 +370,7 @@ export const MessageBubble = memo(function MessageBubble({
                       longitude={message.location.longitude}
                       placeName={message.location.placeName}
                     />
-                    <Pressable
-                      onPress={() =>
-                        void openExternalMaps(
-                          message.location!.latitude,
-                          message.location!.longitude,
-                          message.location!.placeName || message.location!.address
-                        )
-                      }
-                      onLongPress={triggerLongPress}
-                      delayLongPress={320}
-                      style={styles.locationBody}
-                    >
+                    <View style={styles.locationBody}>
                       <View style={styles.metaRow}>
                         <AppSymbol name="mappin.and.ellipse" size={14} color={mine ? theme.textOnBrand : theme.danger} />
                         <AppText variant="captionSemiBold" color={textColor} numberOfLines={1} style={styles.flexShrink}>
@@ -427,10 +388,10 @@ export const MessageBubble = memo(function MessageBubble({
                         </AppText>
                       ) : null}
                       <AppText variant="micro" color={mine ? theme.textOnBrand : theme.brandPrimary}>
-                        Open in Google Maps →
+                        {Platform.OS === 'ios' ? 'Open in Apple Maps →' : 'Open in Google Maps →'}
                       </AppText>
-                    </Pressable>
-                  </View>
+                    </View>
+                  </Pressable>
                 ) : null}
 
                 {/* Interactive Poll Card */}

@@ -889,9 +889,24 @@ export class ChatService {
     }
 
     const effTenantId = tenantId || out.tenantId;
+    let deletedByUserMap: Record<string, number[]> | null = null;
+    if (out.deletedAttachmentsByUser) {
+      if (typeof out.deletedAttachmentsByUser === "string") {
+        try { deletedByUserMap = JSON.parse(out.deletedAttachmentsByUser); } catch {}
+      } else if (typeof out.deletedAttachmentsByUser === "object") {
+        deletedByUserMap = out.deletedAttachmentsByUser as Record<string, number[]>;
+      }
+    }
+    const hiddenAttachmentIndexes = new Set<number>(
+      viewerUserId && deletedByUserMap && Array.isArray(deletedByUserMap[viewerUserId])
+        ? deletedByUserMap[viewerUserId].map((v) => Number(v)).filter((n) => Number.isFinite(n))
+        : []
+    );
+
     if (viewerUserId && effTenantId && Array.isArray(out.attachments)) {
-      out.attachments = out.attachments.map((att: any) => {
+      out.attachments = out.attachments.map((att: any, attIdx: number) => {
         if (!att || typeof att !== "object") return att;
+        const deletedForMe = Boolean(att.deletedForMe || hiddenAttachmentIndexes.has(attIdx));
         const mId = this.extractAttachmentMediaId(att);
         if (mId) {
           const signedDownloadUrl = this.signAttachmentDownloadUrl({
@@ -913,9 +928,13 @@ export class ChatService {
             url: signedPreviewUrl,
             signedDownloadUrl,
             signedPreviewUrl,
+            deletedForMe,
           };
         }
-        return att;
+        return {
+          ...att,
+          deletedForMe,
+        };
       });
     }
 

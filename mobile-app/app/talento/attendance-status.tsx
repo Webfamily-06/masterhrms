@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { asStr, employeeDisplayName } from '@/components/ess/helpers';
@@ -13,6 +13,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { openPhoneDialer } from '@/utils/external-links';
 import { isHrUser } from '@/utils/roles';
 
 /**
@@ -100,7 +101,7 @@ export default function TalentoAttendanceStatusScreen() {
                     <View style={styles.trailing}>
                       {phone ? (
                         <Pressable
-                          onPress={() => void Linking.openURL(`tel:${phone}`)}
+                          onPress={() => void openPhoneDialer(phone)}
                           style={[styles.callBtn, { backgroundColor: theme.bgBrandSoft }]}
                         >
                           <AppSymbol name="phone" size={14} color={theme.brandPrimary} weight="semibold" />

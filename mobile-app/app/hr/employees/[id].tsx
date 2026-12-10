@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asStr, employeeDisplayName, formatShortDate, statusTone } from '@/components/ess/helpers';
@@ -17,6 +17,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
+import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
 import { notifyError } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { canAccessHrModule } from '@/utils/permissions';
@@ -195,7 +196,11 @@ export default function HrEmployeeDetailScreen() {
                     label="Call"
                     variant="outline"
                     icon={<AppSymbol name="phone" size={15} color={theme.textPrimary} weight="medium" />}
-                    onPress={() => void Linking.openURL(`tel:${phone}`)}
+                    onPress={() => {
+                      void openPhoneDialer(phone).then((res) => {
+                        if (!res.opened && res.fallbackMessage) setChatErr(res.fallbackMessage);
+                      });
+                    }}
                     style={styles.flex}
                   />
                 ) : null}
@@ -204,7 +209,11 @@ export default function HrEmployeeDetailScreen() {
                     label="Email"
                     variant="outline"
                     icon={<AppSymbol name="envelope" size={15} color={theme.textPrimary} weight="medium" />}
-                    onPress={() => void Linking.openURL(`mailto:${email}`)}
+                    onPress={() => {
+                      void openMailComposer(email).then((res) => {
+                        if (!res.opened && res.fallbackMessage) setChatErr(res.fallbackMessage);
+                      });
+                    }}
                     style={styles.flex}
                   />
                 ) : null}
@@ -240,13 +249,29 @@ export default function HrEmployeeDetailScreen() {
               <GroupedRow
                 title="Work Email"
                 subtitle={email || 'Not set'}
-                onPress={email ? () => void Linking.openURL(`mailto:${email}`) : undefined}
+                onPress={
+                  email
+                    ? () => {
+                        void openMailComposer(email).then((res) => {
+                          if (!res.opened && res.fallbackMessage) setChatErr(res.fallbackMessage);
+                        });
+                      }
+                    : undefined
+                }
                 showChevron={Boolean(email)}
               />
               <GroupedRow
                 title="Phone"
                 subtitle={phone || 'Not set'}
-                onPress={phone ? () => void Linking.openURL(`tel:${phone}`) : undefined}
+                onPress={
+                  phone
+                    ? () => {
+                        void openPhoneDialer(phone).then((res) => {
+                          if (!res.opened && res.fallbackMessage) setChatErr(res.fallbackMessage);
+                        });
+                      }
+                    : undefined
+                }
                 showChevron={Boolean(phone)}
                 isLast
               />

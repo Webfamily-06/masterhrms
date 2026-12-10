@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppSymbol } from '@/components/ui/app-symbol';
@@ -43,6 +43,7 @@ export default function ChatPreferencesScreen() {
   const [reportReason, setReportReason] = useState<(typeof REPORT_REASONS)[number]>('spam');
   const [reportDetails, setReportDetails] = useState('');
   const [status, setStatus] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const updateGlobal = async (patch: Partial<typeof prefs>) => {
     const optimistic = { ...prefs, ...patch };
@@ -71,7 +72,12 @@ export default function ChatPreferencesScreen() {
   };
 
   return (
-    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+    <View
+      style={[
+        styles.safe,
+        Platform.OS !== 'ios' ? { backgroundColor: theme.bgCanvas } : undefined,
+      ]}
+    >
       <Stack.Screen options={{ title: isGlobal ? 'Chat Preferences' : 'Conversation Options' }} />
       <HeaderToolbar
         placement="left"
@@ -80,7 +86,7 @@ export default function ChatPreferencesScreen() {
         ]}
       />
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.scroll}>
         {status ? (
           <View style={[styles.banner, { backgroundColor: theme.bgBrandSoft }]}>
             <AppText variant="micro" color={theme.brandPrimary}>{status}</AppText>
@@ -120,9 +126,20 @@ export default function ChatPreferencesScreen() {
               />
             </View>
             <Pressable
+              disabled={busyAction === 'push'}
               onPress={async () => {
-                const res = await registerDevicePushToken({ requestPermissions: true });
-                setStatus(res.registered ? 'Push notifications active on this device.' : `Push status: ${res.reason || 'unavailable'}`);
+                if (busyAction === 'push') return;
+                setBusyAction('push');
+                try {
+                  const res = await registerDevicePushToken({ requestPermissions: true });
+                  setStatus(res.registered ? 'Push notifications active on this device.' : `Push status: ${res.reason || 'unavailable'}`);
+                  void (res.registered ? notifySuccess() : notifyError());
+                } catch (e) {
+                  void notifyError();
+                  setStatus(e instanceof Error ? e.message : 'Unable to refresh push registration.');
+                } finally {
+                  setBusyAction(null);
+                }
               }}
               style={styles.row}
             >
@@ -182,12 +199,23 @@ export default function ChatPreferencesScreen() {
 
             <View style={[styles.card, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
               <Pressable
+                disabled={busyAction === 'pin'}
                 onPress={async () => {
-                  const res = await chatApi.togglePinConversation(threadId);
-                  setStatus(res.isPinned ? 'Conversation pinned.' : 'Conversation unpinned.');
-                  void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] });
+                  if (busyAction === 'pin' || !threadId) return;
+                  setBusyAction('pin');
+                  try {
+                    const res = await chatApi.togglePinConversation(threadId);
+                    setStatus(res.isPinned ? 'Conversation pinned.' : 'Conversation unpinned.');
+                    void notifySuccess();
+                    void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] });
+                  } catch (e) {
+                    void notifyError();
+                    setStatus(e instanceof Error ? e.message : 'Unable to update pin status.');
+                  } finally {
+                    setBusyAction(null);
+                  }
                 }}
-                style={[styles.row, { borderBottomColor: theme.border }]}
+                style={[styles.row, { borderBottomColor: theme.border, opacity: busyAction === 'pin' ? 0.6 : 1 }]}
               >
                 <AppText variant="body" style={styles.flex}>Pin / Unpin Conversation</AppText>
                 <AppSymbol name="pin" size={16} color={theme.brandPrimary} />
@@ -228,13 +256,23 @@ export default function ChatPreferencesScreen() {
               {targetUserId ? (
                 <>
                   <Pressable
+                    disabled={busyAction === 'block'}
                     onPress={async () => {
-                      const res = await chatApi.setUserBlocked(targetUserId, !isBlocked);
-                      useChatStore.getState().setBlockedUserIds(res.blockedUserIds);
-                      setStatus(res.isBlocked ? 'User blocked.' : 'User unblocked.');
-                      void notifySuccess();
+                      if (busyAction === 'block') return;
+                      setBusyAction('block');
+                      try {
+                        const res = await chatApi.setUserBlocked(targetUserId, !isBlocked);
+                        useChatStore.getState().setBlockedUserIds(res.blockedUserIds);
+                        setStatus(res.isBlocked ? 'User blocked.' : 'User unblocked.');
+                        void notifySuccess();
+                      } catch (e) {
+                        void notifyError();
+                        setStatus(e instanceof Error ? e.message : 'Unable to update block status.');
+                      } finally {
+                        setBusyAction(null);
+                      }
                     }}
-                    style={[styles.row, { borderBottomColor: theme.border }]}
+                    style={[styles.row, { borderBottomColor: theme.border, opacity: busyAction === 'block' ? 0.6 : 1 }]}
                   >
                     <AppText variant="body" color={theme.danger} style={styles.flex}>
                       {isBlocked ? 'Unblock User' : 'Block User'}
@@ -279,18 +317,28 @@ export default function ChatPreferencesScreen() {
                   style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
                 />
                 <Pressable
+                  disabled={busyAction === 'report'}
                   onPress={async () => {
-                    await chatApi.reportUser(targetUserId, {
-                      threadId,
-                      reason: reportReason,
-                      details: reportDetails.trim() || undefined,
-                    });
-                    setReportOpen(false);
-                    setReportDetails('');
-                    setStatus('Report submitted to workspace admins.');
-                    void notifySuccess();
+                    if (busyAction === 'report') return;
+                    setBusyAction('report');
+                    try {
+                      await chatApi.reportUser(targetUserId, {
+                        threadId,
+                        reason: reportReason,
+                        details: reportDetails.trim() || undefined,
+                      });
+                      setReportOpen(false);
+                      setReportDetails('');
+                      setStatus('Report submitted to workspace admins.');
+                      void notifySuccess();
+                    } catch (e) {
+                      void notifyError();
+                      setStatus(e instanceof Error ? e.message : 'Unable to submit report.');
+                    } finally {
+                      setBusyAction(null);
+                    }
                   }}
-                  style={[styles.dangerBtn, { backgroundColor: theme.danger }]}
+                  style={[styles.dangerBtn, { backgroundColor: theme.danger, opacity: busyAction === 'report' ? 0.6 : 1 }]}
                 >
                   <AppText variant="captionSemiBold" color={theme.textOnBrand}>Submit Report</AppText>
                 </Pressable>

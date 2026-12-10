@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -14,6 +14,7 @@ import { AppText } from '@/components/ui/app-text';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
+import { type StagedChatFile, useChatMediaStagingStore } from '@/store/chat-media-staging';
 import { Radius } from '@/theme/tokens';
 import type {
   ChatAttachment,
@@ -35,12 +36,20 @@ const BLOCKED_EXTENSIONS = new Set([
 const MAX_FILE_BYTES = 30 * 1024 * 1024;
 const MAX_FILES = 10;
 
-interface StagedFile {
-  uri: string;
-  name: string;
-  type: string;
-  size?: number;
-  file?: File | Blob;
+type StagedFile = StagedChatFile;
+
+function isImageType(file: StagedFile): boolean {
+  return (
+    file.type.toLowerCase().startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|heic|heif|avif|bmp)$/i.test(file.name)
+  );
+}
+
+function isVideoType(file: StagedFile): boolean {
+  return (
+    file.type.toLowerCase().startsWith('video/') ||
+    /\.(mp4|mov|m4v|3gp|webm|mkv|avi)$/i.test(file.name)
+  );
 }
 
 function validateFile(file: StagedFile): string | null {
@@ -89,12 +98,14 @@ export function ChatComposer({
 }) {
   const theme = useAppTheme();
   const router = useRouter();
+  const openMediaPreview = useChatMediaStagingStore((s) => s.openPreview);
   const [staged, setStaged] = useState<StagedFile[]>([]);
   const [mentions, setMentions] = useState<string[]>([]);
   const [recording, setRecording] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [policyError, setPolicyError] = useState<string | null>(null);
 
   const dictation = useSpeechDictation((transcript) => {
@@ -115,7 +126,29 @@ export function ChatComposer({
       .slice(0, 6);
   }, [groupMembers, mentionQuery]);
 
-  const addStagedFiles = (incoming: StagedFile[]) => {
+  const launchPreviewModal = (filesToPreview: StagedFile[], initialIndex = 0) => {
+    if (filesToPreview.length === 0) return;
+    openMediaPreview({
+      threadId,
+      files: filesToPreview,
+      initialIndex,
+      caption: draft,
+      onSyncDraft: (nextCaption, nextFiles) => {
+        onChangeDraft(nextCaption);
+        setStaged(nextFiles);
+      },
+      onConfirmSend: (finalCaption, uploaded) => {
+        const sendMentions = [...mentions];
+        setStaged([]);
+        setMentions([]);
+        onChangeDraft('');
+        onSendMessage({ content: finalCaption, attachments: uploaded, mentions: sendMentions });
+      },
+    });
+    router.push('/chat/media-preview' as never);
+  };
+
+  const addStagedFiles = (incoming: StagedFile[], autoPreview = false) => {
     setPolicyError(null);
     const valid: StagedFile[] = [];
     for (const f of incoming) {
@@ -127,70 +160,127 @@ export function ChatComposer({
       }
       valid.push(f);
     }
-    setStaged((prev) => {
-      const merged = [...prev, ...valid];
-      if (merged.length > MAX_FILES) {
-        setPolicyError(`Maximum ${MAX_FILES} attachments per message.`);
-        return merged.slice(0, MAX_FILES);
-      }
-      return merged;
-    });
+    if (valid.length === 0) return;
+    const merged = [...staged, ...valid];
+    const capped = merged.length > MAX_FILES ? merged.slice(0, MAX_FILES) : merged;
+    if (merged.length > MAX_FILES) {
+      setPolicyError(`Maximum ${MAX_FILES} attachments per message.`);
+    }
+    setStaged(capped);
+    if (autoPreview) {
+      launchPreviewModal(capped, Math.max(0, capped.length - valid.length));
+    }
   };
 
   const pickCamera = async () => {
     setAttachOpen(false);
-    const res = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images', 'videos'],
-      quality: 0.85,
-    });
-    if (res.canceled) return;
-    addStagedFiles(
-      res.assets.map((a, i) => ({
-        uri: a.uri,
-        name: a.fileName || `capture-${Date.now()}-${i}.${a.type === 'video' ? 'mp4' : 'jpg'}`,
-        type: a.mimeType || (a.type === 'video' ? 'video/mp4' : 'image/jpeg'),
-        size: a.fileSize,
-        file: (a as unknown as { file?: File }).file,
-      }))
-    );
+    setPolicyError(null);
+    try {
+      if (Platform.OS !== 'web') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          void notifyError();
+          setPolicyError('Camera permission is required to capture photos or videos.');
+          return;
+        }
+      }
+      const res = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images', 'videos'],
+        quality: 0.85,
+      });
+      if (res.canceled || !res.assets?.length) return;
+      addStagedFiles(
+        res.assets.map((a, i) => {
+          const isVid = a.type === 'video' || Boolean(a.mimeType?.startsWith('video/'));
+          return {
+            id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            uri: a.uri,
+            name: a.fileName || `capture-${Date.now()}-${i}.${isVid ? 'mp4' : 'jpg'}`,
+            type: a.mimeType || (isVid ? 'video/mp4' : 'image/jpeg'),
+            size: a.fileSize,
+            durationSec: a.duration ? Math.round(a.duration / 1000) : undefined,
+            file: (a as unknown as { file?: File }).file,
+          };
+        }),
+        true
+      );
+    } catch (e) {
+      void notifyError();
+      const rawMsg = e instanceof Error ? e.message : '';
+      setPolicyError(
+        /simulator|not available/i.test(rawMsg)
+          ? 'Camera is unavailable on iOS Simulator — use Photos or Video instead.'
+          : rawMsg || 'Unable to open camera.'
+      );
+    }
   };
 
-  const pickGallery = async () => {
+  const pickMediaLibrary = async (mediaTypes: Array<'images' | 'videos'>) => {
     setAttachOpen(false);
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images', 'videos'],
-      allowsMultipleSelection: true,
-      selectionLimit: Math.max(1, MAX_FILES - staged.length),
-      quality: 0.85,
-    });
-    if (res.canceled) return;
-    addStagedFiles(
-      res.assets.map((a, i) => ({
-        uri: a.uri,
-        name: a.fileName || `media-${Date.now()}-${i}.${a.type === 'video' ? 'mp4' : 'jpg'}`,
-        type: a.mimeType || (a.type === 'video' ? 'video/mp4' : 'image/jpeg'),
-        size: a.fileSize,
-        file: (a as unknown as { file?: File }).file,
-      }))
-    );
+    setPolicyError(null);
+    try {
+      const remaining = Math.max(1, MAX_FILES - staged.length);
+      if (Platform.OS !== 'web') {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted && perm.accessPrivileges !== 'limited') {
+          void notifyError();
+          setPolicyError('Photo library permission is required to pick photos or videos.');
+          return;
+        }
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes,
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+        quality: 0.85,
+      });
+      if (res.canceled || !res.assets?.length) return;
+      addStagedFiles(
+        res.assets.map((a, i) => {
+          const isVid = a.type === 'video' || Boolean(a.mimeType?.startsWith('video/'));
+          return {
+            id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            uri: a.uri,
+            name: a.fileName || `media-${Date.now()}-${i}.${isVid ? 'mp4' : 'jpg'}`,
+            type: a.mimeType || (isVid ? 'video/mp4' : 'image/jpeg'),
+            size: a.fileSize,
+            durationSec: a.duration ? Math.round(a.duration / 1000) : undefined,
+            file: (a as unknown as { file?: File }).file,
+          };
+        }),
+        true
+      );
+    } catch (e) {
+      void notifyError();
+      setPolicyError(e instanceof Error ? e.message : 'Unable to open media library.');
+    }
   };
 
   const pickDocument = async () => {
     setAttachOpen(false);
-    const res = await DocumentPicker.getDocumentAsync({
-      multiple: true,
-      copyToCacheDirectory: true,
-    });
-    if (res.canceled) return;
-    addStagedFiles(
-      res.assets.map((a) => ({
-        uri: a.uri,
-        name: a.name || `document-${Date.now()}`,
-        type: a.mimeType || 'application/octet-stream',
-        size: a.size,
-        file: (a as unknown as { file?: File }).file,
-      }))
-    );
+    setPolicyError(null);
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        multiple: true,
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || !res.assets?.length) return;
+      addStagedFiles(
+        res.assets.map((a, i) => ({
+          id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+          uri: a.uri,
+          name: a.name || `document-${Date.now()}-${i}`,
+          type: a.mimeType || 'application/octet-stream',
+          size: a.size,
+          file: (a as unknown as { file?: File }).file,
+        })),
+        true
+      );
+    } catch (e) {
+      void notifyError();
+      setPolicyError(e instanceof Error ? e.message : 'Unable to pick document.');
+    }
   };
 
   const handleSubmit = async () => {
@@ -202,15 +292,20 @@ export function ChatComposer({
     let uploaded: ChatAttachment[] = [];
     if (staged.length > 0) {
       setUploading(true);
+      setUploadProgress(5);
       try {
-        uploaded = await chatApi.uploadAttachments(staged, threadId);
+        uploaded = await chatApi.uploadAttachments(staged, threadId, {
+          onProgress: (pct) => setUploadProgress(pct),
+        });
       } catch (e) {
         void notifyError();
         setPolicyError(e instanceof Error ? e.message : 'Attachment upload failed.');
         setUploading(false);
+        setUploadProgress(0);
         return;
       } finally {
         setUploading(false);
+        setUploadProgress(0);
       }
     }
 
@@ -233,8 +328,9 @@ export function ChatComposer({
 
   const attachMenu: Array<{ label: string; icon: AppSymbolName; onPress: () => void }> = [
     { label: 'Camera', icon: 'camera.fill', onPress: () => void pickCamera() },
-    { label: 'Photos', icon: 'photo', onPress: () => void pickGallery() },
-    { label: 'File', icon: 'doc', onPress: () => void pickDocument() },
+    { label: 'Photos', icon: 'photo', onPress: () => void pickMediaLibrary(['images', 'videos']) },
+    { label: 'Video', icon: 'video.fill', onPress: () => void pickMediaLibrary(['videos']) },
+    { label: 'Document', icon: 'doc', onPress: () => void pickDocument() },
     {
       label: 'Location',
       icon: 'mappin.and.ellipse',
@@ -332,14 +428,24 @@ export function ChatComposer({
         </View>
       ) : null}
 
-      {/* Staged Attachment Preview Strip */}
+      {/* Staged Attachment Preview Strip (tap any item for full-screen Preview & Send) */}
       {staged.length > 0 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stagedStrip}>
           {staged.map((f, idx) => {
-            const isImg = f.type.startsWith('image/');
+            const isImg = isImageType(f);
+            const isVid = isVideoType(f);
             return (
-              <View key={`${f.uri}-${idx}`} style={[styles.stagedCard, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                {isImg ? (
+              <Pressable
+                key={f.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Preview ${f.name} before sending`}
+                onPress={() => {
+                  void impactLight();
+                  launchPreviewModal(staged, idx);
+                }}
+                style={[styles.stagedCard, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}
+              >
+                {isImg || isVid ? (
                   <Image source={{ uri: f.uri }} style={styles.stagedThumb} contentFit="cover" />
                 ) : (
                   <View style={styles.stagedDoc}>
@@ -347,13 +453,19 @@ export function ChatComposer({
                     <AppText variant="micro" numberOfLines={1}>{f.name}</AppText>
                   </View>
                 )}
+                {isVid ? (
+                  <View style={styles.stagedVideoBadge}>
+                    <AppSymbol name="play.fill" size={11} color={theme.textOnBrand} />
+                  </View>
+                ) : null}
                 <Pressable
+                  accessibilityLabel={`Remove ${f.name}`}
                   onPress={() => setStaged((prev) => prev.filter((_, i) => i !== idx))}
                   style={[styles.removeBadge, { backgroundColor: theme.danger }]}
                 >
                   <AppSymbol name="xmark" size={10} color={theme.textOnBrand} />
                 </Pressable>
-              </View>
+              </Pressable>
             );
           })}
         </ScrollView>
@@ -399,7 +511,11 @@ export function ChatComposer({
             <TextInput
               value={draft}
               onChangeText={onChangeDraft}
-              placeholder={uploading ? 'Uploading attachments...' : 'Message...'}
+              placeholder={
+                uploading
+                  ? `Uploading${uploadProgress > 0 ? ` ${uploadProgress}%` : ''}...`
+                  : 'Message...'
+              }
               placeholderTextColor={theme.textMuted}
               multiline
               style={[styles.input, { color: theme.textPrimary }]}
@@ -428,7 +544,11 @@ export function ChatComposer({
                 { backgroundColor: theme.brandPrimary, opacity: uploading || sending ? 0.6 : 1 },
               ]}
             >
-              <AppSymbol name="paperplane.fill" size={17} color={theme.textOnBrand} />
+              {uploading ? (
+                <ActivityIndicator size="small" color={theme.textOnBrand} />
+              ) : (
+                <AppSymbol name="paperplane.fill" size={17} color={theme.textOnBrand} />
+              )}
             </Pressable>
           ) : (
             <Pressable
@@ -512,6 +632,17 @@ const styles = StyleSheet.create({
   },
   stagedThumb: { width: '100%', height: '100%' },
   stagedDoc: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 4, gap: 3 },
+  stagedVideoBadge: {
+    position: 'absolute',
+    bottom: 4,
+    left: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   removeBadge: {
     position: 'absolute',
     top: 3,

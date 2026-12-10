@@ -9,7 +9,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import {
-  getLiquidGlassStyle,
+  LiquidGlassContainer,
+  LiquidGlassSurface,
   type ListViewMode,
   ViewModeToggle,
 } from '@/components/ui/liquid-glass';
@@ -62,7 +63,6 @@ export function GroupedSection({
 }: GroupedSectionProps) {
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
-  const glassCard = getLiquidGlassStyle(theme, 'card');
   const heading = title ?? header;
   const items = React.Children.toArray(children).filter(Boolean);
 
@@ -144,38 +144,42 @@ export function GroupedSection({
         {isGrid ? (
           <Animated.View
             key="grid-container"
-            style={[styles.gridWrap, morphStyle, contentStyle]}
+            style={[morphStyle, contentStyle]}
           >
-            {items.map((child, index) => (
-              <View
-                key={(React.isValidElement(child) && child.key) || index}
-                style={styles.gridSlot}
-              >
-                {child}
-              </View>
-            ))}
+            <LiquidGlassContainer spacing={12} style={styles.gridWrap}>
+              {items.map((child, index) => (
+                <View
+                  key={(React.isValidElement(child) && child.key) || index}
+                  style={styles.gridSlot}
+                >
+                  {child}
+                </View>
+              ))}
+            </LiquidGlassContainer>
           </Animated.View>
         ) : (
           <Animated.View
             key="list-container"
-            style={[styles.surface, glassCard, morphStyle, contentStyle]}
+            style={[morphStyle, contentStyle]}
           >
-            {items.map((child, index) => (
-              <View key={(React.isValidElement(child) && child.key) || index}>
-                {index > 0 ? (
-                  <View
-                    style={[
-                      styles.separator,
-                      {
-                        backgroundColor: theme.borderSubtle,
-                        marginLeft: separatorInset,
-                      },
-                    ]}
-                  />
-                ) : null}
-                {child}
-              </View>
-            ))}
+            <LiquidGlassSurface variant="card" glassEffectStyle="regular" style={styles.surface}>
+              {items.map((child, index) => (
+                <View key={(React.isValidElement(child) && child.key) || index}>
+                  {index > 0 ? (
+                    <View
+                      style={[
+                        styles.separator,
+                        {
+                          backgroundColor: theme.borderSubtle,
+                          marginLeft: separatorInset,
+                        },
+                      ]}
+                    />
+                  ) : null}
+                  {child}
+                </View>
+              ))}
+            </LiquidGlassSurface>
           </Animated.View>
         )}
       </GroupedSectionViewModeContext.Provider>
@@ -219,7 +223,6 @@ export function GroupedRow({
     Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
   if (viewMode === 'grid') {
-    const glassCard = getLiquidGlassStyle(theme, 'card');
     const gridInner =
       children !== undefined ? (
         children
@@ -257,19 +260,30 @@ export function GroupedRow({
 
     if (onPress) {
       return (
-        <SpringPressable
-          accessibilityRole="button"
-          accessibilityLabel={accessibilityLabel || title}
-          onPress={onPress}
-          pressScale={0.972}
-          style={[styles.gridCard, glassCard, style]}
+        <LiquidGlassSurface
+          variant="tile"
+          glassEffectStyle="regular"
+          isInteractive
+          style={[styles.gridCard, style]}
         >
-          {gridInner}
-        </SpringPressable>
+          <SpringPressable
+            accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel || title}
+            onPress={onPress}
+            pressScale={0.972}
+            style={styles.flex}
+          >
+            {gridInner}
+          </SpringPressable>
+        </LiquidGlassSurface>
       );
     }
 
-    return <View style={[styles.gridCard, glassCard, style]}>{gridInner}</View>;
+    return (
+      <LiquidGlassSurface variant="tile" glassEffectStyle="regular" style={[styles.gridCard, style]}>
+        {gridInner}
+      </LiquidGlassSurface>
+    );
   }
 
   const content =

@@ -183,19 +183,30 @@ export class MediaService {
       return { isValid: true, mimeType: "image/svg+xml", extension: ".svg" };
     }
 
-    // 7. PDF check: %PDF- (25 50 44 46 2D)
-    if (
-      buffer.length >= 5 &&
-      buffer[0] === 0x25 &&
-      buffer[1] === 0x50 &&
-      buffer[2] === 0x44 &&
-      buffer[3] === 0x46 &&
-      buffer[4] === 0x2d
-    ) {
+    // 7. PDF check: %PDF- (25 50 44 46 2D), allowing small leading whitespace / UTF-8 BOM
+    const pdfSearchWindow = buffer.subarray(0, Math.min(buffer.length, 64));
+    if (pdfSearchWindow.includes(Buffer.from("%PDF-", "ascii"))) {
       return { isValid: true, mimeType: "application/pdf", extension: ".pdf" };
     }
 
-    // 8. ZIP-based Office OpenXML (.docx, .xlsx, .pptx)
+    // 7b. BMP / TIFF images
+    if (buffer.length >= 2 && buffer[0] === 0x42 && buffer[1] === 0x4d) {
+      return { isValid: true, mimeType: "image/bmp", extension: ".bmp" };
+    }
+    if (
+      buffer.length >= 4 &&
+      ((buffer[0] === 0x49 && buffer[1] === 0x49 && buffer[2] === 0x2a && buffer[3] === 0x00) ||
+        (buffer[0] === 0x4d && buffer[1] === 0x4d && buffer[2] === 0x00 && buffer[3] === 0x2a))
+    ) {
+      return { isValid: true, mimeType: "image/tiff", extension: ".tiff" };
+    }
+
+    // 7c. RTF Document: {\rtf
+    if (buffer.length >= 5 && buffer.toString("ascii", 0, 5) === "{\\rtf") {
+      return { isValid: true, mimeType: "application/rtf", extension: ".rtf" };
+    }
+
+    // 8. ZIP-based Office OpenXML, OpenDocument & Apple iWork (.docx, .xlsx, .pptx, .odt, .ods, .odp, .pages, .numbers, .key, .zip)
     // Magic: 50 4B 03 04 or 50 4B 05 06 or 50 4B 07 08
     if (
       buffer.length >= 4 &&
@@ -223,6 +234,18 @@ export class MediaService {
           mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
           extension: ".pptx",
         };
+      }
+      if (ext === ".odt") {
+        return { isValid: true, mimeType: "application/vnd.oasis.opendocument.text", extension: ".odt" };
+      }
+      if (ext === ".ods") {
+        return { isValid: true, mimeType: "application/vnd.oasis.opendocument.spreadsheet", extension: ".ods" };
+      }
+      if (ext === ".odp") {
+        return { isValid: true, mimeType: "application/vnd.oasis.opendocument.presentation", extension: ".odp" };
+      }
+      if (ext === ".pages" || ext === ".numbers" || ext === ".key") {
+        return { isValid: true, mimeType: declaredMime || "application/zip", extension: ext };
       }
       return { isValid: true, mimeType: "application/zip", extension: ".zip" };
     }
@@ -285,33 +308,81 @@ export class MediaService {
       return { isValid: true, mimeType: "audio/wav", extension: ".wav" };
     }
 
-    // 14. MP4 / M4A / MOV / HEIC / AAC (ISO Base Media File Format `ftyp` or ADTS AAC)
-    if (buffer.length >= 8 && buffer.toString("ascii", 4, 8) === "ftyp") {
-      const brand = buffer.length >= 12 ? buffer.toString("ascii", 8, 12).toLowerCase() : "";
+    // 13b. AVI Video: RIFF .... AVI
+    if (
+      buffer.length >= 12 &&
+      buffer.toString("ascii", 0, 4) === "RIFF" &&
+      buffer.toString("ascii", 8, 12) === "AVI "
+    ) {
+      return { isValid: true, mimeType: "video/x-msvideo", extension: ".avi" };
+    }
+
+    // 13c. AMR Audio (Android voice notes): #!AMR
+    if (buffer.length >= 5 && buffer.toString("ascii", 0, 5) === "#!AMR") {
+      return { isValid: true, mimeType: "audio/amr", extension: ".amr" };
+    }
+
+    // 13d. Core Audio Format (iOS .caf): caff
+    if (buffer.length >= 4 && buffer.toString("ascii", 0, 4) === "caff") {
+      return { isValid: true, mimeType: "audio/x-caf", extension: ".caf" };
+    }
+
+    // 13e. FLAC Audio: fLaC
+    if (buffer.length >= 4 && buffer.toString("ascii", 0, 4) === "fLaC") {
+      return { isValid: true, mimeType: "audio/flac", extension: ".flac" };
+    }
+
+    // 14. MP4 / M4A / MOV / 3GP / HEIC / AVIF / AAC (ISO Base Media File Format `ftyp` or QuickTime atom or ADTS AAC)
+    const boxType = buffer.length >= 8 ? buffer.toString("ascii", 4, 8) : "";
+    if (boxType === "ftyp" || boxType === "wide" || boxType === "moov" || boxType === "mdat" || boxType === "free") {
+      const brand = boxType === "ftyp" && buffer.length >= 12 ? buffer.toString("ascii", 8, 12).toLowerCase() : "";
       if (
         ext === ".heic" ||
         ext === ".heif" ||
         brand.startsWith("hei") ||
         brand === "mif1" ||
+        brand === "msf1" ||
         declaredMime === "image/heic" ||
         declaredMime === "image/heif"
       ) {
         return { isValid: true, mimeType: "image/heic", extension: ext === ".heif" ? ".heif" : ".heic" };
       }
-      if (ext === ".m4a" || ext === ".aac" || declaredMime?.startsWith("audio/")) {
-        return { isValid: true, mimeType: "audio/mp4", extension: ext === ".aac" ? ".aac" : ".m4a" };
+      if (ext === ".avif" || brand === "avif" || brand === "avis" || declaredMime === "image/avif") {
+        return { isValid: true, mimeType: "image/avif", extension: ".avif" };
       }
-      if (ext === ".mov" || declaredMime === "video/quicktime") {
+      if (
+        ext === ".m4a" ||
+        ext === ".aac" ||
+        brand.startsWith("m4a") ||
+        declaredMime?.startsWith("audio/")
+      ) {
+        return {
+          isValid: true,
+          mimeType: ext === ".3gp" ? "audio/3gpp" : "audio/mp4",
+          extension: ext === ".aac" ? ".aac" : ext === ".3gp" ? ".3gp" : ".m4a",
+        };
+      }
+      if (ext === ".3gp" || ext === ".3g2" || brand.startsWith("3gp") || brand.startsWith("3g2")) {
+        return { isValid: true, mimeType: "video/3gpp", extension: ext === ".3g2" ? ".3g2" : ".3gp" };
+      }
+      if (ext === ".mov" || brand === "qt  " || declaredMime === "video/quicktime" || boxType === "wide") {
         return { isValid: true, mimeType: "video/quicktime", extension: ".mov" };
       }
-      return { isValid: true, mimeType: "video/mp4", extension: ".mp4" };
+      return { isValid: true, mimeType: "video/mp4", extension: ext === ".m4v" ? ".m4v" : ".mp4" };
     }
     if (buffer.length >= 2 && buffer[0] === 0xff && (buffer[1] & 0xf6) === 0xf0) {
       return { isValid: true, mimeType: "audio/aac", extension: ".aac" };
     }
 
-    // 14. Text & CSV Files (Ensure valid utf8 without null bytes)
-    if (ext === ".txt" || ext === ".csv" || declaredMime === "text/csv" || declaredMime === "text/plain") {
+    // 15. Text, CSV & Markdown Files (Ensure valid utf8 without null bytes)
+    if (
+      ext === ".txt" ||
+      ext === ".csv" ||
+      ext === ".md" ||
+      declaredMime === "text/csv" ||
+      declaredMime === "text/plain" ||
+      declaredMime === "text/markdown"
+    ) {
       let isBinary = false;
       const checkLen = Math.min(buffer.length, 4096);
       for (let i = 0; i < checkLen; i++) {
@@ -324,6 +395,9 @@ export class MediaService {
         if (ext === ".csv" || declaredMime === "text/csv") {
           return { isValid: true, mimeType: "text/csv", extension: ".csv" };
         }
+        if (ext === ".md" || declaredMime === "text/markdown") {
+          return { isValid: true, mimeType: "text/markdown", extension: ".md" };
+        }
         return { isValid: true, mimeType: "text/plain", extension: ".txt" };
       }
     }
@@ -332,7 +406,7 @@ export class MediaService {
       isValid: false,
       mimeType: "",
       extension: "",
-      error: "Unsupported file format. Supported: PNG, JPG, WebP, GIF, ICO, SVG, PDF, DOCX, XLSX, PPTX, DOC, XLS, PPT, TXT, CSV, WebM, OGG, MP3, WAV.",
+      error: "Unsupported file format. Supported: PNG, JPG, HEIC, WebP, GIF, MP4, MOV, 3GP, WebM, M4A, AAC, MP3, WAV, OGG, AMR, PDF, DOCX, XLSX, PPTX, DOC, XLS, PPT, RTF, TXT, CSV, ZIP.",
     };
   }
 

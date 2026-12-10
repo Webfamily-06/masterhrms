@@ -171,7 +171,6 @@ export default function HomeTabScreen() {
 
     return (
       <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-        <LiquidGlassBackdrop />
         <Stack.Screen options={{ title: 'HR Dashboard' }} />
         <HeaderToolbar
           placement="right"
@@ -205,7 +204,6 @@ export default function HomeTabScreen() {
             },
           ]}
         />
-        <OfflineBanner />
 
         <LiquidScrollView
           contentInsetAdjustmentBehavior="automatic"
@@ -222,6 +220,7 @@ export default function HomeTabScreen() {
             />
           }
         >
+          <OfflineBanner />
           <WorkspaceModeSwitcher />
 
           {hrDashQuery.isLoading ? (
@@ -417,6 +416,7 @@ export default function HomeTabScreen() {
             </>
           )}
         </LiquidScrollView>
+        <LiquidGlassBackdrop />
       </View>
     );
   }
@@ -430,7 +430,6 @@ export default function HomeTabScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: empHomeTitle }} />
       <HeaderToolbar
         placement="right"
@@ -455,8 +454,6 @@ export default function HomeTabScreen() {
         ]}
       />
 
-      <OfflineBanner />
-
       <LiquidScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
@@ -471,6 +468,7 @@ export default function HomeTabScreen() {
           />
         }
       >
+        <OfflineBanner />
         <WorkspaceModeSwitcher />
 
         {meDashQuery.isLoading ? (
@@ -743,6 +741,7 @@ export default function HomeTabScreen() {
           </>
         )}
       </LiquidScrollView>
+      <LiquidGlassBackdrop />
     </View>
   );
 }

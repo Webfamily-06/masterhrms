@@ -914,28 +914,127 @@ export const chatApi = {
   // 5. Messaging, Uploads, Search & Location
   async uploadAttachments(
     files: Array<{ uri: string; name: string; type: string; file?: Blob | File }>,
-    threadId?: string
+    threadId?: string,
+    options?: { onProgress?: (percent: number) => void }
   ): Promise<ChatAttachment[]> {
+    const EXT_MIME_MAP: Record<string, string> = {
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      png: 'image/png',
+      webp: 'image/webp',
+      gif: 'image/gif',
+      heic: 'image/heic',
+      heif: 'image/heif',
+      avif: 'image/avif',
+      bmp: 'image/bmp',
+      mp4: 'video/mp4',
+      mov: 'video/quicktime',
+      m4v: 'video/mp4',
+      '3gp': 'video/3gpp',
+      webm: 'video/webm',
+      mkv: 'video/x-matroska',
+      avi: 'video/x-msvideo',
+      m4a: 'audio/mp4',
+      aac: 'audio/aac',
+      mp3: 'audio/mpeg',
+      wav: 'audio/wav',
+      ogg: 'audio/ogg',
+      opus: 'audio/ogg',
+      caf: 'audio/x-caf',
+      amr: 'audio/amr',
+      flac: 'audio/flac',
+      pdf: 'application/pdf',
+      doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xls: 'application/vnd.ms-excel',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      ppt: 'application/vnd.ms-powerpoint',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      txt: 'text/plain',
+      csv: 'text/csv',
+      rtf: 'application/rtf',
+      zip: 'application/zip',
+    };
+    const MIME_EXT_MAP: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/jpg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'image/gif': 'gif',
+      'image/heic': 'heic',
+      'image/heif': 'heif',
+      'video/mp4': 'mp4',
+      'video/quicktime': 'mov',
+      'video/webm': 'webm',
+      'video/3gpp': '3gp',
+      'audio/mp4': 'm4a',
+      'audio/m4a': 'm4a',
+      'audio/x-m4a': 'm4a',
+      'audio/aac': 'aac',
+      'audio/mpeg': 'mp3',
+      'audio/wav': 'wav',
+      'audio/webm': 'webm',
+      'audio/ogg': 'ogg',
+      'audio/amr': 'amr',
+      'audio/3gpp': '3gp',
+      'application/pdf': 'pdf',
+      'text/plain': 'txt',
+      'text/csv': 'csv',
+    };
+
     const formData = new FormData();
     if (threadId) formData.append('threadId', threadId);
-    for (const f of files) {
+    for (let idx = 0; idx < files.length; idx++) {
+      const f = files[idx];
+      const rawUri = (f.uri || '').trim();
+      const normalizedUri =
+        Platform.OS !== 'web' && rawUri.startsWith('/') ? `file://${rawUri}` : rawUri;
+
+      let fileName = (f.name || '').trim();
+      const existingExt = fileName.includes('.') ? fileName.split('.').pop()?.toLowerCase() || '' : '';
+      let mimeType = (f.type || '').trim().toLowerCase();
+      if ((!mimeType || mimeType === 'application/octet-stream') && existingExt && EXT_MIME_MAP[existingExt]) {
+        mimeType = EXT_MIME_MAP[existingExt];
+      }
+      if (!fileName) {
+        const inferredExt = MIME_EXT_MAP[mimeType] || 'bin';
+        fileName = `attachment-${Date.now()}-${idx}.${inferredExt}`;
+      } else if (!existingExt && MIME_EXT_MAP[mimeType]) {
+        fileName = `${fileName}.${MIME_EXT_MAP[mimeType]}`;
+      }
+      if (!mimeType) {
+        mimeType = 'application/octet-stream';
+      }
+
       if (f.file) {
-        formData.append('files', f.file, f.name);
+        formData.append('files', f.file, fileName);
       } else if (Platform.OS === 'web') {
-        const resp = await fetch(f.uri);
+        const resp = await fetch(normalizedUri);
         const blob = await resp.blob();
         const typedBlob =
-          blob.type || !f.type ? blob : new Blob([blob], { type: f.type });
-        formData.append('files', typedBlob, f.name);
+          blob.type || !mimeType ? blob : new Blob([blob], { type: mimeType });
+        formData.append('files', typedBlob, fileName);
       } else {
-        formData.append('files', { uri: f.uri, name: f.name, type: f.type } as unknown as Blob);
+        formData.append(
+          'files',
+          {
+            uri: normalizedUri,
+            name: fileName,
+            type: mimeType,
+          } as unknown as Blob
+        );
       }
     }
-    const res = asRec(await apiUpload('/api/chat/upload', formData));
+    const res = asRec(
+      await apiUpload('/api/chat/upload', formData, {
+        onProgress: options?.onProgress,
+        timeoutMs: 120000,
+      })
+    );
     const list = asArr(res.files || res.data);
     if (list.length > 0) return list.map(normalizeAttachment);
     if (res.url || res.mediaId) return [normalizeAttachment(res)];
-    return [];
+    throw new Error('Server did not return uploaded attachment metadata.');
   },
 
   async getUrlPreview(url: string): Promise<ChatUrlPreview | null> {

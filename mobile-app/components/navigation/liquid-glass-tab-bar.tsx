@@ -23,6 +23,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getTabsForWorkspaceMode } from '@/components/navigation/workspace-tabs';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import {
+  canUseNativeLiquidGlass,
+  LiquidGlassContainer,
+  LiquidGlassSurface,
+  useReduceTransparency,
+} from '@/components/ui/liquid-glass';
 import { IOS26_MOTION, useScrollMotionStore } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useAppStore } from '@/store/app-store';
@@ -81,6 +87,8 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
   const lastScrubIndexRef = useRef(-1);
 
   const isDark = theme.mode === 'dark';
+  const reduceTransparency = useReduceTransparency();
+  const useNativeGlass = !reduceTransparency && canUseNativeLiquidGlass();
 
   const closedWidth = Math.max(
     240,
@@ -431,156 +439,187 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
         pointerEvents="box-none"
         style={[styles.dockWrap, { bottom: bottomOffset }, dockScrollStyle]}
       >
-        {/* Left Morphing Liquid Glass Pill ↔ 4×3 Quick Action Grid */}
-        <Animated.View
-          testID="liquid-morph-pill"
-          style={[
-            styles.morphPill,
-            {
-              backgroundColor: glassBg,
-              borderColor: glassBorder,
-            },
-            webGlassStyle,
-            morphContainerStyle,
-          ]}
+        <LiquidGlassContainer
+          spacing={18}
+          pointerEvents="box-none"
+          style={styles.dockGlassRow}
         >
-          {/* Layer 1: 4 Primary Tabs + Sliding Liquid Lens Capsule */}
-          <GestureDetector gesture={scrubGesture}>
-            <Animated.View
-              pointerEvents={menuOpen ? 'none' : 'auto'}
-              style={[styles.tabRow, tabRowAnimStyle]}
-            >
-              {showActiveLens ? (
-                <Animated.View
-                  testID="liquid-active-pill"
-                  pointerEvents="none"
-                  style={[
-                    styles.activeLens,
-                    {
-                      width: slotWidth,
-                      backgroundColor: lensBg,
-                    },
-                    lensAnimStyle,
-                  ]}
-                />
-              ) : null}
+          {/* Left Morphing Liquid Glass Pill ↔ 4×3 Quick Action Grid */}
+          <Animated.View
+            testID="liquid-morph-pill"
+            style={[
+              styles.morphPill,
+              useNativeGlass
+                ? styles.nativeGlassHost
+                : {
+                    backgroundColor: glassBg,
+                    borderColor: glassBorder,
+                  },
+              webGlassStyle,
+              morphContainerStyle,
+            ]}
+          >
+            {useNativeGlass ? (
+              <LiquidGlassSurface
+                variant="pill"
+                glassEffectStyle={{ style: 'regular', animate: true, animationDuration: 0.28 }}
+                isInteractive
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  { borderRadius: menuOpen ? 26 : 29 },
+                ]}
+              />
+            ) : null}
+            {/* Layer 1: 4 Primary Tabs + Sliding Liquid Lens Capsule */}
+            <GestureDetector gesture={scrubGesture}>
+              <Animated.View
+                pointerEvents={menuOpen ? 'none' : 'auto'}
+                style={[styles.tabRow, tabRowAnimStyle]}
+              >
+                {showActiveLens ? (
+                  <Animated.View
+                    testID="liquid-active-pill"
+                    pointerEvents="none"
+                    style={[
+                      styles.activeLens,
+                      {
+                        width: slotWidth,
+                        backgroundColor: lensBg,
+                      },
+                      lensAnimStyle,
+                    ]}
+                  />
+                ) : null}
 
-              {primaryTabs.map((tab, index) => {
-                const isFocused = activeRouteName === tab.name;
+                {primaryTabs.map((tab, index) => {
+                  const isFocused = activeRouteName === tab.name;
+                  return (
+                    <Pressable
+                      key={tab.name}
+                      testID={`liquid-tab-${index}`}
+                      accessibilityRole="tab"
+                      accessibilityLabel={tab.label}
+                      accessibilityState={{ selected: isFocused }}
+                      onPress={() => navigateToIndex(index)}
+                      style={[styles.tabBtn, { width: slotWidth }]}
+                    >
+                      <AppSymbol
+                        name={tab.symbol}
+                        size={20}
+                        color={isFocused ? iconActiveColor : iconIdleColor}
+                        weight={isFocused ? 'semibold' : 'medium'}
+                        filled={isFocused}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </Animated.View>
+            </GestureDetector>
+
+            {/* Layer 2: Expanded 4×3 Master HRMS Quick-Action Grid */}
+            <Animated.View
+              testID="liquid-action-grid"
+              pointerEvents={menuOpen ? 'auto' : 'none'}
+              style={[styles.gridWrap, gridAnimStyle]}
+            >
+              {quickActions.map((item) => {
+                const isPressed = pressedTile === item.key;
                 return (
                   <Pressable
-                    key={tab.name}
-                    testID={`liquid-tab-${index}`}
-                    accessibilityRole="tab"
-                    accessibilityLabel={tab.label}
-                    accessibilityState={{ selected: isFocused }}
-                    onPress={() => navigateToIndex(index)}
-                    style={[styles.tabBtn, { width: slotWidth }]}
+                    key={item.key}
+                    testID={`liquid-action-${item.key}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.label}
+                    onPressIn={() => setPressedTile(item.key)}
+                    onPressOut={() => setPressedTile(null)}
+                    onPress={() => {
+                      void impactLight();
+                      setMenuOpen(false);
+                      router.push(item.route as never);
+                    }}
+                    style={styles.gridItem}
                   >
-                    <AppSymbol
-                      name={tab.symbol}
-                      size={20}
-                      color={isFocused ? iconActiveColor : iconIdleColor}
-                      weight={isFocused ? 'semibold' : 'medium'}
-                      filled={isFocused}
-                    />
+                    <View
+                      style={[
+                        styles.tileSquare,
+                        {
+                          backgroundColor: isPressed
+                            ? tilePressedBg
+                            : item.accent
+                              ? theme.bgBrandSoft
+                              : tileBg,
+                        },
+                      ]}
+                    >
+                      <AppSymbol
+                        name={item.symbol}
+                        size={21}
+                        color={item.accent ? theme.brandPrimary : iconIdleColor}
+                        weight="semibold"
+                        filled={Boolean(item.accent)}
+                      />
+                      {item.badge && item.badge > 0 ? (
+                        <View style={[styles.tileBadge, { backgroundColor: theme.brandPrimary }]}>
+                          <AppText variant="micro" color={theme.textOnBrand} style={styles.tileBadgeText}>
+                            {item.badge > 99 ? '99+' : String(item.badge)}
+                          </AppText>
+                        </View>
+                      ) : null}
+                    </View>
+                    <AppText
+                      variant="micro"
+                      color={item.accent ? theme.brandPrimary : theme.textSecondary}
+                      numberOfLines={1}
+                      style={styles.tileLabel}
+                    >
+                      {item.label}
+                    </AppText>
                   </Pressable>
                 );
               })}
             </Animated.View>
-          </GestureDetector>
-
-          {/* Layer 2: Expanded 4×3 Master HRMS Quick-Action Grid */}
-          <Animated.View
-            testID="liquid-action-grid"
-            pointerEvents={menuOpen ? 'auto' : 'none'}
-            style={[styles.gridWrap, gridAnimStyle]}
-          >
-            {quickActions.map((item) => {
-              const isPressed = pressedTile === item.key;
-              return (
-                <Pressable
-                  key={item.key}
-                  testID={`liquid-action-${item.key}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={item.label}
-                  onPressIn={() => setPressedTile(item.key)}
-                  onPressOut={() => setPressedTile(null)}
-                  onPress={() => {
-                    void impactLight();
-                    setMenuOpen(false);
-                    router.push(item.route as never);
-                  }}
-                  style={styles.gridItem}
-                >
-                  <View
-                    style={[
-                      styles.tileSquare,
-                      {
-                        backgroundColor: isPressed
-                          ? tilePressedBg
-                          : item.accent
-                            ? theme.bgBrandSoft
-                            : tileBg,
-                      },
-                    ]}
-                  >
-                    <AppSymbol
-                      name={item.symbol}
-                      size={21}
-                      color={item.accent ? theme.brandPrimary : iconIdleColor}
-                      weight="semibold"
-                      filled={Boolean(item.accent)}
-                    />
-                    {item.badge && item.badge > 0 ? (
-                      <View style={[styles.tileBadge, { backgroundColor: theme.brandPrimary }]}>
-                        <AppText variant="micro" color={theme.textOnBrand} style={styles.tileBadgeText}>
-                          {item.badge > 99 ? '99+' : String(item.badge)}
-                        </AppText>
-                      </View>
-                    ) : null}
-                  </View>
-                  <AppText
-                    variant="micro"
-                    color={item.accent ? theme.brandPrimary : theme.textSecondary}
-                    numberOfLines={1}
-                    style={styles.tileLabel}
-                  >
-                    {item.label}
-                  </AppText>
-                </Pressable>
-              );
-            })}
           </Animated.View>
-        </Animated.View>
 
-        {/* Right Detached Circular Liquid Glass '+' / '×' Toggle Button */}
-        <Animated.View style={fabWrapAnimStyle}>
-          <Pressable
-            testID="liquid-fab-toggle"
-            accessibilityRole="button"
-            accessibilityLabel={menuOpen ? 'Close quick actions' : 'Open quick actions'}
-            accessibilityState={{ expanded: menuOpen }}
-            onPress={handleToggleMenu}
-            style={[
-              styles.fabButton,
-              {
-                backgroundColor: menuOpen ? theme.brandPrimary : glassBg,
-                borderColor: menuOpen ? theme.brandPrimary : glassBorder,
-              },
-              webGlassStyle,
-            ]}
-          >
-            <Animated.View style={fabIconAnimStyle}>
-              <AppSymbol
-                name="plus"
-                size={23}
-                color={menuOpen ? theme.textOnBrand : iconIdleColor}
-                weight="semibold"
-              />
-            </Animated.View>
-          </Pressable>
-        </Animated.View>
+          {/* Right Detached Circular Liquid Glass '+' / '×' Toggle Button */}
+          <Animated.View style={fabWrapAnimStyle}>
+            <LiquidGlassSurface
+              variant="pill"
+              glassEffectStyle={{ style: 'regular', animate: true, animationDuration: 0.24 }}
+              isInteractive
+              tintColor={menuOpen ? theme.brandPrimary : undefined}
+              disableNativeGlass={!useNativeGlass}
+              style={[
+                styles.fabButton,
+                useNativeGlass
+                  ? styles.nativeGlassHost
+                  : {
+                      backgroundColor: menuOpen ? theme.brandPrimary : glassBg,
+                      borderColor: menuOpen ? theme.brandPrimary : glassBorder,
+                    },
+                webGlassStyle,
+              ]}
+            >
+              <Pressable
+                testID="liquid-fab-toggle"
+                accessibilityRole="button"
+                accessibilityLabel={menuOpen ? 'Close quick actions' : 'Open quick actions'}
+                accessibilityState={{ expanded: menuOpen }}
+                onPress={handleToggleMenu}
+                style={styles.fabHitArea}
+              >
+                <Animated.View style={fabIconAnimStyle}>
+                  <AppSymbol
+                    name="plus"
+                    size={23}
+                    color={menuOpen ? theme.textOnBrand : iconIdleColor}
+                    weight="semibold"
+                  />
+                </Animated.View>
+              </Pressable>
+            </LiquidGlassSurface>
+          </Animated.View>
+        </LiquidGlassContainer>
       </Animated.View>
     </>
   );
@@ -599,11 +638,23 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: DOCK_MARGIN_X,
     right: DOCK_MARGIN_X,
+    zIndex: 50,
+  },
+  dockGlassRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
     gap: DOCK_GAP,
-    zIndex: 50,
+  },
+  nativeGlassHost: {
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+  },
+  fabHitArea: {
+    width: FAB_SIZE,
+    height: FAB_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   morphPill: {
     overflow: 'hidden',

@@ -11,6 +11,8 @@ export const DEFAULT_WEB_PORT = 3000;
 let runtimeApiOriginOverride: string | null = null;
 
 const LOCAL_LOOPBACK_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?(\/|$)/i;
+const PRIVATE_LAN_PATTERN =
+  /^https?:\/\/(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?(\/|$)/i;
 
 export function normalizeApiOrigin(url: string): string {
   if (!url || typeof url !== 'string') return '';
@@ -34,8 +36,12 @@ export async function hydrateRuntimeApiOrigin(): Promise<void> {
     const saved = await AsyncStorage.getItem(STORAGE_KEYS.API_ORIGIN_OVERRIDE);
     if (saved && saved.trim()) {
       const normalized = normalizeApiOrigin(saved);
-      // Clear any stale localhost/emulator override so phones always reach https://www.masterhrms.com
-      if (LOCAL_LOOPBACK_PATTERN.test(normalized)) {
+      // Clear any stale localhost/emulator override (or private LAN IP in production builds)
+      // so phones always reach https://www.masterhrms.com cleanly.
+      const isStaleDevOrigin =
+        LOCAL_LOOPBACK_PATTERN.test(normalized) ||
+        (resolveEnvironment() === 'production' && PRIVATE_LAN_PATTERN.test(normalized));
+      if (isStaleDevOrigin) {
         runtimeApiOriginOverride = null;
         await AsyncStorage.removeItem(STORAGE_KEYS.API_ORIGIN_OVERRIDE).catch(() => {});
         return;

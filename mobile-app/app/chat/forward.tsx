@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppSymbol } from '@/components/ui/app-symbol';
@@ -136,7 +136,12 @@ export default function ForwardMessageScreen() {
   };
 
   return (
-    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+    <View
+      style={[
+        styles.safe,
+        Platform.OS !== 'ios' ? { backgroundColor: theme.bgCanvas } : undefined,
+      ]}
+    >
       <Stack.Screen options={{ title: `Forward (${selectedKeys.length}/${MAX_TARGETS})` }} />
       <HeaderToolbar
         placement="left"
@@ -157,7 +162,7 @@ export default function ForwardMessageScreen() {
         ]}
       />
 
-      <View style={styles.pad}>
+      <View collapsable={false} style={styles.pad}>
         <SegmentedControl
           value={tab}
           onChange={setTab}
@@ -194,7 +199,7 @@ export default function ForwardMessageScreen() {
         {err ? <AppText variant="micro" color={theme.danger}>{err}</AppText> : null}
       </View>
 
-      <ScrollView contentContainerStyle={styles.listPad}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.listPad}>
         {list.length === 0 ? (
           <EmptyState
             compact

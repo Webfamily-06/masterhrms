@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
@@ -15,6 +15,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
+import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
@@ -508,7 +509,7 @@ export function EssPeoplePanel() {
                         {phone ? (
                           <Pressable
                             accessibilityLabel={`Call ${name}`}
-                            onPress={() => void Linking.openURL(`tel:${phone}`)}
+                            onPress={() => void openPhoneDialer(phone)}
                             style={[styles.contactBtn, { backgroundColor: theme.bgSuccessSoft }]}
                           >
                             <AppSymbol name="phone" size={16} color={theme.success} weight="medium" />
@@ -517,7 +518,7 @@ export function EssPeoplePanel() {
                         {email ? (
                           <Pressable
                             accessibilityLabel={`Email ${name}`}
-                            onPress={() => void Linking.openURL(`mailto:${email}`)}
+                            onPress={() => void openMailComposer(email)}
                             style={[styles.contactBtn, { backgroundColor: theme.bgInfoSoft }]}
                           >
                             <AppSymbol name="envelope" size={16} color={theme.accentInfo} weight="medium" />

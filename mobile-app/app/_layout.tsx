@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Platform, StyleSheet, useColorScheme } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { AppState, Appearance, Platform, StyleSheet, useColorScheme } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
 import { DarkTheme as NavDarkTheme, DefaultTheme as NavDefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import * as SplashScreen from 'expo-splash-screen';
@@ -56,10 +56,31 @@ export default function RootLayout() {
   const clearOfflineQueue = useAppStore((s) => s.clearOfflineQueue);
   const themeMode = useAppStore((s) => s.themeMode);
   const systemScheme = useColorScheme();
+  const backgroundedAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background') {
+        backgroundedAtRef.current = Date.now();
+        return;
+      }
+      if (nextState === 'active' && backgroundedAtRef.current !== null) {
+        const awayMs = Date.now() - backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+        const st = useAppStore.getState();
+        if (awayMs >= 30_000 && st.biometricEnabled && st.token && st.user && !st.isLocked) {
+          st.lockSession();
+          router.replace('/auth/biometric-unlock');
+        }
+      }
+    });
+    return () => sub.remove();
+  }, [router]);
 
   useEffect(() => {
     registerSystemInterceptHandler((payload) => {
@@ -122,6 +143,16 @@ export default function RootLayout() {
   }, [setOnline, clearOfflineQueue]);
 
   useEffect(() => {
+    if (Platform.OS !== 'web') {
+      try {
+        Appearance.setColorScheme(themeMode === 'system' ? 'auto' : themeMode);
+      } catch {
+        // ignore on runtimes that do not support runtime colorScheme override
+      }
+    }
+  }, [themeMode]);
+
+  useEffect(() => {
     if ((fontsLoaded || fontError) && hydrated) {
       void SplashScreen.hideAsync().catch(() => {});
     }
@@ -156,8 +187,11 @@ export default function RootLayout() {
           <StatusBar style={isDark ? 'light' : 'dark'} />
           <Stack
             screenOptions={{
-              headerTransparent: Platform.OS === 'ios',
+              headerTransparent: false,
               headerShadowVisible: false,
+              headerStyle: {
+                backgroundColor: palette.bgCanvas,
+              },
               headerBackButtonDisplayMode: 'minimal',
               headerTintColor: palette.textPrimary,
               headerTitleStyle: {
@@ -211,7 +245,15 @@ export default function RootLayout() {
               options={{
                 title: 'Attachment',
                 presentation: 'fullScreenModal',
-                contentStyle: { backgroundColor: '#0E1016' },
+                contentStyle: { backgroundColor: DarkTheme.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="chat/media-preview"
+              options={{
+                title: 'Preview & Send',
+                presentation: 'fullScreenModal',
+                contentStyle: { backgroundColor: DarkTheme.bgCanvas },
               }}
             />
             <Stack.Screen
@@ -488,11 +530,24 @@ export default function RootLayout() {
               options={{
                 title: 'Confirm Decision',
                 presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
-                headerShown: Platform.OS === 'ios',
+                headerShown: false,
                 animation: Platform.OS === 'ios' ? 'default' : 'fade',
-                sheetAllowedDetents: [0.62, 0.88],
+                sheetAllowedDetents: [0.76, 0.94],
                 sheetGrabberVisible: true,
-                sheetCornerRadius: 28,
+                sheetCornerRadius: 32,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/application-status"
+              options={{
+                title: 'Application Status',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: false,
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.68, 0.88],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 32,
                 contentStyle: { backgroundColor: 'transparent' },
               }}
             />

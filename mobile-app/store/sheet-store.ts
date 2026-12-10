@@ -37,16 +37,30 @@ export interface ConfirmActionRequest {
   onConfirm: () => Promise<void> | void;
 }
 
+export interface ApplicationStatusRequest {
+  state: 'approved' | 'pending' | 'rejected';
+  title?: string;
+  subtitle?: string;
+  referenceId?: string;
+  applicantName?: string;
+  requestType?: string;
+  helperNote?: string;
+  ctaLabel?: string;
+  onCtaPress?: () => void;
+}
+
 interface SheetStoreState {
   datePicker: DatePickerRequest | null;
   timePicker: TimePickerRequest | null;
   approvalConfirm: ApprovalConfirmRequest | null;
   confirmAction: ConfirmActionRequest | null;
+  applicationStatus: ApplicationStatusRequest | null;
 
   setDatePicker: (req: DatePickerRequest | null) => void;
   setTimePicker: (req: TimePickerRequest | null) => void;
   setApprovalConfirm: (req: ApprovalConfirmRequest | null) => void;
   setConfirmAction: (req: ConfirmActionRequest | null) => void;
+  setApplicationStatus: (req: ApplicationStatusRequest | null) => void;
 }
 
 export const useSheetStore = create<SheetStoreState>((set) => ({
@@ -54,9 +68,11 @@ export const useSheetStore = create<SheetStoreState>((set) => ({
   timePicker: null,
   approvalConfirm: null,
   confirmAction: null,
+  applicationStatus: null,
 
   setDatePicker: (datePicker) => set({ datePicker }),
   setTimePicker: (timePicker) => set({ timePicker }),
   setApprovalConfirm: (approvalConfirm) => set({ approvalConfirm }),
   setConfirmAction: (confirmAction) => set({ confirmAction }),
+  setApplicationStatus: (applicationStatus) => set({ applicationStatus }),
 }));

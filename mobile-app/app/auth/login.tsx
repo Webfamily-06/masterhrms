@@ -36,9 +36,16 @@ import { AppText } from '@/components/ui/app-text';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { BrandLogo } from '@/components/ui/brand-logo';
-import { BiometricCapability, getBiometricCapabilities } from '@/services/biometric';
+import {
+  BiometricCapability,
+  getBiometricCapabilities,
+  promptBiometricUnlock,
+  readBiometricCredentials,
+  saveBiometricCredentials,
+} from '@/services/biometric';
 import { getApiBaseUrl, setRuntimeApiOrigin } from '@/services/env';
 import { hrmsApi } from '@/services/hrms-api';
+import { setSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { useAppStore } from '@/store/app-store';
 import { FontFamily, Motion, Radius, Shadows } from '@/theme/tokens';
 import { isSuperAdminUser } from '@/utils/roles';
@@ -294,6 +301,7 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [focusedField, setFocusedField] = useState<'email' | 'password' | null>(null);
   const [loading, setLoading] = useState(false);
+  const [bioLoading, setBioLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -310,6 +318,7 @@ export default function LoginScreen() {
   const [bioCap, setBioCap] = useState<BiometricCapability>({
     supported: true,
     enrolled: true,
+    deviceAuthAvailable: true,
     hasFaceId: true,
     hasFingerprint: false,
     label: 'Face ID',
@@ -342,7 +351,7 @@ export default function LoginScreen() {
   const useFaceIcon = Platform.OS === 'web' || bioCap.hasFaceId || !bioCap.hasFingerprint;
 
   const brandTitle = tenant.resolved && tenant.name ? tenant.name : 'Master HRMS';
-  const brandTitleFontSize = brandTitle.length > 18 ? 24 : brandTitle.length > 14 ? 27 : 31;
+  const brandTitleFontSize = Math.max(14, Math.min(31, Math.floor(420 / Math.max(12, brandTitle.length))));
 
   const triggerErrorHaptic = () => {
     if (Platform.OS !== 'web') {
@@ -394,6 +403,14 @@ export default function LoginScreen() {
         user: mappedUser,
       });
 
+      if (useAppStore.getState().biometricEnabled) {
+        void saveBiometricCredentials({
+          email: email.trim(),
+          password,
+          userName: mappedUser.fullName,
+        });
+      }
+
       if (Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
@@ -407,20 +424,135 @@ export default function LoginScreen() {
     }
   };
 
-  const handleBiometricPress = () => {
+  const handleBiometricPress = async () => {
+    if (loading || bioLoading) return;
+    Keyboard.dismiss();
     setErrorMsg(null);
+    setInfoMsg(null);
     if (Platform.OS !== 'web') {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
 
-    if (token && user) {
-      router.push('/auth/biometric-unlock');
-      return;
-    }
+    setBioLoading(true);
+    try {
+      const freshCap = await getBiometricCapabilities();
+      setBioCap(freshCap);
 
-    setInfoMsg(
-      `Sign in once with your work email and password to enable ${bioShortLabel} quick unlock on this device.`
-    );
+      if (!freshCap.supported) {
+        triggerErrorHaptic();
+        setErrorMsg('Biometric authentication is not supported on this device.');
+        return;
+      }
+
+      if (!freshCap.deviceAuthAvailable) {
+        triggerErrorHaptic();
+        setErrorMsg(
+          Platform.OS === 'ios'
+            ? `${freshCap.label} is not enrolled yet. Enable Face ID / Touch ID in iOS Settings (or Simulator → Features → Face ID → Enrolled).`
+            : `${freshCap.label} is not enrolled yet. Add biometrics in device Settings first.`
+        );
+        return;
+      }
+
+      // Case 1: Active session exists on this device — verify biometrics & unlock
+      if (token && user) {
+        const res = await promptBiometricUnlock(`Unlock ${brandTitle}`);
+        if (!res.success) {
+          triggerErrorHaptic();
+          setErrorMsg(res.error || 'Biometric verification cancelled.');
+          return;
+        }
+        await setSecureItem(STORAGE_KEYS.BIOMETRIC_PERMISSION_GRANTED, 'true');
+        const refreshTok = useAppStore.getState().refreshToken;
+        const sessId = useAppStore.getState().sessionId;
+        if (refreshTok) {
+          try {
+            const refreshed = await hrmsApi.refreshAccessToken(refreshTok, sessId);
+            await setSession({
+              token: String(refreshed.token || token),
+              refreshToken: typeof refreshed.refreshToken === 'string' ? refreshed.refreshToken : refreshTok,
+              sessionId: typeof refreshed.sessionId === 'string' ? refreshed.sessionId : sessId || undefined,
+              user,
+            });
+          } catch {
+            useAppStore.getState().unlockSession();
+          }
+        } else {
+          useAppStore.getState().unlockSession();
+        }
+        if (Platform.OS !== 'web') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+        router.replace('/loading');
+        return;
+      }
+
+      // Case 2: Signed-out user with Keychain-stored credentials — verify Face ID / Touch ID then sign in
+      const savedCreds = await readBiometricCredentials();
+      const auth = await promptBiometricUnlock(
+        savedCreds
+          ? `Sign in to ${brandTitle} as ${savedCreds.userName || savedCreds.email}`
+          : `Verify ${freshCap.label} for ${brandTitle}`
+      );
+      if (!auth.success) {
+        triggerErrorHaptic();
+        setErrorMsg(auth.error || 'Biometric verification cancelled.');
+        return;
+      }
+
+      await setSecureItem(STORAGE_KEYS.BIOMETRIC_PERMISSION_GRANTED, 'true');
+
+      if (!savedCreds) {
+        if (Platform.OS !== 'web') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+        setInfoMsg(
+          `${freshCap.label} verified! Sign in once with your work email and password to link your account for instant ${freshCap.label} login.`
+        );
+        return;
+      }
+
+      const res = await hrmsApi.login(savedCreds.email, savedCreds.password);
+      if (res.requiresMfa || res.requiresTwoFactorSetup) {
+        setMfaPending({
+          mfaToken: String(res.mfaToken || ''),
+          email: String(res.email || savedCreds.email),
+          maskedEmail: String(res.maskedEmail || savedCreds.email),
+          twoFactorMethod: res.twoFactorMethod === 'TOTP' ? 'TOTP' : 'EMAIL_OTP',
+          isSetup: Boolean(res.isSetup),
+        });
+        router.push('/auth/otp');
+        return;
+      }
+
+      const nextToken = String(res.token || '');
+      if (!nextToken) {
+        throw new Error('Authentication did not return a session token.');
+      }
+      const mappedUser = hrmsApi.mapLoginUser(res, savedCreds.email);
+      if (isSuperAdminUser(mappedUser)) {
+        throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App. Please use the Web Portal.');
+      }
+      await setSession({
+        token: nextToken,
+        refreshToken: typeof res.refreshToken === 'string' ? res.refreshToken : undefined,
+        sessionId: typeof res.sessionId === 'string' ? res.sessionId : undefined,
+        user: mappedUser,
+      });
+      if (Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+      router.replace('/loading');
+    } catch (err: unknown) {
+      triggerErrorHaptic();
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : `${bioShortLabel} sign-in failed. Please sign in with your email and password.`
+      );
+    } finally {
+      setBioLoading(false);
+    }
   };
 
   const handleResolveTenant = async () => {
@@ -715,22 +847,26 @@ export default function LoginScreen() {
               testID="login-biometric-btn"
               accessibilityRole="button"
               accessibilityLabel={`Unlock with ${bioShortLabel}`}
-              onPress={handleBiometricPress}
+              disabled={loading || bioLoading}
+              onPress={() => void handleBiometricPress()}
               style={({ pressed }) => [
                 styles.biometricBtn,
                 {
                   backgroundColor: pressed ? theme.bgSurfaceAlt : theme.bgSurface,
                   borderColor: theme.border,
+                  opacity: bioLoading ? 0.7 : 1,
                 },
               ]}
             >
-              {useFaceIcon ? (
+              {bioLoading ? (
+                <ActivityIndicator size="small" color={theme.accentViolet} />
+              ) : useFaceIcon ? (
                 <AppSymbol name="faceid" size={22} color={theme.accentViolet} weight="medium" />
               ) : (
                 <AppSymbol name="touchid" size={22} color={theme.accentViolet} weight="medium" />
               )}
               <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.biometricLabel}>
-                Unlock with {bioShortLabel}
+                {bioLoading ? `Verifying ${bioShortLabel}...` : `Unlock with ${bioShortLabel}`}
               </AppText>
             </Pressable>
 

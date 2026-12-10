@@ -13,6 +13,15 @@
       "googleServicesFile": "./GoogleService-Info.plist",
       "icon": "./assets/my-app-icons/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "infoPlist": {
+        "LSApplicationQueriesSchemes": [
+          "tel",
+          "mailto",
+          "message",
+          "googlegmail",
+          "ms-outlook",
+          "maps",
+          "comgooglemaps"
+        ],
         "NSFaceIDUsageDescription": "Unlock your Master HRMS employee workspace securely using Face ID.",
         "NSLocationWhenInUseUsageDescription": "Verify your office geofence or field visit location during attendance punch-in.",
         "NSCameraUsageDescription": "Capture smart attendance selfies and expense receipt photos.",

@@ -92,6 +92,7 @@ export const APP_SYMBOLS = {
     md: 'notifications_active',
   },
   'mappin.and.ellipse': { sf: 'mappin.and.ellipse', md: 'location_on' },
+  'map.fill': { sf: 'map.fill', md: 'map' },
   safari: { sf: 'safari', sfFilled: 'safari.fill', md: 'explore' },
   camera: { sf: 'camera', sfFilled: 'camera.fill', md: 'photo_camera' },
   photo: { sf: 'photo', sfFilled: 'photo.fill', md: 'image' },

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppSymbol } from '@/components/ui/app-symbol';
@@ -93,7 +93,12 @@ export default function NewChatScreen() {
   const canCreateGroup = hasChatActionPermission(user, 'chat.create_group');
 
   return (
-    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+    <View
+      style={[
+        styles.safe,
+        Platform.OS !== 'ios' ? { backgroundColor: theme.bgCanvas } : undefined,
+      ]}
+    >
       <Stack.Screen options={{ title: 'New Conversation' }} />
       <HeaderToolbar
         placement="left"
@@ -115,7 +120,7 @@ export default function NewChatScreen() {
         />
       ) : null}
 
-      <View style={styles.pad}>
+      <View collapsable={false} style={styles.pad}>
         <SegmentedControl
           value={tab}
           onChange={setTab}
@@ -125,59 +130,68 @@ export default function NewChatScreen() {
           ]}
         />
         {err ? <AppText variant="micro" color={theme.danger}>{err}</AppText> : null}
+        {tab === 'direct' ? (
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search colleagues..."
+            placeholderTextColor={theme.textMuted}
+            autoCapitalize="none"
+            returnKeyType="search"
+            style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+          />
+        ) : null}
       </View>
 
       {tab === 'direct' ? (
-        <View style={styles.flex}>
-          <View style={styles.pad}>
-            <TextInput
-              value={search}
-              onChangeText={setSearch}
-              placeholder="Search colleagues..."
-              placeholderTextColor={theme.textMuted}
-              style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
-            />
-          </View>
-          {contactsQuery.isLoading ? (
-            <LoadingState message="Loading colleagues..." />
-          ) : (
-            <ScrollView contentContainerStyle={styles.listPad} keyboardShouldPersistTaps="handled">
-              {filtered.length === 0 ? (
-                <EmptyState title="No Colleagues Found" message="Try another search query." />
-              ) : (
-                filtered.map((c) => (
-                  <Pressable
-                    key={c.userId || c.id}
-                    onPress={() => startDirectMutation.mutate(c)}
-                    style={({ pressed }) => [
-                      styles.row,
-                      {
-                        backgroundColor: pressed ? theme.bgSurfaceAlt : theme.bgSurface,
-                        borderBottomColor: theme.border,
-                      },
-                    ]}
-                  >
-                    <UserAvatar
-                      name={c.name}
-                      avatarUrl={c.avatarUrl}
-                      size={44}
-                      online={Boolean(c.isOnline || onlineUserIds[c.userId])}
-                    />
-                    <View style={styles.flex}>
-                      <AppText variant="cardTitle">{c.name}</AppText>
-                      <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-                        {[c.designation, c.department].filter(Boolean).join(' · ') || c.email}
-                      </AppText>
-                    </View>
-                    <AppSymbol name="chevron.right" size={14} color={theme.textMuted} />
-                  </Pressable>
-                ))
-              )}
-            </ScrollView>
-          )}
-        </View>
+        contactsQuery.isLoading ? (
+          <LoadingState message="Loading colleagues..." />
+        ) : (
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={styles.listPad}
+            keyboardShouldPersistTaps="handled"
+          >
+            {filtered.length === 0 ? (
+              <EmptyState title="No Colleagues Found" message="Try another search query." />
+            ) : (
+              filtered.map((c) => (
+                <Pressable
+                  key={c.userId || c.id}
+                  onPress={() => startDirectMutation.mutate(c)}
+                  style={({ pressed }) => [
+                    styles.row,
+                    {
+                      backgroundColor: pressed ? theme.bgSurfaceAlt : theme.bgSurface,
+                      borderBottomColor: theme.border,
+                    },
+                  ]}
+                >
+                  <UserAvatar
+                    name={c.name}
+                    avatarUrl={c.avatarUrl}
+                    size={44}
+                    online={Boolean(c.isOnline || onlineUserIds[c.userId])}
+                  />
+                  <View style={styles.flex}>
+                    <AppText variant="cardTitle">{c.name}</AppText>
+                    <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                      {[c.designation, c.department].filter(Boolean).join(' · ') || c.email}
+                    </AppText>
+                  </View>
+                  <AppSymbol name="chevron.right" size={14} color={theme.textMuted} />
+                </Pressable>
+              ))
+            )}
+            <KeyboardInsetSpacer />
+          </ScrollView>
+        )
       ) : (
-        <View style={[styles.pad, styles.inviteWrap]}>
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={[styles.pad, styles.inviteWrap]}
+          keyboardShouldPersistTaps="handled"
+        >
           <AppText variant="caption" color={theme.textSecondary}>
             Paste a workspace group invite token shared by a group admin.
           </AppText>
@@ -187,6 +201,7 @@ export default function NewChatScreen() {
             placeholder="Invite token or code..."
             placeholderTextColor={theme.textMuted}
             autoCapitalize="none"
+            returnKeyType="done"
             style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
           />
           <Pressable
@@ -201,9 +216,9 @@ export default function NewChatScreen() {
               {joinInviteMutation.isPending ? 'Joining...' : 'Join Group'}
             </AppText>
           </Pressable>
-        </View>
+          <KeyboardInsetSpacer />
+        </ScrollView>
       )}
-      <KeyboardInsetSpacer />
     </View>
   );
 }

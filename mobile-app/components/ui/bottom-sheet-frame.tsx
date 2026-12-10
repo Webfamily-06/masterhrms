@@ -22,7 +22,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
-import { getLiquidGlassStyle } from '@/components/ui/liquid-glass';
+import {
+  canUseNativeLiquidGlass,
+  getLiquidGlassStyle,
+  LiquidGlassSurface,
+  useReduceTransparency,
+} from '@/components/ui/liquid-glass';
 import { IOS26_MOTION, SpringPressable } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { impactLight } from '@/utils/haptics';
@@ -41,6 +46,8 @@ interface BottomSheetFrameProps {
     onPress: () => void;
   };
   disableBackdropDismiss?: boolean;
+  /** Hide default iOS native header when the sheet renders its own carved floating header/close button. */
+  hideNativeHeader?: boolean;
   children: React.ReactNode;
 }
 
@@ -57,12 +64,15 @@ export function BottomSheetFrame({
   onClose,
   rightAction,
   disableBackdropDismiss = false,
+  hideNativeHeader = false,
   children,
 }: BottomSheetFrameProps) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
+  const reduceTransparency = useReduceTransparency();
+  const useNativeGlass = !reduceTransparency && canUseNativeLiquidGlass();
   const isDark = theme.mode === 'dark';
 
   const backdropAlpha = useSharedValue(reducedMotion ? 1 : 0);
@@ -133,36 +143,50 @@ export function BottomSheetFrame({
     ],
   }));
 
-  // Native iOS 26+ formSheet path
+  // Native iOS 26+ formSheet path (inherits translucent Liquid Glass system sheet backdrop)
   if (Platform.OS === 'ios') {
     return (
-      <View style={[styles.iosRoot, { backgroundColor: theme.bgCanvas }]}>
-        <Stack.Screen options={{ title }} />
-        <HeaderToolbar
-          placement="left"
-          items={[
-            {
-              key: 'close',
-              icon: 'xmark',
-              accessibilityLabel: 'Close',
-              disabled: disableBackdropDismiss,
-              onPress: onClose,
-            },
-          ]}
+      <View
+        style={[
+          styles.iosRoot,
+          { backgroundColor: useNativeGlass ? 'transparent' : theme.bgCanvas },
+        ]}
+      >
+        <Stack.Screen
+          options={{
+            title,
+            headerShown: !hideNativeHeader,
+          }}
         />
-        {rightAction ? (
-          <HeaderToolbar
-            placement="right"
-            items={[
-              {
-                key: 'right-action',
-                icon: rightAction.icon,
-                accessibilityLabel: rightAction.accessibilityLabel,
-                disabled: rightAction.disabled,
-                onPress: rightAction.onPress,
-              },
-            ]}
-          />
+        {!hideNativeHeader ? (
+          <>
+            <HeaderToolbar
+              placement="left"
+              items={[
+                {
+                  key: 'close',
+                  icon: 'xmark',
+                  accessibilityLabel: 'Close',
+                  disabled: disableBackdropDismiss,
+                  onPress: onClose,
+                },
+              ]}
+            />
+            {rightAction ? (
+              <HeaderToolbar
+                placement="right"
+                items={[
+                  {
+                    key: 'right-action',
+                    icon: rightAction.icon,
+                    accessibilityLabel: rightAction.accessibilityLabel,
+                    disabled: rightAction.disabled,
+                    onPress: rightAction.onPress,
+                  },
+                ]}
+              />
+            ) : null}
+          </>
         ) : null}
         {children}
       </View>
@@ -226,68 +250,76 @@ export function BottomSheetFrame({
           sheetAnimStyle,
         ]}
       >
-        {/* Drag Handle + Header Gesture Zone */}
-        <GestureDetector gesture={panGesture}>
-          <View>
-            <View style={styles.grabberWrap}>
-              <View
-                style={[
-                  styles.grabber,
-                  { backgroundColor: isDark ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.20)' },
-                ]}
-              />
-            </View>
+        {!hideNativeHeader ? (
+          /* Drag Handle + Header Gesture Zone */
+          <GestureDetector gesture={panGesture}>
+            <View>
+              <View style={styles.grabberWrap}>
+                <View
+                  style={[
+                    styles.grabber,
+                    { backgroundColor: isDark ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.20)' },
+                  ]}
+                />
+              </View>
 
-            <View style={[styles.headerRow, { borderBottomColor: theme.borderSubtle }]}>
-              <SpringPressable
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-                disabled={disableBackdropDismiss}
-                onPress={animatedDismiss}
-                pressScale={0.9}
-                style={[
-                  styles.headerCircleBtn,
-                  {
-                    backgroundColor: theme.bgSurfaceAlt,
-                    opacity: disableBackdropDismiss ? 0.45 : 1,
-                  },
-                ]}
-              >
-                <AppSymbol name="xmark" size={16} color={theme.textPrimary} weight="semibold" />
-              </SpringPressable>
-
-              <AppText variant="cardTitle" style={styles.headerTitle} numberOfLines={1}>
-                {title}
-              </AppText>
-
-              {rightAction ? (
-                <SpringPressable
-                  accessibilityRole="button"
-                  accessibilityLabel={rightAction.accessibilityLabel}
-                  disabled={rightAction.disabled}
-                  onPress={rightAction.onPress}
-                  pressScale={0.9}
+              <View style={[styles.headerRow, { borderBottomColor: theme.borderSubtle }]}>
+                <LiquidGlassSurface
+                  variant="pill"
+                  isInteractive
                   style={[
                     styles.headerCircleBtn,
                     {
-                      backgroundColor: theme.brandPrimary,
-                      opacity: rightAction.disabled ? 0.45 : 1,
+                      backgroundColor: theme.bgSurfaceAlt,
+                      opacity: disableBackdropDismiss ? 0.45 : 1,
                     },
                   ]}
                 >
-                  <AppSymbol
-                    name={rightAction.icon}
-                    size={16}
-                    color={theme.textOnBrand}
-                    weight="semibold"
-                  />
-                </SpringPressable>
-              ) : (
-                <View style={styles.headerSpacer} />
-              )}
+                  <SpringPressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Close"
+                    disabled={disableBackdropDismiss}
+                    onPress={animatedDismiss}
+                    pressScale={0.9}
+                    style={styles.headerCircleBtn}
+                  >
+                    <AppSymbol name="xmark" size={16} color={theme.textPrimary} weight="semibold" />
+                  </SpringPressable>
+                </LiquidGlassSurface>
+
+                <AppText variant="cardTitle" style={styles.headerTitle} numberOfLines={1}>
+                  {title}
+                </AppText>
+
+                {rightAction ? (
+                  <SpringPressable
+                    accessibilityRole="button"
+                    accessibilityLabel={rightAction.accessibilityLabel}
+                    disabled={rightAction.disabled}
+                    onPress={rightAction.onPress}
+                    pressScale={0.9}
+                    style={[
+                      styles.headerCircleBtn,
+                      {
+                        backgroundColor: theme.brandPrimary,
+                        opacity: rightAction.disabled ? 0.45 : 1,
+                      },
+                    ]}
+                  >
+                    <AppSymbol
+                      name={rightAction.icon}
+                      size={16}
+                      color={theme.textOnBrand}
+                      weight="semibold"
+                    />
+                  </SpringPressable>
+                ) : (
+                  <View style={styles.headerSpacer} />
+                )}
+              </View>
             </View>
-          </View>
-        </GestureDetector>
+          </GestureDetector>
+        ) : null}
 
         {/* Sheet Body */}
         <View style={styles.bodyWrap}>{children}</View>

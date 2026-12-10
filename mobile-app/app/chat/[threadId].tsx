@@ -24,6 +24,7 @@ import { chatApi } from '@/services/chat-api';
 import { chatRealtime } from '@/services/chat-realtime';
 import { useAppStore } from '@/store/app-store';
 import { useChatStore, type TypingUserEntry } from '@/store/chat-store';
+import { type ChatViewerItem, useChatViewerStore } from '@/store/chat-viewer-store';
 import { Radius } from '@/theme/tokens';
 
 const EMPTY_TYPING: TypingUserEntry[] = [];
@@ -168,6 +169,9 @@ export default function ChatThreadScreen() {
 
   const messages = useMemo(() => messagesQuery.data || [], [messagesQuery.data]);
   const pinnedList = pinnedQuery.data || [];
+  const headerTitle = groupQuery.data?.name || params.name || (isGroup ? 'Group Chat' : 'Conversation');
+  const headerAvatar = groupQuery.data?.avatarUrl || params.avatarUrl || null;
+  const peerOnline = !isGroup && Boolean(targetUserId && onlineUserIds[targetUserId]);
 
   useEffect(() => {
     stickToBottomRef.current = true;
@@ -385,6 +389,146 @@ export default function ChatThreadScreen() {
     [myUserId, queryClient, threadId]
   );
 
+  const handleDeleteAttachment = useCallback(
+    async (messageId: string, attIndex: number, scope: 'me' | 'everyone'): Promise<boolean> => {
+      try {
+        await chatApi.deleteAttachment(messageId, attIndex, scope);
+        void notifySuccess();
+        // Optimistically update cache so the deleted attachment vanishes immediately for User-B & User-A
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', threadId], (prev = []) =>
+          prev.map((m) => {
+            if (m.id !== messageId) return m;
+            if (scope === 'me') {
+              return {
+                ...m,
+                attachments: m.attachments.map((att, idx) =>
+                  idx === attIndex ? { ...att, deletedForMe: true } : att
+                ),
+              };
+            }
+            return {
+              ...m,
+              attachments: m.attachments.filter((_, idx) => idx !== attIndex),
+            };
+          })
+        );
+        void queryClient.invalidateQueries({ queryKey: ['chat-messages', threadId] });
+        return true;
+      } catch {
+        void notifyError();
+        return false;
+      }
+    },
+    [queryClient, threadId]
+  );
+
+  const threadMediaItems = useMemo<ChatViewerItem[]>(() => {
+    const items: ChatViewerItem[] = [];
+    for (const m of messages) {
+      if (m.isDeleted || !Array.isArray(m.attachments) || m.attachments.length === 0) continue;
+      const canDelAll = canDeleteForEveryone(user, m, isGroup, groupQuery.data?.myRole);
+      m.attachments.forEach((att, idx) => {
+        if (!att || att.deletedForMe || att.deletedForEveryone) return;
+        if (att.category !== 'image' && att.category !== 'video') return;
+        items.push({
+          key: `${m.id}:${idx}`,
+          messageId: m.id,
+          attachmentIndex: idx,
+          attachment: att,
+          senderName: m.senderName || (m.mine ? 'You' : headerTitle),
+          senderAvatar: m.senderAvatar,
+          createdAt: m.createdAt,
+          mine: m.mine,
+          canDeleteEveryone: canDelAll,
+          reactions: m.reactions,
+        });
+      });
+    }
+    return items;
+  }, [groupQuery.data?.myRole, headerTitle, isGroup, messages, user]);
+
+  const openAttachmentViewer = useCallback(
+    (msg: ChatMessage, attIndex: number) => {
+      const att = msg.attachments[attIndex];
+      if (!att || att.deletedForMe || att.deletedForEveryone) return;
+
+      const reactFromViewer = async (messageId: string, emoji: string) => {
+        const cached = queryClient.getQueryData<ChatMessage[]>(['chat-messages', threadId]) || [];
+        const target = cached.find((x) => x.id === messageId) || msg;
+        await handleToggleReaction(target, emoji);
+        const refreshed = queryClient.getQueryData<ChatMessage[]>(['chat-messages', threadId]) || [];
+        const latest = refreshed.find((x) => x.id === messageId);
+        return latest ? latest.reactions : null;
+      };
+
+      const isVisualMedia = att.category === 'image' || att.category === 'video';
+      if (isVisualMedia && threadMediaItems.length > 0) {
+        const foundIdx = threadMediaItems.findIndex(
+          (it) => it.messageId === msg.id && it.attachmentIndex === attIndex
+        );
+        const itemsToOpen =
+          foundIdx >= 0
+            ? threadMediaItems
+            : [
+                {
+                  key: `${msg.id}:${attIndex}`,
+                  messageId: msg.id,
+                  attachmentIndex: attIndex,
+                  attachment: att,
+                  senderName: msg.senderName || (msg.mine ? 'You' : headerTitle),
+                  senderAvatar: msg.senderAvatar,
+                  createdAt: msg.createdAt,
+                  mine: msg.mine,
+                  canDeleteEveryone: canDeleteForEveryone(user, msg, isGroup, groupQuery.data?.myRole),
+                  reactions: msg.reactions,
+                },
+              ];
+        useChatViewerStore.getState().openGallery({
+          threadId,
+          items: itemsToOpen,
+          initialIndex: foundIdx >= 0 ? foundIdx : 0,
+          onToggleReaction: reactFromViewer,
+          onDeleteAttachment: handleDeleteAttachment,
+        });
+      } else {
+        useChatViewerStore.getState().openGallery({
+          threadId,
+          items: [
+            {
+              key: `${msg.id}:${attIndex}`,
+              messageId: msg.id,
+              attachmentIndex: attIndex,
+              attachment: att,
+              senderName: msg.senderName || (msg.mine ? 'You' : headerTitle),
+              senderAvatar: msg.senderAvatar,
+              createdAt: msg.createdAt,
+              mine: msg.mine,
+              canDeleteEveryone: canDeleteForEveryone(user, msg, isGroup, groupQuery.data?.myRole),
+              reactions: msg.reactions,
+            },
+          ],
+          initialIndex: 0,
+          onToggleReaction: reactFromViewer,
+          onDeleteAttachment: handleDeleteAttachment,
+        });
+      }
+
+      router.push('/chat/attachment-viewer' as never);
+    },
+    [
+      groupQuery.data?.myRole,
+      handleDeleteAttachment,
+      handleToggleReaction,
+      headerTitle,
+      isGroup,
+      queryClient,
+      router,
+      threadId,
+      threadMediaItems,
+      user,
+    ]
+  );
+
   const handleVotePoll = useCallback(
     async (msg: ChatMessage, optionId: string) => {
       void impactLight();
@@ -456,10 +600,6 @@ export default function ChatThreadScreen() {
     });
   };
 
-  const headerTitle = groupQuery.data?.name || params.name || (isGroup ? 'Group Chat' : 'Conversation');
-  const headerAvatar = groupQuery.data?.avatarUrl || params.avatarUrl || null;
-  const peerOnline = !isGroup && Boolean(targetUserId && onlineUserIds[targetUserId]);
-
   const activePinned = pinnedList.length > 0 ? pinnedList[pinIndex % pinnedList.length] : null;
 
   return (
@@ -506,20 +646,26 @@ export default function ChatThreadScreen() {
         ]}
       />
 
-      {/* Clickable Thread Peer / Group Profile Strip WITH Visible Cross-Platform Audio/Video Call, Search & Options Buttons */}
-      <View
-        style={[
+      {/* Clickable Thread Peer / Group Profile Strip (actions live cleanly in native HeaderToolbar above) */}
+      <Pressable
+        onPress={openInfo}
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${headerTitle} details`}
+        style={({ pressed }) => [
           styles.peerStrip,
-          { backgroundColor: theme.bgSurface, borderBottomColor: theme.border },
+          {
+            backgroundColor: pressed ? theme.bgSurfaceAlt : theme.bgSurface,
+            borderBottomColor: theme.border,
+          },
         ]}
       >
-        <Pressable onPress={openInfo} style={styles.peerInfoTap}>
+        <View style={styles.peerInfoTap}>
           <UserAvatar
             name={headerTitle}
             avatarUrl={headerAvatar}
             isGroup={isGroup}
             online={peerOnline}
-            size={38}
+            size={36}
           />
           <View style={styles.flex}>
             <AppText variant="cardTitle" numberOfLines={1}>
@@ -539,54 +685,9 @@ export default function ChatThreadScreen() {
                     : 'Tap for profile'}
             </AppText>
           </View>
-        </Pressable>
-
-        <View style={styles.peerActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Voice call"
-            onPress={() => startCall('audio')}
-            style={[styles.peerActionBtn, { backgroundColor: theme.bgSurfaceAlt }]}
-          >
-            <AppSymbol name="phone.fill" size={16} color={theme.brandPrimary} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Video call"
-            onPress={() => startCall('video')}
-            style={[styles.peerActionBtn, { backgroundColor: theme.bgSurfaceAlt }]}
-          >
-            <AppSymbol name="video.fill" size={16} color={theme.brandPrimary} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Search in conversation"
-            onPress={() => setSearchOpen((v) => !v)}
-            style={[styles.peerActionBtn, { backgroundColor: searchOpen ? theme.bgBrandSoft : theme.bgSurfaceAlt }]}
-          >
-            <AppSymbol name="magnifyingglass" size={15} color={theme.brandPrimary} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Conversation options"
-            onPress={() =>
-              router.push({
-                pathname: '/chat/preferences' as never,
-                params: {
-                  scope: 'thread',
-                  threadId,
-                  targetUserId,
-                  targetName: headerTitle,
-                  targetAvatar: headerAvatar || '',
-                },
-              })
-            }
-            style={[styles.peerActionBtn, { backgroundColor: theme.bgSurfaceAlt }]}
-          >
-            <AppSymbol name="ellipsis.circle" size={16} color={theme.textPrimary} />
-          </Pressable>
         </View>
-      </View>
+        <AppSymbol name="chevron.right" size={14} color={theme.textMuted} weight="semibold" />
+      </Pressable>
 
       {/* In-Thread Search Bar */}
       {searchOpen ? (
@@ -741,14 +842,10 @@ export default function ChatThreadScreen() {
                     attachments={m.attachments}
                     mine={m.mine}
                     canDeleteEveryone={canDeleteForEveryone(user, m, isGroup, groupQuery.data?.myRole)}
-                    onDeleteAttachment={async (attIndex, scope) => {
-                      try {
-                        await chatApi.deleteAttachment(m.id, attIndex, scope);
-                        void notifySuccess();
-                        void queryClient.invalidateQueries({ queryKey: ['chat-messages', threadId] });
-                      } catch {
-                        void notifyError();
-                      }
+                    onOpenAttachment={(attIndex) => openAttachmentViewer(m, attIndex)}
+                    onLongPress={() => setContextMsg(m)}
+                    onDeleteAttachment={(attIndex, scope) => {
+                      void handleDeleteAttachment(m.id, attIndex, scope);
                     }}
                   />
                 )}

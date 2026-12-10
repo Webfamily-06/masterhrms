@@ -333,29 +333,45 @@ chatRouter.get("/attachments/:mediaId/download", async (req: AuthRequest, res: R
     let verifiedRoles: string[] = [];
 
     // Path A: Cryptographic HMAC-SHA256 signed URL with expiration check
+    // If the signed URL is missing, expired, or invalid, gracefully fall back to Path B
+    // whenever an authenticated Bearer header or session cookie is present.
+    let pathAVerified = false;
+    let pathAError: { code: string; message: string } | null = null;
     if (sig && uid && tid && exp) {
       if (Math.floor(Date.now() / 1000) > exp) {
-        return res.status(403).json({
-          error: "Signed attachment URL has expired. Refresh the conversation to obtain a fresh link.",
+        pathAError = {
           code: "SIGNED_URL_EXPIRED",
+          message: "Signed attachment URL has expired. Refresh the conversation to obtain a fresh link.",
+        };
+      } else {
+        const sigValid = ChatService.verifyAttachmentSignature({
+          mediaId,
+          tenantId: tid,
+          userId: uid,
+          exp,
+          sig,
         });
+        if (!sigValid) {
+          pathAError = {
+            code: "INVALID_ATTACHMENT_SIGNATURE",
+            message: "Invalid attachment signature.",
+          };
+        } else {
+          verifiedTenantId = tid;
+          verifiedUserId = uid;
+          pathAVerified = true;
+        }
       }
-      const sigValid = ChatService.verifyAttachmentSignature({
-        mediaId,
-        tenantId: tid,
-        userId: uid,
-        exp,
-        sig,
-      });
-      if (!sigValid) {
+    }
+
+    if (!pathAVerified) {
+      const hasSessionCreds = Boolean(req.headers.authorization || req.headers.cookie);
+      if (pathAError && !hasSessionCreds) {
         return res.status(403).json({
-          error: "Invalid attachment signature.",
-          code: "INVALID_ATTACHMENT_SIGNATURE",
+          error: pathAError.message,
+          code: pathAError.code,
         });
       }
-      verifiedTenantId = tid;
-      verifiedUserId = uid;
-    } else {
       // Path B: Standard authenticated session (Bearer header or auth cookie)
       let authFailed = false;
       await new Promise<void>((resolve) => {
@@ -1562,13 +1578,27 @@ chatRouter.post("/conversations/:threadId/pin", async (req: AuthRequest, res: Re
     });
 
     if (existing) {
-      await prisma.chatConversationPin.delete({ where: { id: existing.id } });
+      await prisma.chatConversationPin.deleteMany({
+        where: { tenantId, userId: currentUserId, threadId },
+      });
       broadcastToUser(currentUserId, "chat:conversation_pinned", { threadId, isPinned: false });
       return res.json({ isPinned: false, message: "Conversation unpinned." });
     } else {
-      await prisma.chatConversationPin.create({
-        data: { tenantId, userId: currentUserId, threadId },
-      });
+      try {
+        await prisma.chatConversationPin.upsert({
+          where: {
+            tenantId_userId_threadId: {
+              tenantId,
+              userId: currentUserId,
+              threadId,
+            },
+          },
+          create: { tenantId, userId: currentUserId, threadId },
+          update: {},
+        });
+      } catch (createErr: any) {
+        if (createErr?.code !== "P2002") throw createErr;
+      }
       broadcastToUser(currentUserId, "chat:conversation_pinned", { threadId, isPinned: true });
       return res.json({ isPinned: true, message: "Conversation pinned." });
     }
@@ -3466,8 +3496,8 @@ chatRouter.post(
       }
 
       const folderContext = await ChatFolderService.resolveChatFolderHierarchy(tenantId, threadId, currentUserId);
-      const savedFiles: any[] = [];
 
+      // Pre-validate all files before persisting any
       for (const file of rawFiles) {
         const originalName = file.originalname || "attachment";
         const lastDot = originalName.lastIndexOf(".");
@@ -3493,83 +3523,94 @@ chatRouter.post(
             code: "FILE_RESTRICTED",
           });
         }
-
-        const mediaRecord = await MediaService.uploadMedia(file.buffer, originalName, {
-          folder: folderContext.folderPath,
-          tenantId,
-          uploadedBy: currentUserId,
-          mimeType: file.mimetype,
-          tags: ["chat", "communication", "private"],
-          systemModule: "chat",
-        } as any);
-
-        await prisma.mediaFile.update({
-          where: { id: mediaRecord.id },
-          data: {
-            parentId: folderContext.folderId || undefined,
-            systemModule: "chat",
-            isPublic: false,
-          },
-        });
-
-        // Grant FileAcl to direct conversation participants & uploader
-        const aclRecipients = Array.from(
-          new Set([
-            currentUserId,
-            ...(threadId?.startsWith("direct_") ? participantUserIds : []),
-            ...(folderContext.aclUsers || []),
-          ])
-        );
-        for (const uid of aclRecipients) {
-          const existingAcl = await prisma.fileAcl.findFirst({
-            where: { fileId: mediaRecord.id, principalType: "USER", principalId: uid },
-            select: { id: true },
-          });
-          if (!existingAcl) {
-            await prisma.fileAcl
-              .create({
-                data: {
-                  fileId: mediaRecord.id,
-                  principalType: "USER",
-                  principalId: uid,
-                  permission: uid === currentUserId ? "OWNER" : "VIEWER",
-                  createdBy: currentUserId,
-                },
-              })
-              .catch(() => {});
-          }
-        }
-
-        const signedDownloadUrl = ChatService.signAttachmentDownloadUrl({
-          mediaId: mediaRecord.id,
-          tenantId,
-          userId: currentUserId,
-          inline: false,
-        });
-        const signedPreviewUrl = ChatService.signAttachmentDownloadUrl({
-          mediaId: mediaRecord.id,
-          tenantId,
-          userId: currentUserId,
-          inline: true,
-        });
-
-        savedFiles.push({
-          id: mediaRecord.id,
-          mediaId: mediaRecord.id,
-          url: mediaRecord.url,
-          signedDownloadUrl,
-          signedPreviewUrl,
-          name: mediaRecord.fileName,
-          fileName: mediaRecord.fileName,
-          size: mediaRecord.fileSize,
-          fileSize: mediaRecord.fileSize,
-          type: mediaRecord.mimeType,
-          mimeType: mediaRecord.mimeType,
-          folder: mediaRecord.folder,
-          extension: ext,
-          uploadedAt: mediaRecord.createdAt.toISOString(),
-        });
       }
+
+      const aclRecipients = Array.from(
+        new Set([
+          currentUserId,
+          ...(threadId?.startsWith("direct_") ? participantUserIds : []),
+          ...(folderContext.aclUsers || []),
+        ])
+      );
+
+      // Process bulk attachments concurrently so 5-10 photo uploads finish in seconds instead of timing out
+      const savedFiles = await Promise.all(
+        rawFiles.map(async (file) => {
+          const originalName = file.originalname || "attachment";
+          const lastDot = originalName.lastIndexOf(".");
+          const ext = lastDot !== -1 ? originalName.slice(lastDot + 1).toLowerCase() : "";
+
+          const mediaRecord = await MediaService.uploadMedia(file.buffer, originalName, {
+            folder: folderContext.folderPath,
+            tenantId,
+            uploadedBy: currentUserId,
+            mimeType: file.mimetype,
+            tags: ["chat", "communication", "private"],
+            systemModule: "chat",
+          } as any);
+
+          await prisma.mediaFile.update({
+            where: { id: mediaRecord.id },
+            data: {
+              parentId: folderContext.folderId || undefined,
+              systemModule: "chat",
+              isPublic: false,
+            },
+          });
+
+          await Promise.all(
+            aclRecipients.map(async (uid) => {
+              const existingAcl = await prisma.fileAcl.findFirst({
+                where: { fileId: mediaRecord.id, principalType: "USER", principalId: uid },
+                select: { id: true },
+              });
+              if (!existingAcl) {
+                await prisma.fileAcl
+                  .create({
+                    data: {
+                      fileId: mediaRecord.id,
+                      principalType: "USER",
+                      principalId: uid,
+                      permission: uid === currentUserId ? "OWNER" : "VIEWER",
+                      createdBy: currentUserId,
+                    },
+                  })
+                  .catch(() => {});
+              }
+            })
+          );
+
+          const signedDownloadUrl = ChatService.signAttachmentDownloadUrl({
+            mediaId: mediaRecord.id,
+            tenantId,
+            userId: currentUserId,
+            inline: false,
+          });
+          const signedPreviewUrl = ChatService.signAttachmentDownloadUrl({
+            mediaId: mediaRecord.id,
+            tenantId,
+            userId: currentUserId,
+            inline: true,
+          });
+
+          return {
+            id: mediaRecord.id,
+            mediaId: mediaRecord.id,
+            url: mediaRecord.url,
+            signedDownloadUrl,
+            signedPreviewUrl,
+            name: mediaRecord.fileName,
+            fileName: mediaRecord.fileName,
+            size: mediaRecord.fileSize,
+            fileSize: mediaRecord.fileSize,
+            type: mediaRecord.mimeType,
+            mimeType: mediaRecord.mimeType,
+            folder: mediaRecord.folder,
+            extension: ext,
+            uploadedAt: mediaRecord.createdAt.toISOString(),
+          };
+        })
+      );
 
       return res.status(200).json({
         files: savedFiles,

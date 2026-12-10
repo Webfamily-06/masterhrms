@@ -12,6 +12,7 @@ export const STORAGE_KEYS = {
   PERMISSIONS_DONE: 'mhrms_permissions_v1_done',
   HAS_LOGGED_IN_BEFORE: 'mhrms_has_logged_in_before',
   BIOMETRIC_PERMISSION_GRANTED: 'mhrms_biometric_perm_granted',
+  BIOMETRIC_CREDENTIALS: 'mhrms_biometric_credentials',
   WEB_MEDIA_PERMISSION_GRANTED: 'mhrms_web_media_perm_granted',
   BIOMETRIC_ENABLED: 'mhrms_biometric_enabled',
   THEME_MODE: 'mhrms_theme_mode',

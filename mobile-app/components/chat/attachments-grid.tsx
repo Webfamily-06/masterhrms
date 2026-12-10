@@ -1,11 +1,13 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { Radius } from '@/theme/tokens';
+import { useAppStore } from '@/store/app-store';
+import { useChatViewerStore } from '@/store/chat-viewer-store';
+import { DarkTheme, Radius } from '@/theme/tokens';
 import type { ChatAttachment } from '@/types/chat';
 
 function formatBytes(bytes: number): string {
@@ -20,16 +22,29 @@ export function AttachmentsGrid({
   attachments,
   mine,
   canDeleteEveryone,
+  onOpenAttachment,
+  onLongPress,
   onDeleteAttachment,
 }: {
   messageId: string;
   attachments: ChatAttachment[];
   mine: boolean;
   canDeleteEveryone: boolean;
+  onOpenAttachment?: (originalIndex: number) => void;
+  onLongPress?: () => void;
   onDeleteAttachment?: (index: number, scope: 'me' | 'everyone') => void;
 }) {
   const theme = useAppTheme();
   const router = useRouter();
+  const token = useAppStore((s) => s.token);
+  const tenantSlug = useAppStore((s) => s.tenant.slug);
+
+  const imageHeaders = useMemo(() => {
+    const h: Record<string, string> = {};
+    if (token) h.Authorization = `Bearer ${token}`;
+    if (tenantSlug) h['x-tenant-slug'] = tenantSlug;
+    return Object.keys(h).length > 0 ? h : undefined;
+  }, [tenantSlug, token]);
 
   const visible = attachments
     .map((att, originalIndex) => ({ att, originalIndex }))
@@ -45,53 +60,94 @@ export function AttachmentsGrid({
   );
 
   const openViewer = (att: ChatAttachment, idx: number) => {
-    router.push({
-      pathname: '/chat/attachment-viewer' as never,
-      params: {
-        url: att.signedPreviewUrl || att.signedDownloadUrl || att.url,
-        downloadUrl: att.signedDownloadUrl || att.url,
-        name: att.name,
-        mimeType: att.mimeType,
-        index: String(idx),
-        messageId,
-      },
+    if (onOpenAttachment) {
+      onOpenAttachment(idx);
+      return;
+    }
+    // Fallback: populate Zustand store cleanly so signed URLs are never mangled by query params
+    useChatViewerStore.getState().openGallery({
+      threadId: '',
+      items: [
+        {
+          key: `${messageId}:${idx}`,
+          messageId,
+          attachmentIndex: idx,
+          attachment: att,
+          senderName: att.name,
+          createdAt: '',
+          mine,
+          canDeleteEveryone,
+          reactions: [],
+        },
+      ],
+      initialIndex: 0,
     });
+    router.push('/chat/attachment-viewer' as never);
   };
+
+  const handleTileLongPress = (originalIndex: number) => {
+    if (onLongPress) {
+      onLongPress();
+      return;
+    }
+    onDeleteAttachment?.(originalIndex, canDeleteEveryone ? 'everyone' : 'me');
+  };
+
+  const isTwoUp = mediaItems.length === 2;
 
   return (
     <View style={styles.wrap}>
-      {/* WhatsApp-style 1-up or 2x2 Media Grid */}
+      {/* WhatsApp-style 1-up, 2-up side-by-side, or 2x2 Media Grid */}
       {mediaItems.length > 0 ? (
-        <View style={mediaItems.length === 1 ? styles.singleWrap : styles.gridWrap}>
+        <View
+          style={
+            mediaItems.length === 1
+              ? styles.singleWrap
+              : isTwoUp
+                ? styles.twoUpWrap
+                : styles.gridWrap
+          }
+        >
           {mediaItems.slice(0, 4).map(({ att, originalIndex }, idx) => {
             const extraCount = idx === 3 && mediaItems.length > 4 ? mediaItems.length - 4 : 0;
             const uri = att.signedPreviewUrl || att.signedDownloadUrl || att.url;
             return (
               <Pressable
-                key={`${att.id || att.name}-${originalIndex}`}
+                key={`${att.id || att.mediaId || att.name}-${originalIndex}`}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${att.name || 'media'} full screen`}
                 onPress={() => openViewer(att, originalIndex)}
-                onLongPress={() =>
-                  onDeleteAttachment?.(originalIndex, canDeleteEveryone ? 'everyone' : 'me')
-                }
+                onLongPress={() => handleTileLongPress(originalIndex)}
+                delayLongPress={320}
                 style={[
-                  mediaItems.length === 1 ? styles.singleTile : styles.gridTile,
+                  mediaItems.length === 1
+                    ? styles.singleTile
+                    : isTwoUp
+                      ? styles.twoUpTile
+                      : styles.gridTile,
                   { backgroundColor: theme.bgSurfaceAlt },
                 ]}
               >
                 <Image
-                  source={{ uri }}
-                  style={mediaItems.length === 1 ? styles.singleImg : styles.gridImg}
+                  source={{ uri, headers: imageHeaders }}
+                  style={
+                    mediaItems.length === 1
+                      ? styles.singleImg
+                      : isTwoUp
+                        ? styles.twoUpImg
+                        : styles.gridImg
+                  }
                   contentFit="cover"
                   cachePolicy="memory-disk"
                 />
                 {att.category === 'video' ? (
                   <View style={styles.videoOverlay}>
-                    <AppSymbol name="play.fill" size={22} color="#FFFFFF" />
+                    <AppSymbol name="play.fill" size={22} color={DarkTheme.textPrimary} />
                   </View>
                 ) : null}
                 {extraCount > 0 ? (
                   <View style={styles.moreOverlay}>
-                    <AppText variant="heading" color="#FFFFFF">
+                    <AppText variant="heading" color={DarkTheme.textPrimary}>
                       {`+${extraCount}`}
                     </AppText>
                   </View>
@@ -108,9 +164,19 @@ export function AttachmentsGrid({
           return (
             <View
               key={`del-${originalIndex}`}
-              style={[styles.docCard, { backgroundColor: mine ? 'rgba(255,255,255,0.12)' : theme.bgCanvas, borderColor: theme.border }]}
+              style={[
+                styles.docCard,
+                {
+                  backgroundColor: mine ? 'rgba(255,255,255,0.12)' : theme.bgCanvas,
+                  borderColor: theme.border,
+                },
+              ]}
             >
-              <AppSymbol name="nosign" size={16} color={mine ? 'rgba(255,255,255,0.75)' : theme.textMuted} />
+              <AppSymbol
+                name="nosign"
+                size={16}
+                color={mine ? 'rgba(255,255,255,0.75)' : theme.textMuted}
+              />
               <AppText variant="micro" color={mine ? 'rgba(255,255,255,0.75)' : theme.textMuted}>
                 Attachment deleted
               </AppText>
@@ -119,11 +185,12 @@ export function AttachmentsGrid({
         }
         return (
           <Pressable
-            key={`${att.id || att.name}-${originalIndex}`}
+            key={`${att.id || att.mediaId || att.name}-${originalIndex}`}
+            accessibilityRole="button"
+            accessibilityLabel={`Open document ${att.name}`}
             onPress={() => openViewer(att, originalIndex)}
-            onLongPress={() =>
-              onDeleteAttachment?.(originalIndex, canDeleteEveryone ? 'everyone' : 'me')
-            }
+            onLongPress={() => handleTileLongPress(originalIndex)}
+            delayLongPress={320}
             style={[
               styles.docCard,
               {
@@ -141,14 +208,22 @@ export function AttachmentsGrid({
               <AppSymbol name="doc" size={18} color={mine ? theme.textOnBrand : theme.brandPrimary} />
             </View>
             <View style={styles.flex}>
-              <AppText variant="captionSemiBold" color={mine ? theme.textOnBrand : theme.textPrimary} numberOfLines={1}>
+              <AppText
+                variant="captionSemiBold"
+                color={mine ? theme.textOnBrand : theme.textPrimary}
+                numberOfLines={1}
+              >
                 {att.name}
               </AppText>
               <AppText variant="micro" color={mine ? 'rgba(255,255,255,0.75)' : theme.textMuted}>
                 {formatBytes(att.size) || att.mimeType}
               </AppText>
             </View>
-            <AppSymbol name="arrow.down.circle" size={18} color={mine ? theme.textOnBrand : theme.brandPrimary} />
+            <AppSymbol
+              name="arrow.down.circle"
+              size={18}
+              color={mine ? theme.textOnBrand : theme.brandPrimary}
+            />
           </Pressable>
         );
       })}
@@ -169,6 +244,23 @@ const styles = StyleSheet.create({
   },
   singleTile: { width: '100%', height: '100%', position: 'relative', overflow: 'hidden' },
   singleImg: { width: '100%', height: '100%', borderRadius: Radius.lg },
+  twoUpWrap: {
+    width: 234,
+    flexDirection: 'row',
+    gap: 4,
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  twoUpTile: {
+    width: 115,
+    height: 138,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  twoUpImg: { width: '100%', height: '100%', borderRadius: Radius.md },
   gridWrap: {
     width: 230,
     flexDirection: 'row',
@@ -213,6 +305,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: Radius.sm,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },

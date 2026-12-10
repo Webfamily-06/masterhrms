@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { getApiBaseUrl } from './env';
 import { getSecureItem, setSecureItem, STORAGE_KEYS } from './storage';
 
@@ -212,7 +213,74 @@ export interface ApiUploadOptions {
   method?: 'POST' | 'PUT' | 'PATCH';
   headers?: Record<string, string>;
   timeoutMs?: number;
+  onProgress?: (percent: number) => void;
   _retried?: boolean;
+}
+
+/**
+ * Native iOS & Android multipart upload using React Native's native XMLHttpRequest.
+ *
+ * WHY: Expo SDK 55+ replaces `global.fetch` with `expo/fetch` (WinterCG), whose
+ * `convertFormDataAsync()` throws `"Unsupported FormDataPart implementation"` on
+ * React Native `{ uri, name, type }` file parts. Native `XMLHttpRequest` delegates
+ * directly to `RCTNetworking` (iOS `NSURLSession`) and `NetworkingModule` (Android
+ * `OkHttp`), streaming `file://` and `content://` files natively without loading
+ * large videos/bulk images into Hermes JS memory AND exposing real upload progress.
+ */
+function nativeXhrUpload(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  formData: FormData,
+  timeoutMs: number,
+  onProgress?: (percent: number) => void
+): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url, true);
+    xhr.timeout = timeoutMs;
+
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === 'content-type') continue;
+      xhr.setRequestHeader(k, v);
+    }
+
+    if (onProgress && xhr.upload) {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(99, Math.max(1, Math.round((ev.loaded / ev.total) * 100))));
+        }
+      };
+    }
+
+    xhr.onload = () => {
+      onProgress?.(100);
+      resolve({
+        status: xhr.status,
+        text: typeof xhr.responseText === 'string' ? xhr.responseText : '',
+      });
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new ApiError(
+          `Network error during upload to ${url}. Check that your phone and server are reachable.`,
+          0,
+          'NETWORK_ERROR'
+        )
+      );
+    };
+
+    xhr.ontimeout = () => {
+      reject(new ApiError('Upload timed out. Please check your connection and try again.', 408, 'TIMEOUT'));
+    };
+
+    xhr.onabort = () => {
+      reject(new ApiError('Upload was cancelled.', 499, 'ABORTED'));
+    };
+
+    xhr.send(formData as unknown as Document | XMLHttpRequestBodyInit);
+  });
 }
 
 export async function apiUpload<T = unknown>(
@@ -223,24 +291,15 @@ export async function apiUpload<T = unknown>(
   const baseUrl = getApiBaseUrl();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const url = `${baseUrl}${normalizedPath}`;
+  const method = options.method || 'POST';
+  const timeoutMs = options.timeoutMs ?? 120000;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 60000);
-
-  // IMPORTANT: Never set Content-Type manually on FormData so fetch/RN attaches the multipart boundary
+  // IMPORTANT: Never set Content-Type manually on FormData so XHR/fetch attaches the multipart boundary
   const headers = await getAuthHeaders(options.headers);
   delete headers['Content-Type'];
   delete headers['content-type'];
 
-  try {
-    const response = await fetch(url, {
-      method: options.method || 'POST',
-      headers,
-      body: formData,
-      signal: controller.signal,
-    });
-
-    const text = await response.text();
+  const handleUploadResponse = async (status: number, text: string): Promise<T> => {
     let parsed: Record<string, unknown> | null = null;
     try {
       parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
@@ -248,7 +307,7 @@ export async function apiUpload<T = unknown>(
       parsed = null;
     }
 
-    if (response.status === 401 && !options._retried) {
+    if (status === 401 && !options._retried) {
       const refreshedToken = await tryRefreshAuthToken(baseUrl);
       if (refreshedToken) {
         return apiUpload<T>(path, formData, {
@@ -262,17 +321,37 @@ export async function apiUpload<T = unknown>(
       }
     }
 
-    if (!response.ok) {
+    if (status < 200 || status >= 300) {
       const msg =
         (parsed && typeof parsed.error === 'string' && parsed.error) ||
         (parsed && typeof parsed.message === 'string' && parsed.message) ||
-        `Upload failed (${response.status})`;
+        `Upload failed (${status})`;
       const code = parsed && typeof parsed.code === 'string' ? parsed.code : undefined;
-      notifySystemIntercept(response.status, code, msg, false);
-      throw new ApiError(msg, response.status, code, parsed);
+      notifySystemIntercept(status, code, msg, false);
+      throw new ApiError(msg, status, code, parsed);
     }
 
     return (parsed as T) ?? ({} as T);
+  };
+
+  if (Platform.OS !== 'web') {
+    const res = await nativeXhrUpload(url, method, headers, formData, timeoutMs, options.onProgress);
+    return handleUploadResponse(res.status, res.text);
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      method,
+      headers,
+      body: formData,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    options.onProgress?.(100);
+    return await handleUploadResponse(response.status, text);
   } catch (err: unknown) {
     if (err instanceof ApiError) throw err;
     if (err instanceof Error && err.name === 'AbortError') {

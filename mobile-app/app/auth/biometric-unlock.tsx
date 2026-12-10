@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppSymbol } from '@/components/ui/app-symbol';
@@ -18,12 +18,16 @@ import { AppBadge } from '@/components/ui/badge';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   BiometricCapability,
+  clearBiometricCredentials,
   getBiometricCapabilities,
   promptBiometricUnlock,
 } from '@/services/biometric';
 import { hrmsApi } from '@/services/hrms-api';
+import { openAppPermissionSettings } from '@/services/permissions';
+import { setSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { notifyError, notifySuccess } from '@/utils/haptics';
 
 export default function BiometricUnlockScreen() {
   const theme = useAppTheme();
@@ -39,34 +43,18 @@ export default function BiometricUnlockScreen() {
   const [cap, setCap] = useState<BiometricCapability>({
     supported: false,
     enrolled: false,
+    deviceAuthAvailable: false,
     hasFaceId: false,
     hasFingerprint: false,
     label: 'Biometrics',
   });
   const [statusError, setStatusError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
+  const didAutoPromptRef = useRef(false);
 
   const pulse = useSharedValue(1);
 
-  useEffect(() => {
-    void getBiometricCapabilities().then(setCap);
-    pulse.set(
-      withRepeat(
-        withSequence(
-          withTiming(1.06, { duration: 850, easing: Easing.bezier(0.23, 1, 0.32, 1) }),
-          withTiming(1, { duration: 850 })
-        ),
-        -1,
-        true
-      )
-    );
-  }, [pulse]);
-
-  const pulseStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: pulse.get() }],
-  }));
-
-  const handleUnlock = async () => {
+  const handleUnlock = useCallback(async () => {
     setStatusError(null);
     if (!token || !user) {
       setStatusError('No active session saved on this device. Please sign in with your credentials.');
@@ -77,10 +65,12 @@ export default function BiometricUnlockScreen() {
     try {
       const res = await promptBiometricUnlock(`Unlock ${tenant.name}`);
       if (!res.success) {
+        void notifyError();
         setStatusError(res.error || 'Biometric verification cancelled.');
         return;
       }
 
+      await setSecureItem(STORAGE_KEYS.BIOMETRIC_PERMISSION_GRANTED, 'true');
       const sessionId = useAppStore.getState().sessionId;
       if (refreshToken) {
         try {
@@ -102,13 +92,50 @@ export default function BiometricUnlockScreen() {
         unlockSession();
       }
 
+      void notifySuccess();
       router.replace('/loading');
     } finally {
       setUnlocking(false);
     }
-  };
+  }, [refreshToken, router, setSession, tenant.name, token, unlockSession, user]);
+
+  useEffect(() => {
+    let active = true;
+    void getBiometricCapabilities().then((nextCap) => {
+      if (!active) return;
+      setCap(nextCap);
+      if (
+        !didAutoPromptRef.current &&
+        Platform.OS !== 'web' &&
+        token &&
+        user &&
+        nextCap.deviceAuthAvailable
+      ) {
+        didAutoPromptRef.current = true;
+        void handleUnlock();
+      }
+    });
+    pulse.set(
+      withRepeat(
+        withSequence(
+          withTiming(1.06, { duration: 850, easing: Easing.bezier(0.23, 1, 0.32, 1) }),
+          withTiming(1, { duration: 850 })
+        ),
+        -1,
+        true
+      )
+    );
+    return () => {
+      active = false;
+    };
+  }, [handleUnlock, pulse, token, user]);
+
+  const pulseStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pulse.get() }],
+  }));
 
   const handleSwitchAccount = async () => {
+    await clearBiometricCredentials();
     await signOut();
     router.replace('/auth/login');
   };
@@ -197,8 +224,22 @@ export default function BiometricUnlockScreen() {
           loading={unlocking}
           disabled={!token || !user}
           onPress={() => void handleUnlock()}
-          icon={<AppSymbol name="touchid" size={18} color={theme.textOnBrand}  weight="medium" />}
+          icon={
+            <AppSymbol
+              name={cap.hasFaceId ? 'faceid' : 'touchid'}
+              size={18}
+              color={theme.textOnBrand}
+              weight="medium"
+            />
+          }
         />
+        {Platform.OS !== 'web' && !cap.deviceAuthAvailable ? (
+          <AppButton
+            label="Open Device Settings"
+            variant="soft"
+            onPress={() => void openAppPermissionSettings()}
+          />
+        ) : null}
         <AppButton
           label="Sign in with Password"
           variant="outline"

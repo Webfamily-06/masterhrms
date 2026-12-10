@@ -18,3 +18,9 @@ export function impactLight(): void {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   }
 }
+
+export function impactMedium(): void {
+  if (Platform.OS !== 'web') {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  }
+}

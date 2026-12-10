@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import { Stack, useRouter } from 'expo-router';
@@ -159,7 +159,12 @@ export default function CreateGroupScreen() {
   }, [templatesQuery.data]);
 
   return (
-    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+    <View
+      style={[
+        styles.safe,
+        Platform.OS !== 'ios' ? { backgroundColor: theme.bgCanvas } : undefined,
+      ]}
+    >
       <Stack.Screen options={{ title: 'Create Group' }} />
       <HeaderToolbar
         placement="left"
@@ -182,7 +187,7 @@ export default function CreateGroupScreen() {
         />
       ) : null}
 
-      <View style={styles.pad}>
+      <View collapsable={false} style={styles.pad}>
         <SegmentedControl
           value={tab}
           onChange={setTab}
@@ -195,7 +200,11 @@ export default function CreateGroupScreen() {
       </View>
 
       {tab === 'custom' ? (
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.avatarRow}>
             <Pressable onPress={() => void pickAvatar()}>
               <UserAvatar name={name || 'Group'} avatarUrl={avatarUrl} isGroup size={62} />
@@ -302,11 +311,12 @@ export default function CreateGroupScreen() {
               );
             })}
           </View>
+          <KeyboardInsetSpacer />
         </ScrollView>
       ) : templatesQuery.isLoading ? (
         <LoadingState message="Loading HRMS organization templates..." />
       ) : (
-        <ScrollView contentContainerStyle={styles.scroll}>
+        <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.scroll}>
           {allOrgTemplates.map((sec) => (
             <View key={sec.label} style={styles.orgSection}>
               <AppText variant="micro" color={theme.textMuted}>
@@ -335,9 +345,9 @@ export default function CreateGroupScreen() {
               </View>
             </View>
           ))}
+          <KeyboardInsetSpacer />
         </ScrollView>
       )}
-      <KeyboardInsetSpacer />
     </View>
   );
 }

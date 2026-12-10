@@ -1,5 +1,5 @@
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
 import { WorkspaceModeSwitcher } from '@/components/navigation/workspace-mode-switcher';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
@@ -13,10 +13,17 @@ import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { LiquidScrollView, SpringPressable } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import {
+  type BiometricCapability,
+  getBiometricCapabilities,
+  promptBiometricUnlock,
+} from '@/services/biometric';
 import { hrmsApi } from '@/services/hrms-api';
+import { setSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { useAppStore } from '@/store/app-store';
 import { useSheetStore } from '@/store/sheet-store';
 import { Radius, ThemeMode } from '@/theme/tokens';
+import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { canAccessHrModule } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
@@ -31,12 +38,75 @@ export default function ProfileSettingsTabScreen() {
   const tenant = useAppStore((s) => s.tenant);
   const biometricEnabled = useAppStore((s) => s.biometricEnabled);
   const setBiometricEnabled = useAppStore((s) => s.setBiometricEnabled);
+  const lockSession = useAppStore((s) => s.lockSession);
   const themeMode = useAppStore((s) => s.themeMode);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
   const signOut = useAppStore((s) => s.signOut);
   const offlineQueueCount = useAppStore((s) => s.offlineQueue.length);
   const setConfirmAction = useSheetStore((s) => s.setConfirmAction);
   const canAccessHr = isHrUser(user);
+
+  const [bioCap, setBioCap] = useState<BiometricCapability | null>(null);
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioNotice, setBioNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    void getBiometricCapabilities().then(setBioCap);
+  }, []);
+
+  const handleToggleBiometric = async (next: boolean) => {
+    if (bioBusy) return;
+    setBioNotice(null);
+
+    if (!next) {
+      impactLight();
+      await setBiometricEnabled(false);
+      setBioNotice({ tone: 'success', text: 'Biometric app unlock disabled.' });
+      return;
+    }
+
+    setBioBusy(true);
+    try {
+      const cap = await getBiometricCapabilities();
+      setBioCap(cap);
+      if (!cap.supported) {
+        void notifyError();
+        setBioNotice({ tone: 'error', text: 'Face ID / Touch ID is not supported on this device.' });
+        return;
+      }
+      if (!cap.deviceAuthAvailable) {
+        void notifyError();
+        setBioNotice({
+          tone: 'error',
+          text:
+            Platform.OS === 'ios'
+              ? `Enable ${cap.label} in iOS Settings first (or Simulator → Features → Face ID → Enrolled).`
+              : `Enroll ${cap.label} in device Settings first.`,
+        });
+        return;
+      }
+
+      const auth = await promptBiometricUnlock(`Enable ${cap.label} for Master HRMS`);
+      if (!auth.success) {
+        void notifyError();
+        setBioNotice({ tone: 'error', text: auth.error || 'Biometric verification cancelled.' });
+        return;
+      }
+
+      await setSecureItem(STORAGE_KEYS.BIOMETRIC_PERMISSION_GRANTED, 'true');
+      await setBiometricEnabled(true);
+      void notifySuccess();
+      setBioNotice({ tone: 'success', text: `${cap.label} unlock verified and enabled.` });
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleLockWorkspaceNow = () => {
+    impactLight();
+    lockSession();
+    router.replace('/auth/biometric-unlock');
+  };
 
   const fullName = user?.fullName || 'Employee';
 
@@ -76,7 +146,6 @@ export default function ProfileSettingsTabScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'Settings' }} />
       <HeaderToolbar
         placement="right"
@@ -89,13 +158,12 @@ export default function ProfileSettingsTabScreen() {
           },
         ]}
       />
-      <OfflineBanner />
-
       <LiquidScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
       >
+        <OfflineBanner />
         {/* 1. Reference Editorial Profile & 2-Column Info Grid Card */}
         <AppCard padding={16} style={styles.idCard}>
           <View style={styles.idTop}>
@@ -307,16 +375,33 @@ export default function ProfileSettingsTabScreen() {
           />
           <GroupedRow
             title="Biometric App Unlock"
-            subtitle="Face ID / Fingerprint on resume"
-            leading={renderIcon('touchid', theme.bgInfoSoft, theme.accentInfo)}
+            subtitle={
+              bioNotice?.text ||
+              (bioCap ? `${bioCap.label} on resume & login` : 'Face ID / Touch ID on resume')
+            }
+            leading={renderIcon(
+              bioCap?.hasFaceId ? 'faceid' : 'touchid',
+              bioNotice?.tone === 'error' ? theme.bgDangerSoft : theme.bgInfoSoft,
+              bioNotice?.tone === 'error' ? theme.danger : theme.accentInfo
+            )}
             trailing={
               <Switch
                 value={biometricEnabled}
-                onValueChange={(v) => void setBiometricEnabled(v)}
+                disabled={bioBusy}
+                onValueChange={(v) => void handleToggleBiometric(v)}
                 trackColor={{ false: theme.border, true: theme.brandPrimary }}
               />
             }
           />
+          {biometricEnabled ? (
+            <GroupedRow
+              title={`Lock Now with ${bioCap?.label || (Platform.OS === 'ios' ? 'Face ID' : 'Biometrics')}`}
+              subtitle="Lock workspace immediately & test biometric unlock"
+              leading={renderIcon('lock', theme.bgBrandSoft, theme.brandPrimary)}
+              onPress={handleLockWorkspaceNow}
+              showChevron
+            />
+          ) : null}
           <GroupedRow
             title="Offline Punch Buffer"
             subtitle="Queued offline check-ins & sync"
@@ -379,6 +464,7 @@ export default function ProfileSettingsTabScreen() {
           icon={<AppSymbol name="logout" size={18} color={theme.textOnBrand} weight="semibold" />}
         />
       </LiquidScrollView>
+      <LiquidGlassBackdrop />
     </View>
   );
 }

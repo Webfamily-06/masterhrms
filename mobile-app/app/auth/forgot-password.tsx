@@ -1,9 +1,9 @@
 import React from 'react';
-import { Linking } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import ForgotPasswordScreen from '@/components/patterns/forgot-password';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
+import { openMailComposer, openMailInbox } from '@/utils/external-links';
 
 export default function ForgotPasswordRoute() {
   const router = useRouter();
@@ -36,15 +36,13 @@ export default function ForgotPasswordRoute() {
           await hrmsApi.forgotPassword(email);
         },
         openMailApp: () => {
-          void Linking.openURL('mailto:').catch(() => {});
+          void openMailInbox();
         },
         contactSupport: () => {
           if (token) {
             router.push('/talento/help-support');
           } else {
-            void Linking.openURL(
-              'mailto:support@masterhrms.com?subject=MasterHRMS%20Password%20Reset%20Help'
-            ).catch(() => {});
+            void openMailComposer('support@masterhrms.com', 'MasterHRMS Password Reset Help');
           }
         },
         back: handleBack,

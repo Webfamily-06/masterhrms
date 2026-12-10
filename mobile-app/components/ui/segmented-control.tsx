@@ -8,7 +8,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { AppText } from '@/components/ui/app-text';
-import { getLiquidGlassStyle } from '@/components/ui/liquid-glass';
+import { getLiquidGlassStyle, LiquidGlassSurface } from '@/components/ui/liquid-glass';
 import { IOS26_MOTION, triggerLiquidStretch } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Radius } from '@/theme/tokens';
@@ -150,10 +150,10 @@ export function SegmentedControl<T extends string = string>({
   }
 
   return (
-    <View style={[styles.track, glassPill]}>
+    <LiquidGlassSurface variant="pill" glassEffectStyle="regular" isInteractive style={styles.track}>
       {indicator}
       {content}
-    </View>
+    </LiquidGlassSurface>
   );
 }
 

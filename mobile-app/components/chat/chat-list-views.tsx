@@ -19,7 +19,7 @@ import {
   type ChatGroup,
 } from '@/types/chat';
 import { Radius } from '@/theme/tokens';
-import { impactLight, notifySuccess } from '@/utils/haptics';
+import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 function formatRelTime(raw?: string | null): string {
   if (!raw) return '';
@@ -70,6 +70,9 @@ export function ChatsListView({ search }: { search: string }) {
     onSuccess: () => {
       void notifySuccess();
       void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] });
+    },
+    onError: () => {
+      void notifyError();
     },
   });
 
@@ -189,7 +192,11 @@ export function ChatsListView({ search }: { search: string }) {
                     },
                   });
                 }}
-                onLongPress={() => pinMutation.mutate(c.threadId)}
+                onLongPress={() => {
+                  if (!pinMutation.isPending) {
+                    pinMutation.mutate(c.threadId);
+                  }
+                }}
                 style={({ pressed }) => [
                   styles.row,
                   {

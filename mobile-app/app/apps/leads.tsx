@@ -30,6 +30,7 @@ import {
   type MobileCrmLead,
 } from '@/services/hrms-api';
 import { Radius, type ThemePalette } from '@/theme/tokens';
+import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
 
 type CanonicalLeadStage = 'new' | 'qualified' | 'proposal' | 'won' | 'lost';
 type StageFilterKey = 'all' | CanonicalLeadStage;
@@ -564,9 +565,13 @@ export default function CrmLeadsScreen() {
         return;
       }
       setActionError(null);
-      void openExternalUrl(`tel:${cleaned}`, 'Phone dialer is unavailable on this device.');
+      void openPhoneDialer(cleaned).then((res) => {
+        if (!res.opened && res.fallbackMessage) {
+          setActionError(res.fallbackMessage);
+        }
+      });
     },
-    [openExternalUrl]
+    []
   );
 
   const handleEmailLead = useCallback(
@@ -577,9 +582,13 @@ export default function CrmLeadsScreen() {
         return;
       }
       setActionError(null);
-      void openExternalUrl(`mailto:${cleaned}`, 'Email client is unavailable on this device.');
+      void openMailComposer(cleaned).then((res) => {
+        if (!res.opened && res.fallbackMessage) {
+          setActionError(res.fallbackMessage);
+        }
+      });
     },
-    [openExternalUrl]
+    []
   );
 
   const handleWhatsAppLead = useCallback(

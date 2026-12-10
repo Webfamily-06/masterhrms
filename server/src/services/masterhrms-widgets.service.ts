@@ -640,8 +640,8 @@ export async function getHrMasterHrmsWidgets(
     const sample = missingBank[0];
     payrollExceptions.push(
       missingBank.length === 1
-        ? `Bank details missing Â· ${fullNameOf(sample)}`
-        : `Bank details missing Â· ${fullNameOf(sample)} +${missingBank.length - 1} more`
+        ? `Bank details missing · ${fullNameOf(sample)}`
+        : `Bank details missing · ${fullNameOf(sample)} +${missingBank.length - 1} more`
     );
   }
   const overtimeByEmp = new Map<string, { name: string; dept: string; mins: number }>();
@@ -655,7 +655,7 @@ export async function getHrMasterHrmsWidgets(
   }
   for (const [, info] of overtimeByEmp) {
     if (info.mins >= 600) {
-      payrollExceptions.push(`Overtime ${(info.mins / 60).toFixed(0)} h Â· ${info.name}, ${info.dept}`);
+      payrollExceptions.push(`Overtime ${(info.mins / 60).toFixed(0)} h · ${info.name}, ${info.dept}`);
       if (payrollExceptions.length >= 4) break;
     }
   }
@@ -747,7 +747,7 @@ export async function getHrMasterHrmsWidgets(
     const rangeStr =
       sDate.getTime() === eDate.getTime()
         ? fmtWeekdayNum(sDate)
-        : `${fmtWeekdayNum(sDate)} â€“ ${fmtWeekdayNum(eDate)}`;
+        : `${fmtWeekdayNum(sDate)} – ${fmtWeekdayNum(eDate)}`;
     const allowance = lr.leaveTypeId ? leaveTypeAllowance.get(lr.leaveTypeId) ?? 15 : 15;
     const used = lr.leaveTypeId ? usedLeaveByKey.get(`${lr.employeeId}:${lr.leaveTypeId}`) ?? 0 : 0;
     const remaining = Math.max(0, Math.round(allowance - used));
@@ -816,7 +816,7 @@ export async function getHrMasterHrmsWidgets(
         name: task.title,
         owner: ownerName,
         ownerUserId: activeOnboarding.hrOwner?.userId || activeOnboarding.buddy?.userId || null,
-        note: task.notes || (st === "done" ? "Completed" : st === "blocked" ? "Overdue Â· needs action" : st === "active" ? "In progress" : "Scheduled"),
+        note: task.notes || (st === "done" ? "Completed" : st === "blocked" ? "Overdue · needs action" : st === "active" ? "In progress" : "Scheduled"),
         category: task.category || "document",
         status: st,
       });
@@ -878,7 +878,7 @@ export async function getHrMasterHrmsWidgets(
               id: `${newestEmp.id}-bank`,
               name: "Payroll & bank details",
               owner: "Finance",
-              note: hasBank ? "Bank account verified" : "Missing bank details Â· action needed",
+              note: hasBank ? "Bank account verified" : "Missing bank details · action needed",
               category: "document",
               status: hasBank ? "done" : "blocked",
             },
@@ -954,7 +954,7 @@ export async function getHrMasterHrmsWidgets(
     return {
       id: job.id,
       title: job.title,
-      team: `${job.department?.name || "General"} Â· ${job.location || "Remote"}`,
+      team: `${job.department?.name || "General"} · ${job.location || "Remote"}`,
       manager: job.hiringManager ? fullNameOf(job.hiringManager) : "HR Team",
       managerAvatarUrl: (job.hiringManager as any)?.user?.profile?.avatarUrl || null,
       pipe,
@@ -1110,7 +1110,7 @@ export async function getHrMasterHrmsWidgets(
         ? {
             id: leadEmp.id,
             name: fullNameOf(leadEmp),
-            role: `${leadEmp.designation?.name || leadEmp.position || "Lead"} Â· ${bucket.dept.name}`,
+            role: `${leadEmp.designation?.name || leadEmp.position || "Lead"} · ${bucket.dept.name}`,
             avatarUrl: (leadEmp as any)?.user?.profile?.avatarUrl || null,
           }
         : { id: `lead-${bucket.dept.id}`, name: "Unassigned", role: bucket.dept.name, avatarUrl: null },

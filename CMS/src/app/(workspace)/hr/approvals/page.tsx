@@ -12,13 +12,11 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  ApprovalStatusCardModal,
+  ApprovalStatusHeroStage,
+  resolveApprovalVisualState,
+  type ApprovalVisualState,
+} from "@/components/approvals/approval-status-card";
 import {
   Table,
   TableBody,
@@ -75,6 +73,8 @@ function HrApprovalsPage() {
   });
   const [decisionComments, setDecisionComments] = useState("");
   const [checklist, setChecklist] = useState<string[]>([]);
+  const [decisionCompleted, setDecisionCompleted] = useState<ApprovalVisualState | null>(null);
+  const [statusPreviewItem, setStatusPreviewItem] = useState<any | null>(null);
 
   const { data: unifiedItems = [], isLoading } = useQuery<any[]>({
     queryKey: ["lumen-unified-inbox"],
@@ -117,13 +117,16 @@ function HrApprovalsPage() {
           : "Request rejected"
       );
       queryClient.invalidateQueries({ queryKey: ["lumen-unified-inbox"] });
-      closeDecisionModal();
+      setDecisionCompleted(
+        vars.action === "approve" ? "approved" : vars.action === "reject" ? "rejected" : "pending"
+      );
       setSelectedItem(null);
     },
     onError: (err: any) => toast.error(err?.message || "Failed to execute decision"),
   });
 
   function openDecisionModal(action: "approve" | "reject" | "changes", item: any) {
+    setDecisionCompleted(null);
     setDecisionModal({
       isOpen: true,
       action,
@@ -136,6 +139,7 @@ function HrApprovalsPage() {
   }
 
   function closeDecisionModal() {
+    setDecisionCompleted(null);
     setDecisionModal({ isOpen: false, action: "approve", source: "workflow", id: "", title: "" });
     setDecisionComments("");
     setChecklist([]);
@@ -331,13 +335,31 @@ function HrApprovalsPage() {
           </CardHeader>
           <CardContent>
             {!selectedItem ? (
-              <p className="text-xs text-muted-foreground py-8 text-center">
-                Select a request or alert from the inbox to inspect context and multi-step approvers.
-              </p>
+              <div className="space-y-4">
+                <ApprovalStatusHeroStage state="pending" compact />
+                <p className="text-xs text-muted-foreground text-center px-3">
+                  Select a request or alert from the inbox to inspect context, preview status animation, and take action.
+                </p>
+              </div>
             ) : (
               <div className="space-y-4">
-                <div className="p-3 rounded-lg bg-muted/30 border border-border/70 space-y-1">
-                  <Badge variant="soft" className="text-[10px] mb-1">{selectedItem.module} · {selectedItem.department}</Badge>
+                <ApprovalStatusHeroStage
+                  state={resolveApprovalVisualState(selectedItem.status)}
+                  compact
+                />
+                <div className="p-3 rounded-xl bg-muted/30 border border-border/70 space-y-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <Badge variant="soft" className="text-[10px]">
+                      {selectedItem.module} · {selectedItem.department}
+                    </Badge>
+                    <button
+                      type="button"
+                      onClick={() => setStatusPreviewItem(selectedItem)}
+                      className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                    >
+                      Status Card
+                    </button>
+                  </div>
                   <p className="text-sm font-bold text-foreground">{selectedItem.title}</p>
                   <p className="text-xs text-muted-foreground">{selectedItem.subtitle}</p>
                   <p className="text-xs text-foreground pt-2">{selectedItem.reason}</p>
@@ -375,23 +397,83 @@ function HrApprovalsPage() {
         </Card>
       </div>
 
-      {/* Decision Modal (with Structured Request Changes Checklist) */}
-      <Dialog open={decisionModal.isOpen} onOpenChange={(open) => !open && closeDecisionModal()}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {decisionModal.action === "approve"
-                ? "Confirm Approval"
-                : decisionModal.action === "changes"
-                ? "Request Changes"
-                : "Confirm Rejection"}
-            </DialogTitle>
-            <DialogDescription>{decisionModal.title}</DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3 py-2">
+      {/* Animated Liquid Glass Decision Modal (Approve / Reject / Request Changes + Stamped Result) */}
+      <ApprovalStatusCardModal
+        open={decisionModal.isOpen}
+        onOpenChange={(open) => !open && closeDecisionModal()}
+        state={
+          decisionCompleted ||
+          (decisionModal.action === "approve"
+            ? "approved"
+            : decisionModal.action === "reject"
+            ? "rejected"
+            : "pending")
+        }
+        title={
+          decisionCompleted === "approved"
+            ? "Application approved"
+            : decisionCompleted === "rejected"
+            ? "Application rejected"
+            : decisionCompleted === "pending"
+            ? "Changes requested"
+            : decisionModal.action === "approve"
+            ? "Approve application"
+            : decisionModal.action === "changes"
+            ? "Request changes"
+            : "Reject application"
+        }
+        subtitle={
+          decisionCompleted === "approved"
+            ? `${decisionModal.title} has been approved and logged in Master HRMS.`
+            : decisionCompleted === "rejected"
+            ? `${decisionModal.title} was declined and the requester has been notified.`
+            : decisionCompleted === "pending"
+            ? `Your change checklist was returned for ${decisionModal.title}.`
+            : decisionModal.title
+        }
+        primaryLabel={
+          decisionCompleted
+            ? "Done"
+            : decisionModal.action === "approve"
+            ? "Approve"
+            : decisionModal.action === "reject"
+            ? "Reject"
+            : "Send Request"
+        }
+        primaryVariant={
+          decisionCompleted
+            ? "dark"
+            : decisionModal.action === "approve"
+            ? "approve"
+            : decisionModal.action === "reject"
+            ? "reject"
+            : "dark"
+        }
+        primaryLoading={decisionMutation.isPending}
+        primaryDisabled={
+          !decisionCompleted &&
+          (decisionMutation.isPending || (decisionModal.action === "reject" && !decisionComments.trim()))
+        }
+        secondaryLabel={decisionCompleted ? undefined : "Cancel"}
+        onSecondaryClick={closeDecisionModal}
+        onPrimaryClick={() => {
+          if (decisionCompleted) {
+            closeDecisionModal();
+            return;
+          }
+          decisionMutation.mutate({
+            source: decisionModal.source,
+            id: decisionModal.id,
+            action: decisionModal.action,
+            comment: decisionComments,
+            items: checklist,
+          });
+        }}
+      >
+        {!decisionCompleted ? (
+          <div className="space-y-3">
             {decisionModal.action === "changes" && (
-              <div className="space-y-2">
+              <div className="space-y-2 rounded-2xl border border-border/70 bg-muted/30 p-3">
                 <p className="text-xs font-semibold text-foreground">What needs another look?</p>
                 {CHANGE_CHECKLIST_OPTIONS.map((opt) => (
                   <label key={opt} className="flex items-center gap-2 text-xs cursor-pointer">
@@ -408,32 +490,44 @@ function HrApprovalsPage() {
             )}
             <Textarea
               rows={3}
-              placeholder="Add administrative remarks..."
+              className="rounded-2xl"
+              placeholder={
+                decisionModal.action === "reject"
+                  ? "Provide a clear reason for rejection (required)..."
+                  : "Add optional administrative remarks..."
+              }
               value={decisionComments}
               onChange={(e) => setDecisionComments(e.target.value)}
             />
           </div>
+        ) : undefined}
+      </ApprovalStatusCardModal>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={closeDecisionModal}>Cancel</Button>
-            <Button
-              variant={decisionModal.action === "reject" ? "destructive" : "default"}
-              disabled={decisionMutation.isPending || (decisionModal.action === "reject" && !decisionComments.trim())}
-              onClick={() =>
-                decisionMutation.mutate({
-                  source: decisionModal.source,
-                  id: decisionModal.id,
-                  action: decisionModal.action,
-                  comment: decisionComments,
-                  items: checklist,
-                })
-              }
-            >
-              Submit Decision
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Application Status Popup Card (matching reference screenshot for Pending / Approved / Rejected) */}
+      <ApprovalStatusCardModal
+        open={Boolean(statusPreviewItem)}
+        onOpenChange={(open) => !open && setStatusPreviewItem(null)}
+        state={resolveApprovalVisualState(statusPreviewItem?.status)}
+        title={
+          resolveApprovalVisualState(statusPreviewItem?.status) === "approved"
+            ? "Application approved"
+            : resolveApprovalVisualState(statusPreviewItem?.status) === "rejected"
+            ? "Application rejected"
+            : "Application pending"
+        }
+        subtitle={
+          statusPreviewItem
+            ? `${statusPreviewItem.title}${statusPreviewItem.reason ? ` — ${statusPreviewItem.reason}` : ""}`
+            : undefined
+        }
+        metaPill={
+          statusPreviewItem
+            ? [statusPreviewItem.module, statusPreviewItem.department].filter(Boolean).join(" · ")
+            : undefined
+        }
+        primaryLabel="Done"
+        onPrimaryClick={() => setStatusPreviewItem(null)}
+      />
     </div>
   );
 }

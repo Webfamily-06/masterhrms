@@ -12,6 +12,7 @@ import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { useAppStore } from '@/store/app-store';
+import { useChatViewerStore } from '@/store/chat-viewer-store';
 import { Radius } from '@/theme/tokens';
 import { canManageGroup, type ChatGroupRole } from '@/types/chat';
 import { notifyError, notifySuccess } from '@/utils/haptics';
@@ -606,15 +607,41 @@ export default function ChatInfoScreen() {
               <EmptyState title="No Shared Files" message="Photos, videos, and documents shared in this chat appear here." />
             ) : (
               <View style={[styles.groupBox, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
-                {(filesQuery.data || []).map((f) => (
+                {(filesQuery.data || []).map((f, fIdx, allFiles) => (
                   <Pressable
                     key={f.id}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/chat/attachment-viewer' as never,
-                        params: { url: f.url, name: f.name, mimeType: f.mimeType },
-                      })
-                    }
+                    onPress={() => {
+                      useChatViewerStore.getState().openGallery({
+                        threadId,
+                        items: allFiles.map((file, idx) => ({
+                          key: `${file.messageId || file.id}:${idx}`,
+                          messageId: file.messageId || '',
+                          attachmentIndex: 0,
+                          attachment: {
+                            id: file.id,
+                            name: file.name,
+                            url: file.url,
+                            signedPreviewUrl: file.url,
+                            signedDownloadUrl: file.url,
+                            mimeType: file.mimeType,
+                            size: file.size,
+                            category: file.mimeType.startsWith('image/')
+                              ? 'image'
+                              : file.mimeType.startsWith('video/')
+                                ? 'video'
+                                : 'document',
+                          },
+                          senderName: file.senderName,
+                          senderAvatar: file.senderAvatar,
+                          createdAt: file.createdAt,
+                          mine: false,
+                          canDeleteEveryone: false,
+                          reactions: [],
+                        })),
+                        initialIndex: fIdx,
+                      });
+                      router.push('/chat/attachment-viewer' as never);
+                    }}
                     style={[styles.memberRow, { borderBottomColor: theme.border }]}
                   >
                     <UserAvatar name={f.senderName} avatarUrl={f.senderAvatar} size={36} />

@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
+import * as FileSystem from 'expo-file-system';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { getAuthHeaders } from '@/services/api';
 import { chatApi } from '@/services/chat-api';
 import { requestPermission } from '@/services/permissions';
 import { Radius } from '@/theme/tokens';
@@ -168,6 +170,7 @@ export function VoiceRecorderBar({
   const [clip, setClip] = useState<RecordedClip | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [bars, setBars] = useState<number[]>(() => Array.from({ length: 24 }, () => 0.22));
   const [err, setErr] = useState<string | null>(null);
 
@@ -177,7 +180,7 @@ export function VoiceRecorderBar({
     pause?: () => void;
     record?: () => void;
     uri?: string | null;
-    getStatus?: () => { metering?: number; durationMillis?: number };
+    getStatus?: () => { metering?: number; durationMillis?: number; url?: string | null; isRecording?: boolean };
   } | null>(null);
 
   // Web MediaRecorder refs
@@ -307,8 +310,30 @@ export function VoiceRecorderBar({
           allowsRecording: true,
           playsInSilentMode: true,
         });
-        const rec = new ExpoAudio.AudioModule.AudioRecorder(ExpoAudio.RecordingPresets.HIGH_QUALITY);
-        await rec.prepareToRecordAsync();
+        const highPreset = ExpoAudio.RecordingPresets.HIGH_QUALITY;
+        // AudioModule.AudioRecorder expects platform-flattened options (not raw nested { ios, android })
+        const platformOptions = {
+          extension: highPreset.extension,
+          sampleRate: highPreset.sampleRate,
+          numberOfChannels: Platform.OS === 'ios' ? 1 : highPreset.numberOfChannels,
+          bitRate: highPreset.bitRate,
+          isMeteringEnabled: true,
+          ...(Platform.OS === 'ios' ? highPreset.ios : highPreset.android),
+        };
+        const rec = new ExpoAudio.AudioModule.AudioRecorder(platformOptions as never);
+        await rec.prepareToRecordAsync({
+          ...highPreset,
+          numberOfChannels: Platform.OS === 'ios' ? 1 : highPreset.numberOfChannels,
+          isMeteringEnabled: true,
+        });
+        if (!mounted) {
+          try {
+            await rec.stop();
+          } catch {
+            // ignore
+          }
+          return;
+        }
         rec.record();
         nativeRecRef.current = rec as unknown as typeof nativeRecRef.current;
         startTsRef.current = Date.now();
@@ -316,11 +341,16 @@ export function VoiceRecorderBar({
           if (!mounted) return;
           elapsedRef.current += 1;
           setElapsed(elapsedRef.current);
+        }, 1000);
+        waveTimerRef.current = setInterval(() => {
+          if (!mounted) return;
           const status = nativeRecRef.current?.getStatus?.();
-          const db = typeof status?.metering === 'number' ? status.metering : -32 + Math.random() * 24;
+          const db = typeof status?.metering === 'number' && Number.isFinite(status.metering)
+            ? status.metering
+            : -32 + Math.random() * 24;
           const norm = Math.max(0.15, Math.min(1, (db + 60) / 55));
           setBars((prev) => [...prev.slice(1), norm]);
-        }, 1000);
+        }, 160);
       } catch (e) {
         if (mounted) {
           setErr(e instanceof Error ? e.message : 'Audio recording unavailable on this runtime.');
@@ -387,13 +417,35 @@ export function VoiceRecorderBar({
     }
 
     stopTimersAndStreams();
-    await nativeRecRef.current?.stop?.();
-    const uri = nativeRecRef.current?.uri;
-    if (!uri) throw new Error('Recording produced no audio file.');
+    const rec = nativeRecRef.current;
+    nativeRecRef.current = null;
+    if (!rec) throw new Error('No active recording found.');
+    await rec.stop?.();
+    const statusUrl = rec.getStatus?.()?.url;
+    const rawUri = (rec.uri || statusUrl || '').trim();
+    if (!rawUri) throw new Error('Recording produced no audio file.');
+    const normalizedUri = rawUri.startsWith('/') ? `file://${rawUri}` : rawUri;
+
+    // Reset iOS audio session back to playback mode so Test preview plays via loudspeaker
+    try {
+      const ExpoAudio = await import('expo-audio');
+      await ExpoAudio.setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
+    } catch {
+      // ignore session reset warning
+    }
+
+    const extMatch = normalizedUri.match(/\.([a-z0-9]+)(?:\?|$)/i);
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'm4a';
+    const mimeType =
+      ext === '3gp' ? 'audio/3gpp' : ext === 'aac' ? 'audio/aac' : ext === 'wav' ? 'audio/wav' : 'audio/mp4';
+
     return {
-      uri,
-      mimeType: 'audio/mp4',
-      fileName: `voice-note-${Date.now()}.m4a`,
+      uri: normalizedUri,
+      mimeType,
+      fileName: `voice-note-${Date.now()}.${ext}`,
       duration,
       waveform: snapshotWave,
     };
@@ -474,9 +526,16 @@ export function VoiceRecorderBar({
 
   const handleUploadAndSend = async () => {
     if (uploading) return;
+    setErr(null);
     setUploading(true);
+    setUploadProgress(5);
+    let targetClip: RecordedClip | null = clip;
     try {
-      const targetClip = clip || (await finalizeRecording());
+      if (!targetClip) {
+        targetClip = await finalizeRecording();
+        setClip(targetClip);
+        setPhase('preview');
+      }
       previewAudioRef.current?.pause();
       nativePreviewRef.current?.pause?.();
 
@@ -489,7 +548,8 @@ export function VoiceRecorderBar({
             type: targetClip.mimeType,
           },
         ],
-        threadId
+        threadId,
+        { onProgress: (pct) => setUploadProgress(pct) }
       );
       const file = uploaded[0];
       if (!file?.url) throw new Error('Voice upload failed.');
@@ -507,10 +567,11 @@ export function VoiceRecorderBar({
       void notifyError();
       setErr(e instanceof Error ? e.message : 'Unable to send voice note.');
       setUploading(false);
+      setUploadProgress(0);
     }
   };
 
-  if (err) {
+  if (err && !clip) {
     return (
       <View style={[styles.recBar, { backgroundColor: theme.bgSurfaceAlt, borderColor: theme.border }]}>
         <AppText variant="micro" color={theme.danger} style={styles.flex}>
@@ -525,45 +586,57 @@ export function VoiceRecorderBar({
 
   if (phase === 'preview' && clip) {
     return (
-      <View style={[styles.recBar, { backgroundColor: theme.bgSurfaceAlt, borderColor: theme.brandPrimary }]}>
-        <Pressable onPress={onCancel} accessibilityLabel="Discard recorded voice note">
-          <AppSymbol name="trash" size={18} color={theme.danger} />
-        </Pressable>
-        <Pressable
-          onPress={() => void handleTogglePreviewPlay()}
-          accessibilityLabel={previewPlaying ? 'Pause voice preview' : 'Play and test voice preview'}
-          style={[styles.testBtn, { backgroundColor: theme.bgBrandSoft }]}
-        >
-          <AppSymbol name={previewPlaying ? 'pause.fill' : 'play.fill'} size={15} color={theme.brandPrimary} />
-          <AppText variant="micro" color={theme.brandPrimary}>
-            {previewPlaying ? 'Playing' : 'Test'}
+      <View style={styles.previewStack}>
+        {err ? (
+          <AppText variant="micro" color={theme.danger}>
+            {err}
           </AppText>
-        </Pressable>
-        <View style={styles.waveRow}>
-          {clip.waveform.map((h, i) => (
-            <View
-              key={i}
-              style={[
-                styles.waveBar,
-                {
-                  height: Math.max(4, Math.round(h * 20)),
-                  backgroundColor: theme.brandPrimary,
-                },
-              ]}
-            />
-          ))}
+        ) : null}
+        <View style={[styles.recBar, { backgroundColor: theme.bgSurfaceAlt, borderColor: theme.brandPrimary }]}>
+          <Pressable onPress={onCancel} disabled={uploading} accessibilityLabel="Discard recorded voice note">
+            <AppSymbol name="trash" size={18} color={theme.danger} />
+          </Pressable>
+          <Pressable
+            onPress={() => void handleTogglePreviewPlay()}
+            disabled={uploading}
+            accessibilityLabel={previewPlaying ? 'Pause voice preview' : 'Play and test voice preview'}
+            style={[styles.testBtn, { backgroundColor: theme.bgBrandSoft }]}
+          >
+            <AppSymbol name={previewPlaying ? 'pause.fill' : 'play.fill'} size={15} color={theme.brandPrimary} />
+            <AppText variant="micro" color={theme.brandPrimary}>
+              {previewPlaying ? 'Playing' : 'Test'}
+            </AppText>
+          </Pressable>
+          <View style={styles.waveRow}>
+            {clip.waveform.map((h, i) => (
+              <View
+                key={i}
+                style={[
+                  styles.waveBar,
+                  {
+                    height: Math.max(4, Math.round(h * 20)),
+                    backgroundColor: theme.brandPrimary,
+                  },
+                ]}
+              />
+            ))}
+          </View>
+          <AppText variant="micro" color={theme.textPrimary} tabular>
+            {uploading ? `${uploadProgress}%` : formatSec(clip.duration)}
+          </AppText>
+          <Pressable
+            onPress={() => void handleUploadAndSend()}
+            disabled={uploading}
+            accessibilityLabel="Send recorded voice note"
+            style={[styles.sendCircle, { backgroundColor: theme.brandPrimary, opacity: uploading ? 0.7 : 1 }]}
+          >
+            {uploading ? (
+              <ActivityIndicator size="small" color={theme.textOnBrand} />
+            ) : (
+              <AppSymbol name="paperplane.fill" size={15} color={theme.textOnBrand} />
+            )}
+          </Pressable>
         </View>
-        <AppText variant="micro" color={theme.textPrimary} tabular>
-          {formatSec(clip.duration)}
-        </AppText>
-        <Pressable
-          onPress={() => void handleUploadAndSend()}
-          disabled={uploading}
-          accessibilityLabel="Send recorded voice note"
-          style={[styles.sendCircle, { backgroundColor: theme.brandPrimary, opacity: uploading ? 0.6 : 1 }]}
-        >
-          <AppSymbol name="paperplane.fill" size={15} color={theme.textOnBrand} />
-        </Pressable>
       </View>
     );
   }
@@ -627,12 +700,16 @@ export function VoiceNotePlayer({
 }) {
   const theme = useAppTheme();
   const [playing, setPlaying] = useState(false);
+  const [loadingAudio, setLoadingAudio] = useState(false);
+  const [playError, setPlayError] = useState<string | null>(null);
   const [speed, setSpeed] = useState<1 | 1.5 | 2>(1);
   const [progress, setProgress] = useState(0);
   const [transcript, setTranscript] = useState<string | null>(voiceNote.transcript || null);
   const [savingTx, setSavingTx] = useState(false);
 
   const webAudioRef = useRef<HTMLAudioElement | null>(null);
+  const webBlobUrlRef = useRef<string | null>(null);
+  const cachedLocalUriRef = useRef<string | null>(null);
   const nativePlayerRef = useRef<{
     play?: () => void;
     pause?: () => void;
@@ -641,87 +718,201 @@ export function VoiceNotePlayer({
     remove?: () => void;
     currentTime?: number;
     duration?: number;
+    playing?: boolean;
   } | null>(null);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const audioUrl = voiceNote.signedUrl || voiceNote.url || '';
 
   const waveform =
     voiceNote.waveform && voiceNote.waveform.length >= 12
       ? voiceNote.waveform.slice(0, 28)
       : [0.3, 0.5, 0.8, 0.4, 0.7, 0.9, 0.5, 0.35, 0.65, 0.85, 0.45, 0.75, 0.6, 0.4, 0.8, 0.95, 0.5, 0.35, 0.7, 0.6, 0.45, 0.8, 0.55, 0.4, 0.65, 0.5, 0.35, 0.3];
 
+  const resetPlayer = useCallback(() => {
+    if (tickRef.current) {
+      clearInterval(tickRef.current);
+      tickRef.current = null;
+    }
+    if (webAudioRef.current) {
+      webAudioRef.current.pause();
+      webAudioRef.current = null;
+    }
+    if (webBlobUrlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(webBlobUrlRef.current);
+      webBlobUrlRef.current = null;
+    }
+    try {
+      nativePlayerRef.current?.remove?.();
+    } catch {
+      // ignore
+    }
+    nativePlayerRef.current = null;
+    cachedLocalUriRef.current = null;
+    setPlaying(false);
+    setProgress(0);
+  }, []);
+
   useEffect(() => {
     return () => {
-      if (tickRef.current) clearInterval(tickRef.current);
-      if (webAudioRef.current) {
-        webAudioRef.current.pause();
-        webAudioRef.current = null;
-      }
-      try {
-        nativePlayerRef.current?.remove?.();
-      } catch {
-        // ignore
-      }
+      resetPlayer();
     };
-  }, []);
+  }, [audioUrl, resetPlayer]);
+
+  const ensureLocalAudioUri = useCallback(async (rawUrl: string): Promise<string> => {
+    if (cachedLocalUriRef.current) return cachedLocalUriRef.current;
+    if (/^(file|content):\/\//i.test(rawUrl)) {
+      cachedLocalUriRef.current = rawUrl;
+      return rawUrl;
+    }
+    const headers = await getAuthHeaders();
+    const safeKey = (voiceNote.mediaId || voiceNote.id || messageId || 'vn').replace(/[^a-zA-Z0-9_-]/g, '_');
+    // Explicit .m4a extension ensures iOS AVPlayer & Android ExoPlayer always decode the stream cleanly
+    const target = new FileSystem.File(FileSystem.Paths.cache, `vn_${safeKey}.m4a`);
+    if (target.exists && (target.size ?? 0) > 128) {
+      cachedLocalUriRef.current = target.uri;
+      return target.uri;
+    }
+    const downloaded = await FileSystem.File.downloadFileAsync(rawUrl, target, {
+      headers,
+      idempotent: true,
+    });
+    if (!downloaded.exists || (downloaded.size ?? 0) <= 64) {
+      try {
+        downloaded.delete();
+      } catch {
+        // ignore cleanup error
+      }
+      throw new Error('Voice note audio could not be downloaded.');
+    }
+    cachedLocalUriRef.current = downloaded.uri;
+    return downloaded.uri;
+  }, [messageId, voiceNote.id, voiceNote.mediaId]);
 
   const togglePlay = async () => {
     void impactLight();
-    const audioUrl = voiceNote.signedUrl || voiceNote.url;
-    if (!audioUrl) return;
+    if (!audioUrl || loadingAudio) return;
+    setPlayError(null);
 
     if (Platform.OS === 'web') {
-      if (!webAudioRef.current) {
-        const audio = new Audio(audioUrl);
-        audio.ontimeupdate = () => {
-          const dur = audio.duration || voiceNote.duration || 1;
-          setProgress(Math.min(1, audio.currentTime / Math.max(0.5, dur)));
-        };
-        audio.onended = () => {
+      try {
+        if (!webAudioRef.current) {
+          setLoadingAudio(true);
+          let playableSrc = audioUrl;
+          try {
+            const headers = await getAuthHeaders();
+            const resp = await fetch(audioUrl, { headers });
+            if (resp.ok) {
+              const blob = await resp.blob();
+              if (blob.size > 0) {
+                const objUrl = URL.createObjectURL(blob);
+                webBlobUrlRef.current = objUrl;
+                playableSrc = objUrl;
+              }
+            }
+          } catch {
+            // Fall back to direct signed URL
+          } finally {
+            setLoadingAudio(false);
+          }
+          const audio = new Audio(playableSrc);
+          audio.ontimeupdate = () => {
+            const dur = audio.duration || voiceNote.duration || 1;
+            setProgress(Math.min(1, audio.currentTime / Math.max(0.5, dur)));
+          };
+          audio.onended = () => {
+            setPlaying(false);
+            setProgress(0);
+          };
+          audio.onerror = () => {
+            setPlaying(false);
+            setPlayError('Unable to play voice note');
+          };
+          webAudioRef.current = audio;
+        }
+        if (playing) {
+          webAudioRef.current.pause();
           setPlaying(false);
-          setProgress(0);
-        };
-        webAudioRef.current = audio;
-      }
-      if (playing) {
-        webAudioRef.current.pause();
+        } else {
+          webAudioRef.current.playbackRate = speed;
+          await webAudioRef.current.play();
+          setPlaying(true);
+        }
+      } catch (err) {
         setPlaying(false);
-      } else {
-        webAudioRef.current.playbackRate = speed;
-        await webAudioRef.current.play().catch(() => {});
-        setPlaying(true);
+        setLoadingAudio(false);
+        setPlayError(err instanceof Error ? err.message : 'Unable to play voice note');
       }
       return;
     }
 
     try {
+      const ExpoAudio = requireOptionalNativeModule('ExpoAudio') ? await import('expo-audio') : null;
+      if (!ExpoAudio) {
+        setPlayError('Audio player unavailable');
+        return;
+      }
+
+      if (playing && nativePlayerRef.current) {
+        nativePlayerRef.current.pause?.();
+        if (tickRef.current) {
+          clearInterval(tickRef.current);
+          tickRef.current = null;
+        }
+        setPlaying(false);
+        return;
+      }
+
+      // Always configure loudspeaker playback & silent-mode bypass before playing on iOS/Android
+      await ExpoAudio.setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldRouteThroughEarpiece: false,
+        interruptionMode: 'duckOthers',
+      }).catch(() => {});
+
       if (!nativePlayerRef.current) {
-        if (!requireOptionalNativeModule('ExpoAudio')) return;
-        const ExpoAudio = await import('expo-audio');
-        const p = ExpoAudio.createAudioPlayer({ uri: audioUrl });
+        setLoadingAudio(true);
+        const localUri = await ensureLocalAudioUri(audioUrl);
+        setLoadingAudio(false);
+        const p = ExpoAudio.createAudioPlayer({ uri: localUri });
         nativePlayerRef.current = p as unknown as typeof nativePlayerRef.current;
       }
-      if (playing) {
-        nativePlayerRef.current?.pause?.();
-        if (tickRef.current) clearInterval(tickRef.current);
-        setPlaying(false);
-      } else {
-        nativePlayerRef.current?.setPlaybackRate?.(speed);
-        nativePlayerRef.current?.play?.();
-        setPlaying(true);
-        tickRef.current = setInterval(() => {
-          const cur = nativePlayerRef.current?.currentTime || 0;
-          const dur = nativePlayerRef.current?.duration || voiceNote.duration || 1;
-          const ratio = Math.min(1, cur / Math.max(0.5, dur));
-          setProgress(ratio);
-          if (ratio >= 0.99) {
-            if (tickRef.current) clearInterval(tickRef.current);
-            setPlaying(false);
-            setProgress(0);
-          }
-        }, 250);
+
+      const curPos = nativePlayerRef.current?.currentTime || 0;
+      const totalDur = nativePlayerRef.current?.duration || voiceNote.duration || 0;
+      if (totalDur > 0 && curPos >= totalDur - 0.15) {
+        nativePlayerRef.current?.seekTo?.(0);
+        setProgress(0);
       }
-    } catch {
+      nativePlayerRef.current?.setPlaybackRate?.(speed);
+      nativePlayerRef.current?.play?.();
+      setPlaying(true);
+
+      if (tickRef.current) clearInterval(tickRef.current);
+      let idleTicks = 0;
+      tickRef.current = setInterval(() => {
+        const player = nativePlayerRef.current;
+        if (!player) return;
+        const cur = player.currentTime || 0;
+        const dur = player.duration && player.duration > 0 ? player.duration : voiceNote.duration || 1;
+        const ratio = Math.min(1, cur / Math.max(0.5, dur));
+        setProgress(ratio);
+        const finished = ratio >= 0.99 || (cur > 0.15 && player.playing === false && ++idleTicks >= 3);
+        if (finished) {
+          if (tickRef.current) {
+            clearInterval(tickRef.current);
+            tickRef.current = null;
+          }
+          setPlaying(false);
+          setProgress(0);
+        }
+      }, 180);
+    } catch (err) {
+      setLoadingAudio(false);
       setPlaying(false);
+      setPlayError(err instanceof Error ? err.message : 'Unable to play voice note');
+      void notifyError();
     }
   };
 
@@ -752,12 +943,19 @@ export function VoiceNotePlayer({
       <View style={styles.playerRow}>
         <Pressable
           onPress={() => void togglePlay()}
+          disabled={loadingAudio}
+          accessibilityRole="button"
+          accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'}
           style={[
             styles.playBtn,
             { backgroundColor: mine ? 'rgba(255,255,255,0.22)' : theme.bgBrandSoft },
           ]}
         >
-          <AppSymbol name={playing ? 'pause.fill' : 'play.fill'} size={15} color={fg} />
+          {loadingAudio ? (
+            <ActivityIndicator size="small" color={fg} />
+          ) : (
+            <AppSymbol name={playing ? 'pause.fill' : 'play.fill'} size={15} color={fg} />
+          )}
         </Pressable>
 
         <View style={styles.playerBars}>
@@ -794,7 +992,7 @@ export function VoiceNotePlayer({
 
       <View style={styles.playerFooter}>
         <AppText variant="micro" color={mine ? 'rgba(255,255,255,0.75)' : theme.textMuted} tabular>
-          {formatSec(voiceNote.duration || 0)}
+          {loadingAudio ? 'Loading...' : formatSec(voiceNote.duration || 0)}
         </AppText>
         {!transcript ? (
           <Pressable
@@ -819,6 +1017,12 @@ export function VoiceNotePlayer({
         ) : null}
       </View>
 
+      {playError ? (
+        <AppText variant="micro" color={mine ? theme.textOnBrand : theme.danger}>
+          {playError}
+        </AppText>
+      ) : null}
+
       {transcript ? (
         <AppText variant="micro" color={mine ? 'rgba(255,255,255,0.88)' : theme.textSecondary}>
           {transcript}
@@ -830,6 +1034,7 @@ export function VoiceNotePlayer({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  previewStack: { gap: 4 },
   recBar: {
     flexDirection: 'row',
     alignItems: 'center',

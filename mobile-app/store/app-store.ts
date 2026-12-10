@@ -525,6 +525,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setBiometricEnabled: async (enabled) => {
     await setSecureItem(STORAGE_KEYS.BIOMETRIC_ENABLED, enabled ? 'true' : 'false');
+    if (!enabled) {
+      await deleteSecureItem(STORAGE_KEYS.BIOMETRIC_CREDENTIALS);
+    }
     set({ biometricEnabled: enabled });
   },
 
