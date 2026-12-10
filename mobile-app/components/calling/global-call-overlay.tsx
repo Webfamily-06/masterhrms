@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import {
@@ -63,6 +64,7 @@ function ActiveCallAudioMount() {
 
 export function GlobalCallOverlay() {
   const theme = useAppTheme();
+  const router = useRouter();
   const incomingCall = useChatStore((s) => s.incomingCall);
   const activeCall = useChatStore((s) => s.activeCall);
   const activeGroupMeeting = useChatStore((s) => s.activeGroupMeeting);
@@ -70,6 +72,7 @@ export function GlobalCallOverlay() {
   const busyNotice = useChatStore((s) => s.busyNotice);
   const callWaitingNotice = useChatStore((s) => s.callWaitingNotice);
   const postCallSummary = useChatStore((s) => s.postCallSummary);
+  const inAppNotification = useChatStore((s) => s.inAppNotification);
   const dnd = useChatStore((s) => s.preferences.doNotDisturb);
 
   const [ringSecs, setRingSecs] = useState(60);
@@ -118,6 +121,13 @@ export function GlobalCallOverlay() {
     return () => clearTimeout(t);
   }, [busyNotice]);
 
+  // Auto-dismiss in-app chat message notification banner after 4.5s
+  useEffect(() => {
+    if (!inAppNotification) return;
+    const t = setTimeout(() => useChatStore.getState().setInAppNotification(null), 4500);
+    return () => clearTimeout(t);
+  }, [inAppNotification]);
+
   // Keep active call reachable outside the app via ongoing OS notification when backgrounded on native
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -157,13 +167,48 @@ export function GlobalCallOverlay() {
     !activeGroupMeeting &&
     !busyNotice &&
     !callWaitingNotice &&
-    !postCallSummary
+    !postCallSummary &&
+    !inAppNotification
   ) {
     return null;
   }
 
   return (
     <View style={styles.root} pointerEvents="box-none">
+      {/* 0. In-App Floating Chat Message Notification Banner */}
+      {inAppNotification && !incomingCall && !activeCall && !activeGroupMeeting ? (
+        <View style={[styles.floatingNotice, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+          <Pressable
+            onPress={() => {
+              const tid = inAppNotification.threadId;
+              useChatStore.getState().setInAppNotification(null);
+              router.push(`/chat/${encodeURIComponent(tid)}` as never);
+            }}
+            style={styles.pipMain}
+          >
+            <UserAvatar
+              name={inAppNotification.senderName}
+              avatarUrl={inAppNotification.senderAvatar}
+              size={38}
+            />
+            <View style={styles.flex}>
+              <AppText variant="captionSemiBold" numberOfLines={1}>
+                {inAppNotification.senderName}
+              </AppText>
+              <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                {inAppNotification.body}
+              </AppText>
+            </View>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Dismiss notification"
+            onPress={() => useChatStore.getState().setInAppNotification(null)}
+            hitSlop={8}
+          >
+            <AppSymbol name="xmark.circle.fill" size={18} color={theme.textMuted} />
+          </Pressable>
+        </View>
+      ) : null}
       {/* Persistent Remote Audio Playback Mount (stays active in Voice, Video, Screen Share & Minimized PiP) */}
       {(activeCall || activeGroupMeeting) ? <ActiveCallAudioMount /> : null}
 

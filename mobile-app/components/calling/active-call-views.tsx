@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -18,7 +20,10 @@ import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { chatApi } from '@/services/chat-api';
-import { presentOngoingCallNotification } from '@/services/push-notifications';
+import {
+  enterAndroidCallPipMode,
+  presentOngoingCallNotification,
+} from '@/services/push-notifications';
 import {
   getWebRtcBindings,
   isWebRtcAvailable,
@@ -109,9 +114,11 @@ export function StreamVideoSurface({
   }
 
   const url = stream?.toURL?.();
+  const activeVideoTrackId = videoTracks.find((t) => t.readyState !== 'ended' && t.enabled !== false)?.id || '';
   if (RTCView && url && hasLiveVideoTrack) {
     return (
       <RTCView
+        key={`${url}:${activeVideoTrackId}`}
         streamURL={url}
         style={StyleSheet.absoluteFill}
         objectFit={objectFit}
@@ -249,12 +256,14 @@ function ControlBtn({
   label,
   active,
   danger,
+  badgeCount,
   onPress,
 }: {
   icon: AppSymbolName;
   label: string;
   active?: boolean;
   danger?: boolean;
+  badgeCount?: number;
   onPress: () => void;
 }) {
   return (
@@ -279,12 +288,146 @@ function ControlBtn({
           },
         ]}
       >
-        <AppSymbol name={icon} size={22} color="#FFFFFF" />
+        <AppSymbol name={icon} size={20} color="#FFFFFF" />
+        {badgeCount && badgeCount > 0 ? (
+          <View style={styles.ctrlBadge}>
+            <AppText variant="micro" color="#FFFFFF">
+              {badgeCount > 9 ? '9+' : String(badgeCount)}
+            </AppText>
+          </View>
+        ) : null}
       </View>
-      <AppText variant="micro" color="rgba(255,255,255,0.85)">
+      <AppText variant="micro" color="rgba(255,255,255,0.85)" numberOfLines={1}>
         {label}
       </AppText>
     </Pressable>
+  );
+}
+
+/**
+ * Ephemeral In-Call Team Chat drawer — scoped strictly to the active call session.
+ * Synced in real time with Webapp & Mobile peers via POST /api/calls/:callId/chat,
+ * and automatically cleared when the call ends.
+ */
+function InCallTeamChatDrawer({ onClose }: { onClose: () => void }) {
+  const messages = useChatStore((s) => s.inCallMessages);
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+    return () => clearTimeout(t);
+  }, [messages.length]);
+
+  const handleSend = async () => {
+    const trimmed = text.trim();
+    if (!trimmed || sending) return;
+    setSending(true);
+    setText('');
+    try {
+      await webrtcEngine.sendInCallChatMessage(trimmed);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={styles.roomChatOverlay}
+    >
+      <View style={styles.roomChatSheet}>
+        <View style={styles.inviteHeader}>
+          <View>
+            <AppText variant="cardTitle" color="#FFFFFF">
+              Team Chat (In Call)
+            </AppText>
+            <AppText variant="micro" color="rgba(255,255,255,0.62)">
+              Temporary chat · Clears automatically when call ends
+            </AppText>
+          </View>
+          <Pressable accessibilityLabel="Close in-call chat" onPress={onClose} hitSlop={10}>
+            <AppSymbol name="xmark.circle.fill" size={24} color="rgba(255,255,255,0.75)" />
+          </Pressable>
+        </View>
+
+        <ScrollView
+          ref={scrollRef}
+          style={styles.roomChatList}
+          contentContainerStyle={styles.roomChatListContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          {messages.length === 0 ? (
+            <View style={styles.roomChatEmpty}>
+              <AppSymbol name="bubble.left.and.bubble.right" size={28} color="rgba(255,255,255,0.35)" filled />
+              <AppText variant="caption" color="rgba(255,255,255,0.65)" style={styles.roomChatEmptyText}>
+                No in-call messages yet. Send a quick note to everyone on this call.
+              </AppText>
+            </View>
+          ) : (
+            messages.map((m) => {
+              const dt = new Date(m.createdAt);
+              const timeStr = Number.isNaN(dt.getTime())
+                ? ''
+                : dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              return (
+                <View
+                  key={m.id}
+                  style={[styles.roomMsgRow, m.mine && styles.roomMsgRowMine]}
+                >
+                  {!m.mine ? (
+                    <UserAvatar name={m.senderName} avatarUrl={m.senderAvatar} size={28} />
+                  ) : null}
+                  <View
+                    style={[
+                      styles.roomMsgBubble,
+                      m.mine ? styles.roomMsgBubbleMine : styles.roomMsgBubbleOther,
+                    ]}
+                  >
+                    {!m.mine ? (
+                      <AppText variant="micro" color="#93C5FD" numberOfLines={1}>
+                        {m.senderName}
+                      </AppText>
+                    ) : null}
+                    <AppText variant="caption" color="#FFFFFF">
+                      {m.content}
+                    </AppText>
+                    {timeStr ? (
+                      <AppText variant="micro" color="rgba(255,255,255,0.52)" style={styles.roomMsgTime}>
+                        {timeStr}
+                      </AppText>
+                    ) : null}
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </ScrollView>
+
+        <View style={styles.roomComposerRow}>
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            placeholder="Message call participants..."
+            placeholderTextColor="rgba(255,255,255,0.45)"
+            style={styles.roomInput}
+            returnKeyType="send"
+            autoCapitalize="sentences"
+            onSubmitEditing={() => void handleSend()}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send in-call message"
+            disabled={!text.trim() || sending}
+            onPress={() => void handleSend()}
+            style={[styles.roomSendBtn, (!text.trim() || sending) && styles.disabledRow]}
+          >
+            <AppSymbol name="paperplane.fill" size={16} color="#FFFFFF" />
+          </Pressable>
+        </View>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -315,8 +458,14 @@ async function triggerOutsideAppMinimize(
       // Browser PiP optional; in-app floating PiP still engages below
     }
   } else {
-    // On Native Android/iOS: post sticky ongoing call notification so user can switch apps & tap back in
+    // On Native Android: enter real OS-level Picture-in-Picture for active calls + keep sticky ongoing notification
     await presentOngoingCallNotification(meta);
+    if (Platform.OS === 'android') {
+      const enteredPip = await enterAndroidCallPipMode();
+      if (enteredPip) {
+        return;
+      }
+    }
   }
   useChatStore.getState().setCallMinimized(true);
 }
@@ -325,6 +474,9 @@ async function triggerOutsideAppMinimize(
 
 export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
   const user = useAppStore((s) => s.user);
+  const inCallChatOpen = useChatStore((s) => s.inCallChatOpen);
+  const inCallChatUnread = useChatStore((s) => s.inCallChatUnread);
+  const setInCallChatOpen = useChatStore((s) => s.setInCallChatOpen);
   const { width, height } = useWindowDimensions();
   const [, setTick] = useState(0);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -396,7 +548,60 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
 
   const showFloatingPip =
     !showGridLayout &&
-    (call.isScreenSharing || (call.callType === 'video' && !call.isCameraOff) || call.remoteScreenSharing);
+    !isAnyScreenShare &&
+    call.callType === 'video' &&
+    !call.isCameraOff;
+
+  // All participants shown in the clean strip BELOW the 50% screen-share canvas (matching Webapp flow)
+  const screenShareParticipants = useMemo(() => {
+    if (!isAnyScreenShare) return [];
+    return [
+      {
+        userId: call.targetUserId,
+        name: call.targetName,
+        avatarUrl: call.targetAvatar,
+        stream: call.remoteScreenSharing ? null : remoteStream,
+        mirror: false,
+        isMuted: false,
+        statusLabel: call.remoteScreenSharing ? 'Presenting' : 'In Call',
+      },
+      ...call.extraPeers.map((peer) => ({
+        userId: peer.userId,
+        name: peer.name,
+        avatarUrl: peer.avatarUrl,
+        stream: remoteStreams.get(peer.userId) || null,
+        mirror: false,
+        isMuted: peer.isMuted,
+        statusLabel: peer.status === 'joined' ? 'In Call' : 'Invited',
+      })),
+      {
+        userId: user?.id || 'self',
+        name: `${user?.fullName || 'You'} (You)`,
+        avatarUrl: user?.avatarUrl || null,
+        stream: call.isCameraOff ? null : localStream,
+        mirror: call.isFrontCamera,
+        isMuted: call.isMuted,
+        statusLabel: call.isScreenSharing ? 'Presenting' : 'You',
+      },
+    ];
+  }, [
+    isAnyScreenShare,
+    call.targetUserId,
+    call.targetName,
+    call.targetAvatar,
+    call.remoteScreenSharing,
+    call.extraPeers,
+    call.isCameraOff,
+    call.isFrontCamera,
+    call.isMuted,
+    call.isScreenSharing,
+    remoteStream,
+    remoteStreams,
+    localStream,
+    user?.id,
+    user?.fullName,
+    user?.avatarUrl,
+  ]);
 
   const handleToggleScreenShare = async () => {
     setNotice(null);
@@ -486,16 +691,16 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
 
   return (
     <View style={styles.fullStage}>
-      {/* Full-bleed Background Video Stage (1:1 Video or Screen Share) */}
-      {!showGridLayout && isVideo ? (
+      {/* Full-bleed Background Video Stage (1:1 Video ONLY when NOT screen-sharing) */}
+      {!showGridLayout && !isAnyScreenShare && isVideo ? (
         <StreamVideoSurface
           stream={stageStream}
           mirror={stageMirror}
           muted
-          objectFit={isAnyScreenShare ? 'contain' : 'cover'}
+          objectFit="cover"
           zOrder={0}
-          fallbackName={swappedStage && !isAnyScreenShare ? user?.fullName || 'You' : call.targetName}
-          fallbackAvatar={swappedStage && !isAnyScreenShare ? user?.avatarUrl || null : call.targetAvatar}
+          fallbackName={swappedStage ? user?.fullName || 'You' : call.targetName}
+          fallbackAvatar={swappedStage ? user?.avatarUrl || null : call.targetAvatar}
           avatarSize={112}
           onVideoElement={(el) => {
             stageVideoRef.current = el;
@@ -534,23 +739,131 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
           </AppText>
         </View>
 
-        <View
-          style={[
-            styles.qualityDot,
-            {
-              backgroundColor:
-                call.networkQuality === 'excellent'
-                  ? '#22C55E'
-                  : call.networkQuality === 'good'
-                    ? '#F59E0B'
-                    : '#E11D48',
-            },
-          ]}
-        />
+        <View style={styles.topRightRow}>
+          {call.callType === 'video' && !call.isCameraOff && !call.isScreenSharing ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Flip camera"
+              onPress={() => {
+                void impactLight();
+                webrtcEngine.flipCamera();
+              }}
+              style={styles.topIconCircle}
+            >
+              <AppSymbol name="camera.rotate" size={16} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
+          <View
+            style={[
+              styles.qualityDot,
+              {
+                backgroundColor:
+                  call.networkQuality === 'excellent'
+                    ? '#22C55E'
+                    : call.networkQuality === 'good'
+                      ? '#F59E0B'
+                      : '#E11D48',
+              },
+            ]}
+          />
+        </View>
       </View>
 
-      {/* Center Stage: Responsive Multi-Peer Grid OR Voice Center */}
-      {showGridLayout ? (
+      {/* Center Stage: 50% Screen-Share Split Layout OR Responsive Multi-Peer Grid OR Voice Center */}
+      {isAnyScreenShare ? (
+        <View style={styles.screenShareSplitRoot}>
+          {/* Presenter Header Banner */}
+          <View style={styles.presenterBar}>
+            <View style={styles.presenterBadge}>
+              <AppSymbol name="rectangle.on.rectangle" size={13} color="#FFFFFF" />
+              <AppText variant="micro" color="#FFFFFF" numberOfLines={1}>
+                {call.isScreenSharing
+                  ? 'You are presenting your screen'
+                  : `${call.remoteScreenShareName || call.targetName} is presenting`}
+              </AppText>
+            </View>
+            {call.isScreenSharing ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Stop screen sharing"
+                onPress={() => void handleToggleScreenShare()}
+                style={styles.stopSharePill}
+              >
+                <AppSymbol name="stop.fill" size={13} color="#FFFFFF" />
+                <AppText variant="micro" color="#FFFFFF">
+                  Stop
+                </AppText>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {/* TOP ~50% SCREEN SHARE CANVAS */}
+          <View
+            testID="mobile-screen-share-canvas"
+            style={[
+              styles.screenShareCanvas,
+              { height: Math.max(220, Math.round((height - 235) * 0.54)) },
+            ]}
+          >
+            <StreamVideoSurface
+              stream={call.isScreenSharing ? screenStream : remoteStream}
+              mirror={false}
+              muted
+              objectFit="contain"
+              zOrder={0}
+              fallbackName={call.isScreenSharing ? user?.fullName || 'You' : call.remoteScreenShareName || call.targetName}
+              fallbackAvatar={call.isScreenSharing ? user?.avatarUrl || null : call.targetAvatar}
+              avatarSize={72}
+              onVideoElement={(el) => {
+                stageVideoRef.current = el;
+              }}
+            />
+            <View style={styles.liveShareTag}>
+              <View style={styles.liveShareDot} />
+              <AppText variant="micro" color="#FFFFFF">
+                Live Screen
+              </AppText>
+            </View>
+          </View>
+
+          {/* BOTTOM PARTICIPANTS GRID DIRECTLY BELOW SHARED SCREEN */}
+          <ScrollView
+            style={styles.belowShareScroll}
+            contentContainerStyle={styles.belowShareGrid}
+            showsVerticalScrollIndicator={false}
+          >
+            {screenShareParticipants.map((p) => {
+              const pCols = screenShareParticipants.length >= 2 ? 2 : 1;
+              const pTileW = Math.floor((width - 24 - 10 * (pCols - 1)) / pCols);
+              return (
+                <View
+                  key={p.userId}
+                  style={[
+                    styles.belowShareTile,
+                    { width: pTileW, height: Math.max(116, Math.round((height - 245) * 0.34)) },
+                  ]}
+                >
+                  <StreamVideoSurface
+                    stream={p.stream}
+                    mirror={p.mirror}
+                    muted
+                    zOrder={1}
+                    fallbackName={p.name}
+                    fallbackAvatar={p.avatarUrl}
+                    avatarSize={46}
+                  />
+                  <View style={styles.tileLabelBar}>
+                    <AppText variant="micro" color="#FFFFFF" numberOfLines={1} style={styles.flex}>
+                      {p.name}
+                    </AppText>
+                    {p.isMuted ? <AppSymbol name="mic.slash" size={11} color="#FCA5A5" /> : null}
+                  </View>
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : showGridLayout ? (
         <View style={styles.gridStageWrap}>
           <ScrollView
             contentContainerStyle={styles.responsiveGrid}
@@ -786,6 +1099,11 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
         </View>
       ) : null}
 
+      {/* Ephemeral In-Call Team Chat Drawer */}
+      {inCallChatOpen ? (
+        <InCallTeamChatDrawer onClose={() => setInCallChatOpen(false)} />
+      ) : null}
+
       {/* Bottom Controls Dock */}
       <View style={styles.bottomDock}>
         <ControlBtn
@@ -817,14 +1135,28 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
         )}
         <ControlBtn
           icon="rectangle.on.rectangle"
-          label={call.isScreenSharing ? 'Stop Share' : 'Share'}
+          label={call.isScreenSharing ? 'Stop' : 'Share'}
           active={call.isScreenSharing}
           onPress={() => void handleToggleScreenShare()}
         />
         <ControlBtn
+          icon="bubble.left.and.bubble.right"
+          label="Chat"
+          active={inCallChatOpen}
+          badgeCount={inCallChatUnread}
+          onPress={() => {
+            setInviteOpen(false);
+            setInCallChatOpen(!inCallChatOpen);
+          }}
+        />
+        <ControlBtn
           icon="person.badge.plus"
           label="Invite"
-          onPress={() => setInviteOpen((v) => !v)}
+          active={inviteOpen}
+          onPress={() => {
+            setInCallChatOpen(false);
+            setInviteOpen((v) => !v);
+          }}
         />
         <ControlBtn
           icon="phone.down.fill"
@@ -841,6 +1173,9 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
 
 export function ActiveGroupMeetingView({ meeting }: { meeting: GroupMeetingState }) {
   const user = useAppStore((s) => s.user);
+  const inCallChatOpen = useChatStore((s) => s.inCallChatOpen);
+  const inCallChatUnread = useChatStore((s) => s.inCallChatUnread);
+  const setInCallChatOpen = useChatStore((s) => s.setInCallChatOpen);
   const { width, height } = useWindowDimensions();
   const [, setTick] = useState(0);
   const firstVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -940,6 +1275,10 @@ export function ActiveGroupMeetingView({ meeting }: { meeting: GroupMeetingState
         </ScrollView>
       </View>
 
+      {inCallChatOpen ? (
+        <InCallTeamChatDrawer onClose={() => setInCallChatOpen(false)} />
+      ) : null}
+
       <View style={styles.bottomDock}>
         <ControlBtn
           icon={meeting.isMuted ? 'mic.slash' : 'mic.fill'}
@@ -958,6 +1297,19 @@ export function ActiveGroupMeetingView({ meeting }: { meeting: GroupMeetingState
           label="Speaker"
           active={meeting.isSpeakerOn}
           onPress={() => webrtcEngine.toggleSpeaker()}
+        />
+        <ControlBtn
+          icon="rectangle.on.rectangle"
+          label={meeting.isScreenSharing ? 'Stop' : 'Share'}
+          active={meeting.isScreenSharing}
+          onPress={() => void webrtcEngine.toggleScreenShare()}
+        />
+        <ControlBtn
+          icon="bubble.left.and.bubble.right"
+          label="Chat"
+          active={inCallChatOpen}
+          badgeCount={inCallChatUnread}
+          onPress={() => setInCallChatOpen(!inCallChatOpen)}
         />
         <ControlBtn
           icon="phone.down.fill"
@@ -1053,7 +1405,88 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
   topCenter: { alignItems: 'center', flex: 1, paddingHorizontal: 10 },
+  topRightRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  topIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   qualityDot: { width: 10, height: 10, borderRadius: 5 },
+  screenShareSplitRoot: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 10,
+    gap: 10,
+  },
+  presenterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  presenterBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(13, 110, 253, 0.85)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+    flexShrink: 1,
+  },
+  stopSharePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#E11D48',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+  },
+  screenShareCanvas: {
+    width: '100%',
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+    backgroundColor: '#000000',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    position: 'relative',
+  },
+  liveShareTag: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
+  },
+  liveShareDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#22C55E' },
+  belowShareScroll: { flex: 1 },
+  belowShareGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    justifyContent: 'center',
+    paddingBottom: 6,
+  },
+  belowShareTile: {
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+    backgroundColor: '#1F222B',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    position: 'relative',
+  },
   fallbackBanner: {
     position: 'absolute',
     left: 16,
@@ -1145,16 +1578,87 @@ const styles = StyleSheet.create({
   },
   bottomDock: {
     flexDirection: 'row',
-    justifyContent: 'space-evenly',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     zIndex: 5,
   },
-  ctrlItem: { alignItems: 'center', gap: 6 },
+  ctrlItem: { alignItems: 'center', gap: 4, minWidth: 44 },
   ctrlCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  ctrlBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: '#E11D48',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roomChatOverlay: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 108,
+    zIndex: 28,
+  },
+  roomChatSheet: {
+    backgroundColor: '#1A1D26',
+    borderRadius: Radius.xl,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    padding: 14,
+    maxHeight: 360,
+    gap: 10,
+  },
+  roomChatList: { maxHeight: 220, minHeight: 110 },
+  roomChatListContent: { gap: 8, paddingVertical: 4 },
+  roomChatEmpty: { alignItems: 'center', justifyContent: 'center', paddingVertical: 28, gap: 8 },
+  roomChatEmptyText: { textAlign: 'center', paddingHorizontal: 16 },
+  roomMsgRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  roomMsgRowMine: { justifyContent: 'flex-end' },
+  roomMsgBubble: {
+    maxWidth: '80%',
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    gap: 2,
+  },
+  roomMsgBubbleMine: { backgroundColor: '#0D6EFD' },
+  roomMsgBubbleOther: { backgroundColor: 'rgba(255,255,255,0.12)' },
+  roomMsgTime: { alignSelf: 'flex-end', marginTop: 2 },
+  roomComposerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: Radius.full,
+    paddingLeft: 14,
+    paddingRight: 6,
+    paddingVertical: 4,
+  },
+  roomInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 14,
+    paddingVertical: 6,
+  },
+  roomSendBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#0D6EFD',
     alignItems: 'center',
     justifyContent: 'center',
   },

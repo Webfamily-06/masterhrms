@@ -4,6 +4,8 @@ import type {
   CallSessionState,
   ChatUserPreferences,
   GroupMeetingState,
+  InAppNotificationBanner,
+  InCallChatMessage,
   IncomingCallPayload,
 } from '@/types/chat';
 
@@ -53,6 +55,10 @@ interface ChatStoreState {
   busyNotice: BusyNoticeState | null;
   callWaitingNotice: CallWaitingNoticeState | null;
   postCallSummary: PostCallSummaryState | null;
+  inCallMessages: InCallChatMessage[];
+  inCallChatUnread: number;
+  inCallChatOpen: boolean;
+  inAppNotification: InAppNotificationBanner | null;
 
   setConnectionStatus: (status: ChatStoreState['connectionStatus']) => void;
   setActiveThreadId: (threadId: string | null) => void;
@@ -75,6 +81,10 @@ interface ChatStoreState {
   setBusyNotice: (notice: BusyNoticeState | null) => void;
   setCallWaitingNotice: (notice: CallWaitingNoticeState | null) => void;
   setPostCallSummary: (summary: PostCallSummaryState | null) => void;
+  appendInCallMessage: (msg: InCallChatMessage) => void;
+  clearInCallMessages: () => void;
+  setInCallChatOpen: (open: boolean) => void;
+  setInAppNotification: (banner: InAppNotificationBanner | null) => void;
   resetChatState: () => void;
 }
 
@@ -100,6 +110,10 @@ export const useChatStore = create<ChatStoreState>((set) => ({
   busyNotice: null,
   callWaitingNotice: null,
   postCallSummary: null,
+  inCallMessages: [],
+  inCallChatUnread: 0,
+  inCallChatOpen: false,
+  inAppNotification: null,
 
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
   setActiveThreadId: (activeThreadId) => set({ activeThreadId }),
@@ -154,12 +168,33 @@ export const useChatStore = create<ChatStoreState>((set) => ({
   setBlockedUserIds: (blockedUserIds) => set({ blockedUserIds }),
 
   setIncomingCall: (incomingCall) => set({ incomingCall }),
-  setActiveCall: (activeCall) => set({ activeCall, callMinimized: activeCall ? false : false }),
+  setActiveCall: (activeCall) =>
+    set((s) => {
+      const sameCall = Boolean(activeCall && s.activeCall && activeCall.callId === s.activeCall.callId);
+      return {
+        activeCall,
+        callMinimized: false,
+        inCallMessages: sameCall ? s.inCallMessages : [],
+        inCallChatUnread: sameCall ? s.inCallChatUnread : 0,
+        inCallChatOpen: sameCall ? s.inCallChatOpen : false,
+      };
+    }),
   patchActiveCall: (patch) =>
     set((s) => (s.activeCall ? { activeCall: { ...s.activeCall, ...patch } } : s)),
 
   setActiveGroupMeeting: (activeGroupMeeting) =>
-    set({ activeGroupMeeting, callMinimized: activeGroupMeeting ? false : false }),
+    set((s) => {
+      const sameMeet = Boolean(
+        activeGroupMeeting && s.activeGroupMeeting && activeGroupMeeting.callId === s.activeGroupMeeting.callId
+      );
+      return {
+        activeGroupMeeting,
+        callMinimized: false,
+        inCallMessages: sameMeet ? s.inCallMessages : [],
+        inCallChatUnread: sameMeet ? s.inCallChatUnread : 0,
+        inCallChatOpen: sameMeet ? s.inCallChatOpen : false,
+      };
+    }),
   patchActiveGroupMeeting: (patch) =>
     set((s) => (s.activeGroupMeeting ? { activeGroupMeeting: { ...s.activeGroupMeeting, ...patch } } : s)),
 
@@ -189,6 +224,25 @@ export const useChatStore = create<ChatStoreState>((set) => ({
   setCallWaitingNotice: (callWaitingNotice) => set({ callWaitingNotice }),
   setPostCallSummary: (postCallSummary) => set({ postCallSummary }),
 
+  appendInCallMessage: (msg) =>
+    set((s) => {
+      if (s.inCallMessages.some((m) => m.id === msg.id)) return s;
+      return {
+        inCallMessages: [...s.inCallMessages, msg],
+        inCallChatUnread: !msg.mine && !s.inCallChatOpen ? s.inCallChatUnread + 1 : s.inCallChatUnread,
+      };
+    }),
+
+  clearInCallMessages: () => set({ inCallMessages: [], inCallChatUnread: 0, inCallChatOpen: false }),
+
+  setInCallChatOpen: (open) =>
+    set((s) => ({
+      inCallChatOpen: open,
+      inCallChatUnread: open ? 0 : s.inCallChatUnread,
+    })),
+
+  setInAppNotification: (inAppNotification) => set({ inAppNotification }),
+
   resetChatState: () =>
     set({
       connectionStatus: 'disconnected',
@@ -205,5 +259,9 @@ export const useChatStore = create<ChatStoreState>((set) => ({
       busyNotice: null,
       callWaitingNotice: null,
       postCallSummary: null,
+      inCallMessages: [],
+      inCallChatUnread: 0,
+      inCallChatOpen: false,
+      inAppNotification: null,
     }),
 }));

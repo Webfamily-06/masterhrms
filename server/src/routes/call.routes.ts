@@ -1749,8 +1749,118 @@ callRouter.post("/:callId/accept-invitation", requireAuth, async (req: AuthReque
 });
 
 /**
+ * POST /api/calls/:callId/chat
+ * Ephemeral in-call Room Chat scoped strictly to the active call session.
+ * Messages are relayed in real time (Socket.IO + Pusher `call:chat`) to active call participants
+ * and are NOT persisted into the permanent DM/group chat history, so each new call starts fresh.
+ */
+callRouter.post("/:callId/chat", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { callId } = req.params;
+    const userId = req.user!.userId || (req.user as any).id;
+    const tenantId = req.user!.tenantId!;
+    const rawContent = typeof req.body?.content === "string" ? req.body.content.trim() : "";
+
+    if (!rawContent) {
+      return res.status(400).json({ success: false, error: "Message content is required" });
+    }
+    const content = rawContent.slice(0, 2000);
+    const db = rawPrisma || prisma;
+    const recipientIds = new Set<string>([userId]);
+    let authorized = false;
+
+    const liveSession = activeCalls.get(callId);
+    if (liveSession && liveSession.tenantId === tenantId) {
+      const pids = getActiveCallParticipantIds(liveSession);
+      if (pids.includes(userId)) {
+        authorized = true;
+        pids.forEach((id) => recipientIds.add(id));
+      }
+    }
+
+    if (!authorized) {
+      const grp = activeGroupCalls.get(callId);
+      if (grp && grp.tenantId === tenantId && (grp.participants.has(userId) || grp.invitedUserIds.has(userId))) {
+        authorized = true;
+        grp.participants.forEach((_, pid) => recipientIds.add(pid));
+        grp.invitedUserIds.forEach((pid) => recipientIds.add(pid));
+      }
+    }
+
+    if (!authorized) {
+      const dbCall = await db.call.findFirst({
+        where: {
+          tenantId,
+          OR: [{ id: callId }, { roomKey: callId }, { roomKey: `group_meeting:${callId}` }],
+        },
+        include: { participants: true },
+      });
+      if (dbCall && dbCall.participants.some((p: any) => p.userId === userId)) {
+        authorized = true;
+        for (const p of dbCall.participants) {
+          if (["JOINED", "RINGING", "INVITED", "RECONNECTING"].includes(p.state)) {
+            recipientIds.add(p.userId);
+          }
+        }
+      }
+    }
+
+    if (!authorized) {
+      const hist = await db.callHistoryRecord.findFirst({ where: { tenantId, callSessionId: callId } }).catch(() => null);
+      if (hist && (hist.callerId === userId || hist.receiverId === userId)) {
+        authorized = true;
+        if (hist.callerId) recipientIds.add(hist.callerId);
+        if (hist.receiverId) recipientIds.add(hist.receiverId);
+      }
+    }
+
+    if (!authorized) {
+      return res.status(403).json({ success: false, error: "Not a participant in this call" });
+    }
+
+    const actorUser = await db.user
+      .findUnique({ where: { id: userId }, include: { profile: true } })
+      .catch(() => null);
+    const senderName =
+      actorUser?.profile?.fullName ||
+      (req.user as any)?.profile?.fullName ||
+      (req.user as any)?.name ||
+      actorUser?.email ||
+      "Colleague";
+    const senderAvatar = actorUser?.profile?.avatarUrl ?? null;
+
+    const messagePayload = {
+      id:
+        typeof req.body?.clientTempId === "string" && req.body.clientTempId.trim()
+          ? req.body.clientTempId.trim()
+          : `callmsg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      callId,
+      senderId: userId,
+      senderName,
+      senderAvatar,
+      content,
+      createdAt: new Date().toISOString(),
+    };
+
+    const io = getIO();
+    for (const pid of recipientIds) {
+      io?.to(`user:${pid}`).emit("call:chat", messagePayload);
+      void PusherService.triggerUserEvent(tenantId, pid, "call:chat", messagePayload).catch(() => {});
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: messagePayload,
+    });
+  } catch (error: any) {
+    console.error("[CallRoutes] Ephemeral call chat error:", error);
+    return res.status(500).json({ success: false, error: error.message || "Failed to send call message" });
+  }
+});
+
+/**
  * GET /api/calls/ice-servers
- * Returns free public STUN ICE servers (no TURN relay, no third-party provider)
+ * Returns STUN + configured TURN ICE servers (env vars or Platform Calling Settings)
  * Scoped to the authenticated user for WebRTC P2P & Mesh calls.
  */
 callRouter.get(
@@ -1759,7 +1869,7 @@ callRouter.get(
   async (req: AuthRequest, res: Response) => {
     try {
       const userId = req.user!.userId || (req.user as any).id || "anonymous";
-      const iceServers = WebRtcIceService.getIceServers(userId);
+      const iceServers = await WebRtcIceService.getIceServersAsync(userId);
 
       return res.json({
         success: true,

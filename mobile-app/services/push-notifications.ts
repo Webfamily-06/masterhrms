@@ -1,10 +1,82 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
 import type { Notification, NotificationResponse } from 'expo-notifications';
 import { apiRequest } from './api';
 import { ensureAndroidNotificationChannels, isExpoGo } from './permissions';
 import { deleteSecureItem, getSecureItem, setSecureItem, STORAGE_KEYS } from './storage';
+
+interface MasterHrmsCallNativeModule {
+  showIncomingCallNotification?: (
+    callId: string,
+    callerName: string,
+    callType: string,
+    threadId: string
+  ) => Promise<boolean> | void;
+  dismissIncomingCallNotification?: (callId: string) => void;
+  startCallForegroundService?: (callId: string, peerName: string, callType: string) => void;
+  stopCallForegroundService?: () => void;
+  enterPipMode?: () => Promise<boolean>;
+  consumePendingCallIntent?: () => Promise<{
+    callId?: string;
+    action?: string;
+    callerName?: string;
+    callType?: string;
+    threadId?: string;
+  } | null>;
+}
+
+function getNativeCallBridge(): MasterHrmsCallNativeModule | null {
+  if (Platform.OS !== 'android' || isExpoGo()) return null;
+  const mod = NativeModules?.MasterHrmsCallNative as MasterHrmsCallNativeModule | undefined;
+  return mod || null;
+}
+
+export function startNativeCallForegroundService(callId: string, peerName: string, callType: 'audio' | 'video'): void {
+  try {
+    getNativeCallBridge()?.startCallForegroundService?.(callId, peerName, callType);
+  } catch {
+    // ignore if native module unavailable
+  }
+}
+
+export function stopNativeCallForegroundService(): void {
+  try {
+    getNativeCallBridge()?.stopCallForegroundService?.();
+  } catch {
+    // ignore
+  }
+}
+
+export async function enterAndroidCallPipMode(): Promise<boolean> {
+  try {
+    const bridge = getNativeCallBridge();
+    if (bridge?.enterPipMode) {
+      return Boolean(await bridge.enterPipMode());
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export async function consumePendingAndroidCallIntent(): Promise<{
+  callId?: string;
+  action?: string;
+  callerName?: string;
+  callType?: string;
+  threadId?: string;
+} | null> {
+  try {
+    const bridge = getNativeCallBridge();
+    if (bridge?.consumePendingCallIntent) {
+      return (await bridge.consumePendingCallIntent()) || null;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
 
 const PUSH_DEVICE_ID_KEY = 'mhrms_push_device_id';
 const REGISTERED_PUSH_TOKEN_KEY = 'mhrms_registered_push_token';
@@ -123,16 +195,16 @@ export async function registerDevicePushToken(
 
     const projectId = getEasProjectId();
 
-    try {
-      const expoToken = await Notifications.getExpoPushTokenAsync(
-        projectId ? { projectId } : undefined
-      );
-      if (expoToken?.data && typeof expoToken.data === 'string') {
-        token = expoToken.data;
-        tokenType = 'expo';
+    if (projectId) {
+      try {
+        const expoToken = await Notifications.getExpoPushTokenAsync({ projectId });
+        if (expoToken?.data && typeof expoToken.data === 'string') {
+          token = expoToken.data;
+          tokenType = 'expo';
+        }
+      } catch {
+        // Fallback to native FCM/APNs token below
       }
-    } catch {
-      // Fallback to native device token below (e.g. local dev builds without EAS projectId)
     }
 
     if (!token) {
@@ -144,6 +216,18 @@ export async function registerDevicePushToken(
         }
       } catch {
         // Simulators or unconfigured builds may not yield a device push token
+      }
+    }
+
+    if (!token && !projectId) {
+      try {
+        const expoToken = await Notifications.getExpoPushTokenAsync();
+        if (expoToken?.data && typeof expoToken.data === 'string') {
+          token = expoToken.data;
+          tokenType = 'expo';
+        }
+      } catch {
+        // ignore
       }
     }
 
@@ -397,6 +481,22 @@ export async function presentIncomingCallLocalNotification(payload: {
     }
     if (!isPermissionGranted(perms)) return;
 
+    // On native Android APK, use our native Full-Screen Intent + CallStyle notification helper
+    // so incoming calls wake the screen and appear over other apps!
+    const nativeBridge = getNativeCallBridge();
+    if (nativeBridge?.showIncomingCallNotification) {
+      const displayCaller = payload.isGroupCall
+        ? `${payload.groupName || 'Group Meeting'} (${payload.callerName})`
+        : payload.callerName;
+      await nativeBridge.showIncomingCallNotification(
+        payload.callId,
+        displayCaller,
+        payload.callType,
+        payload.threadId || ''
+      );
+      return;
+    }
+
     const label = payload.callType === 'video' ? 'Video Call' : 'Voice Call';
     const title = payload.isGroupCall
       ? `${payload.groupName || 'Group Meeting'} · Incoming ${label}`
@@ -434,6 +534,11 @@ export async function presentIncomingCallLocalNotification(payload: {
 export async function dismissIncomingCallLocalNotification(callId?: string): Promise<void> {
   if (Platform.OS === 'web' || isExpoGo()) return;
   try {
+    getNativeCallBridge()?.dismissIncomingCallNotification?.(callId || '');
+  } catch {
+    // ignore
+  }
+  try {
     const Notifications = await import('expo-notifications');
     const directId = callId ? `incoming_call_${callId}` : undefined;
     if (directId) {
@@ -442,6 +547,42 @@ export async function dismissIncomingCallLocalNotification(callId?: string): Pro
     await dismissCallNotifications(Notifications, callId, directId);
   } catch {
     // ignore
+  }
+}
+
+export async function presentChatMessageLocalNotification(payload: {
+  threadId: string;
+  senderName: string;
+  body: string;
+  messageId?: string;
+}): Promise<void> {
+  if (Platform.OS === 'web' || isExpoGo()) return;
+  try {
+    const Notifications = await import('expo-notifications');
+    if (Platform.OS === 'android') {
+      await ensureAndroidNotificationChannels();
+    }
+    const perms = await Notifications.getPermissionsAsync();
+    if (!isPermissionGranted(perms)) return;
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: `chat_msg_${payload.messageId || Date.now()}`,
+      content: {
+        title: payload.senderName || 'New Message',
+        body: payload.body || 'Sent you a message',
+        sound: 'default',
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        data: {
+          type: 'CHAT_MESSAGE',
+          module: 'CHAT',
+          threadId: payload.threadId,
+          actionUrl: `/chat/${encodeURIComponent(payload.threadId)}`,
+        },
+      },
+      trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
+    });
+  } catch {
+    // ignore local notification failure
   }
 }
 

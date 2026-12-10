@@ -5,6 +5,8 @@ import { isExpoGo, requestPermission } from '@/services/permissions';
 import {
   dismissIncomingCallLocalNotification,
   dismissOngoingCallNotification,
+  startNativeCallForegroundService,
+  stopNativeCallForegroundService,
 } from '@/services/push-notifications';
 import { useAppStore } from '@/store/app-store';
 import { useChatStore } from '@/store/chat-store';
@@ -33,7 +35,7 @@ export interface WebRtcMediaStreamLike {
 }
 
 interface NativeWebRtcBindings {
-  RTCPeerConnection: new (cfg: { iceServers: IceServerConfig[] }) => RTCPeerConnectionLike;
+  RTCPeerConnection: new (cfg: { iceServers: IceServerConfig[]; iceCandidatePoolSize?: number }) => RTCPeerConnectionLike;
   RTCSessionDescription: new (init: Record<string, unknown>) => unknown;
   RTCIceCandidate: new (init: Record<string, unknown>) => unknown;
   MediaStream?: new (tracks?: unknown[]) => WebRtcMediaStreamLike;
@@ -168,16 +170,22 @@ type StreamListener = () => void;
 
 class WebRtcCallingEngine {
   private localStream: WebRtcMediaStreamLike | null = null;
+  private previewStream: WebRtcMediaStreamLike | null = null;
   private screenStream: WebRtcMediaStreamLike | null = null;
   private remoteStreams = new Map<string, WebRtcMediaStreamLike>();
   private remoteTracks = new Map<string, WebRtcMediaTrackLike[]>();
   private peers = new Map<string, RTCPeerConnectionLike>();
   private pendingCandidates = new Map<string, Array<Record<string, unknown>>>();
   private offeredPeers = new Set<string>();
+  private answeredPeers = new Set<string>();
   private lastRemoteSdp = new Map<string, string>();
+  private streamRevision = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setInterval> | null = null;
+  private ringingPollTimer: ReturnType<typeof setInterval> | null = null;
+  private offerRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private calleeReadyRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private streamListeners = new Set<StreamListener>();
   private signalingBound = false;
 
@@ -265,6 +273,7 @@ class WebRtcCallingEngine {
   }
 
   private notifyStreams() {
+    this.streamRevision += 1;
     this.streamListeners.forEach((cb) => {
       try {
         cb();
@@ -272,6 +281,75 @@ class WebRtcCallingEngine {
         // ignore
       }
     });
+  }
+
+  public getStreamRevision(): number {
+    return this.streamRevision;
+  }
+
+  public getPreviewStream(): WebRtcMediaStreamLike | null {
+    return this.previewStream;
+  }
+
+  public async acquirePreviewMedia(callType: CallType, isFrontCamera = true): Promise<WebRtcMediaStreamLike | null> {
+    await requestPermission('microphone');
+    if (callType === 'video') {
+      await requestPermission('camera');
+    }
+    const bindings = getWebRtcBindings();
+    if (!bindings) return null;
+
+    if (this.previewStream) {
+      const hasLiveVideo = this.previewStream.getVideoTracks().some((t) => t.readyState !== 'ended');
+      const hasLiveAudio = this.previewStream.getAudioTracks().some((t) => t.readyState !== 'ended');
+      if (hasLiveAudio && (callType === 'audio' || hasLiveVideo)) {
+        return this.previewStream;
+      }
+      this.releasePreviewMedia();
+    }
+
+    try {
+      const stream = await bindings.mediaDevices.getUserMedia({
+        audio: true,
+        video: callType === 'video' ? { facingMode: isFrontCamera ? 'user' : 'environment' } : false,
+      });
+      this.previewStream = stream;
+      this.notifyStreams();
+      return stream;
+    } catch {
+      if (callType === 'video') {
+        try {
+          const audioOnly = await bindings.mediaDevices.getUserMedia({ audio: true, video: false });
+          this.previewStream = audioOnly;
+          this.notifyStreams();
+          return audioOnly;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+  }
+
+  public flipPreviewCamera(): void {
+    this.previewStream?.getVideoTracks().forEach((t) => {
+      t._switchCamera?.();
+    });
+  }
+
+  public releasePreviewMedia(): void {
+    if (!this.previewStream) return;
+    if (this.previewStream !== this.localStream) {
+      this.previewStream.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
+    }
+    this.previewStream = null;
+    this.notifyStreams();
   }
 
   public getLocalStream() {
@@ -293,6 +371,10 @@ class WebRtcCallingEngine {
     const handleDirectAccepted = async (data: Record<string, unknown>) => {
       const call = useChatStore.getState().activeCall;
       if (!call || (data.callId && data.callId !== call.callId)) return;
+      if (this.ringingPollTimer) {
+        clearInterval(this.ringingPollTimer);
+        this.ringingPollTimer = null;
+      }
       useChatStore.getState().patchActiveCall({
         status: 'connecting',
         startedAt: call.startedAt || Date.now(),
@@ -303,12 +385,41 @@ class WebRtcCallingEngine {
         if (!this.offeredPeers.has(key)) {
           this.offeredPeers.add(key);
           await this.createOfferForPeer(call.callId, call.targetUserId, false);
+          // Retry once after 3.2s if callee hadn't finished wiring its RTCPeerConnection yet
+          if (this.offerRetryTimer) clearTimeout(this.offerRetryTimer);
+          this.offerRetryTimer = setTimeout(() => {
+            const latest = useChatStore.getState().activeCall;
+            if (latest && latest.callId === call.callId && !this.answeredPeers.has(call.targetUserId)) {
+              void this.createOfferForPeer(call.callId, call.targetUserId, false);
+            }
+          }, 3200);
         }
       }
     };
 
     chatRealtime.on('call:accepted', (d) => void handleDirectAccepted(d));
     chatRealtime.on('call.accepted', (d) => void handleDirectAccepted(d));
+
+    chatRealtime.on('call:chat', (data) => {
+      const store = useChatStore.getState();
+      const activeId = store.activeCall?.callId || store.activeGroupMeeting?.callId || '';
+      const msgCallId = String(data.callId || '');
+      if (!activeId || !msgCallId || msgCallId !== activeId) return;
+      const content = typeof data.content === 'string' ? data.content.trim() : '';
+      if (!content) return;
+      const myId = useAppStore.getState().user?.id || '';
+      const senderId = String(data.senderId || '');
+      store.appendInCallMessage({
+        id: String(data.id || `callmsg_${Date.now()}`),
+        callId: msgCallId,
+        senderId,
+        senderName: String(data.senderName || 'Colleague'),
+        senderAvatar: extractAvatarUrl(data),
+        content,
+        createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
+        mine: Boolean(myId && senderId === myId),
+      });
+    });
 
     chatRealtime.on('call:signal', (data) => {
       const callId = String(data.callId || '');
@@ -336,6 +447,7 @@ class WebRtcCallingEngine {
             ? String(data.fromUserName || call.targetName || 'Colleague')
             : null,
         });
+        this.notifyStreams();
       }
     });
 
@@ -568,7 +680,7 @@ class WebRtcCallingEngine {
     if (!bindings) return null;
 
     const iceServers = await chatApi.getIceServers();
-    const pc = new bindings.RTCPeerConnection({ iceServers });
+    const pc = new bindings.RTCPeerConnection({ iceServers, iceCandidatePoolSize: 10 });
 
     this.attachLocalTracksToPeer(pc);
 
@@ -586,14 +698,22 @@ class WebRtcCallingEngine {
       const next = [...current];
       const pushTrack = (track?: WebRtcMediaTrackLike) => {
         if (!track) return;
+        // Ensure incoming remote audio & video tracks are enabled for native playback/rendering
+        try {
+          track.enabled = true;
+        } catch {
+          // ignore read-only track property
+        }
         const idx = next.findIndex((t) =>
           (t.id && track.id && t.id === track.id) || t === track
         );
         if (idx >= 0) {
           next[idx] = track;
         } else {
-          // Replace older ended track of same kind so renegotiated screen/camera tracks take over cleanly
-          const sameKindIdx = next.findIndex((t) => t.kind === track.kind && t.readyState === 'ended');
+          // Replace older track of same kind if ended or if a new video/screen track arrived
+          const sameKindIdx = next.findIndex(
+            (t) => t.kind === track.kind && (t.readyState === 'ended' || (track.kind === 'video' && t.id !== track.id))
+          );
           if (sameKindIdx >= 0) next[sameKindIdx] = track;
           else next.push(track);
         }
@@ -606,8 +726,13 @@ class WebRtcCallingEngine {
 
       this.remoteTracks.set(peerUserId, next);
 
+      // CRITICAL for react-native-webrtc Android:
+      // Prefer the native incomingStream directly when it already has a valid toURL() and live video/audio tracks,
+      // because wrapping tracks in a brand-new JS MediaStream can detach the native SurfaceViewRenderer video sink!
       let resolvedStream: WebRtcMediaStreamLike | undefined;
-      if (bindings.MediaStream && next.length > 0) {
+      if (Platform.OS !== 'web' && incomingStream && typeof incomingStream.toURL === 'function' && incomingStream.toURL()) {
+        resolvedStream = incomingStream;
+      } else if (bindings.MediaStream && next.length > 0) {
         try {
           resolvedStream = new bindings.MediaStream(next);
         } catch {
@@ -621,9 +746,12 @@ class WebRtcCallingEngine {
         this.remoteStreams.set(peerUserId, resolvedStream);
         this.notifyStreams();
         if (!isGroup && useChatStore.getState().activeCall) {
+          const active = useChatStore.getState().activeCall!;
+          getInCallManager()?.setForceSpeakerphoneOn(active.isSpeakerOn);
+          getInCallManager()?.setMicrophoneMute(active.isMuted);
           useChatStore.getState().patchActiveCall({
             status: 'connected',
-            startedAt: useChatStore.getState().activeCall?.startedAt || Date.now(),
+            startedAt: active.startedAt || Date.now(),
           });
         }
       }
@@ -635,10 +763,20 @@ class WebRtcCallingEngine {
     const markConnectedIfReady = () => {
       const state = pc.connectionState || pc.iceConnectionState;
       if (!isGroup && (state === 'connected' || state === 'completed')) {
-        useChatStore.getState().patchActiveCall({
-          status: 'connected',
-          startedAt: useChatStore.getState().activeCall?.startedAt || Date.now(),
-        });
+        const active = useChatStore.getState().activeCall;
+        if (active) {
+          getInCallManager()?.setForceSpeakerphoneOn(active.isSpeakerOn);
+          getInCallManager()?.setMicrophoneMute(active.isMuted);
+          useChatStore.getState().patchActiveCall({
+            status: 'connected',
+            startedAt: active.startedAt || Date.now(),
+          });
+        }
+      } else if (state === 'failed') {
+        const active = useChatStore.getState().activeCall;
+        if (active && active.callId === callId && active.direction === 'outgoing') {
+          void this.createOfferForPeer(callId, peerUserId, isGroup, true);
+        }
       }
     };
     pc.onconnectionstatechange = markConnectedIfReady;
@@ -648,7 +786,24 @@ class WebRtcCallingEngine {
     return pc;
   }
 
-  private async createOfferForPeer(callId: string, peerUserId: string, isGroup: boolean) {
+  private normalizeRemoteSdp(signal: Record<string, unknown>): { type: string; sdp: string } | null {
+    const rawType = typeof signal.type === 'string' ? signal.type : '';
+    if (typeof signal.sdp === 'string' && signal.sdp.length > 0) {
+      return { type: rawType || 'offer', sdp: signal.sdp };
+    }
+    if (signal.sdp && typeof signal.sdp === 'object') {
+      const nested = signal.sdp as Record<string, unknown>;
+      if (typeof nested.sdp === 'string' && nested.sdp.length > 0) {
+        return {
+          type: typeof nested.type === 'string' ? nested.type : rawType || 'offer',
+          sdp: nested.sdp,
+        };
+      }
+    }
+    return null;
+  }
+
+  private async createOfferForPeer(callId: string, peerUserId: string, isGroup: boolean, iceRestart = false) {
     const activeCall = useChatStore.getState().activeCall;
     const activeMeeting = useChatStore.getState().activeGroupMeeting;
     const callType: CallType = activeCall?.callType || activeMeeting?.callType || 'audio';
@@ -659,7 +814,11 @@ class WebRtcCallingEngine {
     const pc = await this.getOrCreatePeer(callId, peerUserId, isGroup);
     if (!pc) return;
     try {
-      const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+      const offer = await pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: true,
+        ...(iceRestart ? { iceRestart: true } : {}),
+      });
       await pc.setLocalDescription(offer);
       const serialized = this.serializeSessionDesc(offer);
       this.sendSignalToPeer(callId, peerUserId, serialized, isGroup);
@@ -680,6 +839,23 @@ class WebRtcCallingEngine {
     const activeCall = useChatStore.getState().activeCall;
     const activeMeeting = useChatStore.getState().activeGroupMeeting;
     const callType: CallType = activeCall?.callType || activeMeeting?.callType || 'audio';
+
+    // Handle explicit callee-ready ping from remote peer so caller immediately sends/re-sends SDP offer
+    if (signal.type === 'callee-ready') {
+      if (activeCall && activeCall.callId === callId && activeCall.direction === 'outgoing' && !this.answeredPeers.has(peerUserId)) {
+        if (this.ringingPollTimer) {
+          clearInterval(this.ringingPollTimer);
+          this.ringingPollTimer = null;
+        }
+        useChatStore.getState().patchActiveCall({
+          status: 'connecting',
+          startedAt: activeCall.startedAt || Date.now(),
+        });
+        await this.createOfferForPeer(callId, peerUserId, isGroup);
+      }
+      return;
+    }
+
     if (signal.type === 'offer' && !this.localStream) {
       await this.acquireMedia(callType);
     }
@@ -687,9 +863,32 @@ class WebRtcCallingEngine {
     const pc = await this.getOrCreatePeer(callId, peerUserId, isGroup);
     if (!pc) return;
 
+    const addSingleCandidate = async (cand: Record<string, unknown>) => {
+      if (!cand) return;
+      if (!pc.remoteDescription) {
+        const list = this.pendingCandidates.get(peerUserId) || [];
+        list.push(cand);
+        this.pendingCandidates.set(peerUserId, list);
+        return;
+      }
+      try {
+        await pc.addIceCandidate(new bindings.RTCIceCandidate(cand));
+      } catch {
+        const list = this.pendingCandidates.get(peerUserId) || [];
+        list.push(cand);
+        this.pendingCandidates.set(peerUserId, list);
+      }
+    };
+
     try {
       if (signal.type === 'offer') {
-        const sdpKey = `offer:${String(signal.sdp || '')}`;
+        const normalized = this.normalizeRemoteSdp(signal);
+        if (!normalized) return;
+        if (this.calleeReadyRetryTimer) {
+          clearTimeout(this.calleeReadyRetryTimer);
+          this.calleeReadyRetryTimer = null;
+        }
+        const sdpKey = `offer:${normalized.sdp}`;
         if (this.lastRemoteSdp.get(peerUserId) === sdpKey) {
           return;
         }
@@ -702,7 +901,7 @@ class WebRtcCallingEngine {
         }
         this.lastRemoteSdp.set(peerUserId, sdpKey);
         this.attachLocalTracksToPeer(pc);
-        await pc.setRemoteDescription(new bindings.RTCSessionDescription(signal));
+        await pc.setRemoteDescription(new bindings.RTCSessionDescription(normalized));
         const queued = this.pendingCandidates.get(peerUserId) || [];
         this.pendingCandidates.delete(peerUserId);
         for (const c of queued) {
@@ -713,31 +912,30 @@ class WebRtcCallingEngine {
         const serialized = this.serializeSessionDesc(answer);
         this.sendSignalToPeer(callId, peerUserId, serialized, isGroup);
       } else if (signal.type === 'answer') {
-        if (pc.signalingState === 'stable') return;
-        const sdpKey = `answer:${String(signal.sdp || '')}`;
+        const normalized = this.normalizeRemoteSdp(signal);
+        if (!normalized || pc.signalingState === 'stable') return;
+        const sdpKey = `answer:${normalized.sdp}`;
         if (this.lastRemoteSdp.get(peerUserId) === sdpKey) return;
         this.lastRemoteSdp.set(peerUserId, sdpKey);
-        await pc.setRemoteDescription(new bindings.RTCSessionDescription(signal));
+        this.answeredPeers.add(peerUserId);
+        if (this.offerRetryTimer) {
+          clearTimeout(this.offerRetryTimer);
+          this.offerRetryTimer = null;
+        }
+        await pc.setRemoteDescription(new bindings.RTCSessionDescription(normalized));
         const queued = this.pendingCandidates.get(peerUserId) || [];
         this.pendingCandidates.delete(peerUserId);
         for (const c of queued) {
           await pc.addIceCandidate(new bindings.RTCIceCandidate(c)).catch(() => {});
         }
-      } else if (signal.candidate) {
-        const cand = signal.candidate as Record<string, unknown>;
-        if (!pc.remoteDescription) {
-          const list = this.pendingCandidates.get(peerUserId) || [];
-          list.push(cand);
-          this.pendingCandidates.set(peerUserId, list);
-          return;
+      } else if (signal.type === 'candidates' && Array.isArray(signal.candidates)) {
+        for (const cand of signal.candidates) {
+          if (cand && typeof cand === 'object') {
+            await addSingleCandidate(cand as Record<string, unknown>);
+          }
         }
-        try {
-          await pc.addIceCandidate(new bindings.RTCIceCandidate(cand));
-        } catch {
-          const list = this.pendingCandidates.get(peerUserId) || [];
-          list.push(cand);
-          this.pendingCandidates.set(peerUserId, list);
-        }
+      } else if (signal.candidate && typeof signal.candidate === 'object') {
+        await addSingleCandidate(signal.candidate as Record<string, unknown>);
       }
     } catch {
       // ignore malformed signal
@@ -780,12 +978,46 @@ class WebRtcCallingEngine {
     targetAvatar: string | null;
     callType: CallType;
     threadId?: string | null;
+    initialMuted?: boolean;
+    initialCameraOff?: boolean;
+    initialFrontCamera?: boolean;
+    initialSpeakerOn?: boolean;
   }) {
     this.bindSignalingListeners();
     const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    await this.acquireMedia(params.callType);
+
+    // Seamlessly promote warmed pre-call preview stream if present
+    if (this.previewStream && this.previewStream.getTracks().some((t) => t.readyState !== 'ended')) {
+      const wantsVideo = params.callType === 'video';
+      const hasVideo = this.previewStream.getVideoTracks().length > 0;
+      if (!wantsVideo || hasVideo) {
+        this.localStream = this.previewStream;
+        this.previewStream = null;
+        this.notifyStreams();
+      } else {
+        this.releasePreviewMedia();
+        await this.acquireMedia(params.callType);
+      }
+    } else {
+      await this.acquireMedia(params.callType);
+    }
+
+    const startMuted = Boolean(params.initialMuted);
+    const startCameraOff = params.callType === 'audio' ? true : Boolean(params.initialCameraOff);
+    const startFront = params.initialFrontCamera !== false;
+    const startSpeaker = params.initialSpeakerOn !== undefined ? params.initialSpeakerOn : params.callType === 'video';
+
+    this.localStream?.getAudioTracks().forEach((t) => {
+      t.enabled = !startMuted;
+    });
+    this.localStream?.getVideoTracks().forEach((t) => {
+      t.enabled = !startCameraOff;
+    });
+
     getInCallManager()?.start({ media: params.callType });
-    getInCallManager()?.setForceSpeakerphoneOn(params.callType === 'video');
+    getInCallManager()?.setForceSpeakerphoneOn(startSpeaker);
+    getInCallManager()?.setMicrophoneMute(startMuted);
+    startNativeCallForegroundService(callId, params.targetName, params.callType);
 
     useChatStore.getState().setActiveCall({
       callId,
@@ -797,12 +1029,12 @@ class WebRtcCallingEngine {
       targetName: params.targetName,
       targetAvatar: params.targetAvatar,
       startedAt: null,
-      isMuted: false,
-      isCameraOff: params.callType === 'audio',
-      isSpeakerOn: params.callType === 'video',
+      isMuted: startMuted,
+      isCameraOff: startCameraOff,
+      isSpeakerOn: startSpeaker,
       isOnHold: false,
       remoteOnHold: false,
-      isFrontCamera: true,
+      isFrontCamera: startFront,
       networkQuality: 'excellent',
       rttMs: null,
       reconnectingCountdown: null,
@@ -823,6 +1055,48 @@ class WebRtcCallingEngine {
       const resolvedCallId = typeof data.callId === 'string' ? data.callId : callId;
       useChatStore.getState().patchActiveCall({ callId: resolvedCallId });
       this.startCallLoops(resolvedCallId);
+
+      // Serverless safety net: poll call status every 2s while ringing in case Pusher drops `call:accepted`
+      if (this.ringingPollTimer) clearInterval(this.ringingPollTimer);
+      this.ringingPollTimer = setInterval(async () => {
+        const cur = useChatStore.getState().activeCall;
+        if (!cur || cur.callId !== resolvedCallId || cur.status !== 'ringing') {
+          if (this.ringingPollTimer) {
+            clearInterval(this.ringingPollTimer);
+            this.ringingPollTimer = null;
+          }
+          return;
+        }
+        try {
+          const stRes = await chatApi.getCallStatus(resolvedCallId);
+          const stData = (stRes.data || stRes) as Record<string, unknown>;
+          const st = String(stData.status || '').toLowerCase();
+          if (st === 'connected' || st === 'active') {
+            if (this.ringingPollTimer) {
+              clearInterval(this.ringingPollTimer);
+              this.ringingPollTimer = null;
+            }
+            useChatStore.getState().patchActiveCall({
+              status: 'connecting',
+              startedAt: cur.startedAt || Date.now(),
+            });
+            const key = `${resolvedCallId}:${cur.targetUserId}`;
+            if (!this.offeredPeers.has(key)) {
+              this.offeredPeers.add(key);
+              await this.createOfferForPeer(resolvedCallId, cur.targetUserId, false);
+            }
+          } else if (st === 'ended' || st === 'rejected' || st === 'missed' || st === 'cancelled') {
+            if (this.ringingPollTimer) {
+              clearInterval(this.ringingPollTimer);
+              this.ringingPollTimer = null;
+            }
+            this.cleanup();
+            useChatStore.getState().setActiveCall(null);
+          }
+        } catch {
+          // ignore transient poll error
+        }
+      }, 2000);
     } catch (e) {
       this.cleanup();
       useChatStore.getState().setActiveCall(null);
@@ -853,6 +1127,8 @@ class WebRtcCallingEngine {
     await this.acquireMedia(incoming.callType);
     getInCallManager()?.start({ media: incoming.callType });
     getInCallManager()?.setForceSpeakerphoneOn(incoming.callType === 'video');
+    getInCallManager()?.setMicrophoneMute(false);
+    startNativeCallForegroundService(incoming.callId, incoming.callerName, incoming.callType);
 
     useChatStore.getState().setActiveCall({
       callId: incoming.callId,
@@ -879,12 +1155,26 @@ class WebRtcCallingEngine {
       remoteScreenShareName: null,
     });
 
+    // Pre-create PeerConnection BEFORE telling server we accepted so incoming offer never races!
+    await this.getOrCreatePeer(incoming.callId, incoming.callerId, false);
+
     if (incoming.isMidCallInvite) {
       await chatApi.acceptCallInvitation(incoming.callId).catch(() => {});
     } else {
       await chatApi.acceptCall(incoming.callId).catch(() => {});
     }
     this.startCallLoops(incoming.callId);
+
+    // Explicitly ping caller that callee PeerConnection is live & ready for SDP offer
+    this.sendSignalToPeer(incoming.callId, incoming.callerId, { type: 'callee-ready' }, false);
+    if (this.calleeReadyRetryTimer) clearTimeout(this.calleeReadyRetryTimer);
+    this.calleeReadyRetryTimer = setTimeout(() => {
+      const cur = useChatStore.getState().activeCall;
+      const pc = this.peers.get(incoming.callerId);
+      if (cur && cur.callId === incoming.callId && pc && !pc.remoteDescription) {
+        this.sendSignalToPeer(incoming.callId, incoming.callerId, { type: 'callee-ready' }, false);
+      }
+    }, 2000);
   }
 
   public async rejectIncomingCall(incoming: IncomingCallPayload) {
@@ -1092,11 +1382,39 @@ class WebRtcCallingEngine {
       });
       this.screenStream = null;
 
-      const camTrack = this.localStream?.getVideoTracks()?.[0] ?? null;
-      for (const pc of this.peers.values()) {
+      let camTrack = this.localStream?.getVideoTracks()?.find((t) => t.readyState !== 'ended') ?? null;
+      // If Android MediaProjection paused/ended our camera track during screen share, re-acquire camera for video calls
+      const currentCall = useChatStore.getState().activeCall;
+      const currentMeeting = useChatStore.getState().activeGroupMeeting;
+      const wantsCamera =
+        (currentCall && currentCall.callType === 'video' && !currentCall.isCameraOff) ||
+        (currentMeeting && currentMeeting.callType === 'video' && !currentMeeting.isCameraOff);
+      if (!camTrack && wantsCamera) {
+        const bindings = getWebRtcBindings();
+        try {
+          const fresh = await bindings?.mediaDevices.getUserMedia({
+            audio: false,
+            video: { facingMode: (currentCall?.isFrontCamera ?? currentMeeting?.isFrontCamera ?? true) ? 'user' : 'environment' },
+          });
+          const freshTrack = fresh?.getVideoTracks()?.[0] ?? null;
+          if (freshTrack) {
+            this.localStream?.addTrack?.(freshTrack);
+            camTrack = freshTrack;
+          }
+        } catch {
+          // ignore if camera unavailable
+        }
+      }
+
+      const stopCallId = currentCall?.callId || currentMeeting?.callId || '';
+      const stopIsGroup = Boolean(currentMeeting && !currentCall);
+      for (const [peerId, pc] of this.peers.entries()) {
         const sender = pc.getSenders?.().find((s) => s.track?.kind === 'video');
         if (sender?.replaceTrack) {
           await sender.replaceTrack(camTrack).catch(() => {});
+          if (stopCallId && pc.signalingState === 'stable') {
+            await this.createOfferForPeer(stopCallId, peerId, stopIsGroup);
+          }
         }
       }
 
@@ -1168,10 +1486,14 @@ class WebRtcCallingEngine {
         const sender = pc.getSenders?.().find((s) => s.track?.kind === 'video');
         if (sender?.replaceTrack && screenTrack) {
           await sender.replaceTrack(screenTrack).catch(() => {});
+          // Always renegotiate on native Android so the remote WebRTC decoder switches cleanly to MediaProjection stream
+          if (activeCallId && pc.signalingState === 'stable') {
+            await this.createOfferForPeer(activeCallId, peerId, isGroup);
+          }
         } else if (screenTrack && typeof pc.addTrack === 'function') {
           pc.addTrack(screenTrack, displayStream);
           if (activeCallId) {
-            void this.createOfferForPeer(activeCallId, peerId, isGroup);
+            await this.createOfferForPeer(activeCallId, peerId, isGroup);
           }
         }
       }
@@ -1240,6 +1562,33 @@ class WebRtcCallingEngine {
     return null;
   }
 
+  public async sendInCallChatMessage(content: string): Promise<boolean> {
+    const trimmed = content.trim();
+    const store = useChatStore.getState();
+    const callId = store.activeCall?.callId || store.activeGroupMeeting?.callId;
+    if (!trimmed || !callId) return false;
+
+    const user = useAppStore.getState().user;
+    const clientTempId = `callmsg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    store.appendInCallMessage({
+      id: clientTempId,
+      callId,
+      senderId: user?.id || 'me',
+      senderName: user?.fullName || 'You',
+      senderAvatar: user?.avatarUrl || null,
+      content: trimmed,
+      createdAt: new Date().toISOString(),
+      mine: true,
+    });
+
+    try {
+      await chatApi.sendCallChatMessage(callId, trimmed, clientTempId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private closePeer(peerId: string) {
     const pc = this.peers.get(peerId);
     if (pc) {
@@ -1270,6 +1619,18 @@ class WebRtcCallingEngine {
       clearInterval(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.ringingPollTimer) {
+      clearInterval(this.ringingPollTimer);
+      this.ringingPollTimer = null;
+    }
+    if (this.offerRetryTimer) {
+      clearTimeout(this.offerRetryTimer);
+      this.offerRetryTimer = null;
+    }
+    if (this.calleeReadyRetryTimer) {
+      clearTimeout(this.calleeReadyRetryTimer);
+      this.calleeReadyRetryTimer = null;
+    }
     for (const pc of this.peers.values()) {
       try {
         pc.close();
@@ -1282,7 +1643,10 @@ class WebRtcCallingEngine {
     this.remoteTracks.clear();
     this.pendingCandidates.clear();
     this.offeredPeers.clear();
+    this.answeredPeers.clear();
     this.lastRemoteSdp.clear();
+    stopNativeCallForegroundService();
+    useChatStore.getState().clearInCallMessages();
     this.screenStream?.getTracks().forEach((t) => {
       try {
         t.stop();

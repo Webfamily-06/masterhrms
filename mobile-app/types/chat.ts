@@ -436,6 +436,26 @@ export interface GroupMeetingState {
   participants: CallPeerInfo[];
 }
 
+export interface InCallChatMessage {
+  id: string;
+  callId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar: string | null;
+  content: string;
+  createdAt: string;
+  mine: boolean;
+}
+
+export interface InAppNotificationBanner {
+  id: string;
+  threadId: string;
+  senderName: string;
+  senderAvatar: string | null;
+  body: string;
+  createdAt: number;
+}
+
 export interface UpcomingMeetingItem {
   id: string;
   title: string;

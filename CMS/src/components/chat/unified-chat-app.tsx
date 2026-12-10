@@ -1090,6 +1090,18 @@ export function UnifiedChatApp({
   const [localStreamState, setLocalStreamState] = useState<MediaStream | null>(null);
   const [remoteStreamState, setRemoteStreamState] = useState<MediaStream | null>(null);
   const [screenStreamState, setScreenStreamState] = useState<MediaStream | null>(null);
+  // Ephemeral in-call Room Chat messages — strictly scoped to the active callId and wiped on call end/start
+  const [inCallRoomMessages, setInCallRoomMessages] = useState<
+    Array<{
+      id: string;
+      senderId?: string;
+      senderName: string;
+      senderAvatar?: string | null;
+      content: string;
+      time: string;
+      isLocal?: boolean;
+    }>
+  >([]);
 
   // Web Audio API Ringtone Refs
   const ringtoneContextRef = useRef<AudioContext | null>(null);
@@ -2589,6 +2601,7 @@ export function UnifiedChatApp({
     iceCandidateQueueRef.current = [];
     pendingCallSignalsRef.current.clear();
     acceptedOfferSentForCallRef.current = "";
+    setInCallRoomMessages([]);
 
     if (originalVideoTrackRef.current) {
       try { originalVideoTrackRef.current.stop(); } catch {}
@@ -3539,7 +3552,26 @@ export function UnifiedChatApp({
     ) => {
       if (!pc || !signal || pc.signalingState === "closed") return;
       try {
-        if (signal.type === "offer" && signal.sdp) {
+        const normalizeSessionDesc = (sig: any): RTCSessionDescriptionInit | null => {
+          if (!sig) return null;
+          if (typeof sig.sdp === "string") {
+            return { type: sig.type, sdp: sig.sdp };
+          }
+          if (sig.sdp && typeof sig.sdp === "object" && typeof sig.sdp.sdp === "string") {
+            return { type: sig.sdp.type || sig.type, sdp: sig.sdp.sdp };
+          }
+          return null;
+        };
+
+        if (signal.type === "callee-ready") {
+          if (pc.signalingState === "stable" && (!pc.remoteDescription || !pc.remoteDescription.type)) {
+            const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+            await pc.setLocalDescription(offer);
+            emitWebRtcSignal(senderId, callId, { type: "offer", sdp: offer });
+          }
+        } else if (signal.type === "offer" && signal.sdp) {
+          const remoteDesc = normalizeSessionDesc(signal);
+          if (!remoteDesc) return;
           const isPolite = currentUserId < senderId;
           const offerCollision = pc.signalingState !== "stable";
           if (offerCollision) {
@@ -3550,7 +3582,7 @@ export function UnifiedChatApp({
               await pc.setLocalDescription({ type: "rollback" } as any);
             } catch {}
           }
-          await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+          await pc.setRemoteDescription(new RTCSessionDescription(remoteDesc));
           while (candidateQueue.length > 0) {
             const cand = candidateQueue.shift();
             if (cand) {
@@ -3563,8 +3595,9 @@ export function UnifiedChatApp({
           await pc.setLocalDescription(answer);
           emitWebRtcSignal(senderId, callId, { type: "answer", sdp: answer });
         } else if (signal.type === "answer" && signal.sdp) {
-          if (pc.signalingState !== "have-local-offer") return;
-          await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+          const remoteDesc = normalizeSessionDesc(signal);
+          if (!remoteDesc || pc.signalingState !== "have-local-offer") return;
+          await pc.setRemoteDescription(new RTCSessionDescription(remoteDesc));
           while (candidateQueue.length > 0) {
             const cand = candidateQueue.shift();
             if (cand) {
@@ -4659,6 +4692,36 @@ export function UnifiedChatApp({
     };
     socket.on("call:media-state", handleMediaState);
 
+    const handleInCallChatMessage = (data: any) => {
+      const incomingCallId = String(data?.callId || "");
+      const currentActiveId = activeCallIdRef.current || "";
+      if (!incomingCallId || !currentActiveId || incomingCallId !== currentActiveId) return;
+      const content = typeof data?.content === "string" ? data.content.trim() : "";
+      if (!content) return;
+      const msgId = String(data.id || "callmsg_" + Date.now());
+      const senderId = String(data.senderId || "");
+      const createdAt = data.createdAt ? new Date(data.createdAt) : new Date();
+      const timeLabel = Number.isNaN(createdAt.getTime())
+        ? ""
+        : createdAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      setInCallRoomMessages((prev) => {
+        if (prev.some((m) => m.id === msgId)) return prev;
+        return [
+          ...prev,
+          {
+            id: msgId,
+            senderId,
+            senderName: String(data.senderName || "Colleague"),
+            senderAvatar: data.senderAvatar || null,
+            content,
+            time: timeLabel,
+            isLocal: Boolean(currentUserId && senderId === currentUserId),
+          },
+        ];
+      });
+    };
+    socket.on("call:chat", handleInCallChatMessage);
+
     const handlePusherEvent = (event: Event) => {
       const { eventName, data } = (event as CustomEvent).detail || {};
       if (eventName === "call:incoming" || eventName === "call.incoming") handleIncomingCall(data);
@@ -4667,6 +4730,7 @@ export function UnifiedChatApp({
       if (eventName === "call:cancelled" || eventName === "call.cancelled") handleCallCancelled(data);
       if (eventName === "call:timeout" || eventName === "call.timeout") handleCallTimeout(data);
       if (eventName === "call:signal") handleCallSignal(data);
+      if (eventName === "call:chat") handleInCallChatMessage(data);
       if (eventName === "call:ended" || eventName === "call.ended") handleCallEnded(data);
       if (eventName === "call:busy") handleCallBusy(data);
       if (eventName === "call:media-state") handleMediaState(data);
@@ -4728,6 +4792,7 @@ export function UnifiedChatApp({
       socket.off("call.ended", handleCallEnded);
       socket.off("call:error", handleCallError);
       socket.off("call:media-state", handleMediaState);
+      socket.off("call:chat", handleInCallChatMessage);
       socket.off("call.participant.reconnecting", handleParticipantReconnecting);
       socket.off("call:participant:reconnecting", handleParticipantReconnecting);
       socket.off("call:participant_reconnecting", handleParticipantReconnecting);
@@ -6486,28 +6551,44 @@ export function UnifiedChatApp({
   const handleSendRoomChatMessage = useCallback(
     async (text: string) => {
       const content = text.trim();
-      if (!content || !activeThreadId) return;
-      const clientTempId = `temp_room_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const cId = activeCallIdRef.current || activeCallId;
+      if (!content || !cId) return;
+      const clientTempId = `callmsg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const myName =
+        (currentUser as any)?.profile?.fullName ||
+        (currentUser as any)?.fullName ||
+        (currentUser as any)?.name ||
+        "You";
+      const myAvatar =
+        (currentUser as any)?.profile?.avatarUrl ||
+        (currentUser as any)?.avatarUrl ||
+        null;
+      const timeLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+      setInCallRoomMessages((prev) => [
+        ...prev,
+        {
+          id: clientTempId,
+          senderId: currentUserId || undefined,
+          senderName: myName,
+          senderAvatar: myAvatar,
+          content,
+          time: timeLabel,
+          isLocal: true,
+        },
+      ]);
+
       try {
-        const res: any = await api.post("/api/chat/messages", {
-          threadId: activeThreadId,
+        await api.post(`/api/calls/${encodeURIComponent(cId)}/chat`, {
           content,
           clientTempId,
-          recipientId: activeThreadType === "direct" ? activeTargetUserId : undefined,
-          groupId: activeThreadType === "group" ? activeGroupId : undefined,
-        });
-        const canonicalMsg = res?.message || res;
-        const formatted = formatMessageItem(canonicalMsg, currentUserId);
-        queryClient.setQueryData(["chat", "messages", activeThreadId], (old: any) => {
-          if (!old?.messages) return { messages: [formatted], hasMore: false };
-          if (old.messages.some((m: any) => m.id === formatted.id)) return old;
-          return { ...old, messages: [...old.messages, formatted] };
         });
       } catch (err: any) {
+        setInCallRoomMessages((prev) => prev.filter((m) => m.id !== clientTempId));
         toast.error(err?.response?.data?.error || "Failed to send message in Room Chat");
       }
     },
-    [activeThreadId, activeThreadType, activeTargetUserId, activeGroupId, currentUserId, queryClient]
+    [activeCallId, currentUser, currentUserId]
   );
 
   // End / Cancel Call — Immediately releases hardware camera & mic and closes call UI (Items 5 & 6)
@@ -13130,18 +13211,7 @@ export function UnifiedChatApp({
                   designation: c.designation || undefined,
                 }))}
                 onInviteColleague={handleInviteColleagueToCall}
-                roomMessages={allMessages
-                  .filter((m) => !m.isSystemEvent && !m.isDeletedForEveryone)
-                  .slice(-20)
-                  .map((m) => ({
-                    id: m.id,
-                    senderId: m.senderId,
-                    senderName: m.senderName,
-                    senderAvatar: m.senderAvatar || null,
-                    content: m.content,
-                    time: m.time || "",
-                    isLocal: m.senderId === currentUserId,
-                  }))}
+                roomMessages={inCallRoomMessages}
                 onSendRoomMessage={handleSendRoomChatMessage}
                 onRoomTyping={(typing) => {
                   const sock = getSocketClient();

@@ -2,7 +2,7 @@ import { AppState, Platform, type AppStateStatus } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { io, type Socket } from 'socket.io-client';
 import pako from 'pako';
-import { getAuthHeaders } from '@/services/api';
+import { apiRequest } from '@/services/api';
 import { chatApi } from '@/services/chat-api';
 import { getApiBaseUrl } from '@/services/env';
 
@@ -110,6 +110,7 @@ const SERVER_EVENTS = [
   'call.timeout',
   'call:signal',
   'call:media-state',
+  'call:chat',
   'call:ended',
   'call.ended',
   'call:participant_invited',
@@ -137,12 +138,19 @@ type PusherLike = {
     unbind_all?: () => void;
   };
   unsubscribe?: (channel: string) => void;
+  connect?: () => void;
   disconnect: () => void;
+  connection?: {
+    state?: string;
+    bind?: (event: string, cb: (states: { current?: string; previous?: string }) => void) => void;
+  };
 };
 
 class ChatRealtimeBus {
   private socket: Socket | null = null;
   private pusher: PusherLike | null = null;
+  private pusherConnected = false;
+  private pusherRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Map<string, Set<Listener>>();
   private statusListeners = new Set<(status: 'disconnected' | 'connecting' | 'connected' | 'reconnecting') => void>();
   private dedupeCache = new Map<string, number>();
@@ -160,6 +168,10 @@ class ChatRealtimeBus {
 
   public isSocketConnected(): boolean {
     return Boolean(this.socket?.connected);
+  }
+
+  public isPusherConnected(): boolean {
+    return this.pusherConnected;
   }
 
   private setStatus(next: 'disconnected' | 'connecting' | 'connected' | 'reconnecting') {
@@ -210,12 +222,22 @@ class ChatRealtimeBus {
         ? String((data.message as Record<string, unknown>).id)
         : '');
     if (!id) return false;
-    // Allow repeated signaling/media-state packets with same callId
-    if (event.includes('signal') || event.includes('media-state') || event.includes('media_state') || event.includes('typing')) {
+    // Allow repeated signaling/media-state/in-call-chat packets with same callId
+    if (
+      event.includes('signal') ||
+      event.includes('media-state') ||
+      event.includes('media_state') ||
+      event.includes('typing')
+    ) {
       return false;
     }
     const normEvent = event.replace(/\./g, ':');
-    const key = `${normEvent}::${id}`;
+    const dedupeId =
+      normEvent === 'call:chat'
+        ? (typeof data.id === 'string' && data.id) || ''
+        : id;
+    if (!dedupeId) return false;
+    const key = `${normEvent}::${dedupeId}`;
     const prev = this.dedupeCache.get(key);
     if (prev && now - prev < 3500) {
       return true;
@@ -325,10 +347,19 @@ class ChatRealtimeBus {
         if (this.socket && !this.socket.connected) {
           this.socket.connect();
         }
+        if (this.pusher && !this.pusherConnected) {
+          try {
+            this.pusher.connect?.();
+          } catch {
+            void this.initPusher(this.currentCreds);
+          }
+        } else if (!this.pusher) {
+          void this.initPusher(this.currentCreds);
+        }
         void chatApi.updatePresence('online').catch(() => {});
         this.dispatch('__foreground_resume', {});
       } else if (nextState === 'background' && this.currentCreds) {
-        void chatApi.updatePresence('offline').catch(() => {});
+        // Keep Pusher alive in background for incoming calls/messages; only skip aggressive presence updates
       }
     });
 
@@ -338,6 +369,15 @@ class ChatRealtimeBus {
         if (this.socket && !this.socket.connected) {
           this.socket.connect();
         }
+        if (this.pusher && !this.pusherConnected) {
+          try {
+            this.pusher.connect?.();
+          } catch {
+            void this.initPusher(this.currentCreds);
+          }
+        } else if (!this.pusher) {
+          void this.initPusher(this.currentCreds);
+        }
         this.dispatch('__network_restored', {});
       }
     });
@@ -345,11 +385,24 @@ class ChatRealtimeBus {
 
   private async initPusher(creds: { token: string; userId: string; tenantId: string }) {
     try {
+      if (this.pusherRetryTimer) {
+        clearTimeout(this.pusherRetryTimer);
+        this.pusherRetryTimer = null;
+      }
       const cfg = await chatApi.getPusherConfig();
       if (!cfg.enabled || !cfg.key || !cfg.cluster) return;
       if (!this.currentCreds || this.currentCreds.userId !== creds.userId) return;
 
-      const headers = await getAuthHeaders();
+      if (this.pusher) {
+        try {
+          this.pusher.disconnect();
+        } catch {
+          // ignore
+        }
+        this.pusher = null;
+        this.pusherConnected = false;
+      }
+
       const mod =
         Platform.OS === 'web'
           ? await import('pusher-js')
@@ -359,15 +412,79 @@ class ChatRealtimeBus {
         opts: Record<string, unknown>
       ) => PusherLike;
 
+      // Custom fetch-based channelAuthorizer: immune to RN XMLHttpRequest header drops & auto-refreshes expired JWTs!
+      const customAuthorizer = (
+        params: { socketId: string; channelName: string },
+        callback: (error: Error | null, authData: { auth: string; channel_data?: string } | null) => void
+      ) => {
+        void apiRequest<{ auth: string; channel_data?: string }>('/api/pusher/auth', {
+          method: 'POST',
+          body: {
+            socket_id: params.socketId,
+            channel_name: params.channelName,
+          },
+        })
+          .then((res) => {
+            if (res && typeof res.auth === 'string') {
+              callback(null, res);
+            } else {
+              callback(new Error('Invalid Pusher auth response'), null);
+            }
+          })
+          .catch((err) => {
+            callback(err instanceof Error ? err : new Error('Pusher auth failed'), null);
+          });
+      };
+
       const client = new PusherCtor(cfg.key, {
         cluster: cfg.cluster,
         forceTLS: true,
-        authEndpoint: cfg.authEndpoint || `${getApiBaseUrl()}/api/pusher/auth`,
-        auth: { headers },
+        activityTimeout: 30000,
+        pongTimeout: 15000,
+        channelAuthorization: {
+          transport: 'ajax',
+          endpoint: cfg.authEndpoint || `${getApiBaseUrl()}/api/pusher/auth`,
+          customHandler: customAuthorizer,
+        },
+        authorizer: (channel: { name: string }) => ({
+          authorize: (
+            socketId: string,
+            callback: (error: Error | null, authData: { auth: string; channel_data?: string } | null) => void
+          ) => customAuthorizer({ socketId, channelName: channel.name }, callback),
+        }),
+      });
+
+      client.connection?.bind?.('state_change', (states) => {
+        const cur = states?.current;
+        if (cur === 'connected') {
+          this.pusherConnected = true;
+          this.setStatus('connected');
+          this.dispatch('__reconnected', { transport: 'pusher' });
+        } else if (cur === 'connecting' || cur === 'unavailable' || cur === 'failed') {
+          this.pusherConnected = false;
+          if (!this.socket?.connected) {
+            this.setStatus('reconnecting');
+          }
+        }
       });
 
       const userChannel = client.subscribe(`private-user-${creds.userId}`);
       const tenantChannel = client.subscribe(`private-tenant-${creds.tenantId}`);
+
+      userChannel.bind('pusher:subscription_succeeded', () => {
+        this.pusherConnected = true;
+        this.setStatus('connected');
+      });
+
+      userChannel.bind('pusher:subscription_error', () => {
+        this.pusherConnected = false;
+        if (this.currentCreds && !this.pusherRetryTimer) {
+          this.pusherRetryTimer = setTimeout(() => {
+            this.pusherRetryTimer = null;
+            if (this.currentCreds) void this.initPusher(this.currentCreds);
+          }, 5000);
+        }
+      });
 
       for (const evt of SERVER_EVENTS) {
         userChannel.bind(evt, (data: unknown) => this.dispatch(evt, data));
@@ -375,14 +492,24 @@ class ChatRealtimeBus {
       }
 
       this.pusher = client;
-      this.setStatus('connected');
     } catch {
-      // Pusher optional when unconfigured
+      this.pusherConnected = false;
+      if (this.currentCreds && !this.pusherRetryTimer) {
+        this.pusherRetryTimer = setTimeout(() => {
+          this.pusherRetryTimer = null;
+          if (this.currentCreds) void this.initPusher(this.currentCreds);
+        }, 6000);
+      }
     }
   }
 
   public disconnect() {
     this.currentCreds = null;
+    this.pusherConnected = false;
+    if (this.pusherRetryTimer) {
+      clearTimeout(this.pusherRetryTimer);
+      this.pusherRetryTimer = null;
+    }
     if (this.presenceTimer) {
       clearInterval(this.presenceTimer);
       this.presenceTimer = null;

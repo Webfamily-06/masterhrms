@@ -1334,6 +1334,15 @@ export const chatApi = {
     return asRec(await apiRequest(`/api/calls/${encodeURIComponent(callId)}/media-state`, { method: 'POST', body: payload }));
   },
 
+  async sendCallChatMessage(callId: string, content: string, clientTempId?: string): Promise<Rec> {
+    return asRec(
+      await apiRequest(`/api/calls/${encodeURIComponent(callId)}/chat`, {
+        method: 'POST',
+        body: { content, clientTempId },
+      })
+    );
+  },
+
   async getCallStatus(callId: string): Promise<Rec> {
     return asRec(await apiRequest(`/api/calls/${encodeURIComponent(callId)}/status`));
   },

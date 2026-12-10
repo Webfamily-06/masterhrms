@@ -245,9 +245,9 @@ export default function RootLayout() {
             <Stack.Screen
               name="chat/pre-call"
               options={{
-                title: 'Ready to Call',
+                title: 'Call Setup',
                 presentation: 'formSheet',
-                sheetAllowedDetents: [0.65, 0.9],
+                sheetAllowedDetents: [0.78, 0.96],
                 sheetGrabberVisible: true,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}

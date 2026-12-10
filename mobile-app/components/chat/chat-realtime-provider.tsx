@@ -1,10 +1,13 @@
 import React, { useEffect, useRef } from 'react';
+import { AppState } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { chatApi, normalizeMessage } from '@/services/chat-api';
 import { chatRealtime } from '@/services/chat-realtime';
 import {
+  consumePendingAndroidCallIntent,
   dismissIncomingCallLocalNotification,
+  presentChatMessageLocalNotification,
   presentIncomingCallLocalNotification,
   registerDevicePushToken,
   subscribePushNotificationTaps,
@@ -126,9 +129,100 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
       }
     };
 
+    const recoverPendingCallsAndIntent = async () => {
+      try {
+        const nativeIntent = await consumePendingAndroidCallIntent();
+        if (nativeIntent?.callId) {
+          const store = useChatStore.getState();
+          const pending = await chatApi.getPendingCalls().catch(() => null);
+          const d = (pending?.hasPendingGroupCall ? pending?.groupCallData : pending?.data) as
+            | Record<string, unknown>
+            | undefined;
+          const incomingPayload = {
+            callId: nativeIntent.callId,
+            callType: (String(nativeIntent.callType || d?.callType || 'audio').toLowerCase() === 'video'
+              ? 'video'
+              : 'audio') as 'audio' | 'video',
+            isGroupCall: Boolean(pending?.hasPendingGroupCall || d?.groupId),
+            callerId: String(d?.callerId || ''),
+            callerName: String(nativeIntent.callerName || d?.callerName || 'Colleague'),
+            callerAvatar: d ? extractAvatarUrl(d) : null,
+            groupId: typeof d?.groupId === 'string' ? d.groupId : null,
+            groupName: typeof d?.groupName === 'string' ? d.groupName : null,
+            groupAvatarUrl: typeof d?.groupAvatarUrl === 'string' ? d.groupAvatarUrl : null,
+            threadId: nativeIntent.threadId || (typeof d?.threadId === 'string' ? d.threadId : null),
+            receivedAt: Date.now(),
+          };
+
+          if (nativeIntent.action === 'DECLINE') {
+            await webrtcEngine.rejectIncomingCall(incomingPayload);
+            return;
+          }
+          if (nativeIntent.action === 'ACCEPT' && !store.activeCall && !store.activeGroupMeeting) {
+            await webrtcEngine.acceptIncomingCall(incomingPayload);
+            return;
+          }
+          if (!store.activeCall && !store.activeGroupMeeting) {
+            store.setIncomingCall(incomingPayload);
+          }
+        }
+      } catch {
+        // ignore intent recovery error
+      }
+    };
+
     void chatRealtime.connect({ token, userId, tenantId: tenantId || 'default' });
     void syncBootstrap();
+    void recoverPendingCallsAndIntent();
     void registerDevicePushToken({ requestPermissions: true }).catch(() => {});
+
+    // Lightweight 5s pending-call safety poll when Pusher/Socket is not connected so neither User-A nor User-B ever misses a call
+    const pendingCallGuard = setInterval(() => {
+      if (cancelled) return;
+      const store = useChatStore.getState();
+      if (store.activeCall || store.activeGroupMeeting || store.incomingCall) return;
+      if (chatRealtime.isSocketConnected() || chatRealtime.isPusherConnected()) return;
+      void chatApi
+        .getPendingCalls()
+        .then((pending) => {
+          if (cancelled || !pending || (!pending.hasPendingCall && !pending.hasPendingGroupCall)) return;
+          const s = useChatStore.getState();
+          if (s.activeCall || s.activeGroupMeeting || s.incomingCall) return;
+          const d = (pending.hasPendingGroupCall ? pending.groupCallData : pending.data) as
+            | Record<string, unknown>
+            | undefined;
+          if (!d || typeof d.callId !== 'string') return;
+          const recoveredCallType = String(d.callType || 'audio').toLowerCase() === 'video' ? 'video' : 'audio';
+          const recoveredIsGroup = Boolean(pending.hasPendingGroupCall || d.groupId);
+          const recoveredCallerName = String(d.callerName || d.groupName || 'Colleague');
+          const recoveredGroupName = typeof d.groupName === 'string' ? d.groupName : null;
+          const recoveredThreadId = typeof d.threadId === 'string' ? d.threadId : null;
+          s.setIncomingCall({
+            callId: d.callId,
+            callType: recoveredCallType,
+            isGroupCall: recoveredIsGroup,
+            callerId: String(d.callerId || ''),
+            callerName: recoveredCallerName,
+            callerAvatar: extractAvatarUrl(d),
+            groupId: typeof d.groupId === 'string' ? d.groupId : null,
+            groupName: recoveredGroupName,
+            groupAvatarUrl: typeof d.groupAvatarUrl === 'string' ? d.groupAvatarUrl : null,
+            threadId: recoveredThreadId,
+            receivedAt: Date.now(),
+          });
+          if (!s.preferences.doNotDisturb) {
+            void presentIncomingCallLocalNotification({
+              callId: d.callId,
+              callerName: recoveredCallerName,
+              callType: recoveredCallType,
+              isGroupCall: recoveredIsGroup,
+              groupName: recoveredGroupName,
+              threadId: recoveredThreadId,
+            });
+          }
+        })
+        .catch(() => {});
+    }, 5000);
     const unsubPushTap = subscribePushNotificationTaps(router as never, {
       onAcceptIncomingCall: () => {
         const inc = useChatStore.getState().incomingCall;
@@ -160,6 +254,7 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
       chatRealtime.on('__foreground_resume', () => {
         void backfillActiveThread();
         void syncBootstrap();
+        void recoverPendingCallsAndIntent();
       }),
       chatRealtime.on('__network_restored', () => {
         void backfillActiveThread();
@@ -214,12 +309,35 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
         const store = useChatStore.getState();
         if (!msg.mine) {
           chatRealtime.emitDelivered(msg.threadId, [msg.id]);
-          if (store.activeThreadId === msg.threadId) {
+          const isAppForeground = AppState.currentState === 'active';
+          if (store.activeThreadId === msg.threadId && isAppForeground) {
             chatRealtime.emitRead(msg.threadId);
           } else {
             store.setUnreadTotal(store.unreadTotal + 1);
-            if (!store.preferences.doNotDisturb && store.preferences.notificationSound) {
-              impactLight();
+            const previewText =
+              msg.content?.trim() ||
+              (msg.location ? 'Shared a location' : msg.voiceNote ? 'Sent a voice note' : msg.attachments.length > 0 ? 'Sent an attachment' : 'New message');
+            if (!store.preferences.doNotDisturb) {
+              if (store.preferences.notificationSound) {
+                impactLight();
+              }
+              if (isAppForeground) {
+                store.setInAppNotification({
+                  id: msg.id,
+                  threadId: msg.threadId,
+                  senderName: msg.senderName || 'Colleague',
+                  senderAvatar: msg.senderAvatar,
+                  body: previewText,
+                  createdAt: Date.now(),
+                });
+              } else {
+                void presentChatMessageLocalNotification({
+                  threadId: msg.threadId,
+                  senderName: msg.senderName || 'Colleague',
+                  body: previewText,
+                  messageId: msg.id,
+                });
+              }
             }
           }
         }
@@ -405,6 +523,7 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
     return () => {
       cancelled = true;
       clearInterval(typingPrune);
+      clearInterval(pendingCallGuard);
       for (const u of unsubs) {
         try {
           u();
