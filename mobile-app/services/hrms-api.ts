@@ -407,6 +407,104 @@ function asArray<T>(res: unknown, keys: string[] = []): T[] {
   return [];
 }
 
+export interface CalendarCategoryItem {
+  id: string;
+  name: string;
+  color: string;
+  isSystem?: boolean;
+}
+
+export interface CalendarRoomItem {
+  id: string;
+  name: string;
+  roomType?: string;
+  location?: string | null;
+  capacity?: number | null;
+  amenities?: string | null;
+  isActive?: boolean;
+}
+
+export interface CalendarRecipientItem {
+  id: string;
+  name: string;
+  email?: string;
+  department?: string;
+  avatarUrl?: string;
+}
+
+export interface CalendarShareItem {
+  id?: string;
+  recipientId: string;
+  permission: 'view' | 'edit';
+  rsvpStatus?: 'pending' | 'accepted' | 'declined' | 'tentative';
+  sharedBy?: string;
+}
+
+export interface CalendarReminderPayload {
+  id?: string;
+  minutesBefore: number;
+  channel: 'email' | 'in_app' | 'both';
+  customScheduledAt?: string | null;
+}
+
+export interface CalendarEventRecord {
+  id: string;
+  title: string;
+  description?: string;
+  startDate: string;
+  endDate?: string;
+  allDay?: boolean;
+  category: string;
+  location?: string;
+  meetingLink?: string | null;
+  status?: 'confirmed' | 'tentative' | 'cancelled' | string;
+  visibility?: 'private' | 'team' | 'organization' | string;
+  timezone?: string;
+  userRsvp?: 'pending' | 'accepted' | 'declined' | 'tentative';
+  userId?: string;
+  tenantId?: string;
+  isShared?: boolean;
+  userPermission?: 'owner' | 'edit' | 'view';
+  shares?: CalendarShareItem[];
+  reminders?: CalendarReminderPayload[];
+  roomId?: string | null;
+  room?: { id: string; name: string; location?: string | null } | null;
+  recurrenceRule?: string | null;
+  recurringSeriesId?: string | null;
+  originalStartTime?: string | null;
+  isRecurringInstance?: boolean;
+  sourceDomain?: string;
+  sourceId?: string;
+  employeeName?: string;
+  employeeInitials?: string;
+  avatarUrl?: string;
+  priority?: string;
+  progress?: number;
+  completed?: boolean;
+}
+
+export interface CreateCalendarEventPayload {
+  title: string;
+  startDate: string;
+  endDate?: string;
+  allDay?: boolean;
+  category?: string;
+  location?: string;
+  meetingLink?: string;
+  roomId?: string;
+  recurrenceRule?: string;
+  description?: string;
+  visibility?: 'private' | 'team' | 'organization';
+  timezone?: string;
+  sharedWith?: Array<{ recipientId: string; permission: 'view' | 'edit' }>;
+  reminders?: CalendarReminderPayload[];
+  ignoreConflicts?: boolean;
+}
+
+export interface UpdateCalendarEventPayload extends Partial<CreateCalendarEventPayload> {
+  recurrenceScope?: 'this_occurrence' | 'all_occurrences';
+}
+
 export const hrmsApi = {
   // ── Tenant & Auth ──────────────────────────────────────────────
   async resolveTenant(slug: string): Promise<TenantInfo> {
@@ -558,16 +656,114 @@ export const hrmsApi = {
     });
   },
 
-  async getCalendarEvents() {
-    const res = await apiRequest<unknown>('/api/v1/me/calendar/events');
-    return asArray<Record<string, unknown>>(res, ['events', 'items']);
+  async getCalendarEvents(params?: {
+    startDate?: string;
+    endDate?: string;
+    category?: string;
+    status?: string;
+    search?: string;
+  }): Promise<CalendarEventRecord[]> {
+    const qs = new URLSearchParams();
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    if (params?.category && params.category !== 'all') qs.set('category', params.category);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await apiRequest<unknown>(`/api/calendar/events${suffix}`);
+    return asArray<CalendarEventRecord>(res, ['events', 'items']);
   },
 
-  async createCalendarEvent(payload: { title: string; startDate: string; endDate: string; category?: string; location?: string }) {
-    return apiRequest<Record<string, unknown>>('/api/v1/me/calendar/events', {
+  async getCompositeCalendarEvents(
+    isHr: boolean,
+    params?: { startDate?: string; endDate?: string; category?: string }
+  ): Promise<CalendarEventRecord[]> {
+    const qs = new URLSearchParams();
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    if (params?.category && params.category !== 'all') qs.set('category', params.category);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const primaryPath = isHr ? `/api/v1/hr/calendar/events${suffix}` : `/api/v1/me/calendar/events${suffix}`;
+    try {
+      const res = await apiRequest<unknown>(primaryPath);
+      return asArray<CalendarEventRecord>(res, ['events', 'items']);
+    } catch (err) {
+      if (isHr && err instanceof ApiError && (err.status === 403 || err.status === 401)) {
+        const fallback = await apiRequest<unknown>(`/api/v1/me/calendar/events${suffix}`);
+        return asArray<CalendarEventRecord>(fallback, ['events', 'items']);
+      }
+      return [];
+    }
+  },
+
+  async getCalendarCategories(): Promise<CalendarCategoryItem[]> {
+    const res = await apiRequest<unknown>('/api/calendar/categories');
+    return asArray<CalendarCategoryItem>(res, ['categories', 'items']);
+  },
+
+  async createCalendarCategory(payload: { name: string; color: string }) {
+    return apiRequest<Record<string, unknown>>('/api/calendar/categories', {
       method: 'POST',
       body: payload,
     });
+  },
+
+  async getCalendarRooms(): Promise<CalendarRoomItem[]> {
+    const res = await apiRequest<unknown>('/api/calendar/rooms');
+    return asArray<CalendarRoomItem>(res, ['rooms', 'items']);
+  },
+
+  async getCalendarEligibleRecipients(): Promise<CalendarRecipientItem[]> {
+    const res = await apiRequest<unknown>('/api/calendar/eligible-recipients');
+    return asArray<CalendarRecipientItem>(res, ['recipients', 'users', 'items']);
+  },
+
+  async createCalendarEvent(payload: CreateCalendarEventPayload) {
+    return apiRequest<Record<string, unknown>>('/api/calendar/events', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async updateCalendarEvent(id: string, payload: UpdateCalendarEventPayload) {
+    return apiRequest<Record<string, unknown>>(`/api/calendar/events/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    });
+  },
+
+  async cancelCalendarEvent(id: string, recurrenceScope?: 'this_occurrence' | 'all_occurrences') {
+    return apiRequest<Record<string, unknown>>(`/api/calendar/events/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: recurrenceScope ? { recurrenceScope } : {},
+    });
+  },
+
+  async deleteCalendarEvent(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/calendar/events/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async rsvpCalendarEvent(id: string, rsvpStatus: 'pending' | 'accepted' | 'declined' | 'tentative') {
+    return apiRequest<Record<string, unknown>>(`/api/calendar/events/${encodeURIComponent(id)}/rsvp`, {
+      method: 'POST',
+      body: { rsvpStatus },
+    });
+  },
+
+  async shareCalendarEvent(id: string, recipientId: string, permission: 'view' | 'edit' = 'view') {
+    return apiRequest<Record<string, unknown>>(`/api/calendar/events/${encodeURIComponent(id)}/share`, {
+      method: 'POST',
+      body: { recipientId, permission },
+    });
+  },
+
+  async revokeCalendarEventShare(id: string, recipientId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/calendar/events/${encodeURIComponent(id)}/share/${encodeURIComponent(recipientId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   async getTasks() {
@@ -1969,6 +2165,72 @@ export const hrmsApi = {
 
   async getHrAnalyticsOverview() {
     const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/people-analytics-ai/overview');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrMasterHrmsWidgets() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/dashboard/masterhrms-widgets');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async decideMasterHrmsLeave(leaveId: string, action: 'approve' | 'reject') {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/dashboard/masterhrms-widgets/leave/${encodeURIComponent(leaveId)}/decision`,
+      { method: 'POST', body: { action } }
+    );
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async approveMasterHrmsPayroll(runId: string, reopen = false) {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/dashboard/masterhrms-widgets/payroll/${encodeURIComponent(runId)}/approve`,
+      { method: 'POST', body: { reopen } }
+    );
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async sendMasterHrmsOnboardingNudge(payload: {
+    taskId: string;
+    taskName: string;
+    owner: string;
+    ownerUserId?: string | null;
+    hireName: string;
+  }) {
+    const res = await apiRequest<Record<string, unknown>>(
+      '/api/v1/hr/dashboard/masterhrms-widgets/nudge',
+      { method: 'POST', body: payload }
+    );
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getMeMasterHrmsWidgets() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/dashboard/masterhrms-widgets');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getSalesCrmMasterHrmsWidgets() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/dashboard/masterhrms-widgets/sales-crm');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getFinanceMasterHrmsWidgets() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/dashboard/masterhrms-widgets/finance');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async payMasterHrmsBill(billId: string, kind: 'expense' | 'invoice' | 'payroll') {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/dashboard/masterhrms-widgets/finance/bills/${encodeURIComponent(billId)}/pay`,
+      { method: 'POST', body: { kind } }
+    );
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async contributeMasterHrmsGoal(goalId: string, amount: number) {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/dashboard/masterhrms-widgets/finance/goal/${encodeURIComponent(goalId)}/contribute`,
+      { method: 'POST', body: { amount } }
+    );
     return unwrapData<Record<string, unknown>>(res, {});
   },
 

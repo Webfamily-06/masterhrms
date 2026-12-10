@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { ColorValue, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { ColorValue, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { asNum } from '@/components/ess/helpers';
@@ -10,6 +10,10 @@ import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { NativeHrMasterHrmsDeck } from '@/components/masterhrms-widgets/hr-deck';
+import { NativeFinanceMasterHrmsDeck } from '@/components/masterhrms-widgets/finance-deck';
+import { NativeSalesCrmMasterHrmsDeck } from '@/components/masterhrms-widgets/sales-crm-deck';
+import { impactLight } from '@/utils/haptics';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -30,6 +34,7 @@ export default function HrCommandHubScreen() {
   const router = useRouter();
   const user = useAppStore((s) => s.user);
   const allowed = isHrUser(user);
+  const [widgetSuite, setWidgetSuite] = useState<'hr' | 'finance' | 'sales'>('hr');
 
   const dashQuery = useQuery({
     queryKey: ['hr-dashboard'],
@@ -186,7 +191,8 @@ export default function HrCommandHubScreen() {
 
   const headcount = (dashQuery.data?.headcount as Record<string, unknown> | undefined) || {};
   const pendingCount = asNum(
-    (dashQuery.data?.approvals as Record<string, unknown> | undefined)?.pending ??
+    (dashQuery.data?.leaveSummary as Record<string, unknown> | undefined)?.pendingCount ??
+      (dashQuery.data?.approvals as Record<string, unknown> | undefined)?.pending ??
       (dashQuery.data?.metrics as Record<string, unknown> | undefined)?.pendingApprovals,
     0
   );
@@ -214,32 +220,77 @@ export default function HrCommandHubScreen() {
         {dashQuery.isLoading ? (
           <LoadingState message="Syncing HR Command Hub..." />
         ) : (
-          <View style={styles.kpiRow}>
-            <AppCard padding={14} style={styles.kpiCard}>
-              <AppText variant="h1" color={theme.brandPrimary} tabular>
-                {asNum(headcount.total, 0)}
-              </AppText>
-              <AppText variant="caption" color={theme.textSecondary}>
-                Workforce
-              </AppText>
-            </AppCard>
-            <AppCard padding={14} style={styles.kpiCard}>
-              <AppText variant="h1" color={theme.success} tabular>
-                {asNum(headcount.presentToday, 0)}
-              </AppText>
-              <AppText variant="caption" color={theme.textSecondary}>
-                Present
-              </AppText>
-            </AppCard>
-            <AppCard padding={14} style={styles.kpiCard}>
-              <AppText variant="h1" color={theme.warning} tabular>
-                {pendingCount}
-              </AppText>
-              <AppText variant="caption" color={theme.textSecondary}>
-                Pending
-              </AppText>
-            </AppCard>
-          </View>
+          <>
+            <View style={styles.kpiRow}>
+              <AppCard padding={14} style={styles.kpiCard}>
+                <AppText variant="h1" color={theme.brandPrimary} tabular>
+                  {asNum(headcount.total, 0)}
+                </AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  Workforce
+                </AppText>
+              </AppCard>
+              <AppCard padding={14} style={styles.kpiCard}>
+                <AppText variant="h1" color={theme.success} tabular>
+                  {asNum(headcount.presentToday, 0)}
+                </AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  Present
+                </AppText>
+              </AppCard>
+              <AppCard padding={14} style={styles.kpiCard}>
+                <AppText variant="h1" color={theme.warning} tabular>
+                  {pendingCount}
+                </AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  Pending
+                </AppText>
+              </AppCard>
+            </View>
+
+            <View style={[styles.suiteSwitchRow, { backgroundColor: theme.bgSurfaceAlt }]}>
+              {(
+                [
+                  { id: 'hr', label: 'HR' },
+                  { id: 'finance', label: 'Finance' },
+                  { id: 'sales', label: 'Sales & CRM' },
+                ] as const
+              ).map((tab) => {
+                const active = widgetSuite === tab.id;
+                return (
+                  <Pressable
+                    key={tab.id}
+                    onPress={() => {
+                      impactLight();
+                      setWidgetSuite(tab.id);
+                    }}
+                    style={[
+                      styles.suitePill,
+                      active && { backgroundColor: theme.bgSurface },
+                    ]}
+                  >
+                    <AppText
+                      variant="captionSemiBold"
+                      color={active ? theme.brandPrimary : theme.textSecondary}
+                    >
+                      {tab.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {widgetSuite === 'hr' ? (
+              <NativeHrMasterHrmsDeck
+                presentToday={asNum(headcount.presentToday, 0)}
+                activeEmployees={asNum(headcount.active ?? headcount.total, 0)}
+              />
+            ) : widgetSuite === 'finance' ? (
+              <NativeFinanceMasterHrmsDeck title="Live Finance & Treasury" />
+            ) : (
+              <NativeSalesCrmMasterHrmsDeck title="Live Sales & CRM Pulse" mode="all" />
+            )}
+          </>
         )}
 
         {sections.map((section) => (
@@ -277,6 +328,21 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 32, gap: 14 },
   kpiRow: { flexDirection: 'row', gap: 10 },
   kpiCard: { flex: 1, alignItems: 'center', gap: 4 },
+  suiteSwitchRow: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    gap: 4,
+  },
+  suitePill: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 7,
+    borderRadius: 9,
+    borderCurve: 'continuous',
+  },
   iconTile: {
     width: 34,
     height: 34,

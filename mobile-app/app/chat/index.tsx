@@ -31,7 +31,6 @@ export default function ChatHubScreen() {
   }>();
   const user = useAppStore((s) => s.user);
   const unreadTotal = useChatStore((s) => s.unreadTotal);
-  const connectionStatus = useChatStore((s) => s.connectionStatus);
 
   const initialMode: ChatHubMode =
     params.mode === 'groups' || params.mode === 'contacts' || params.mode === 'calls'
@@ -184,15 +183,6 @@ export default function ChatHubScreen() {
             { key: 'calls', label: 'Calls' },
           ]}
         />
-
-        {connectionStatus === 'reconnecting' ? (
-          <View style={[styles.connBanner, { backgroundColor: theme.bgWarningSoft }]}>
-            <AppSymbol name="wifi.exclamationmark" size={13} color={theme.warning} />
-            <AppText variant="micro" color={theme.warning}>
-              Reconnecting realtime sync...
-            </AppText>
-          </View>
-        ) : null}
       </View>
 
       {mode === 'chats' ? <ChatsListView search={search} /> : null}
@@ -237,12 +227,4 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   searchInput: { flex: 1, fontSize: 14, height: '100%' },
-  connBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: Radius.sm,
-  },
 });

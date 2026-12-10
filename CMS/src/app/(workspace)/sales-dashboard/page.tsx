@@ -13,6 +13,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { SalesCrmMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/sales-crm-widgets-deck";
 const Chart = lazy(() => import("react-apexcharts"));
 
 export default function SalesDashboardPage() {
@@ -234,6 +235,11 @@ export default function SalesDashboardPage() {
               CRM Pipeline
             </Link>
           </div></>} />
+
+        {/* Live MasterHRMS Sales & Forecast Widgets */}
+        <div className="mb-6">
+          <SalesCrmMasterHrmsWidgetsDeck title="Live Sales Quota, Forecast & Leaderboard" />
+        </div>
 
         {/* Row 1: Revenue Trends + Sales by Region */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 mb-3">

@@ -21,6 +21,7 @@ import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { NativeSalesCrmMasterHrmsDeck } from '@/components/masterhrms-widgets/sales-crm-deck';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   type CreateMobileLeadPayload,
@@ -835,6 +836,7 @@ export default function CrmLeadsScreen() {
             renderItem={renderLeadItem}
             keyExtractor={leadKeyExtractor}
             extraData={listExtraData}
+            ListHeaderComponent={<NativeSalesCrmMasterHrmsDeck title="Live CRM Pipeline Pulse" mode="crm" />}
             ItemSeparatorComponent={LeadItemSeparator}
             contentContainerStyle={styles.listContent}
             refreshing={isRefetching}

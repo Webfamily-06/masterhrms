@@ -3,6 +3,11 @@ import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { AttendanceService } from "../services/attendance.service";
+import {
+  getFinanceMasterHrmsWidgets,
+  getSalesCrmMasterHrmsWidgets,
+} from "../services/masterhrms-business-widgets.service";
+import { broadcastToTenant } from "../socket";
 
 export const dashboardRouter = Router();
 
@@ -2569,6 +2574,119 @@ dashboardRouter.get("/tenant", async (req: AuthRequest, res: Response) => {
       systemHealth: "100.0%",
       recentAudits: [],
     });
+  }
+});
+
+/**
+ * GET /api/dashboard/masterhrms-widgets/sales-crm
+ * Real-time Sales & CRM MasterHRMS Widgets payload (Web + Mobile).
+ */
+dashboardRouter.get("/masterhrms-widgets/sales-crm", async (req: AuthRequest, res: Response) => {
+  const tenantId = getTenant(req, res);
+  if (!tenantId) return;
+  try {
+    const data = await getSalesCrmMasterHrmsWidgets(tenantId);
+    return res.json({ success: true, data });
+  } catch (err: any) {
+    console.error("[GET /dashboard/masterhrms-widgets/sales-crm] Error:", err);
+    return res.status(500).json({ error: "Failed to load Sales & CRM MasterHRMS widgets." });
+  }
+});
+
+/**
+ * GET /api/dashboard/masterhrms-widgets/finance
+ * Real-time Finance MasterHRMS Widgets payload (Web + Mobile).
+ */
+dashboardRouter.get("/masterhrms-widgets/finance", async (req: AuthRequest, res: Response) => {
+  const tenantId = getTenant(req, res);
+  if (!tenantId) return;
+  try {
+    const data = await getFinanceMasterHrmsWidgets(tenantId);
+    return res.json({ success: true, data });
+  } catch (err: any) {
+    console.error("[GET /dashboard/masterhrms-widgets/finance] Error:", err);
+    return res.status(500).json({ error: "Failed to load Finance MasterHRMS widgets." });
+  }
+});
+
+/**
+ * POST /api/dashboard/masterhrms-widgets/finance/bills/:id/pay
+ * Settles an upcoming bill (expense claim reimbursement or billing invoice) live in DB.
+ */
+dashboardRouter.post("/masterhrms-widgets/finance/bills/:id/pay", async (req: AuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const tenantId = getTenant(req, res);
+  if (!tenantId) return;
+  const kind = String(req.body?.kind || "expense").toLowerCase();
+  const id = req.params.id;
+  const actor = req.user?.email || req.user?.userId || "Finance";
+
+  try {
+    if (kind === "expense") {
+      const existing = await db.expenseClaim.findFirst({ where: { id, tenantId } });
+      if (!existing) return res.status(404).json({ error: "Expense claim not found." });
+      const updated = await db.expenseClaim.update({
+        where: { id },
+        data: { status: "reimbursed", reimbursedAt: new Date(), financeApprovedBy: actor, financeApprovedAt: new Date() },
+      });
+      broadcastToTenant(tenantId, "finance:updated", { id, kind });
+      return res.json({ success: true, data: updated });
+    }
+    if (kind === "invoice") {
+      const existing = await db.billingInvoice.findFirst({ where: { id, tenantId } });
+      if (!existing) return res.status(404).json({ error: "Invoice not found." });
+      const updated = await db.billingInvoice.update({
+        where: { id },
+        data: { status: "paid", paidAt: new Date() },
+      });
+      broadcastToTenant(tenantId, "finance:updated", { id, kind });
+      return res.json({ success: true, data: updated });
+    }
+    if (kind === "payroll") {
+      const existing = await db.payrollRun.findFirst({ where: { id, tenantId } });
+      if (!existing) return res.status(404).json({ error: "Payroll run not found." });
+      const updated = await db.payrollRun.update({
+        where: { id },
+        data: { approvalStatus: "approved", approvedAt: new Date(), approvedBy: actor },
+      });
+      broadcastToTenant(tenantId, "payroll:updated", { id });
+      return res.json({ success: true, data: updated });
+    }
+    return res.status(400).json({ error: "Unsupported payable kind." });
+  } catch (err: any) {
+    console.error("[POST /masterhrms-widgets/finance/bills/:id/pay] Error:", err);
+    return res.status(500).json({ error: "Failed to settle payable." });
+  }
+});
+
+/**
+ * POST /api/dashboard/masterhrms-widgets/finance/goal/:id/contribute
+ * Records a live reserve/savings contribution toward a FinancialGoal.
+ */
+dashboardRouter.post("/masterhrms-widgets/finance/goal/:id/contribute", async (req: AuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const tenantId = getTenant(req, res);
+  if (!tenantId) return;
+  const amount = Math.max(0, Number(req.body?.amount || 0));
+  if (amount <= 0) return res.status(400).json({ error: "Positive contribution amount required." });
+
+  try {
+    const existing = await db.financialGoal.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Financial goal not found." });
+    const nextCurrent = Number(existing.currentAmount || 0) + amount;
+    const reached = nextCurrent >= Number(existing.targetAmount || 0);
+    const updated = await db.financialGoal.update({
+      where: { id: existing.id },
+      data: {
+        currentAmount: nextCurrent,
+        status: reached ? "completed" : existing.status,
+      },
+    });
+    broadcastToTenant(tenantId, "finance:updated", { id: existing.id, currentAmount: nextCurrent });
+    return res.json({ success: true, data: updated });
+  } catch (err: any) {
+    console.error("[POST /masterhrms-widgets/finance/goal/:id/contribute] Error:", err);
+    return res.status(500).json({ error: "Failed to update financial goal." });
   }
 });
 

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { STORAGE_KEYS } from './storage';
 
@@ -61,7 +62,17 @@ export function getApiBaseUrl(): string {
     return normalizeApiOrigin(envUrl);
   }
 
-  // Always default to live production domain https://www.masterhrms.com (no localhost:3000 / localhost:4000)
+  // During local Expo Web testing (http://localhost:8081), talk to local backend on port 4000
+  // to avoid cross-origin CORS blocks against production and test local API changes cleanly.
+  if (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    (window.location?.hostname === 'localhost' || window.location?.hostname === '127.0.0.1')
+  ) {
+    return `http://${window.location.hostname}:${DEFAULT_BACKEND_PORT}`;
+  }
+
+  // Native iOS / Android builds & deployed web always default to live production domain
   return PRODUCTION_API_ORIGIN;
 }
 
@@ -73,6 +84,15 @@ export function getWebAppBaseUrl(): string {
   const envWebUrl = process.env.EXPO_PUBLIC_WEB_BASE_URL;
   if (envWebUrl && envWebUrl.trim()) {
     return envWebUrl.trim().replace(/\/+$/, '');
+  }
+
+  // On local Expo Web, Next.js static assets (/ui-assets/*) live on port 3000
+  if (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    (window.location?.hostname === 'localhost' || window.location?.hostname === '127.0.0.1')
+  ) {
+    return `http://${window.location.hostname}:${DEFAULT_WEB_PORT}`;
   }
 
   return getApiBaseUrl();

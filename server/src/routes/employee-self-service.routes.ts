@@ -15,6 +15,7 @@ import { AwardCertificateService } from "../services/award-certificate.service";
 import { EmployeeChangeRequestService } from "../services/employee-change-request.service";
 import { ReportingManagerChangeService } from "../services/reporting-manager-change.service";
 import { LeaveService, LeaveHttpError } from "../services/leave.service";
+import { getMeMasterHrmsWidgets } from "../services/masterhrms-widgets.service";
 
 export const employeeSelfServiceRouter = Router();
 
@@ -399,6 +400,24 @@ employeeSelfServiceRouter.delete("/profile/change-requests/:id", async (req: Emp
   } catch (err: any) {
     console.error("[DELETE /me/profile/change-requests/:id] Error:", err?.message || err);
     return res.status(400).json({ error: err?.message || "Failed to cancel change request" });
+  }
+});
+
+/**
+ * GET /api/v1/me/dashboard/masterhrms-widgets
+ * Real-time Employee MasterHRMS animated widgets (Activity Rings, Team Who's Out, Next Pay, My Track).
+ */
+employeeSelfServiceRouter.get("/dashboard/masterhrms-widgets", async (req: EmployeeAuthRequest, res: Response) => {
+  const employeeId = req.employee!.id;
+  const userId = req.user!.userId || req.user!.id;
+  const tenantId = req.user!.tenantId!;
+
+  try {
+    const data = await getMeMasterHrmsWidgets(tenantId, employeeId, userId);
+    return res.json({ success: true, data });
+  } catch (err: any) {
+    console.error("[GET /me/dashboard/masterhrms-widgets] Error:", err);
+    return res.status(500).json({ error: "Failed to load employee MasterHRMS widgets." });
   }
 });
 

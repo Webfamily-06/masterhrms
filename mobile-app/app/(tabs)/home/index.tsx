@@ -15,6 +15,7 @@ import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
+import { NativeMeMasterHrmsDeck } from '@/components/masterhrms-widgets/me-deck';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -67,6 +68,7 @@ export default function HomeTabScreen() {
       });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['me-dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: ['me-masterhrms-widgets'] }),
         queryClient.invalidateQueries({ queryKey: ['hr-att-live'] }),
       ]);
     },
@@ -244,6 +246,7 @@ export default function HomeTabScreen() {
             onRefresh={() => {
               void dashQuery.refetch();
               void directoryQuery.refetch();
+              void queryClient.invalidateQueries({ queryKey: ['me-masterhrms-widgets'] });
               if (canAccessHr) void hrLiveQuery.refetch();
             }}
           />
@@ -296,6 +299,9 @@ export default function HomeTabScreen() {
             </AppText>
           </Pressable>
         </View>
+
+        {/* Live MasterHRMS Animated Workspace Pulse Widgets */}
+        <NativeMeMasterHrmsDeck />
 
         {/* Talento Screen 18: 8 Color-Framed Live Attendance Status Cards */}
         <View style={styles.grid2}>

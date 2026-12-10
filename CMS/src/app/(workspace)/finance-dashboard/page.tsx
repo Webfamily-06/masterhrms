@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Link } from "@/src/lib/router-compat";
+import { FinanceMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/finance-widgets-deck";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -164,6 +165,11 @@ export default function FinanceDashboardPage() {
 				</div>
 			</div>
 			{/*  /Breadcrumb  */}
+
+			{/* Live MasterHRMS Finance & Treasury Widgets */}
+			<div className="mb-6">
+				<FinanceMasterHrmsWidgetsDeck title="Live Finance, Cash Flow & Treasury" />
+			</div>
 
 			{/*  start row  */}
 			<div className="row">

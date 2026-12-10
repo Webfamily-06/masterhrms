@@ -11,6 +11,7 @@ import { initFlatpickr } from "@/lib/init-dashboard";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { SalesCrmMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/sales-crm-widgets-deck";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -202,6 +203,11 @@ export default function CrmDashboardPage() {
               )}
             </div>
           </div>
+        </div>
+
+        {/* Live MasterHRMS CRM & Pipeline Widgets */}
+        <div className="mb-6">
+          <SalesCrmMasterHrmsWidgetsDeck title="Live CRM Pipeline & Revenue Pulse" />
         </div>
 
         {/* Top 4 KPI Cards */}

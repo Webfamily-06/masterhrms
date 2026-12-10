@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import {
   asNum,
   asStr,
@@ -19,9 +20,11 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { GroupStackedAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
-import { notifyError, notifySuccess } from '@/utils/haptics';
+import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 
 function ActionButtons({
@@ -283,12 +286,23 @@ export function HrApprovalsPanel() {
 
 export function HrEmployeesPanel() {
   const theme = useAppTheme();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const currentUser = useAppStore((s) => s.user);
   const [tab, setTab] = useState<'employees' | 'departments'>('employees');
   const [search, setSearch] = useState('');
+  const [openingChatKey, setOpeningChatKey] = useState<string | null>(null);
+  const [chatNotice, setChatNotice] = useState<string | null>(null);
 
   const employeesQuery = useQuery({
     queryKey: ['hr-employees', search.trim()],
     queryFn: () => hrmsApi.getHrEmployees(search.trim() || undefined),
+  });
+
+  const chatContactsQuery = useQuery({
+    queryKey: ['chat-contacts'],
+    queryFn: () => chatApi.getContacts(),
+    staleTime: 60_000,
   });
 
   const orgQuery = useQuery({
@@ -296,6 +310,50 @@ export function HrEmployeesPanel() {
     queryFn: () => hrmsApi.getHrOrgStructure(),
     enabled: tab === 'departments',
   });
+
+  const openChatMutation = useMutation({
+    mutationFn: async (target: {
+      rowKey: string;
+      targetUserId: string;
+      name: string;
+      avatarUrl: string | null;
+    }) => {
+      setOpeningChatKey(target.rowKey);
+      setChatNotice(null);
+      const res = await chatApi.createDirectConversation(target.targetUserId);
+      return { res, target };
+    },
+    onSuccess: ({ res, target }) => {
+      setOpeningChatKey(null);
+      void queryClient.invalidateQueries({ queryKey: ['chat-conversations'] });
+      router.push({
+        pathname: '/chat/[threadId]' as never,
+        params: {
+          threadId: res.threadId,
+          name: res.name || target.name,
+          type: 'direct',
+          avatarUrl: res.avatarUrl || target.avatarUrl || '',
+          targetUserId: res.targetUserId || target.targetUserId,
+        },
+      });
+    },
+    onError: (err) => {
+      setOpeningChatKey(null);
+      void notifyError();
+      setChatNotice(err instanceof Error ? err.message : 'Unable to open direct chat.');
+    },
+  });
+
+  const contactLookups = useMemo(() => {
+    const byEmail = new Map<string, { userId: string; avatarUrl: string | null }>();
+    const byName = new Map<string, { userId: string; avatarUrl: string | null }>();
+    for (const c of chatContactsQuery.data || []) {
+      if (!c.userId) continue;
+      if (c.email) byEmail.set(c.email.trim().toLowerCase(), { userId: c.userId, avatarUrl: c.avatarUrl || null });
+      if (c.name) byName.set(c.name.trim().toLowerCase(), { userId: c.userId, avatarUrl: c.avatarUrl || null });
+    }
+    return { byEmail, byName };
+  }, [chatContactsQuery.data]);
 
   const list = employeesQuery.data || [];
 
@@ -355,6 +413,14 @@ export function HrEmployeesPanel() {
             returnKeyType="search"
             style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
           />
+          {chatNotice ? (
+            <View style={[styles.noticeBanner, { backgroundColor: theme.bgWarningSoft }]}>
+              <AppSymbol name="info.circle" size={14} color={theme.warning} />
+              <AppText variant="caption" color={theme.warning} style={styles.flex}>
+                {chatNotice}
+              </AppText>
+            </View>
+          ) : null}
           {employeesQuery.isLoading ? (
             <LoadingState message="Loading employee directory..." />
           ) : employeesQuery.isError ? (
@@ -365,20 +431,48 @@ export function HrEmployeesPanel() {
             deptGroups.map(([dept, members], dIdx) => (
               <GroupedSection key={dept} header={`${dept} (${members.length})`}>
                 {members.map((emp, idx) => {
+                  const rowKey = asStr(emp.id) || `${dIdx}-${idx}`;
                   const name = employeeDisplayName(emp);
-                  const desig = asStr((emp.designation as Record<string, unknown> | undefined)?.name) || asStr(emp.designationName || emp.jobTitle, 'Employee');
+                  const desig = asStr((emp.designation as Record<string, unknown> | undefined)?.name) || asStr(emp.designationName || emp.jobTitle || emp.position, 'Employee');
                   const phone = asStr(emp.phone || emp.mobile);
                   const email = asStr(emp.email);
                   const status = asStr(emp.status, 'ACTIVE').toUpperCase();
+                  const directUserId =
+                    asStr(emp.userId) ||
+                    asStr((emp.user as Record<string, unknown> | undefined)?.id) ||
+                    (email ? contactLookups.byEmail.get(email.toLowerCase())?.userId || '' : '') ||
+                    contactLookups.byName.get(name.toLowerCase())?.userId ||
+                    '';
+                  const isSelf = Boolean(currentUser?.id && directUserId === currentUser.id);
+                  const empAvatar =
+                    extractAvatarUrl(emp) ||
+                    (email ? contactLookups.byEmail.get(email.toLowerCase())?.avatarUrl || null : null);
+                  const isOpeningThisChat = openingChatKey === rowKey;
+
+                  const handlePressChat = () => {
+                    impactLight();
+                    if (!directUserId) {
+                      void notifyError();
+                      setChatNotice(`No active chat account linked for ${name} yet.`);
+                      return;
+                    }
+                    openChatMutation.mutate({
+                      rowKey,
+                      targetUserId: directUserId,
+                      name,
+                      avatarUrl: empAvatar,
+                    });
+                  };
+
                   return (
                     <GroupedRow
-                      key={asStr(emp.id) || String(idx)}
+                      key={rowKey}
                       title={name}
                       subtitle={[desig, asStr(emp.employeeCode)].filter(Boolean).join(' · ')}
                       leading={
                         <TalentoAvatar
                           name={name}
-                          avatarUrl={extractAvatarUrl(emp)}
+                          avatarUrl={empAvatar}
                           index={dIdx * 5 + idx}
                           size={38}
                         />
@@ -387,6 +481,8 @@ export function HrEmployeesPanel() {
                         <View style={styles.actionRow}>
                           {phone ? (
                             <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Call ${name}`}
                               onPress={() => void Linking.openURL(`tel:${phone}`)}
                               style={[styles.actionBtn, { backgroundColor: theme.bgSuccessSoft }]}
                             >
@@ -395,10 +491,33 @@ export function HrEmployeesPanel() {
                           ) : null}
                           {email ? (
                             <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Email ${name}`}
                               onPress={() => void Linking.openURL(`mailto:${email}`)}
                               style={[styles.actionBtn, { backgroundColor: theme.bgInfoSoft }]}
                             >
                               <AppSymbol name="envelope" size={14} color={theme.accentInfo} weight="medium" />
+                            </Pressable>
+                          ) : null}
+                          {!isSelf ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Chat with ${name}`}
+                              disabled={openChatMutation.isPending}
+                              onPress={handlePressChat}
+                              style={({ pressed }) => [
+                                styles.actionBtn,
+                                {
+                                  backgroundColor: theme.bgBrandSoft,
+                                  opacity: pressed || (openChatMutation.isPending && !isOpeningThisChat) ? 0.65 : 1,
+                                },
+                              ]}
+                            >
+                              {isOpeningThisChat ? (
+                                <ActivityIndicator size="small" color={theme.brandPrimary} />
+                              ) : (
+                                <AppSymbol name="bubble" size={14} color={theme.brandPrimary} weight="medium" />
+                              )}
                             </Pressable>
                           ) : null}
                           <AppBadge label={status} tone={statusTone(status)} />
@@ -946,5 +1065,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 11,
     fontSize: 15,
+  },
+  flex: { flex: 1 },
+  noticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
   },
 });

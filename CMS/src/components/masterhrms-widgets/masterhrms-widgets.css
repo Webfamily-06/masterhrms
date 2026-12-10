@@ -1,0 +1,177 @@
+﻿/* MasterHrms Animated Widgets Design Tokens & Motion Styles (Light + Dark) */
+
+:root {
+  --widget-surface: #ffffff;
+  --widget-ring: rgb(0 0 0 / 0.06);
+  --widget-fill: rgb(0 0 0 / 0.14);
+  --widget-fill-secondary: rgb(0 0 0 / 0.08);
+  --widget-fill-tertiary: rgb(0 0 0 / 0.055);
+  --widget-fill-quaternary: rgb(0 0 0 / 0.032);
+  --widget-split: rgb(0 0 0 / 0.08);
+  --widget-heading: #111827;
+  --widget-secondary: #4b5563;
+  --widget-tertiary: #6b7280;
+
+  --ios-blue: #007aff;
+  --ios-green: #34c759;
+  --ios-red: #ff3b30;
+  --ios-orange: #ff9500;
+  --ios-yellow: #ffcc00;
+  --ios-purple: #af52de;
+  --ios-pink: #ff2d55;
+  --ios-teal: #30b0c7;
+  --ios-indigo: #5856d6;
+  --ios-mint: #00c7be;
+}
+
+.dark,
+[data-theme="dark"] {
+  --widget-surface: #1c1c1e;
+  --widget-ring: rgb(255 255 255 / 0.08);
+  --widget-fill: rgb(255 255 255 / 0.18);
+  --widget-fill-secondary: rgb(255 255 255 / 0.11);
+  --widget-fill-tertiary: rgb(255 255 255 / 0.08);
+  --widget-fill-quaternary: rgb(255 255 255 / 0.045);
+  --widget-split: rgb(255 255 255 / 0.1);
+  --widget-heading: #f9fafb;
+  --widget-secondary: #d1d5db;
+  --widget-tertiary: #9ca3af;
+
+  --ios-blue: #0a84ff;
+  --ios-green: #30d158;
+  --ios-red: #ff453a;
+  --ios-orange: #ff9f0a;
+  --ios-yellow: #ffd60a;
+  --ios-purple: #bf5af2;
+  --ios-pink: #ff375f;
+  --ios-teal: #40c8e0;
+  --ios-indigo: #5e5ce6;
+  --ios-mint: #63e6e2;
+}
+
+/* Deepened solid accent fills for high-contrast white labels */
+.bg-ios-green-deep { background-color: color-mix(in oklab, var(--ios-green), black 32%); }
+.bg-ios-orange-deep { background-color: color-mix(in oklab, var(--ios-orange), black 28%); }
+.bg-ios-yellow-deep { background-color: color-mix(in oklab, var(--ios-yellow), black 42%); }
+.bg-ios-teal-deep { background-color: color-mix(in oklab, var(--ios-teal), black 32%); }
+.bg-ios-mint-deep { background-color: color-mix(in oklab, var(--ios-mint), black 40%); }
+
+/* Accessible light-mode text accents */
+.MasterHrms-text-orange { color: #c97500; }
+.MasterHrms-text-yellow { color: #a88600; }
+.MasterHrms-text-green { color: #299f47; }
+.MasterHrms-text-teal { color: #2997ab; }
+.MasterHrms-text-mint { color: #009b94; }
+.MasterHrms-text-blue { color: var(--ios-blue); }
+.MasterHrms-text-red { color: var(--ios-red); }
+.MasterHrms-text-pink { color: var(--ios-pink); }
+.MasterHrms-text-indigo { color: var(--ios-indigo); }
+.MasterHrms-text-purple { color: var(--ios-purple); }
+
+.dark .MasterHrms-text-orange, [data-theme="dark"] .MasterHrms-text-orange { color: var(--ios-orange); }
+.dark .MasterHrms-text-yellow, [data-theme="dark"] .MasterHrms-text-yellow { color: var(--ios-yellow); }
+.dark .MasterHrms-text-green, [data-theme="dark"] .MasterHrms-text-green { color: var(--ios-green); }
+.dark .MasterHrms-text-teal, [data-theme="dark"] .MasterHrms-text-teal { color: var(--ios-teal); }
+.dark .MasterHrms-text-mint, [data-theme="dark"] .MasterHrms-text-mint { color: var(--ios-mint); }
+
+/* Registered angle for smooth conic glow rotation */
+@property --glow-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes MasterHrms-glow-spin {
+  to {
+    --glow-angle: 360deg;
+  }
+}
+
+/* Squircle geometry for MasterHrms widgets */
+.MasterHrms-corner {
+  border-radius: 26px;
+}
+@supports (corner-shape: squircle) {
+  .MasterHrms-corner {
+    corner-shape: squircle;
+    border-radius: 36px;
+  }
+}
+
+/* MasterHrms Container-Query Bento Grid â€” adapts cleanly whether CMS sidebar is open or collapsed */
+.MasterHrms-shelf {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+}
+
+.MasterHrms-bento {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(196px, auto);
+  grid-auto-flow: dense;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.MasterHrms-span-small,
+.MasterHrms-span-medium,
+.MasterHrms-span-large,
+.MasterHrms-span-xlarge,
+.MasterHrms-span-full {
+  grid-column: span 1 / span 1;
+  grid-row: span 1 / span 1;
+}
+
+@container (min-width: 440px) {
+  .MasterHrms-bento {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(210px, auto);
+    gap: 16px;
+  }
+  .MasterHrms-span-small {
+    grid-column: span 1 / span 1;
+    grid-row: span 1 / span 1;
+  }
+  .MasterHrms-span-medium,
+  .MasterHrms-span-xlarge,
+  .MasterHrms-span-full {
+    grid-column: span 2 / span 2;
+    grid-row: span 1 / span 1;
+  }
+  .MasterHrms-span-large {
+    grid-column: span 2 / span 2;
+    grid-row: span 2 / span 2;
+  }
+}
+
+@container (min-width: 860px) {
+  .MasterHrms-bento {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: 218px;
+    gap: 16px;
+  }
+  .MasterHrms-span-small {
+    grid-column: span 1 / span 1;
+    grid-row: span 1 / span 1;
+  }
+  .MasterHrms-span-medium {
+    grid-column: span 2 / span 2;
+    grid-row: span 1 / span 1;
+  }
+  .MasterHrms-span-large {
+    grid-column: span 2 / span 2;
+    grid-row: span 2 / span 2;
+  }
+  .MasterHrms-span-xlarge,
+  .MasterHrms-span-full {
+    grid-column: span 4 / span 4;
+    grid-row: span 1 / span 1;
+  }
+}
+
+.MasterHrms-tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}

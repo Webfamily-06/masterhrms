@@ -8,6 +8,7 @@ import { useCurrentProfile } from "@/lib/session";
 import { toast } from "sonner";
 import { Link } from "@/src/lib/router-compat";
 import { OrganizationAnnouncementsWidget } from "@/components/dashboard/organization-announcements-widget";
+import { MeMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/me-widgets-deck";
 import { format, formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -180,6 +181,7 @@ export default function EmployeeDashboardPage() {
           : `Punched in at ${format(new Date(), "hh:mm a")} (GPS location unavailable).`
       );
       queryClient.invalidateQueries({ queryKey: ["me-dashboard-realtime"] });
+      queryClient.invalidateQueries({ queryKey: ["me-masterhrms-widgets-realtime"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to punch in.");
@@ -202,6 +204,7 @@ export default function EmployeeDashboardPage() {
           : `Punched out at ${format(new Date(), "hh:mm a")}.`
       );
       queryClient.invalidateQueries({ queryKey: ["me-dashboard-realtime"] });
+      queryClient.invalidateQueries({ queryKey: ["me-masterhrms-widgets-realtime"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to punch out.");
@@ -224,6 +227,7 @@ export default function EmployeeDashboardPage() {
       setApplyLeaveOpen(false);
       setLeaveReason("");
       queryClient.invalidateQueries({ queryKey: ["me-dashboard-realtime"] });
+      queryClient.invalidateQueries({ queryKey: ["me-masterhrms-widgets-realtime"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to submit leave request.");
@@ -586,6 +590,13 @@ export default function EmployeeDashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Live MasterHRMS Animated Workspace Pulse Widgets */}
+      <MeMasterHrmsWidgetsDeck
+        remainingLeaves={remainingLeaves}
+        totalTakenLeaves={totalTakenLeaves}
+        pendingLeaves={pendingLeaves}
+      />
 
       {/* KPI Strip */}
       <HzKpiStrip>

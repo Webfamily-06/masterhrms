@@ -4,6 +4,9 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware.js
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
 import { matchesPermissionCode } from "../lib/permission-matcher.js";
 import { prisma, rawPrisma } from "../prisma.js";
+import { getHrMasterHrmsWidgets } from "../services/masterhrms-widgets.service.js";
+import { LeaveService } from "../services/leave.service.js";
+import { broadcastToTenant } from "../socket.js";
 
 export const hrDashboardRouter = Router();
 
@@ -309,5 +312,151 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
   } catch (err: any) {
     console.error("[GET /api/hr/dashboard] Error:", err);
     return res.status(500).json({ error: "Failed to load HR dashboard telemetry." });
+  }
+});
+
+/**
+ * GET /api/hr/dashboard/masterhrms-widgets
+ * Real-time data payload powering all MasterHRMS HR dashboard widgets (Web + Mobile).
+ */
+hrDashboardRouter.get("/masterhrms-widgets", requireAuth, async (req: AuthRequest, res: Response) => {
+  const tenantId = req.user?.tenantId;
+  if (!tenantId) {
+    return res.status(400).json({ error: "Tenant context required." });
+  }
+
+  try {
+    const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
+    const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase();
+    const perms = req.user?.permissions || [];
+    const isUnrestrictedAdmin =
+      roles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner"].includes(r)) ||
+      ["workspace admin", "tenant admin", "administrator", "super admin", "owner"].includes(wsRole) ||
+      (["hr manager", "hr admin", "hr administrator"].includes(wsRole) && perms.length === 0);
+
+    const scopes = {
+      payroll:
+        isUnrestrictedAdmin ||
+        matchesPermissionCode("hrm.payroll.view", perms) ||
+        matchesPermissionCode("hrm.payrolls.view", perms) ||
+        matchesPermissionCode("hrm.payslip.view", perms),
+      recruitment: isUnrestrictedAdmin || matchesPermissionCode("hrm.recruitment.view", perms),
+      leave:
+        isUnrestrictedAdmin ||
+        matchesPermissionCode("hrm.leave.view", perms) ||
+        matchesPermissionCode("hrm.leave-applications.view", perms),
+      attendance:
+        isUnrestrictedAdmin ||
+        matchesPermissionCode("hrm.attendance.view", perms) ||
+        matchesPermissionCode("hrm.attendances.view", perms),
+    };
+
+    const data = await getHrMasterHrmsWidgets(tenantId, scopes);
+    return res.json({ success: true, data });
+  } catch (err: any) {
+    console.error("[GET /api/hr/dashboard/masterhrms-widgets] Error:", err);
+    return res.status(500).json({ error: "Failed to load live MasterHRMS HR widgets." });
+  }
+});
+
+/**
+ * POST /api/hr/dashboard/masterhrms-widgets/leave/:id/decision
+ * Approves or declines a pending leave request directly from the Leave Requests widget.
+ */
+hrDashboardRouter.post("/masterhrms-widgets/leave/:id/decision", requireAuth, async (req: AuthRequest, res: Response) => {
+  const tenantId = req.user?.tenantId;
+  const userId = req.user?.userId || req.user?.id;
+  if (!tenantId || !userId) {
+    return res.status(400).json({ error: "Authenticated tenant context required." });
+  }
+
+  const action = String(req.body?.action || "").toLowerCase() === "reject" ? "reject" : "approve";
+  const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
+
+  try {
+    const updated = await LeaveService.decideApplication(
+      tenantId,
+      req.params.id,
+      action,
+      userId,
+      reason,
+      req.user?.roles
+    );
+    broadcastToTenant(tenantId, "leave:updated", { id: req.params.id, action });
+    return res.json({ success: true, data: updated });
+  } catch (err: any) {
+    return res.status(err?.statusCode || 400).json({ error: err?.message || "Failed to update leave request." });
+  }
+});
+
+/**
+ * POST /api/hr/dashboard/masterhrms-widgets/payroll/:id/approve
+ * Approves or reopens the latest payroll run from the hold-to-approve widget.
+ */
+hrDashboardRouter.post("/masterhrms-widgets/payroll/:id/approve", requireAuth, async (req: AuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const tenantId = req.user?.tenantId;
+  if (!tenantId) {
+    return res.status(400).json({ error: "Tenant context required." });
+  }
+
+  const reopen = Boolean(req.body?.reopen);
+  try {
+    const existing = await db.payrollRun.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Payroll run not found." });
+    }
+    const actor = req.user?.email || req.user?.userId || "HR Admin";
+    const updated = await db.payrollRun.update({
+      where: { id: existing.id },
+      data: reopen
+        ? { approvalStatus: "draft", approvedAt: null, approvedBy: null }
+        : { approvalStatus: "approved", approvedAt: new Date(), approvedBy: actor },
+    });
+    broadcastToTenant(tenantId, "payroll:updated", { id: existing.id, approvalStatus: updated.approvalStatus });
+    return res.json({ success: true, data: updated });
+  } catch (err: any) {
+    console.error("[POST /masterhrms-widgets/payroll/:id/approve] Error:", err);
+    return res.status(500).json({ error: "Failed to update payroll approval." });
+  }
+});
+
+/**
+ * POST /api/hr/dashboard/masterhrms-widgets/nudge
+ * Sends a real-time in-app reminder notification for a blocked onboarding task.
+ */
+hrDashboardRouter.post("/masterhrms-widgets/nudge", requireAuth, async (req: AuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const tenantId = req.user?.tenantId;
+  const actorUserId = req.user?.userId || req.user?.id;
+  if (!tenantId || !actorUserId) {
+    return res.status(400).json({ error: "Tenant context required." });
+  }
+
+  const taskName = String(req.body?.taskName || "Onboarding task").slice(0, 160);
+  const owner = String(req.body?.owner || "HR Ops").slice(0, 100);
+  const hireName = String(req.body?.hireName || "New Hire").slice(0, 120);
+  const targetUserId = typeof req.body?.ownerUserId === "string" && req.body.ownerUserId ? req.body.ownerUserId : actorUserId;
+
+  try {
+    const notif = await db.notification.create({
+      data: {
+        tenantId,
+        userId: targetUserId,
+        title: `Onboarding nudge: ${taskName}`,
+        body: `Reminder sent to ${owner} for ${hireName}'s blocked onboarding item.`,
+        module: "onboarding",
+        channel: "IN_APP",
+        linkTo: "/hr/dashboard",
+        metadataJson: { taskId: req.body?.taskId || null, owner, hireName },
+      },
+    });
+    broadcastToTenant(tenantId, "notification:new", { id: notif.id, title: notif.title });
+    return res.json({ success: true, data: { id: notif.id, sentAt: notif.createdAt } });
+  } catch (err: any) {
+    console.error("[POST /masterhrms-widgets/nudge] Error:", err);
+    return res.status(500).json({ error: "Failed to send onboarding nudge." });
   }
 });

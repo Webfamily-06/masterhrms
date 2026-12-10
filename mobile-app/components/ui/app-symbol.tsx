@@ -213,6 +213,11 @@ export const APP_SYMBOLS = {
   'hand.raised': { sf: 'hand.raised', md: 'front_hand' },
   timer: { sf: 'timer', md: 'timer' },
   'ellipsis.circle': { sf: 'ellipsis.circle', md: 'more_horiz' },
+  heart: { sf: 'heart', sfFilled: 'heart.fill', md: 'favorite' },
+  flame: { sf: 'flame', sfFilled: 'flame.fill', md: 'local_fire_department' },
+  bolt: { sf: 'bolt', sfFilled: 'bolt.fill', md: 'bolt' },
+  'chart.line.downtrend': { sf: 'chart.line.downtrend.xyaxis', md: 'trending_down' },
+  'arrow.uturn.backward': { sf: 'arrow.uturn.backward', md: 'undo' },
 } as const satisfies Record<string, AppSymbolSpec>;
 
 export type AppSymbolName = keyof typeof APP_SYMBOLS;

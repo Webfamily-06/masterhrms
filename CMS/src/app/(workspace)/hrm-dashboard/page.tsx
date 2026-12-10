@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { usePermissions } from "@/lib/permissions";
 import { OrganizationAnnouncementsWidget } from "@/components/dashboard/organization-announcements-widget";
+import { HrMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/hr-widgets-deck";
 import { Link } from "@/src/lib/router-compat";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
@@ -459,9 +460,14 @@ export default function HrmDashboardPage() {
         }
       />
 
-      {/* ================= TAB 1: OVERVIEW (HumaniZen 03.1) ================= */}
+      {/* ================= TAB 1: OVERVIEW (HumaniZen 03.1 + Live MasterHRMS Widgets) ================= */}
       {effectiveActiveTab === "overview" && (
         <div className="space-y-6">
+          <HrMasterHrmsWidgetsDeck
+            presentToday={headcount.presentToday}
+            activeEmployees={headcount.active}
+          />
+
           <HzKpiStrip>
             {canViewEmployees && (
               <HzKpiCard

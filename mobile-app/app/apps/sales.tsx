@@ -20,6 +20,7 @@ import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { NativeSalesCrmMasterHrmsDeck } from '@/components/masterhrms-widgets/sales-crm-deck';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   hrmsApi,
@@ -622,6 +623,8 @@ export default function FieldSalesScreen() {
   const listHeader = useMemo(() => {
     return (
       <View style={styles.listHeader}>
+        <NativeSalesCrmMasterHrmsDeck title="Live Sales Quota & Forecast" mode="sales" />
+
         {/* Top KPI Strip */}
         <View style={styles.kpiRow}>
           <View style={[styles.kpiCard, tStyles.kpiCard]}>

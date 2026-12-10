@@ -337,6 +337,26 @@ export default function RootLayout() {
               }}
             />
             <Stack.Screen
+              name="sheets/calendar-event-form"
+              options={{
+                title: 'Schedule Event',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.85, 1.0],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/calendar-event-detail"
+              options={{
+                title: 'Event Details',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.68, 0.96],
+                sheetGrabberVisible: true,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
               name="modal"
               options={{
                 title: 'Workspace Info',

@@ -135,3 +135,10 @@ test-results/
 MasterHRMS-Device-Manager-CrossPlatform/config.json
 MasterHRMS-Device-Manager/*.zip
 SMARTHR/.vscode/
+
+# Reanimate capture & verification artifacts
+.reanimate/
+.agents/skills/reanimate/scripts/node_modules/
+
+# Reanimate skill captures & frame comparisons
+.reanimate/
