@@ -325,9 +325,41 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
               }
             }
             transporter.close();
+            const rejectedList = Array.isArray(sent?.rejected) ? sent.rejected : [];
+            console.log(
+              `[SettingsTest][SMTP] host=${inlineHost}:${port} from=${fromEmail} to=${testEmail} msgId=${sent?.messageId || "none"} accepted=${JSON.stringify(sent?.accepted || [])} rejected=${JSON.stringify(rejectedList)} response=${JSON.stringify(sent?.response || "")}`
+            );
+            if (rejectedList.length > 0) {
+              return res.status(400).json({
+                success: false,
+                error: `SMTP server rejected recipient(s): ${rejectedList.join(", ")} (${sent?.response || "rejected"})`,
+                latencyMs: Date.now() - startTime,
+              });
+            }
+            // Check sender domain SPF DNS record so Super Admin gets honest deliverability feedback for Gmail/Outlook
+            let deliverabilityWarning: string | undefined;
+            const senderDomain = fromEmail.includes("@") ? fromEmail.split("@")[1].trim().toLowerCase() : "";
+            if (senderDomain) {
+              try {
+                const dns = await import("dns");
+                const txtRecords = await Promise.race([
+                  dns.promises.resolveTxt(senderDomain),
+                  new Promise<string[][]>((_, rej) => setTimeout(() => rej(new Error("dns-timeout")), 2500)),
+                ]);
+                const hasSpf = txtRecords.some((chunks) => /v=spf1/i.test(chunks.join("")));
+                if (!hasSpf) {
+                  deliverabilityWarning = `SMTP server accepted the message (${sent?.response || "250 OK"}), but "${senderDomain}" has NO SPF DNS record. Gmail/Outlook will bounce or silently drop unauthenticated mail until SPF & DKIM are published in ${senderDomain} DNS.`;
+                }
+              } catch {
+                // Non-fatal DNS lookup failure
+              }
+            }
             return res.json({
               success: true,
-              message: `SMTP verified and test email sent to ${testEmail} (${sent.messageId || "sent"}).`,
+              message: `SMTP accepted test email to ${testEmail} (${sent?.messageId || "queued"} · ${sent?.response || "250 OK"}).`,
+              warning: deliverabilityWarning,
+              smtpResponse: sent?.response || null,
+              accepted: sent?.accepted || [],
               latencyMs: Date.now() - startTime,
             });
           }

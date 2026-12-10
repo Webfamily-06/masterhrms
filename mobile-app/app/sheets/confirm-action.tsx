@@ -65,6 +65,7 @@ export default function ConfirmActionSheet() {
     <BottomSheetFrame
       title={request?.title || 'Confirm Action'}
       variant="popup"
+      heightRatio={0.5}
       onClose={handleClose}
       disableBackdropDismiss={busy}
     >

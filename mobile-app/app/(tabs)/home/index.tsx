@@ -501,12 +501,21 @@ export default function HomeTabScreen() {
                   online={isCheckedIn}
                 />
               </Pressable>
-              <View style={styles.flex}>
+              <View style={styles.punchMiddle}>
                 <View style={styles.punchTitleRow}>
-                  <AppText variant="bodySemiBold" color={theme.textPrimary}>
+                  <AppText
+                    variant="bodySemiBold"
+                    color={theme.textPrimary}
+                    numberOfLines={1}
+                    style={styles.punchTitleText}
+                  >
                     {isCheckedIn ? 'On Duty · Clocked In' : 'Not Clocked In Yet'}
                   </AppText>
-                  <AppBadge label={isCheckedIn ? 'LIVE' : 'IDLE'} tone={isCheckedIn ? 'success' : 'warning'} />
+                  <AppBadge
+                    label={isCheckedIn ? 'LIVE' : 'IDLE'}
+                    tone={isCheckedIn ? 'success' : 'warning'}
+                    style={styles.noShrink}
+                  />
                 </View>
                 <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
                   {meDashQuery.data?.shiftToday
@@ -648,7 +657,13 @@ export default function HomeTabScreen() {
                     <View style={[styles.quickTileIcon, { backgroundColor: act.bg }]}>
                       <AppSymbol name={act.icon} size={18} color={act.fg} weight="semibold" />
                     </View>
-                    <AppText variant="micro" color={theme.textPrimary} numberOfLines={1}>
+                    <AppText
+                      variant="micro"
+                      color={theme.textPrimary}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.82}
+                    >
                       {act.label}
                     </AppText>
                   </SpringPressable>
@@ -744,25 +759,37 @@ const styles = StyleSheet.create({
   quickPunchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     padding: 14,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
+  punchMiddle: {
+    flex: 1,
+    minWidth: 0,
+  },
   punchTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     marginBottom: 2,
+    minWidth: 0,
+  },
+  punchTitleText: {
+    flexShrink: 1,
+  },
+  noShrink: {
+    flexShrink: 0,
   },
   punchPillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     paddingVertical: 10,
     borderRadius: Radius.full,
+    flexShrink: 0,
   },
   kpiRow: { flexDirection: 'row', gap: 10 },
   kpiCard: { flex: 1, alignItems: 'center', gap: 4 },

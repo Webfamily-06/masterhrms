@@ -31,6 +31,8 @@ interface BottomSheetFrameProps {
   title: string;
   /** 'popup' floats with all-4 rounded 28px corners (confirmations/pickers); 'sheet' docks to bottom with rounded 28px top corners (tall forms). */
   variant?: 'popup' | 'sheet';
+  /** Optional explicit viewport height ratio (0.35 - 0.92) for Android/Web sheet presentation. */
+  heightRatio?: number;
   onClose: () => void;
   rightAction?: {
     icon: AppSymbolName;
@@ -51,6 +53,7 @@ interface BottomSheetFrameProps {
 export function BottomSheetFrame({
   title,
   variant = 'sheet',
+  heightRatio,
   onClose,
   rightAction,
   disableBackdropDismiss = false,
@@ -166,8 +169,14 @@ export function BottomSheetFrame({
     );
   }
 
-  const maxSheetHeight = Math.round(windowHeight * (variant === 'popup' ? 0.84 : 0.91));
   const isPopup = variant === 'popup';
+  const maxSheetHeight = Math.round(windowHeight * (isPopup ? 0.84 : 0.91));
+  const resolvedRatio = heightRatio ?? (isPopup ? 0.68 : 0.84);
+  // Explicit sheet height prevents Android Yoga from collapsing `flex: 1` ScrollView/KeyboardAwareScrollView children to 0px.
+  const targetSheetHeight = Math.min(
+    maxSheetHeight,
+    Math.max(isPopup ? 360 : 480, Math.round(windowHeight * resolvedRatio))
+  );
   const glassSheet = getLiquidGlassStyle(theme, 'sheet');
 
   const webBackdropBlur =
@@ -209,8 +218,9 @@ export function BottomSheetFrame({
           isPopup ? styles.popupCard : styles.dockedSheet,
           glassSheet,
           {
+            height: targetSheetHeight,
             maxHeight: maxSheetHeight,
-            paddingBottom: isPopup ? 4 : Math.max(insets.bottom, 8),
+            paddingBottom: isPopup ? 6 : Math.max(insets.bottom, 10),
             marginBottom: isPopup ? Math.max(insets.bottom, 14) : 0,
           },
           sheetAnimStyle,
@@ -346,6 +356,7 @@ const styles = StyleSheet.create({
     width: 34,
   },
   bodyWrap: {
-    flexShrink: 1,
+    flex: 1,
+    minHeight: 0,
   },
 });

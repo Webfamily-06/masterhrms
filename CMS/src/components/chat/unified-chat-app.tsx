@@ -4757,7 +4757,54 @@ export function UnifiedChatApp({
     };
     window.addEventListener("hrms:pusher", handlePusherEvent);
 
+    // Serverless-safe WebRTC signal & media-state polling fallback (active only while a call is running)
+    const seenSignalIds = new Set<string>();
+    let lastSignalCursor: string | undefined = undefined;
+    let lastPolledCallId: string | null = null;
+    let signalPollBusy = false;
+    const signalPollTimer = window.setInterval(async () => {
+      const cId = activeCallIdRef.current;
+      if (!cId) {
+        if (lastPolledCallId) {
+          lastPolledCallId = null;
+          lastSignalCursor = undefined;
+          seenSignalIds.clear();
+        }
+        return;
+      }
+      if (cId !== lastPolledCallId) {
+        lastPolledCallId = cId;
+        lastSignalCursor = undefined;
+        seenSignalIds.clear();
+      }
+      if (signalPollBusy) return;
+      signalPollBusy = true;
+      try {
+        const qs = lastSignalCursor ? `?after=${encodeURIComponent(lastSignalCursor)}` : "";
+        const res: any = await api.get(`/api/calls/${encodeURIComponent(cId)}/signals${qs}`);
+        const sigs: any[] = Array.isArray(res?.signals) ? res.signals : [];
+        const states: any[] = Array.isArray(res?.mediaStates) ? res.mediaStates : [];
+        for (const ev of sigs) {
+          if (ev.id && seenSignalIds.has(ev.id)) continue;
+          if (ev.id) seenSignalIds.add(ev.id);
+          if (ev.createdAt) lastSignalCursor = ev.createdAt;
+          await handleCallSignal(ev);
+        }
+        for (const ms of states) {
+          if (ms.id && seenSignalIds.has(ms.id)) continue;
+          if (ms.id) seenSignalIds.add(ms.id);
+          if (ms.createdAt) lastSignalCursor = ms.createdAt;
+          handleMediaState(ms);
+        }
+      } catch {
+        // ignore transient signal poll error
+      } finally {
+        signalPollBusy = false;
+      }
+    }, 950);
+
     return () => {
+      window.clearInterval(signalPollTimer);
       if (activeThreadId) {
         socket.emit("chat:leave", { threadId: activeThreadId });
       }

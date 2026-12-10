@@ -116,19 +116,15 @@ export function getWebRtcBindings(): NativeWebRtcBindings | null {
     return null;
   }
 
-  // Probe native bridge BEFORE requiring react-native-webrtc so restricted runtimes never throw
-  const hasNativeWebRtc = Boolean(
-    NativeModules?.WebRTCModule || TurboModuleRegistry?.get?.('WebRTCModule')
-  );
-  if (!hasNativeWebRtc) {
-    return null;
-  }
-
   try {
-    // Lazy-loaded so Expo Go / Web never crash when native C++ WebRTC binary is absent
+    // Lazy-loaded so Expo Go / Web never crash when native C++ WebRTC binary is absent.
+    // On RN 0.88 Bridgeless/New Arch, NativeModules.WebRTCModule may initialize lazily on require().
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const rnWebRtc = require('react-native-webrtc') as NativeWebRtcBindings;
-    if (rnWebRtc && typeof rnWebRtc.RTCPeerConnection === 'function') {
+    const hasNativeWebRtc = Boolean(
+      NativeModules?.WebRTCModule || TurboModuleRegistry?.get?.('WebRTCModule')
+    );
+    if (hasNativeWebRtc && rnWebRtc && typeof rnWebRtc.RTCPeerConnection === 'function') {
       cachedWebRtc = rnWebRtc;
       return cachedWebRtc;
     }
@@ -184,6 +180,10 @@ class WebRtcCallingEngine {
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setInterval> | null = null;
   private ringingPollTimer: ReturnType<typeof setInterval> | null = null;
+  private signalPollTimer: ReturnType<typeof setInterval> | null = null;
+  private signalPollInFlight = false;
+  private lastSignalCursor: string | undefined = undefined;
+  private seenSignalIds = new Set<string>();
   private offerRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private calleeReadyRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private streamListeners = new Set<StreamListener>();
@@ -726,20 +726,44 @@ class WebRtcCallingEngine {
 
       this.remoteTracks.set(peerUserId, next);
 
-      // CRITICAL for react-native-webrtc Android:
-      // Prefer the native incomingStream directly when it already has a valid toURL() and live video/audio tracks,
-      // because wrapping tracks in a brand-new JS MediaStream can detach the native SurfaceViewRenderer video sink!
+      // CRITICAL for react-native-webrtc Android/iOS:
+      // 1. Prefer a native incomingStream that actually carries a live video track so SurfaceViewRenderer binds cleanly.
+      // 2. NEVER overwrite an existing video-bearing remoteStream with a subsequent audio-only incomingStream!
+      const existingStream = this.remoteStreams.get(peerUserId);
+      const existingHasLiveVideo = Boolean(
+        existingStream?.getVideoTracks?.().some((t) => t.readyState !== 'ended')
+      );
+      const incomingHasLiveVideo = Boolean(
+        incomingStream?.getVideoTracks?.().some((t) => t.readyState !== 'ended') ||
+          (incomingTrack?.kind === 'video' && incomingTrack.readyState !== 'ended')
+      );
+
       let resolvedStream: WebRtcMediaStreamLike | undefined;
-      if (Platform.OS !== 'web' && incomingStream && typeof incomingStream.toURL === 'function' && incomingStream.toURL()) {
-        resolvedStream = incomingStream;
+      if (Platform.OS !== 'web') {
+        if (incomingStream && typeof incomingStream.toURL === 'function' && incomingStream.toURL()) {
+          if (incomingHasLiveVideo || !existingHasLiveVideo) {
+            resolvedStream = incomingStream;
+          } else {
+            // Keep existing video stream intact while ensuring the new audio track stays enabled on the peer
+            resolvedStream = existingStream;
+          }
+        } else if (incomingHasLiveVideo && bindings.MediaStream && next.length > 0) {
+          try {
+            resolvedStream = new bindings.MediaStream(next);
+          } catch {
+            resolvedStream = existingStream || incomingStream;
+          }
+        } else {
+          resolvedStream = existingStream || incomingStream;
+        }
       } else if (bindings.MediaStream && next.length > 0) {
         try {
           resolvedStream = new bindings.MediaStream(next);
         } catch {
-          resolvedStream = incomingStream;
+          resolvedStream = incomingStream || existingStream;
         }
       } else {
-        resolvedStream = incomingStream;
+        resolvedStream = incomingStream || existingStream;
       }
 
       if (resolvedStream) {
@@ -947,6 +971,80 @@ class WebRtcCallingEngine {
     this.heartbeatTimer = setInterval(() => {
       void chatApi.heartbeatCall(callId).catch(() => {});
     }, 15000);
+
+    // Serverless-safe WebRTC signal & media-state polling fallback (survives Pusher blips & >10KB SDPs)
+    if (this.signalPollTimer) clearInterval(this.signalPollTimer);
+    this.lastSignalCursor = undefined;
+    this.seenSignalIds.clear();
+    this.signalPollInFlight = false;
+
+    const pollSignalsOnce = async () => {
+      if (this.signalPollInFlight) return;
+      const curStore = useChatStore.getState();
+      const curCall = curStore.activeCall;
+      const curMeeting = curStore.activeGroupMeeting;
+      const activeId = curCall?.callId || curMeeting?.callId;
+      if (!activeId || activeId !== callId) {
+        if (this.signalPollTimer) {
+          clearInterval(this.signalPollTimer);
+          this.signalPollTimer = null;
+        }
+        return;
+      }
+      this.signalPollInFlight = true;
+      try {
+        const res = await chatApi.getCallSignals(callId, this.lastSignalCursor);
+        const signals = Array.isArray(res.signals) ? (res.signals as Array<Record<string, unknown>>) : [];
+        const mediaStates = Array.isArray(res.mediaStates) ? (res.mediaStates as Array<Record<string, unknown>>) : [];
+        const isGroup = Boolean(curMeeting && !curCall);
+
+        for (const ev of signals) {
+          const id = String(ev.id || '');
+          if (id && this.seenSignalIds.has(id)) continue;
+          if (id) this.seenSignalIds.add(id);
+          if (typeof ev.createdAt === 'string') {
+            this.lastSignalCursor = ev.createdAt;
+          }
+          const fromUserId = String(ev.fromUserId || ev.senderId || '');
+          const sig = ev.signal as Record<string, unknown> | undefined;
+          if (fromUserId && sig) {
+            await this.handleIncomingSignal(callId, fromUserId, sig, isGroup);
+          }
+        }
+
+        for (const ms of mediaStates) {
+          const id = String(ms.id || '');
+          if (id && this.seenSignalIds.has(id)) continue;
+          if (id) this.seenSignalIds.add(id);
+          if (typeof ms.createdAt === 'string') {
+            this.lastSignalCursor = ms.createdAt;
+          }
+          const active = useChatStore.getState().activeCall;
+          if (!active || active.callId !== callId) continue;
+          const mType = String(ms.type || '');
+          const isActive = Boolean(ms.active);
+          if (mType === 'hold') {
+            useChatStore.getState().patchActiveCall({ remoteOnHold: isActive });
+          } else if (mType === 'screen-share') {
+            useChatStore.getState().patchActiveCall({
+              remoteScreenSharing: isActive,
+              remoteScreenShareName: isActive
+                ? String(ms.fromUserName || active.targetName || 'Colleague')
+                : null,
+            });
+          }
+        }
+      } catch {
+        // ignore transient polling error
+      } finally {
+        this.signalPollInFlight = false;
+      }
+    };
+
+    void pollSignalsOnce();
+    this.signalPollTimer = setInterval(() => {
+      void pollSignalsOnce();
+    }, 900);
 
     if (this.statsTimer) clearInterval(this.statsTimer);
     this.statsTimer = setInterval(async () => {
@@ -1623,6 +1721,13 @@ class WebRtcCallingEngine {
       clearInterval(this.ringingPollTimer);
       this.ringingPollTimer = null;
     }
+    if (this.signalPollTimer) {
+      clearInterval(this.signalPollTimer);
+      this.signalPollTimer = null;
+    }
+    this.signalPollInFlight = false;
+    this.lastSignalCursor = undefined;
+    this.seenSignalIds.clear();
     if (this.offerRetryTimer) {
       clearTimeout(this.offerRetryTimer);
       this.offerRetryTimer = null;

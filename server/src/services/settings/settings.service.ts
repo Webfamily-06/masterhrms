@@ -625,8 +625,14 @@ export class SettingsService {
         if (key.startsWith("_")) continue;
         const def = defMap.get(key)!;
 
-        // Skip secrets if client sent placeholder { set: true } or "***"
-        if (def.isSecret && (rawValue === "***" || (typeof rawValue === "object" && rawValue?.set))) {
+        // Skip secrets if client sent masked placeholder ({ set: true }, "***", "••••", or accidental "[object Object]")
+        if (
+          def.isSecret &&
+          (rawValue === "***" ||
+            rawValue === "[object Object]" ||
+            (typeof rawValue === "string" && rawValue.includes("••••")) ||
+            (typeof rawValue === "object" && rawValue !== null && (rawValue?.set || rawValue?.isSecret)))
+        ) {
           continue;
         }
 

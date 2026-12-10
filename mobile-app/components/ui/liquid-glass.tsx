@@ -30,37 +30,42 @@ export function getLiquidGlassStyle(
   variant: LiquidGlassVariant = 'card'
 ): ViewStyle {
   const isDark = theme.mode === 'dark';
+  const isAndroid = Platform.OS === 'android';
 
   const bgMap: Record<LiquidGlassVariant, string> = isDark
     ? {
-        card: 'rgba(26, 29, 39, 0.74)',
-        pill: 'rgba(28, 31, 42, 0.80)',
-        sheet: 'rgba(20, 22, 30, 0.86)',
-        chip: 'rgba(255, 255, 255, 0.08)',
-        tile: 'rgba(26, 29, 39, 0.68)',
+        card: isAndroid ? 'rgba(26, 30, 42, 0.82)' : 'rgba(26, 29, 39, 0.74)',
+        pill: isAndroid ? 'rgba(28, 32, 46, 0.88)' : 'rgba(28, 31, 42, 0.80)',
+        sheet: isAndroid ? 'rgba(20, 22, 32, 0.97)' : 'rgba(20, 22, 30, 0.88)',
+        chip: isAndroid ? 'rgba(255, 255, 255, 0.10)' : 'rgba(255, 255, 255, 0.08)',
+        tile: isAndroid ? 'rgba(26, 30, 42, 0.78)' : 'rgba(26, 29, 39, 0.68)',
       }
     : {
-        card: 'rgba(255, 255, 255, 0.74)',
-        pill: 'rgba(255, 255, 255, 0.80)',
-        sheet: 'rgba(252, 253, 255, 0.86)',
-        chip: 'rgba(255, 255, 255, 0.62)',
-        tile: 'rgba(255, 255, 255, 0.70)',
+        card: isAndroid ? 'rgba(255, 255, 255, 0.82)' : 'rgba(255, 255, 255, 0.74)',
+        pill: isAndroid ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.80)',
+        sheet: isAndroid ? 'rgba(252, 253, 255, 0.97)' : 'rgba(252, 253, 255, 0.88)',
+        chip: isAndroid ? 'rgba(255, 255, 255, 0.74)' : 'rgba(255, 255, 255, 0.62)',
+        tile: isAndroid ? 'rgba(255, 255, 255, 0.80)' : 'rgba(255, 255, 255, 0.70)',
       };
 
   const borderColor = isDark
     ? variant === 'sheet'
       ? 'rgba(255, 255, 255, 0.18)'
-      : 'rgba(255, 255, 255, 0.13)'
-    : variant === 'sheet'
-      ? 'rgba(255, 255, 255, 0.94)'
-      : 'rgba(255, 255, 255, 0.86)';
+      : 'rgba(255, 255, 255, 0.15)'
+    : isAndroid
+      ? variant === 'sheet'
+        ? 'rgba(15, 23, 42, 0.10)'
+        : 'rgba(255, 255, 255, 0.96)'
+      : variant === 'sheet'
+        ? 'rgba(255, 255, 255, 0.94)'
+        : 'rgba(255, 255, 255, 0.86)';
 
   const blurPx = variant === 'sheet' ? 30 : variant === 'pill' ? 24 : 20;
 
   const base: ViewStyle = {
     backgroundColor: bgMap[variant],
     borderColor,
-    borderWidth: Platform.OS === 'web' ? 1 : StyleSheet.hairlineWidth + 0.35,
+    borderWidth: Platform.OS === 'web' || isAndroid ? 1 : StyleSheet.hairlineWidth + 0.35,
   };
 
   if (Platform.OS === 'web') {
@@ -84,13 +89,31 @@ export function getLiquidGlassStyle(
     } as ViewStyle;
   }
 
+  // Android: NEVER apply native `elevation > 0` to semi-transparent glass views,
+  // because Material OutlineProvider draws a dark inner rectangle straight through the translucent fill.
+  // Use RN 0.88 outset `boxShadow` + luminous glass rim instead for genuine Liquid Glass depth.
+  if (isAndroid) {
+    const androidBoxShadow = isDark
+      ? variant === 'sheet'
+        ? '0px 14px 36px rgba(0, 0, 0, 0.50)'
+        : '0px 6px 18px rgba(0, 0, 0, 0.24)'
+      : variant === 'sheet'
+        ? '0px 14px 36px rgba(15, 23, 42, 0.16)'
+        : '0px 4px 16px rgba(15, 23, 42, 0.05)';
+    return {
+      ...base,
+      elevation: 0,
+      shadowOpacity: 0,
+      boxShadow: androidBoxShadow,
+    } as ViewStyle;
+  }
+
   return {
     ...base,
     shadowColor: isDark ? '#000000' : '#0F172A',
     shadowOffset: { width: 0, height: variant === 'sheet' ? 14 : 6 },
     shadowOpacity: isDark ? 0.34 : 0.06,
     shadowRadius: variant === 'sheet' ? 26 : 14,
-    elevation: variant === 'sheet' ? 14 : 2,
   };
 }
 

@@ -508,7 +508,8 @@ callRouter.post("/:callId/signal", requireAuth, async (req: AuthRequest, res: Re
     }
 
     // 2. Check authoritative PostgreSQL Call + CallParticipant rows
-    if (!authorized) {
+    let resolvedDbCallId: string | null = liveSession?.dbCallId || null;
+    if (!authorized || !resolvedDbCallId) {
       const dbCall = await db.call.findFirst({
         where: {
           tenantId,
@@ -517,6 +518,7 @@ callRouter.post("/:callId/signal", requireAuth, async (req: AuthRequest, res: Re
         include: { participants: true },
       });
       if (dbCall) {
+        resolvedDbCallId = dbCall.id;
         const validStates = new Set(["RINGING", "INVITED", "JOINED", "RECONNECTING"]);
         const hasSender = dbCall.participants.some((p: any) => p.userId === userId && validStates.has(p.state));
         const hasTarget = dbCall.participants.some((p: any) => p.userId === toUserId && validStates.has(p.state));
@@ -559,6 +561,25 @@ callRouter.post("/:callId/signal", requireAuth, async (req: AuthRequest, res: Re
       signal,
     };
 
+    // Persist WebRTC signal in CallEvent as a serverless-safe fallback queue (survives Pusher blips / >10KB SDPs)
+    if (resolvedDbCallId) {
+      await db.callEvent
+        .create({
+          data: {
+            callId: resolvedDbCallId,
+            actorId: userId,
+            eventType: "WEBRTC_SIGNAL",
+            metadata: {
+              callId,
+              toUserId,
+              fromUserId: userId,
+              signal,
+            } as any,
+          },
+        })
+        .catch(() => {});
+    }
+
     const io = getIO();
     io?.to("user:" + toUserId).emit("call:signal", signalPayload);
     void PusherService.triggerUserEvent(tenantId, toUserId, "call:signal", signalPayload).catch(() => { });
@@ -566,6 +587,106 @@ callRouter.post("/:callId/signal", requireAuth, async (req: AuthRequest, res: Re
     return res.json({ success: true, delivered: true });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message || "Failed to relay signal" });
+  }
+});
+
+// GET /api/calls/:callId/signals - Serverless-safe WebRTC signal & media-state polling queue
+callRouter.get("/:callId/signals", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { callId } = req.params;
+    const userId = req.user!.userId || (req.user as any).id;
+    const tenantId = req.user!.tenantId!;
+    const afterParam = typeof req.query?.after === "string" ? req.query.after.trim() : "";
+    const afterDate = afterParam ? new Date(afterParam) : null;
+    const validAfter = afterDate && !Number.isNaN(afterDate.getTime()) ? afterDate : null;
+
+    const db = rawPrisma || prisma;
+    const dbCall = await db.call.findFirst({
+      where: {
+        tenantId,
+        OR: [{ id: callId }, { roomKey: callId }, { roomKey: `group_meeting:${callId}` }],
+      },
+      include: { participants: true },
+    });
+
+    if (!dbCall) {
+      return res.json({ success: true, signals: [], mediaStates: [], serverTime: new Date().toISOString() });
+    }
+
+    const isParticipant =
+      dbCall.startedBy === userId ||
+      dbCall.participants.some((p: any) => p.userId === userId);
+    if (!isParticipant) {
+      return res.status(403).json({ success: false, error: "Not a participant in this call" });
+    }
+
+    const events = await db.callEvent.findMany({
+      where: {
+        callId: dbCall.id,
+        eventType: { in: ["WEBRTC_SIGNAL", "CALL_MEDIA_STATE"] },
+        ...(validAfter ? { createdAt: { gt: validAfter } } : {}),
+      },
+      orderBy: { createdAt: "asc" },
+      take: 100,
+    });
+
+    const signals: Array<{
+      id: string;
+      callId: string;
+      fromUserId: string;
+      senderId: string;
+      signal: any;
+      createdAt: string;
+    }> = [];
+    const mediaStates: Array<{
+      id: string;
+      callId: string;
+      type: string;
+      active: boolean;
+      fromUserId: string;
+      fromUserName?: string;
+      fromUserAvatar?: string | null;
+      createdAt: string;
+    }> = [];
+
+    for (const ev of events) {
+      const meta: any = ev.metadata || {};
+      if (ev.eventType === "WEBRTC_SIGNAL") {
+        if (meta.toUserId === userId && meta.fromUserId !== userId && meta.signal) {
+          signals.push({
+            id: ev.id,
+            callId: meta.callId || callId,
+            fromUserId: String(meta.fromUserId || ev.actorId),
+            senderId: String(meta.fromUserId || ev.actorId),
+            signal: meta.signal,
+            createdAt: ev.createdAt.toISOString(),
+          });
+        }
+      } else if (ev.eventType === "CALL_MEDIA_STATE") {
+        const targets: string[] = Array.isArray(meta.targets) ? meta.targets : [];
+        if (ev.actorId !== userId && (targets.length === 0 || targets.includes(userId))) {
+          mediaStates.push({
+            id: ev.id,
+            callId: meta.callId || callId,
+            type: String(meta.type || "screen-share"),
+            active: Boolean(meta.active),
+            fromUserId: String(meta.fromUserId || ev.actorId),
+            fromUserName: meta.fromUserName,
+            fromUserAvatar: meta.fromUserAvatar ?? null,
+            createdAt: ev.createdAt.toISOString(),
+          });
+        }
+      }
+    }
+
+    return res.json({
+      success: true,
+      signals,
+      mediaStates,
+      serverTime: new Date().toISOString(),
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message || "Failed to fetch call signals" });
   }
 });
 
@@ -638,6 +759,29 @@ callRouter.post("/:callId/media-state", requireAuth, async (req: AuthRequest, re
     for (const pid of targets) {
       io?.to(`user:${pid}`).emit("call:media-state", mediaPayload);
       void PusherService.triggerUserEvent(tenantId, pid, "call:media-state", mediaPayload).catch(() => { });
+    }
+
+    // Persist media-state update in CallEvent for serverless signal-polling fallback
+    const dbCallForMedia = await db.call
+      .findFirst({
+        where: {
+          tenantId,
+          OR: [{ id: callId }, { roomKey: callId }, { roomKey: `group_meeting:${callId}` }],
+        },
+        select: { id: true },
+      })
+      .catch(() => null);
+    if (dbCallForMedia) {
+      await db.callEvent
+        .create({
+          data: {
+            callId: dbCallForMedia.id,
+            actorId: userId,
+            eventType: "CALL_MEDIA_STATE",
+            metadata: { ...mediaPayload, targets } as any,
+          },
+        })
+        .catch(() => {});
     }
 
     return res.json({ success: true, delivered: targets.length });

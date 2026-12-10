@@ -1402,9 +1402,13 @@ export function PlatformIntegrationsStudio() {
       }
 
       if (res?.success) {
-        const msg = res.message || "Verification passed.";
-        setTestBanner({ status: "success", message: msg, latencyMs: res.latencyMs });
-        toast.success(msg);
+        const msg = res.warning ? `${res.message || "SMTP accepted mail."} ⚠️ ${res.warning}` : (res.message || "Verification passed.");
+        setTestBanner({ status: res.warning ? "failed" : "success", message: msg, latencyMs: res.latencyMs });
+        if (res.warning) {
+          toast.warning(res.warning, { duration: 9000 });
+        } else {
+          toast.success(msg);
+        }
       } else {
         const msg = res?.error || res?.message || "Verification failed.";
         setTestBanner({ status: "failed", message: msg, latencyMs: res?.latencyMs });
