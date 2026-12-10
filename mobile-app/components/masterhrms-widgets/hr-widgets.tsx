@@ -43,7 +43,7 @@ const AnimatedPath = Animated.createAnimatedComponent(Path);
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 /* ============================================================================
- * 1. WHO'S OUT (Small 1x1 â€” tap to cycle Today / Tomorrow / Friday)
+ * 1. WHO'S OUT (Small 1x1 — tap to cycle Today / Tomorrow / Friday)
  * ========================================================================== */
 export function NativeWhosOutWidget({
   data,
@@ -147,7 +147,7 @@ export function NativeWhosOutWidget({
 }
 
 /* ============================================================================
- * 2. PAYROLL RUN (Small 1x1 â€” live countdown + 1.2s hold-to-approve sweep)
+ * 2. PAYROLL RUN (Small 1x1 — live countdown + 1.2s hold-to-approve sweep)
  * ========================================================================== */
 export function NativePayrollRunWidget({
   data,
@@ -240,7 +240,7 @@ export function NativePayrollRunWidget({
           <View style={styles.inlineRow}>
             <AppSymbol name="lock" size={11} color={c.green} filled />
             <AppText variant="caption" color={theme.textMuted} numberOfLines={1}>
-              Locked Â· {data.headcount}
+              Locked · {data.headcount}
             </AppText>
           </View>
         ) : (
@@ -323,7 +323,7 @@ export function NativePayrollRunWidget({
               color={holding ? theme.textOnBrand : c.greenText}
               style={styles.boldText}
             >
-              {!data.runId ? 'No active run' : holding ? 'Keep holdingâ€¦' : 'Hold to approve'}
+              {!data.runId ? 'No active run' : holding ? 'Keep holding…' : 'Hold to approve'}
             </AppText>
           </Pressable>
         )}
@@ -333,7 +333,7 @@ export function NativePayrollRunWidget({
 }
 
 /* ============================================================================
- * 3. LEAVE REQUESTS (Medium 2x1 â€” queue + 7-day shift cover dots + conflict)
+ * 3. LEAVE REQUESTS (Medium 2x1 — queue + 7-day shift cover dots + conflict)
  * ========================================================================== */
 export function NativeLeaveRequestWidget({
   data,
@@ -404,7 +404,7 @@ export function NativeLeaveRequestWidget({
         symbol="person.check"
         tint={c.orange}
         title="Leave Requests"
-        subtitle={`${data.departmentName} Â· min ${minCover} on shift`}
+        subtitle={`${data.departmentName} · min ${minCover} on shift`}
         extra={
           <View style={[styles.countChip, { backgroundColor: c.fillSoft }]}>
             <AppText variant="caption" color={theme.textSecondary} tabular style={styles.boldText}>
@@ -422,11 +422,11 @@ export function NativeLeaveRequestWidget({
               <AppText variant="label" color={theme.textPrimary} numberOfLines={1}>
                 {req.employeeName}{' '}
                 <AppText variant="caption" color={theme.textMuted}>
-                  Â· {req.kind}
+                  · {req.kind}
                 </AppText>
               </AppText>
               <AppText variant="caption" color={theme.textMuted} numberOfLines={1}>
-                {req.range} Â· {req.daysCount}d Â· {req.balance}
+                {req.range} · {req.daysCount}d · {req.balance}
               </AppText>
             </View>
             {phase === 'approved' || phase === 'declined' ? (
@@ -588,7 +588,7 @@ export function NativeLeaveRequestWidget({
 }
 
 /* ============================================================================
- * 4. ONBOARDING TRACK (Medium 2x1 â€” 5-day progress line, interactive chips, Nudge)
+ * 4. ONBOARDING TRACK (Medium 2x1 — 5-day progress line, interactive chips, Nudge)
  * ========================================================================== */
 function categorySymbol(category: string): AppSymbolName {
   const s = category.toLowerCase();
@@ -655,8 +655,8 @@ export function NativeOnboardingWidget({
       <MasterHrmsHeader
         tint="transparent"
         leading={<MasterHrmsAvatar name={data.hireName} uri={data.hireAvatarUrl} size={28} />}
-        title={data.hasHire ? `${data.hireName} Â· ${titleSuffix}` : data.hireName}
-        subtitle={data.hireDepartment ? `${data.hireRole} Â· ${data.hireDepartment}` : data.hireRole}
+        title={data.hasHire ? `${data.hireName} · ${titleSuffix}` : data.hireName}
+        subtitle={data.hireDepartment ? `${data.hireRole} · ${data.hireDepartment}` : data.hireRole}
         extra={
           <View style={styles.rightAlign}>
             <AppText variant="h3" color={theme.textPrimary} tabular>
@@ -767,7 +767,7 @@ export function NativeOnboardingWidget({
                 <AppText variant="caption" color={theme.textPrimary} numberOfLines={1} style={styles.boldText}>
                   {activeTask.name}{' '}
                   <AppText variant="caption" color={theme.textMuted}>
-                    Â· {activeTask.owner}
+                    · {activeTask.owner}
                   </AppText>
                 </AppText>
                 <AppText
@@ -803,7 +803,7 @@ export function NativeOnboardingWidget({
                   >
                     <AppSymbol name="paperplane" size={11} color={c.red} />
                     <AppText variant="caption" color={c.red} style={styles.boldText}>
-                      {nudgeState === 'sending' ? 'â€¦' : 'Nudge'}
+                      {nudgeState === 'sending' ? '…' : 'Nudge'}
                     </AppText>
                   </Pressable>
                 )
@@ -817,7 +817,7 @@ export function NativeOnboardingWidget({
 }
 
 /* ============================================================================
- * 5. OPEN ROLES PIPELINE (Medium 2x1 â€” tap stage to highlight & total)
+ * 5. OPEN ROLES PIPELINE (Medium 2x1 — tap stage to highlight & total)
  * ========================================================================== */
 export function NativeOpenRolesWidget({
   data,
@@ -847,7 +847,7 @@ export function NativeOpenRolesWidget({
         symbol="briefcase"
         tint={c.indigo}
         title="Open Roles"
-        subtitle="Applied Â· Screen Â· Interview Â· Offer"
+        subtitle="Applied · Screen · Interview · Offer"
         extra={
           <View style={styles.rightAlign}>
             <AppText
@@ -957,7 +957,7 @@ export function NativeOpenRolesWidget({
 }
 
 /* ============================================================================
- * 6. eNPS HALF-ARC GAUGE (Small 1x1 â€” animated SVG arc + interactive split bar)
+ * 6. eNPS HALF-ARC GAUGE (Small 1x1 — animated SVG arc + interactive split bar)
  * ========================================================================== */
 const ENPS_R = 54;
 const ENPS_CX = 68;
@@ -1011,7 +1011,7 @@ export function NativeEnpsWidget({
         symbol="heart"
         tint={c.pink}
         title="eNPS"
-        subtitle={`${data.quarterLabel} Â· ${total}`}
+        subtitle={`${data.quarterLabel} · ${total}`}
       />
 
       <View style={styles.enpsGaugeWrap}>
@@ -1045,7 +1045,7 @@ export function NativeEnpsWidget({
                 {Math.round((g.n / total) * 100)}%
               </AppText>
               <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
-                {g.label} Â· {g.n}
+                {g.label} · {g.n}
               </AppText>
             </>
           ) : (
@@ -1102,7 +1102,7 @@ export function NativeEnpsWidget({
 }
 
 /* ============================================================================
- * 7. ATTRITION TREND (Medium 2x1 â€” SVG gradient area + All/Voluntary toggle)
+ * 7. ATTRITION TREND (Medium 2x1 — SVG gradient area + All/Voluntary toggle)
  * ========================================================================== */
 export function NativeAttritionWidget({
   data,
@@ -1146,7 +1146,7 @@ export function NativeAttritionWidget({
         symbol="chart.line.downtrend"
         tint={c.purple}
         title="Attrition"
-        subtitle={`Rolling 12m Â· ${data.employeeCount} people`}
+        subtitle={`Rolling 12m · ${data.employeeCount} people`}
         extra={
           <View style={[styles.segWrap, { backgroundColor: c.fillSoft }]}>
             {(['All', 'Voluntary'] as const).map((opt) => {
@@ -1236,7 +1236,7 @@ export function NativeAttritionWidget({
 }
 
 /* ============================================================================
- * 8. ORG CHART TREE (Large 2x2 â€” interactive team focus + SVG tree + live stats)
+ * 8. ORG CHART TREE (Large 2x2 — interactive team focus + SVG tree + live stats)
  * ========================================================================== */
 export function NativeOrgChartWidget({
   data,
@@ -1364,7 +1364,7 @@ export function NativeOrgChartWidget({
                     {team.lead.name.split(' ')[0]}
                   </AppText>
                   <AppText variant="caption" color={accent} numberOfLines={1} style={styles.tinyBold}>
-                    {team.name} Â· {team.peopleCount}
+                    {team.name} · {team.peopleCount}
                   </AppText>
                   <View style={styles.orgSeatsGrid}>
                     {team.seats.slice(0, 6).map((s) =>
@@ -1420,7 +1420,7 @@ export function NativeOrgChartWidget({
             eNPS
           </AppText>
           <AppText variant="label" color={theme.textPrimary} tabular>
-            {stats.enps !== null ? `${stats.enps > 0 ? '+' : ''}${stats.enps}` : 'â€”'}
+            {stats.enps !== null ? `${stats.enps > 0 ? '+' : ''}${stats.enps}` : '—'}
           </AppText>
         </View>
       </View>

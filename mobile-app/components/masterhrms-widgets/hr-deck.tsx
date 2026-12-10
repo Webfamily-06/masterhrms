@@ -1,4 +1,4 @@
-﻿import React, { useCallback } from 'react';
+import React, { useCallback } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppText } from '@/components/ui/app-text';
@@ -78,10 +78,10 @@ export function NativeHrMasterHrmsDeck({
     });
   }, []);
 
-  // Horizontal padding 16*2 + 12 gap between two 1x1 cards
+  const fullWidth = Math.max(280, Math.floor(width - 32));
   const halfWidth = Math.max(140, Math.floor((width - 32 - 12) / 2));
 
-  if (isLoading || !data || !data.whosOut) {
+  if (isLoading) {
     return (
       <View style={styles.section}>
         <View style={styles.pairRow}>
@@ -92,6 +92,62 @@ export function NativeHrMasterHrmsDeck({
     );
   }
 
+  if (!data) return null;
+
+  // Hide any Live People Operations widget whose real data is 0 / empty
+  const showWhosOut = Boolean(
+    data.whosOut &&
+      Array.isArray(data.whosOut.pages) &&
+      data.whosOut.pages.some((p) => (p.people?.length || 0) > 0)
+  );
+  const showPayrollRun = Boolean(
+    data.payrollRun &&
+      (Number(data.payrollRun.netAmount || 0) > 0 ||
+        Number(data.payrollRun.grossAmount || 0) > 0 ||
+        Boolean(data.payrollRun.runId))
+  );
+  const showLeaveRequests = Boolean(
+    data.leaveRequests && (data.leaveRequests.queue?.length || 0) > 0
+  );
+  const showOnboarding = Boolean(
+    data.onboarding && data.onboarding.hasHire && Number(data.onboarding.totalCount || 0) > 0
+  );
+  const showOpenRoles = Boolean(
+    data.openRoles &&
+      (Number(data.openRoles.openReqs || 0) > 0 || (data.openRoles.roles?.length || 0) > 0)
+  );
+  const showEnps = Boolean(data.enps && Number(data.enps.totalReplies || 0) > 0);
+  const totalStaff = activeEmployees || data.whosOut?.staffCount || 0;
+  const showWorkforcePulse = presentToday > 0 || (data.leaveRequests?.queue?.length || 0) > 0;
+  const showAttrition = Boolean(
+    data.attrition &&
+      (data.attrition.all.values.some((v) => v > 0) ||
+        data.attrition.voluntary.values.some((v) => v > 0))
+  );
+  const showOrgChart = Boolean(
+    data.orgChart &&
+      ((data.orgChart.teams?.length || 0) > 0 || Number(data.orgChart.totals?.people || 0) > 0)
+  );
+
+  const anyVisible =
+    showWhosOut ||
+    showPayrollRun ||
+    showLeaveRequests ||
+    showOnboarding ||
+    showOpenRoles ||
+    showEnps ||
+    showWorkforcePulse ||
+    showAttrition ||
+    showOrgChart;
+
+  if (!anyVisible) return null;
+
+  const row1Count = (showWhosOut ? 1 : 0) + (showPayrollRun ? 1 : 0);
+  const row1Width = row1Count === 2 ? halfWidth : fullWidth;
+
+  const row5Count = (showEnps ? 1 : 0) + (showWorkforcePulse ? 1 : 0);
+  const row5Width = row5Count === 2 ? halfWidth : fullWidth;
+
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
@@ -101,44 +157,52 @@ export function NativeHrMasterHrmsDeck({
         </AppText>
       </View>
 
-      {/* Row 1: Who's Out (1x1) + Payroll Run Hold-to-Approve (1x1) */}
-      <View style={styles.pairRow}>
-        <NativeWhosOutWidget data={data.whosOut} index={0} cardWidth={halfWidth} />
-        <NativePayrollRunWidget
-          data={data.payrollRun}
-          index={1}
-          cardWidth={halfWidth}
-          onApprove={handlePayrollApprove}
-          onReopen={handlePayrollReopen}
-        />
-      </View>
+      {row1Count > 0 ? (
+        <View style={styles.pairRow}>
+          {showWhosOut ? (
+            <NativeWhosOutWidget data={data.whosOut} index={0} cardWidth={row1Width} />
+          ) : null}
+          {showPayrollRun ? (
+            <NativePayrollRunWidget
+              data={data.payrollRun}
+              index={1}
+              cardWidth={row1Width}
+              onApprove={handlePayrollApprove}
+              onReopen={handlePayrollReopen}
+            />
+          ) : null}
+        </View>
+      ) : null}
 
-      {/* Row 2: Leave Requests + 7-day Shift Cover (2x1) */}
-      <NativeLeaveRequestWidget data={data.leaveRequests} index={2} onDecision={handleLeaveDecision} />
+      {showLeaveRequests ? (
+        <NativeLeaveRequestWidget data={data.leaveRequests} index={2} onDecision={handleLeaveDecision} />
+      ) : null}
 
-      {/* Row 3: New Hire Onboarding Track + Nudge (2x1) */}
-      <NativeOnboardingWidget data={data.onboarding} index={3} onNudge={handleNudge} />
+      {showOnboarding ? (
+        <NativeOnboardingWidget data={data.onboarding} index={3} onNudge={handleNudge} />
+      ) : null}
 
-      {/* Row 4: Open Roles Pipeline (2x1) */}
-      <NativeOpenRolesWidget data={data.openRoles} index={4} />
+      {showOpenRoles ? <NativeOpenRolesWidget data={data.openRoles} index={4} /> : null}
 
-      {/* Row 5: eNPS Gauge (1x1) + Live Workforce Activity Rings (1x1) */}
-      <View style={styles.pairRow}>
-        <NativeEnpsWidget data={data.enps} index={5} cardWidth={halfWidth} />
-        <NativeWorkforcePulseWidget
-          presentToday={presentToday}
-          activeEmployees={activeEmployees || data.whosOut.staffCount}
-          onLeaveToday={data.whosOut.pages[0]?.people.length || 0}
-          pendingApprovals={data.leaveRequests.queue.length}
-          index={6}
-          cardWidth={halfWidth}
-        />
-      </View>
+      {row5Count > 0 ? (
+        <View style={styles.pairRow}>
+          {showEnps ? <NativeEnpsWidget data={data.enps} index={5} cardWidth={row5Width} /> : null}
+          {showWorkforcePulse ? (
+            <NativeWorkforcePulseWidget
+              presentToday={presentToday}
+              activeEmployees={totalStaff}
+              onLeaveToday={data.whosOut?.pages?.[0]?.people?.length || 0}
+              pendingApprovals={data.leaveRequests?.queue?.length || 0}
+              index={6}
+              cardWidth={row5Width}
+            />
+          ) : null}
+        </View>
+      ) : null}
 
-      <NativeAttritionWidget data={data.attrition} index={7} />
+      {showAttrition ? <NativeAttritionWidget data={data.attrition} index={7} /> : null}
 
-      {/* Row 6: Interactive Org Chart Tree (2x2) */}
-      <NativeOrgChartWidget data={data.orgChart} index={8} />
+      {showOrgChart ? <NativeOrgChartWidget data={data.orgChart} index={8} /> : null}
     </View>
   );
 }

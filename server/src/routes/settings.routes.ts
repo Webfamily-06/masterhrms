@@ -138,6 +138,33 @@ settingsRouter.put("/:scope/:group", requireAuth, async (req: AuthRequest, res) 
 });
 
 /**
+ * POST /api/v1/settings/:scope/:group/reveal
+ * Super Admin ONLY: reveal a single encrypted PLATFORM secret on explicit eye-toggle click.
+ */
+settingsRouter.post("/:scope/:group/reveal", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true);
+    if (scope !== "PLATFORM") {
+      return res.status(403).json({ error: "Secret reveal is restricted to Super Admin platform scope." });
+    }
+    const group = String(req.params.group || "").trim();
+    const key = String(req.body?.key || "").trim();
+    if (!key) {
+      return res.status(400).json({ error: "Setting key is required." });
+    }
+    const emailGroup = await SettingsService.getGroup(scope, scopeId, group, { decryptSecrets: true });
+    const rawValue = emailGroup?.values?.[key];
+    res.set("Cache-Control", "private, no-cache, no-store");
+    return res.json({
+      key,
+      value: rawValue === undefined || rawValue === null ? "" : String(rawValue),
+    });
+  } catch (err: any) {
+    return res.status(err.status || 400).json({ error: err.message || "Failed to reveal secret" });
+  }
+});
+
+/**
  * POST /api/v1/settings/:scope/:group/test
  * Test connection or credentials for an integration group
  */
@@ -257,20 +284,46 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
           port,
           secure: encryption === "ssl" || port === 465,
           auth: user && pass ? { user, pass } : undefined,
-          tls: ignoreTls ? { rejectUnauthorized: false } : {},
-          connectionTimeout: 7000,
-          greetingTimeout: 7000,
-          socketTimeout: 10000,
+          tls: {
+            rejectUnauthorized: !ignoreTls,
+            minVersion: "TLSv1.2",
+          },
+          connectionTimeout: 12000,
+          greetingTimeout: 10000,
+          socketTimeout: 15000,
         });
         try {
           await transporter.verify();
           if (testEmail) {
-            const sent = await transporter.sendMail({
-              from: `"${fromName}" <${fromEmail}>`,
-              to: testEmail,
-              subject: "Master HRMS — SMTP Verification Email",
-              html: `<p>Your <strong>SMTP</strong> server (<code>${inlineHost}:${port}</code>) is verified and delivering mail.</p>`,
-            });
+            const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user);
+            let sent: any;
+            try {
+              sent = await transporter.sendMail({
+                from: `"${fromName}" <${fromEmail}>`,
+                replyTo: fromEmail,
+                to: testEmail,
+                subject: "Master HRMS — SMTP Verification Email",
+                html: `<p>Your <strong>SMTP</strong> server (<code>${inlineHost}:${port}</code>) is verified and delivering mail.</p>`,
+              });
+            } catch (sendErr: any) {
+              if (
+                /550|5\.7\.1|relay|sender.*not allowed|SendAsDenied|mail from|owned by/i.test(
+                  String(sendErr?.message || "")
+                ) &&
+                authUserIsEmail &&
+                fromEmail.toLowerCase() !== user.toLowerCase()
+              ) {
+                sent = await transporter.sendMail({
+                  from: `"${fromName}" <${user}>`,
+                  replyTo: fromEmail,
+                  to: testEmail,
+                  subject: "Master HRMS — SMTP Verification Email",
+                  html: `<p>Your <strong>SMTP</strong> server (<code>${inlineHost}:${port}</code>) is verified and delivering mail.</p>`,
+                });
+              } else {
+                throw sendErr;
+              }
+            }
             transporter.close();
             return res.json({
               success: true,

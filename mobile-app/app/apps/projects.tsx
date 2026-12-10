@@ -19,6 +19,7 @@ import { AppButton } from '@/components/ui/app-button';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
+import { LiquidGlassBackdrop, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -462,6 +463,7 @@ export default function ProjectsWorkspaceScreen() {
 
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [viewMode, setViewMode] = useState<ListViewMode>('list');
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -843,13 +845,15 @@ export default function ProjectsWorkspaceScreen() {
           </View>
         ) : null}
 
-        {/* Status Filter Pills */}
+        {/* Status Filter Pills + List/Grid Toggle */}
         {activeProject ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.horizontalPills}
-          >
+          <View style={styles.filterToolbar}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.horizontalPills}
+              style={styles.flex}
+            >
             {STATUS_FILTERS.map((f) => {
               const isSelected = statusFilter === f.key;
               const count = countForFilter(f.key);
@@ -875,7 +879,9 @@ export default function ProjectsWorkspaceScreen() {
                 </Pressable>
               );
             })}
-          </ScrollView>
+            </ScrollView>
+            <ViewModeToggle value={viewMode} onChange={setViewMode} testIDPrefix="projects-view" />
+          </View>
         ) : null}
 
         {/* Inline Action Error Banner */}
@@ -911,6 +917,7 @@ export default function ProjectsWorkspaceScreen() {
     statusFilter,
     tStyles,
     theme,
+    viewMode,
   ]);
 
   const listEmpty = useMemo(() => {
@@ -978,6 +985,7 @@ export default function ProjectsWorkspaceScreen() {
 
   return (
     <View style={[styles.safe, tStyles.safe]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'Projects Workspace' }} />
       <HeaderToolbar
         placement="right"
@@ -996,9 +1004,15 @@ export default function ProjectsWorkspaceScreen() {
 
       <View style={styles.listContainer}>
         <FlashList
+          key={viewMode}
+          numColumns={viewMode === 'grid' ? 2 : 1}
           contentInsetAdjustmentBehavior="automatic"
           data={filteredTasks}
-          renderItem={renderTaskItem}
+          renderItem={(info) => (
+            <View style={viewMode === 'grid' ? styles.gridItemCell : undefined}>
+              {renderTaskItem(info)}
+            </View>
+          )}
           keyExtractor={keyExtractor}
           ListHeaderComponent={listHeader}
           ListEmptyComponent={listEmpty}
@@ -1006,7 +1020,7 @@ export default function ProjectsWorkspaceScreen() {
           contentContainerStyle={styles.listContent}
           refreshing={isProjectsRefetching || isDetailRefetching}
           onRefresh={handleRefresh}
-          extraData={updatingTaskId}
+          extraData={`${updatingTaskId || ''}-${viewMode}`}
         />
       </View>
     </View>
@@ -1016,6 +1030,15 @@ export default function ProjectsWorkspaceScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
+  filterToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  gridItemCell: {
+    flex: 1,
+    paddingHorizontal: 4,
+  },
   listContainer: { flex: 1 },
   listContent: {
     paddingHorizontal: 16,

@@ -7,6 +7,7 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -478,29 +479,21 @@ export function EssLifecyclePanel() {
               style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             <View style={styles.rowGap}>
-              <TextInput
+              <DatePickerField
+                label="Start Date"
                 value={tripStart}
-                onChangeText={setTripStart}
-                placeholder="Start YYYY-MM-DD"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numbers-and-punctuation"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                onChange={(iso) => {
+                  setTripStart(iso);
+                  if (!tripEnd || tripEnd < iso) setTripEnd(iso);
+                }}
+                style={styles.flex}
               />
-              <TextInput
+              <DatePickerField
+                label="End Date"
                 value={tripEnd}
-                onChangeText={setTripEnd}
-                placeholder="End YYYY-MM-DD"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numbers-and-punctuation"
-                autoCapitalize="none"
-                returnKeyType="done"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                minDate={tripStart}
+                onChange={setTripEnd}
+                style={styles.flex}
               />
             </View>
             {tripErr ? <AppText variant="caption" color={theme.danger}>{tripErr}</AppText> : null}
@@ -585,17 +578,10 @@ export function EssLifecyclePanel() {
         ) : (
           <AppCard padding={16} style={styles.formCard}>
             <AppText variant="cardTitle">Submit Resignation</AppText>
-            <TextInput
+            <DatePickerField
+              label="Proposed Last Working Date"
               value={resignDate}
-              onChangeText={setResignDate}
-              placeholder="Proposed Last Working Date (YYYY-MM-DD)"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
-              keyboardType="numbers-and-punctuation"
-              autoCapitalize="none"
-              returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              onChange={setResignDate}
             />
             <TextInput
               value={resignReason}

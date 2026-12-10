@@ -1,12 +1,14 @@
 import React, { useEffect } from 'react';
 import { Platform, StyleSheet, useColorScheme } from 'react-native';
-import { Stack } from 'expo-router';
+import { Href, Stack, useRouter } from 'expo-router';
 import { DarkTheme as NavDarkTheme, DefaultTheme as NavDefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import * as SplashScreen from 'expo-splash-screen';
 import NetInfo from '@react-native-community/netinfo';
+import { registerSystemInterceptHandler } from '@/services/api';
 import { hrmsApi } from '@/services/hrms-api';
+import { appQueryClient } from '@/services/query-client';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import {
   PublicSans_400Regular,
   PublicSans_500Medium,
@@ -20,20 +22,16 @@ import 'react-native-reanimated';
 
 import { GlobalCallOverlay } from '@/components/calling/global-call-overlay';
 import { ChatRealtimeProvider } from '@/components/chat/chat-realtime-provider';
-import { useAppStore } from '@/store/app-store';
+import { registerSignOutCleanup, useAppStore } from '@/store/app-store';
+import { useChatStore } from '@/store/chat-store';
 import { DarkTheme, FontFamily, LightTheme } from '@/theme/tokens';
 
 export { ErrorBoundary } from 'expo-router';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 2,
-      retry: 1,
-    },
-  },
+registerSignOutCleanup(() => {
+  useChatStore.getState().resetChatState();
 });
 
 export default function RootLayout() {
@@ -45,12 +43,16 @@ export default function RootLayout() {
     PublicSans_800ExtraBold,
   });
 
+  const router = useRouter();
   const hydrate = useAppStore((s) => s.hydrate);
   const hydrated = useAppStore((s) => s.hydrated);
   const token = useAppStore((s) => s.token);
   const isOnline = useAppStore((s) => s.isOnline);
   const setOnline = useAppStore((s) => s.setOnline);
   const setMobileBootstrap = useAppStore((s) => s.setMobileBootstrap);
+  const mergeAuthMe = useAppStore((s) => s.mergeAuthMe);
+  const setSystemStatus = useAppStore((s) => s.setSystemStatus);
+  const systemStatus = useAppStore((s) => s.systemStatus);
   const clearOfflineQueue = useAppStore((s) => s.clearOfflineQueue);
   const themeMode = useAppStore((s) => s.themeMode);
   const systemScheme = useColorScheme();
@@ -60,22 +62,45 @@ export default function RootLayout() {
   }, [hydrate]);
 
   useEffect(() => {
+    registerSystemInterceptHandler((payload) => {
+      const state = useAppStore.getState();
+      // Never show "Session Expired" if the user already intentionally signed out
+      if (payload.mode === 'session_expired' && !state.token) return;
+      if (state.systemStatus?.mode === payload.mode) return;
+      setSystemStatus(payload);
+      if (payload.mode === 'session_expired' || payload.mode === 'super_admin_blocked') {
+        void state.signOut();
+      }
+      router.replace(`/system-status?mode=${payload.mode}` as Href);
+    });
+    return () => registerSystemInterceptHandler(null);
+  }, [router, setSystemStatus]);
+
+  useEffect(() => {
+    if (hydrated && systemStatus?.mode === 'super_admin_blocked') {
+      router.replace('/system-status?mode=super_admin_blocked' as Href);
+    }
+  }, [hydrated, systemStatus?.mode, router]);
+
+  useEffect(() => {
     if (!hydrated || !token || !isOnline) return;
     let active = true;
-    void hrmsApi
-      .getMobileBootstrap()
-      .then((manifest) => {
+    void Promise.allSettled([hrmsApi.getAuthMe(), hrmsApi.getMobileBootstrap()]).then(
+      ([meRes, bootRes]) => {
         if (!active) return;
-        queryClient.setQueryData(['mobile-bootstrap'], manifest);
-        return setMobileBootstrap(manifest);
-      })
-      .catch(() => {
-        // Fail softly when offline or temporarily unreachable so cached mobileBootstrap stays intact.
-      });
+        if (meRes.status === 'fulfilled') {
+          void mergeAuthMe(meRes.value);
+        }
+        if (bootRes.status === 'fulfilled') {
+          appQueryClient.setQueryData(['mobile-bootstrap'], bootRes.value);
+          void setMobileBootstrap(bootRes.value);
+        }
+      }
+    );
     return () => {
       active = false;
     };
-  }, [hydrated, token, isOnline, setMobileBootstrap]);
+  }, [hydrated, token, isOnline, mergeAuthMe, setMobileBootstrap]);
 
   useEffect(() => {
     const unsub = NetInfo.addEventListener((state) => {
@@ -125,7 +150,7 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={styles.root}>
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider client={appQueryClient}>
         <ThemeProvider value={navTheme}>
           <ChatRealtimeProvider>
           <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -134,12 +159,14 @@ export default function RootLayout() {
               headerTransparent: Platform.OS === 'ios',
               headerShadowVisible: false,
               headerBackButtonDisplayMode: 'minimal',
-              headerTintColor: palette.brandPrimary,
+              headerTintColor: palette.textPrimary,
               headerTitleStyle: {
                 fontFamily: FontFamily.bold,
+                color: palette.textPrimary,
               },
               headerLargeTitleStyle: {
                 fontFamily: FontFamily.extraBold,
+                color: palette.textPrimary,
               },
               contentStyle: {
                 backgroundColor: palette.bgCanvas,
@@ -158,15 +185,20 @@ export default function RootLayout() {
             <Stack.Screen name="auth/login">
               <Stack.Header hidden />
             </Stack.Screen>
-            <Stack.Screen name="auth/forgot-password" options={{ title: 'Reset Password' }} />
+            <Stack.Screen name="auth/forgot-password">
+              <Stack.Header hidden />
+            </Stack.Screen>
             <Stack.Screen name="auth/biometric-unlock">
               <Stack.Header hidden />
             </Stack.Screen>
-            <Stack.Screen name="auth/otp" options={{ title: '2FA Verification' }} />
+            <Stack.Screen name="auth/otp">
+              <Stack.Header hidden />
+            </Stack.Screen>
             <Stack.Screen name="loading">
               <Stack.Header hidden />
             </Stack.Screen>
             <Stack.Screen name="offline" options={{ title: 'Offline Workspace' }} />
+            <Stack.Screen name="system-status" options={{ title: 'Workspace Status', headerBackVisible: false }} />
             <Stack.Screen name="(tabs)" options={{ animation: 'none' }}>
               <Stack.Header hidden />
             </Stack.Screen>
@@ -189,6 +221,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.7, 0.96],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -199,6 +232,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.75, 0.98],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -209,6 +243,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.68, 0.94],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -219,6 +254,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.72, 0.96],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -229,6 +265,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.68, 0.94],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -239,6 +276,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.72, 0.96],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -249,6 +287,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.78, 0.96],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -264,6 +303,7 @@ export default function RootLayout() {
             <Stack.Screen name="ess/[module]" options={{ title: 'Employee Service' }} />
             <Stack.Screen name="hr/index" options={{ title: 'HR Command Hub' }} />
             <Stack.Screen name="hr/[module]" options={{ title: 'HR Management' }} />
+            <Stack.Screen name="hr/employees/[id]" options={{ title: 'Employee Profile' }} />
             <Stack.Screen name="talento/attendance-status" options={{ title: 'Attendance Status' }} />
             <Stack.Screen name="talento/[section]" options={{ title: 'Workspace Settings' }} />
             <Stack.Screen
@@ -273,6 +313,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.68, 0.94],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -283,6 +324,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.55, 0.85],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -293,6 +335,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.65, 0.92],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -303,6 +346,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.75, 1.0],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -313,6 +357,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.72, 1.0],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -323,6 +368,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.8, 1.0],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -333,6 +379,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.72, 1.0],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -343,6 +390,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.85, 1.0],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />
@@ -353,7 +401,112 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.68, 0.96],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/apply-leave"
+              options={{
+                title: 'Apply for Leave',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.76, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/submit-claim"
+              options={{
+                title: 'Submit Expense Claim',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.8, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/submit-regularization"
+              options={{
+                title: 'Attendance Request',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.78, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/profile-change-request"
+              options={{
+                title: 'Profile Change Request',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.74, 0.98],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/date-picker"
+              options={{
+                title: 'Select Date',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.68, 0.92],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/time-picker"
+              options={{
+                title: 'Select Time',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.74, 0.96],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/approval-confirm"
+              options={{
+                title: 'Confirm Decision',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.62, 0.88],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/confirm-action"
+              options={{
+                title: 'Confirm Action',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.5, 0.75],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
               }}
             />
             <Stack.Screen
@@ -363,6 +516,7 @@ export default function RootLayout() {
                 presentation: 'formSheet',
                 sheetAllowedDetents: [0.4, 0.7],
                 sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
               }}
             />

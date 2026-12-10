@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
+import { Href, useRouter } from 'expo-router';
 import {
   asNum,
   asStr,
@@ -11,18 +11,23 @@ import {
   statusTone,
 } from '@/components/ess/helpers';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
+import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { getLiquidGlassStyle, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { ApprovalCardSkeleton, EmployeeRowSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { GroupStackedAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { ApiError } from '@/services/api';
 import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
+import { useSheetStore } from '@/store/sheet-store';
 import { Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
@@ -62,8 +67,12 @@ function ActionButtons({
 }
 
 export function HrApprovalsPanel() {
+  const theme = useAppTheme();
+  const router = useRouter();
   const queryClient = useQueryClient();
+  const setApprovalConfirm = useSheetStore((s) => s.setApprovalConfirm);
   const [tab, setTab] = useState<'leaves' | 'regs' | 'profile' | 'expenses'>('leaves');
+  const [decisionNotice, setDecisionNotice] = useState<{ tone: 'success' | 'warning' | 'danger'; text: string } | null>(null);
 
   const leavesQuery = useQuery({
     queryKey: ['hr-leave-apps-pending'],
@@ -86,53 +95,96 @@ export function HrApprovalsPanel() {
     enabled: tab === 'expenses',
   });
 
-  const leaveMut = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) =>
-      hrmsApi.actionHrLeaveApplication(id, action),
-    onSuccess: async () => {
+  const handleDecisionError = async (err: unknown, invalidateKey: string) => {
+    if (err instanceof ApiError && (err.status === 409 || err.code === 'ALREADY_DECIDED')) {
       void notifySuccess();
+      setDecisionNotice({
+        tone: 'warning',
+        text: 'This request was already decided by another approver. Queue refreshed.',
+      });
+      await queryClient.invalidateQueries({ queryKey: [invalidateKey] });
+      return;
+    }
+    void notifyError();
+    setDecisionNotice({
+      tone: 'danger',
+      text: err instanceof Error ? err.message : 'Unable to process approval decision.',
+    });
+  };
+
+  const leaveMut = useMutation({
+    mutationFn: ({ id, action, remarks }: { id: string; action: 'approve' | 'reject'; remarks?: string }) =>
+      hrmsApi.actionHrLeaveApplication(id, action, remarks),
+    onSuccess: async (_res, vars) => {
+      void notifySuccess();
+      setDecisionNotice({ tone: 'success', text: `Leave ${vars.action === 'approve' ? 'approved' : 'rejected'}.` });
       await queryClient.invalidateQueries({ queryKey: ['hr-leave-apps-pending'] });
       await queryClient.invalidateQueries({ queryKey: ['hr-dashboard'] });
     },
-    onError: () => void notifyError(),
+    onError: (err) => void handleDecisionError(err, 'hr-leave-apps-pending'),
   });
 
   const regMut = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) =>
       hrmsApi.actionHrRegularization(id, action),
-    onSuccess: async () => {
+    onSuccess: async (_res, vars) => {
       void notifySuccess();
+      setDecisionNotice({ tone: 'success', text: `Regularization ${vars.action === 'approve' ? 'approved' : 'rejected'}.` });
       await queryClient.invalidateQueries({ queryKey: ['hr-regs'] });
     },
-    onError: () => void notifyError(),
+    onError: (err) => void handleDecisionError(err, 'hr-regs'),
   });
 
   const profMut = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) =>
-      hrmsApi.actionHrProfileChangeRequest(id, action),
-    onSuccess: async () => {
+    mutationFn: ({ id, action, remarks }: { id: string; action: 'approve' | 'reject'; remarks?: string }) =>
+      hrmsApi.actionHrProfileChangeRequest(id, action, remarks),
+    onSuccess: async (_res, vars) => {
       void notifySuccess();
+      setDecisionNotice({ tone: 'success', text: `Profile change ${vars.action === 'approve' ? 'approved' : 'rejected'}.` });
       await queryClient.invalidateQueries({ queryKey: ['hr-profile-changes'] });
     },
-    onError: () => void notifyError(),
+    onError: (err) => void handleDecisionError(err, 'hr-profile-changes'),
   });
 
   const reimbMut = useMutation({
     mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' }) =>
       hrmsApi.actionHrReimbursement(id, status),
-    onSuccess: async () => {
+    onSuccess: async (_res, vars) => {
       void notifySuccess();
+      setDecisionNotice({ tone: 'success', text: `Claim ${vars.status}.` });
       await queryClient.invalidateQueries({ queryKey: ['hr-reimbursements'] });
     },
-    onError: () => void notifyError(),
+    onError: (err) => void handleDecisionError(err, 'hr-reimbursements'),
   });
+
+  const openApprovalPopup = (opts: {
+    requesterName: string;
+    requestType: string;
+    summary: string;
+    action: 'approve' | 'reject';
+    onConfirm: (remarks: string) => Promise<void>;
+  }) => {
+    void impactLight();
+    setApprovalConfirm({
+      title: opts.action === 'approve' ? `Approve ${opts.requestType}` : `Reject ${opts.requestType}`,
+      requesterName: opts.requesterName,
+      requestType: opts.requestType,
+      summary: opts.summary,
+      action: opts.action,
+      onConfirm: opts.onConfirm,
+    });
+    router.push('/sheets/approval-confirm' as Href);
+  };
 
   return (
     <View style={styles.stack}>
       <SegmentedControl
         scrollable
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setDecisionNotice(null);
+          setTab(next);
+        }}
         options={[
           { key: 'leaves', label: 'Leaves' },
           { key: 'regs', label: 'Regularize' },
@@ -141,11 +193,43 @@ export function HrApprovalsPanel() {
         ]}
       />
 
+      {decisionNotice ? (
+        <View
+          style={[
+            styles.noticeBanner,
+            {
+              backgroundColor:
+                decisionNotice.tone === 'success'
+                  ? theme.bgSuccessSoft
+                  : decisionNotice.tone === 'warning'
+                    ? theme.bgWarningSoft
+                    : theme.bgDangerSoft,
+            },
+          ]}
+        >
+          <AppText
+            variant="captionSemiBold"
+            color={
+              decisionNotice.tone === 'success'
+                ? theme.success
+                : decisionNotice.tone === 'warning'
+                  ? theme.warning
+                  : theme.danger
+            }
+            style={styles.flex}
+          >
+            {decisionNotice.text}
+          </AppText>
+        </View>
+      ) : null}
+
       {tab === 'leaves' ? (
         leavesQuery.isLoading ? (
-          <LoadingState message="Loading leave approvals..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : leavesQuery.isError ? (
+          <ErrorState message="Unable to load leave approvals." onRetry={() => void leavesQuery.refetch()} />
         ) : (leavesQuery.data || []).length === 0 ? (
-          <EmptyState title="No Pending Leaves" message="All employee leave applications are up to date." />
+          <EmptyState illustration="leave-requests" title="No Pending Leaves" message="All employee leave applications are up to date." />
         ) : (
           <GroupedSection header="Leave Approval Queue">
             {(leavesQuery.data || []).map((lv, idx) => {
@@ -161,8 +245,28 @@ export function HrApprovalsPanel() {
                     isPending && id ? (
                       <ActionButtons
                         disabled={leaveMut.isPending}
-                        onApprove={() => leaveMut.mutate({ id, action: 'approve' })}
-                        onReject={() => leaveMut.mutate({ id, action: 'reject' })}
+                        onApprove={() =>
+                          openApprovalPopup({
+                            requesterName: employeeDisplayName(lv),
+                            requestType: 'Leave Request',
+                            summary: `${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr(lv.reason, 'Leave')}`,
+                            action: 'approve',
+                            onConfirm: async (remarks) => {
+                              await leaveMut.mutateAsync({ id, action: 'approve', remarks });
+                            },
+                          })
+                        }
+                        onReject={() =>
+                          openApprovalPopup({
+                            requesterName: employeeDisplayName(lv),
+                            requestType: 'Leave Request',
+                            summary: `${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr(lv.reason, 'Leave')}`,
+                            action: 'reject',
+                            onConfirm: async (remarks) => {
+                              await leaveMut.mutateAsync({ id, action: 'reject', remarks });
+                            },
+                          })
+                        }
                       />
                     ) : (
                       <AppBadge label={st} tone={statusTone(st)} />
@@ -178,9 +282,11 @@ export function HrApprovalsPanel() {
 
       {tab === 'regs' ? (
         regsQuery.isLoading ? (
-          <LoadingState message="Loading regularizations..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : regsQuery.isError ? (
+          <ErrorState message="Unable to load regularizations." onRetry={() => void regsQuery.refetch()} />
         ) : (regsQuery.data || []).length === 0 ? (
-          <EmptyState title="No Regularizations" message="Attendance correction requests will appear here." />
+          <EmptyState illustration="shifts" title="No Regularizations" message="Attendance correction requests will appear here." />
         ) : (
           <GroupedSection header="Regularization Queue">
             {(regsQuery.data || []).map((r, idx) => {
@@ -196,8 +302,28 @@ export function HrApprovalsPanel() {
                     isPending && id ? (
                       <ActionButtons
                         disabled={regMut.isPending}
-                        onApprove={() => regMut.mutate({ id, action: 'approve' })}
-                        onReject={() => regMut.mutate({ id, action: 'reject' })}
+                        onApprove={() =>
+                          openApprovalPopup({
+                            requesterName: employeeDisplayName(r),
+                            requestType: 'Attendance Regularization',
+                            summary: `${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`,
+                            action: 'approve',
+                            onConfirm: async () => {
+                              await regMut.mutateAsync({ id, action: 'approve' });
+                            },
+                          })
+                        }
+                        onReject={() =>
+                          openApprovalPopup({
+                            requesterName: employeeDisplayName(r),
+                            requestType: 'Attendance Regularization',
+                            summary: `${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`,
+                            action: 'reject',
+                            onConfirm: async () => {
+                              await regMut.mutateAsync({ id, action: 'reject' });
+                            },
+                          })
+                        }
                       />
                     ) : (
                       <AppBadge label={st} tone={statusTone(st)} />
@@ -213,9 +339,11 @@ export function HrApprovalsPanel() {
 
       {tab === 'profile' ? (
         profileQuery.isLoading ? (
-          <LoadingState message="Loading profile change queue..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : profileQuery.isError ? (
+          <ErrorState message="Unable to load profile change requests." onRetry={() => void profileQuery.refetch()} />
         ) : (profileQuery.data || []).length === 0 ? (
-          <EmptyState title="No Profile Changes" message="Employee profile update requests will appear here." />
+          <EmptyState illustration="teams" title="No Profile Changes" message="Employee profile update requests will appear here." />
         ) : (
           <GroupedSection header="Profile Change Requests">
             {(profileQuery.data || []).map((p, idx) => {
@@ -231,8 +359,28 @@ export function HrApprovalsPanel() {
                     isPending && id ? (
                       <ActionButtons
                         disabled={profMut.isPending}
-                        onApprove={() => profMut.mutate({ id, action: 'approve' })}
-                        onReject={() => profMut.mutate({ id, action: 'reject' })}
+                        onApprove={() =>
+                          openApprovalPopup({
+                            requesterName: employeeDisplayName(p),
+                            requestType: `Profile Update (${asStr(p.fieldCategory, 'Profile')})`,
+                            summary: asStr(p.reason, formatShortDate(p.createdAt)),
+                            action: 'approve',
+                            onConfirm: async (remarks) => {
+                              await profMut.mutateAsync({ id, action: 'approve', remarks });
+                            },
+                          })
+                        }
+                        onReject={() =>
+                          openApprovalPopup({
+                            requesterName: employeeDisplayName(p),
+                            requestType: `Profile Update (${asStr(p.fieldCategory, 'Profile')})`,
+                            summary: asStr(p.reason, formatShortDate(p.createdAt)),
+                            action: 'reject',
+                            onConfirm: async (remarks) => {
+                              await profMut.mutateAsync({ id, action: 'reject', remarks });
+                            },
+                          })
+                        }
                       />
                     ) : (
                       <AppBadge label={st} tone={statusTone(st)} />
@@ -248,9 +396,11 @@ export function HrApprovalsPanel() {
 
       {tab === 'expenses' ? (
         reimbQuery.isLoading ? (
-          <LoadingState message="Loading expense claims..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : reimbQuery.isError ? (
+          <ErrorState message="Unable to load expense claims." onRetry={() => void reimbQuery.refetch()} />
         ) : (reimbQuery.data || []).length === 0 ? (
-          <EmptyState title="No Pending Claims" message="Employee reimbursement claims will appear here." />
+          <EmptyState illustration="expenses" title="No Pending Claims" message="Employee reimbursement claims will appear here." />
         ) : (
           <GroupedSection header="Reimbursement Claims">
             {(reimbQuery.data || []).map((c, idx) => {
@@ -266,8 +416,28 @@ export function HrApprovalsPanel() {
                     isPending && id ? (
                       <ActionButtons
                         disabled={reimbMut.isPending}
-                        onApprove={() => reimbMut.mutate({ id, status: 'approved' })}
-                        onReject={() => reimbMut.mutate({ id, status: 'rejected' })}
+                        onApprove={() =>
+                          openApprovalPopup({
+                            requesterName: employeeDisplayName(c),
+                            requestType: 'Reimbursement Claim',
+                            summary: `${asStr(c.title, 'Claim')} · ${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`,
+                            action: 'approve',
+                            onConfirm: async () => {
+                              await reimbMut.mutateAsync({ id, status: 'approved' });
+                            },
+                          })
+                        }
+                        onReject={() =>
+                          openApprovalPopup({
+                            requesterName: employeeDisplayName(c),
+                            requestType: 'Reimbursement Claim',
+                            summary: `${asStr(c.title, 'Claim')} · ${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`,
+                            action: 'reject',
+                            onConfirm: async () => {
+                              await reimbMut.mutateAsync({ id, status: 'rejected' });
+                            },
+                          })
+                        }
                       />
                     ) : (
                       <AppBadge label={st} tone={statusTone(st)} />
@@ -290,13 +460,29 @@ export function HrEmployeesPanel() {
   const queryClient = useQueryClient();
   const currentUser = useAppStore((s) => s.user);
   const [tab, setTab] = useState<'employees' | 'departments'>('employees');
+  const [viewMode, setViewMode] = useState<ListViewMode>('list');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [pageLimit, setPageLimit] = useState(25);
   const [openingChatKey, setOpeningChatKey] = useState<string | null>(null);
   const [chatNotice, setChatNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPageLimit(25);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const employeesQuery = useQuery({
-    queryKey: ['hr-employees', search.trim()],
-    queryFn: () => hrmsApi.getHrEmployees(search.trim() || undefined),
+    queryKey: ['hr-employees', debouncedSearch, pageLimit],
+    queryFn: () =>
+      hrmsApi.getHrEmployees({
+        search: debouncedSearch || undefined,
+        page: 1,
+        limit: pageLimit,
+      }),
   });
 
   const chatContactsQuery = useQuery({
@@ -402,17 +588,29 @@ export function HrEmployeesPanel() {
 
       {tab === 'employees' ? (
         <>
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search employees by name, code, or email..."
-            placeholderTextColor={theme.textMuted}
-            autoComplete="off"
-            textContentType="none"
-            autoCapitalize="none"
-            returnKeyType="search"
-            style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
-          />
+          <View style={styles.searchToolbar}>
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search employees by name, code, or email..."
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="none"
+              returnKeyType="search"
+              style={[
+                styles.input,
+                styles.flex,
+                getLiquidGlassStyle(theme, 'pill'),
+                { color: theme.textPrimary },
+              ]}
+            />
+            <ViewModeToggle
+              value={viewMode}
+              onChange={setViewMode}
+              testIDPrefix="hr-employees-view"
+            />
+          </View>
           {chatNotice ? (
             <View style={[styles.noticeBanner, { backgroundColor: theme.bgWarningSoft }]}>
               <AppSymbol name="info.circle" size={14} color={theme.warning} />
@@ -422,14 +620,19 @@ export function HrEmployeesPanel() {
             </View>
           ) : null}
           {employeesQuery.isLoading ? (
-            <LoadingState message="Loading employee directory..." />
+            <EmployeeRowSkeleton count={6} />
           ) : employeesQuery.isError ? (
             <ErrorState message="Unable to load HR employee directory." onRetry={() => void employeesQuery.refetch()} />
           ) : deptGroups.length === 0 ? (
-            <EmptyState title="No Employees Found" message="Try clearing the search query." />
+            <EmptyState illustration="teams" title="No Employees Found" message="Try clearing the search query." />
           ) : (
             deptGroups.map(([dept, members], dIdx) => (
-              <GroupedSection key={dept} header={`${dept} (${members.length})`}>
+              <GroupedSection
+                key={dept}
+                header={`${dept} (${members.length})`}
+                viewMode={viewMode}
+                disableViewToggle
+              >
                 {members.map((emp, idx) => {
                   const rowKey = asStr(emp.id) || `${dIdx}-${idx}`;
                   const name = employeeDisplayName(emp);
@@ -464,20 +667,122 @@ export function HrEmployeesPanel() {
                     });
                   };
 
+                  const empId = asStr(emp.id);
+                  const openEmployeeDetail = () => {
+                    if (!empId) return;
+                    impactLight();
+                    router.push({
+                      pathname: '/hr/employees/[id]' as never,
+                      params: { id: empId, name },
+                    });
+                  };
+
+                  if (viewMode === 'grid') {
+                    return (
+                      <GroupedRow key={rowKey} isLast={idx === members.length - 1}>
+                        <View style={styles.empGridCard}>
+                          <View style={styles.empGridTop}>
+                            <AppBadge label={status} tone={statusTone(status)} />
+                          </View>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`View ${name} profile`}
+                            onPress={openEmployeeDetail}
+                            style={styles.empGridMain}
+                          >
+                            <TalentoAvatar
+                              name={name}
+                              avatarUrl={empAvatar}
+                              index={dIdx * 5 + idx}
+                              size={54}
+                            />
+                            <AppText variant="bodySemiBold" numberOfLines={1} style={styles.empGridName}>
+                              {name}
+                            </AppText>
+                            <AppText variant="micro" color={theme.textSecondary} numberOfLines={1} style={styles.empGridSub}>
+                              {desig}
+                            </AppText>
+                            {asStr(emp.employeeCode) ? (
+                              <AppText variant="micro" color={theme.textMuted} numberOfLines={1}>
+                                {asStr(emp.employeeCode)}
+                              </AppText>
+                            ) : null}
+                          </Pressable>
+                          <View style={[styles.empGridActions, { borderTopColor: theme.borderSubtle }]}>
+                            {phone ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Call ${name}`}
+                                onPress={() => void Linking.openURL(`tel:${phone}`)}
+                                style={[styles.gridActionBtn, { backgroundColor: theme.bgSuccessSoft }]}
+                              >
+                                <AppSymbol name="phone" size={14} color={theme.success} weight="medium" />
+                              </Pressable>
+                            ) : null}
+                            {email ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Email ${name}`}
+                                onPress={() => void Linking.openURL(`mailto:${email}`)}
+                                style={[styles.gridActionBtn, { backgroundColor: theme.bgInfoSoft }]}
+                              >
+                                <AppSymbol name="envelope" size={14} color={theme.accentInfo} weight="medium" />
+                              </Pressable>
+                            ) : null}
+                            {!isSelf ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Chat with ${name}`}
+                                disabled={openChatMutation.isPending}
+                                onPress={handlePressChat}
+                                style={({ pressed }) => [
+                                  styles.gridActionBtn,
+                                  {
+                                    backgroundColor: theme.bgBrandSoft,
+                                    opacity: pressed || (openChatMutation.isPending && !isOpeningThisChat) ? 0.65 : 1,
+                                  },
+                                ]}
+                              >
+                                {isOpeningThisChat ? (
+                                  <ActivityIndicator size="small" color={theme.brandPrimary} />
+                                ) : (
+                                  <AppSymbol name="bubble" size={14} color={theme.brandPrimary} weight="medium" />
+                                )}
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        </View>
+                      </GroupedRow>
+                    );
+                  }
+
                   return (
                     <GroupedRow
                       key={rowKey}
-                      title={name}
-                      subtitle={[desig, asStr(emp.employeeCode)].filter(Boolean).join(' · ')}
-                      leading={
-                        <TalentoAvatar
-                          name={name}
-                          avatarUrl={empAvatar}
-                          index={dIdx * 5 + idx}
-                          size={38}
-                        />
-                      }
-                      trailing={
+                      isLast={idx === members.length - 1}
+                    >
+                      <View style={styles.empRowWrap}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`View ${name} profile`}
+                          onPress={openEmployeeDetail}
+                          style={styles.empMainTap}
+                        >
+                          <TalentoAvatar
+                            name={name}
+                            avatarUrl={empAvatar}
+                            index={dIdx * 5 + idx}
+                            size={38}
+                          />
+                          <View style={styles.flex}>
+                            <AppText variant="bodySemiBold" numberOfLines={1}>
+                              {name}
+                            </AppText>
+                            <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                              {[desig, asStr(emp.employeeCode)].filter(Boolean).join(' · ')}
+                            </AppText>
+                          </View>
+                        </Pressable>
                         <View style={styles.actionRow}>
                           {phone ? (
                             <Pressable
@@ -522,14 +827,21 @@ export function HrEmployeesPanel() {
                           ) : null}
                           <AppBadge label={status} tone={statusTone(status)} />
                         </View>
-                      }
-                      isLast={idx === members.length - 1}
-                    />
+                      </View>
+                    </GroupedRow>
                   );
                 })}
               </GroupedSection>
             ))
           )}
+          {list.length >= pageLimit && !employeesQuery.isLoading ? (
+            <AppButton
+              label={employeesQuery.isFetching ? 'Loading more...' : 'Load More Employees'}
+              variant="outline"
+              loading={employeesQuery.isFetching}
+              onPress={() => setPageLimit((prev) => prev + 25)}
+            />
+          ) : null}
         </>
       ) : orgQuery.isLoading ? (
         <LoadingState message="Loading departments..." />
@@ -1059,14 +1371,66 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   input: {
-    borderRadius: Radius.md,
+    borderRadius: Radius.full,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 15,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  searchToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   flex: { flex: 1 },
+  empRowWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  empMainTap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  empGridCard: {
+    flex: 1,
+    gap: 10,
+    justifyContent: 'space-between',
+  },
+  empGridTop: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  empGridMain: {
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+  },
+  empGridName: {
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  empGridSub: {
+    textAlign: 'center',
+  },
+  empGridActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  gridActionBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   noticeBanner: {
     flexDirection: 'row',
     alignItems: 'center',

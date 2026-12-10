@@ -1,18 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
+import { extractAvatarUrl } from '@/utils/media-url';
 import { asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
 export function EssDocumentsPanel() {
@@ -383,6 +387,12 @@ export function EssPeoplePanel() {
   const [search, setSearch] = useState('');
 
   const dirQuery = useQuery({ queryKey: ['ess-directory'], queryFn: () => hrmsApi.getDirectory(), enabled: tab === 'directory' });
+  const chatContactsQuery = useQuery({
+    queryKey: ['chat-contacts'],
+    queryFn: () => chatApi.getContacts(),
+    enabled: tab === 'directory',
+    staleTime: 60_000,
+  });
   const annQuery = useQuery({ queryKey: ['ess-announcements'], queryFn: () => hrmsApi.getOrgAnnouncements(), enabled: tab === 'announcements' });
   const holQuery = useQuery({ queryKey: ['ess-holidays'], queryFn: () => hrmsApi.getOrgHolidays(), enabled: tab === 'holidays' });
   const engQuery = useQuery({ queryKey: ['ess-engagement'], queryFn: () => hrmsApi.getMyEngagementHub(), enabled: tab === 'kudos' });
@@ -396,13 +406,33 @@ export function EssPeoplePanel() {
     onError: () => void notifyError(),
   });
 
+  const contactAvatarMap = useMemo(() => {
+    const byEmail = new Map<string, string>();
+    const byName = new Map<string, string>();
+    for (const c of chatContactsQuery.data || []) {
+      if (!c.avatarUrl) continue;
+      if (c.email) byEmail.set(c.email.trim().toLowerCase(), c.avatarUrl);
+      if (c.name) byName.set(c.name.trim().toLowerCase(), c.avatarUrl);
+    }
+    return { byEmail, byName };
+  }, [chatContactsQuery.data]);
+
   const filteredDirectory = useMemo(() => {
     const list = dirQuery.data || [];
     const q = search.trim().toLowerCase();
     if (!q) return list;
-    return list.filter((p) =>
-      `${employeeDisplayName(p)} ${asStr(p.designation)} ${asStr(p.email)}`.toLowerCase().includes(q)
-    );
+    return list.filter((p) => {
+      const desigName =
+        asStr((p.designation as Record<string, unknown> | undefined)?.name) ||
+        asStr(p.designation) ||
+        asStr(p.position);
+      const deptName =
+        asStr((p.department as Record<string, unknown> | undefined)?.name) ||
+        asStr(p.department);
+      return `${employeeDisplayName(p)} ${desigName} ${deptName} ${asStr(p.email)}`
+        .toLowerCase()
+        .includes(q);
+    });
   }, [dirQuery.data, search]);
 
   const kudosFeed = useMemo(() => {
@@ -446,20 +476,32 @@ export function EssPeoplePanel() {
             <GroupedSection header={`Directory (${filteredDirectory.length})`}>
               {filteredDirectory.slice(0, 40).map((person, idx) => {
                 const name = employeeDisplayName(person, 'Colleague');
-                const role = asStr(person.designation || person.jobTitle || person.department, 'Employee');
+                const desigObj = person.designation as Record<string, unknown> | undefined;
+                const deptObj = person.department as Record<string, unknown> | undefined;
+                const role =
+                  asStr(desigObj?.name) ||
+                  asStr(person.position || person.jobTitle) ||
+                  asStr(deptObj?.name) ||
+                  'Employee';
                 const email = asStr(person.email);
                 const phone = asStr(person.phone || person.mobile);
+                const avatarUrl =
+                  extractAvatarUrl(person) ||
+                  (email ? contactAvatarMap.byEmail.get(email.toLowerCase()) || null : null) ||
+                  contactAvatarMap.byName.get(name.toLowerCase()) ||
+                  null;
                 return (
                   <GroupedRow
                     key={asStr(person.id) || String(idx)}
                     title={name}
                     subtitle={role}
                     leading={
-                      <View style={[styles.avatar, { backgroundColor: theme.bgBrandSoft }]}>
-                        <AppText variant="bodySemiBold" color={theme.brandPrimary}>
-                          {name.charAt(0).toUpperCase()}
-                        </AppText>
-                      </View>
+                      <TalentoAvatar
+                        name={name}
+                        avatarUrl={avatarUrl}
+                        index={idx}
+                        size={40}
+                      />
                     }
                     trailing={
                       <View style={styles.trailingRow}>
@@ -718,17 +760,10 @@ export function EssSupportPanel() {
               returnKeyType="next"
               style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
-            <TextInput
+            <DatePickerField
+              label="Incident Date"
               value={incidentDate}
-              onChangeText={setIncidentDate}
-              placeholder="Incident Date (YYYY-MM-DD)"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
-              keyboardType="numbers-and-punctuation"
-              autoCapitalize="none"
-              returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              onChange={setIncidentDate}
             />
             <TextInput
               value={summary}

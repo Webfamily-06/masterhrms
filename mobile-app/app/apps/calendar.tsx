@@ -18,6 +18,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { getLiquidGlassStyle, LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { EmptyState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -346,6 +347,7 @@ export default function CalendarAppScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen
         options={{
           title: hrAccess ? 'Company Calendar' : 'Calendar & Meetings',
@@ -407,7 +409,7 @@ export default function CalendarAppScreen() {
         <View
           style={[
             styles.modeBar,
-            { backgroundColor: theme.bgSurface, borderColor: theme.border },
+            getLiquidGlassStyle(theme, 'pill'),
           ]}
         >
           {(
@@ -978,6 +980,7 @@ export default function CalendarAppScreen() {
               >
                 <GroupedSection
                   title={`${formatDayGroupHeader(group.dateKey, todayKey)}${group.isPast ? ' · Previous' : ''}`}
+                  allowViewToggle
                 >
                   {group.items.map((ev) => {
                     const meta = getCategoryMeta(ev.category, theme, ev.sourceDomain);

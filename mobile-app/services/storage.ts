@@ -19,6 +19,7 @@ export const STORAGE_KEYS = {
   DASHBOARD_CACHE: 'mhrms_dashboard_cache',
   MOBILE_BOOTSTRAP: 'mhrms_mobile_bootstrap',
   API_ORIGIN_OVERRIDE: 'mhrms_api_origin_override',
+  WORKSPACE_MODE: 'mhrms_workspace_mode',
 } as const;
 
 export async function setSecureItem(key: string, value: string): Promise<void> {

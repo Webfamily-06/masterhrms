@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Href, Stack, useRouter } from 'expo-router';
+import { WorkspaceModeSwitcher } from '@/components/navigation/workspace-mode-switcher';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
@@ -8,12 +9,16 @@ import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
+import { LiquidScrollView, SpringPressable } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
+import { useSheetStore } from '@/store/sheet-store';
 import { Radius, ThemeMode } from '@/theme/tokens';
 import { extractAvatarUrl } from '@/utils/media-url';
+import { canAccessHrModule } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
 
 /**
@@ -29,14 +34,38 @@ export default function ProfileSettingsTabScreen() {
   const themeMode = useAppStore((s) => s.themeMode);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
   const signOut = useAppStore((s) => s.signOut);
+  const offlineQueueCount = useAppStore((s) => s.offlineQueue.length);
+  const setConfirmAction = useSheetStore((s) => s.setConfirmAction);
   const canAccessHr = isHrUser(user);
 
   const fullName = user?.fullName || 'Employee';
 
-  const handleSignOut = async () => {
-    await hrmsApi.logout().catch(() => ({}));
+  const performSignOut = async () => {
+    const activeToken = useAppStore.getState().token;
     await signOut();
+    if (activeToken) {
+      void hrmsApi.logout(activeToken).catch(() => ({}));
+    }
     router.replace('/auth/login');
+  };
+
+  const handleSignOutPress = () => {
+    setConfirmAction({
+      title: 'Sign Out of Master HRMS?',
+      message: 'You will be signed out of this device and cached workspace data will be cleared.',
+      detailLabel: 'Signed In Account',
+      detailValue: `${fullName}${user?.email ? ` · ${user.email}` : ''}`,
+      warningText:
+        offlineQueueCount > 0
+          ? `You have ${offlineQueueCount} unsynced offline punch(es) waiting to upload. Sync them before signing out.`
+          : undefined,
+      confirmLabel: 'Sign Out',
+      cancelLabel: 'Stay Signed In',
+      tone: 'danger',
+      icon: 'logout',
+      onConfirm: performSignOut,
+    });
+    router.push('/sheets/confirm-action' as Href);
   };
 
   const renderIcon = (symbol: AppSymbolName, bg: typeof theme.bgBrandSoft, fg: typeof theme.brandPrimary) => (
@@ -47,6 +76,7 @@ export default function ProfileSettingsTabScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'Settings' }} />
       <HeaderToolbar
         placement="right"
@@ -61,18 +91,18 @@ export default function ProfileSettingsTabScreen() {
       />
       <OfflineBanner />
 
-      <ScrollView
+      <LiquidScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
       >
-        {/* 1. Talento Profile & Digital ID Card */}
+        {/* 1. Reference Editorial Profile & 2-Column Info Grid Card */}
         <AppCard padding={16} style={styles.idCard}>
           <View style={styles.idTop}>
             <TalentoAvatar
               name={fullName}
               avatarUrl={user?.avatarUrl ?? extractAvatarUrl(user)}
-              size={56}
+              size={58}
             />
             <View style={styles.flex}>
               <AppText variant="h3" color={theme.textPrimary}>
@@ -82,101 +112,192 @@ export default function ProfileSettingsTabScreen() {
                 {user?.designation || 'Employee'}
                 {user?.department ? ` · ${user.department}` : ''}
               </AppText>
-              <AppText variant="micro" color={theme.brandPrimary} selectable>
+              <AppText variant="micro" color={theme.textMuted} selectable>
                 {user?.employeeCode ? `${user.employeeCode} · ` : ''}
                 {tenant.name}
               </AppText>
             </View>
-            <Pressable
+            <SpringPressable
               accessibilityLabel="Show Employee QR Badge"
               onPress={() => router.push('/sheets/qr-badge')}
+              pressScale={0.92}
               style={[styles.qrBtn, { backgroundColor: theme.bgBrandSoft }]}
             >
               <AppSymbol name="qrcode" size={20} color={theme.brandPrimary} weight="semibold" />
-            </Pressable>
+            </SpringPressable>
+          </View>
+
+          <View style={[styles.infoDivider, { backgroundColor: theme.borderSubtle }]} />
+
+          <View style={styles.infoGrid}>
+            <View style={styles.infoCell}>
+              <View style={[styles.infoIconBox, { backgroundColor: theme.bgInfoSoft }]}>
+                <AppSymbol name="building" size={14} color={theme.accentInfo} weight="semibold" />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="micro" color={theme.textMuted}>
+                  Department
+                </AppText>
+                <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
+                  {user?.department || 'General'}
+                </AppText>
+              </View>
+            </View>
+            <View style={styles.infoCell}>
+              <View style={[styles.infoIconBox, { backgroundColor: theme.bgVioletSoft }]}>
+                <AppSymbol name="person.check" size={14} color={theme.accentViolet} weight="semibold" />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="micro" color={theme.textMuted}>
+                  Employee ID
+                </AppText>
+                <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
+                  {user?.employeeCode || 'Assigned'}
+                </AppText>
+              </View>
+            </View>
+            <View style={styles.infoCell}>
+              <View style={[styles.infoIconBox, { backgroundColor: theme.bgSuccessSoft }]}>
+                <AppSymbol name="envelope" size={14} color={theme.success} weight="semibold" />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="micro" color={theme.textMuted}>
+                  Work Email
+                </AppText>
+                <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
+                  {user?.email || '—'}
+                </AppText>
+              </View>
+            </View>
+            <View style={styles.infoCell}>
+              <View style={[styles.infoIconBox, { backgroundColor: theme.bgWarningSoft }]}>
+                <AppSymbol name="briefcase" size={14} color={theme.warning} weight="semibold" />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="micro" color={theme.textMuted}>
+                  Workspace
+                </AppText>
+                <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
+                  {tenant.name}
+                </AppText>
+              </View>
+            </View>
           </View>
         </AppCard>
 
-        {/* 2. Talento Indigo Workspace Banner (Screen 76–77) */}
-        <Pressable
+        {/* Workspace Mode Switcher for authorized dual-mode HR/Admin users */}
+        <WorkspaceModeSwitcher />
+
+        {/* 2. Primary Workspace Action Banner */}
+        <SpringPressable
           accessibilityRole="button"
-          onPress={() => router.push((canAccessHr ? '/hr' : '/ess/profile-requests') as never)}
+          onPress={() =>
+            router.push((canAccessHr ? '/hr' : '/sheets/profile-change-request') as never)
+          }
+          pressScale={0.97}
           style={[styles.workspaceBanner, { backgroundColor: theme.brandPrimary }]}
         >
-          <View style={styles.bannerIcon}>
-            <AppSymbol name={canAccessHr ? 'building' : 'person.check'} size={20} color="#6C61FE" weight="semibold" />
+          <View style={[styles.bannerIcon, { backgroundColor: theme.bgSurface }]}>
+            <AppSymbol
+              name={canAccessHr ? 'building' : 'person.check'}
+              size={20}
+              color={theme.brandPrimary}
+              weight="semibold"
+            />
           </View>
           <View style={styles.flex}>
-            <AppText variant="bodySemiBold" color="#FFFFFF">
+            <AppText variant="bodySemiBold" color={theme.textOnBrand}>
               {canAccessHr ? 'HR Command Hub' : 'Profile Change Requests'}
             </AppText>
-            <AppText variant="caption" color="rgba(255,255,255,0.86)">
+            <AppText variant="caption" color={theme.textOnBrand} style={styles.bannerSub}>
               {canAccessHr
                 ? 'Manage approvals, employees, payroll & compliance'
                 : 'Update phone, bank details, or personal records'}
             </AppText>
           </View>
-          <AppSymbol name="chevron.right" size={16} color="#FFFFFF" weight="semibold" />
-        </Pressable>
+          <AppSymbol name="chevron.right" size={16} color={theme.textOnBrand} weight="semibold" />
+        </SpringPressable>
 
-        {/* 3. Talento HR & Organization Configuration (Screens 82–106) */}
-        <GroupedSection header="HR & Organization">
-          <GroupedRow
-            title="Company Profile"
-            subtitle={tenant.name || 'Organization details'}
-            leading={renderIcon('building', theme.bgBrandSoft, theme.brandPrimary)}
-            onPress={() => router.push('/talento/company-profile' as never)}
-            showChevron
-          />
-          <GroupedRow
-            title="Work Patterns"
-            subtitle="Shifts, office & flexible schedules"
-            leading={renderIcon('clock', theme.bgInfoSoft, theme.accentInfo)}
-            onPress={() => router.push('/talento/work-patterns' as never)}
-            showChevron
-          />
-          <GroupedRow
-            title="Workday Schedule"
-            subtitle="Mon–Sun active working days"
-            leading={renderIcon('calendar', theme.bgSuccessSoft, theme.success)}
-            onPress={() => router.push('/talento/workday-schedule' as never)}
-            showChevron
-          />
-          <GroupedRow
-            title="Manage Salary Rates"
-            subtitle="Base pay, HRA & overtime multipliers"
-            leading={renderIcon('banknote', theme.bgWarningSoft, theme.warning)}
-            onPress={() => router.push('/talento/salary-rates' as never)}
-            showChevron
-          />
-          <GroupedRow
-            title="Manage Tax Rates"
-            subtitle="EPF, PT & income tax slab rules"
-            leading={renderIcon('receipt', theme.bgVioletSoft, theme.accentViolet)}
-            onPress={() => router.push('/talento/tax-rates' as never)}
-            showChevron
-          />
-          <GroupedRow
-            title="Manage Documents"
-            subtitle="HR vault, contracts & acknowledgements"
-            leading={renderIcon('folder.lock', theme.bgBrandSoft, theme.brandPrimary)}
-            onPress={() => router.push((canAccessHr ? '/hr/documents' : '/ess/documents') as never)}
-            showChevron
-          />
-          <GroupedRow
-            title={canAccessHr ? 'Manage Admins' : 'Profile Change Requests'}
-            subtitle={canAccessHr ? 'Workspace roles & HR admins' : 'Submit personal record updates'}
-            leading={renderIcon('person.check', theme.bgInfoSoft, theme.accentInfo)}
-            onPress={() =>
-              router.push((canAccessHr ? '/talento/manage-admins' : '/ess/profile-requests') as never)
-            }
-            showChevron
-            isLast
-          />
-        </GroupedSection>
+        {/* 3. Role-Gated Organization / Employee Workspace Section */}
+        {canAccessHr ? (
+          <GroupedSection header="HR & Organization" disableViewToggle>
+            <GroupedRow
+              title="Company Profile"
+              subtitle={tenant.name || 'Organization details'}
+              leading={renderIcon('building', theme.bgBrandSoft, theme.brandPrimary)}
+              onPress={() => router.push('/talento/company-profile' as never)}
+              showChevron
+            />
+            <GroupedRow
+              title="Work Patterns & Shifts"
+              subtitle="Configured shift schedules"
+              leading={renderIcon('clock', theme.bgInfoSoft, theme.accentInfo)}
+              onPress={() => router.push('/talento/work-patterns' as never)}
+              showChevron
+            />
+            {canAccessHrModule(user, 'payroll') ? (
+              <>
+                <GroupedRow
+                  title="Salary Components"
+                  subtitle="Configured earnings & formulas"
+                  leading={renderIcon('banknote', theme.bgWarningSoft, theme.warning)}
+                  onPress={() => router.push('/talento/salary-rates' as never)}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Statutory & Tax Components"
+                  subtitle="EPF, PT & deduction rules"
+                  leading={renderIcon('receipt', theme.bgVioletSoft, theme.accentViolet)}
+                  onPress={() => router.push('/talento/tax-rates' as never)}
+                  showChevron
+                />
+              </>
+            ) : null}
+            <GroupedRow
+              title="HR Documents"
+              subtitle="HR vault, contracts & letters"
+              leading={renderIcon('folder.lock', theme.bgBrandSoft, theme.brandPrimary)}
+              onPress={() => router.push('/hr/documents' as never)}
+              showChevron
+            />
+            <GroupedRow
+              title="Workspace Administrators"
+              subtitle="HR & Admin role directory"
+              leading={renderIcon('person.check', theme.bgInfoSoft, theme.accentInfo)}
+              onPress={() => router.push('/talento/manage-admins' as never)}
+              showChevron
+              isLast
+            />
+          </GroupedSection>
+        ) : (
+          <GroupedSection header="My Employment & Records" disableViewToggle>
+            <GroupedRow
+              title="Work Patterns & Shifts"
+              subtitle="View assigned shift timings & policies"
+              leading={renderIcon('clock', theme.bgInfoSoft, theme.accentInfo)}
+              onPress={() => router.push('/talento/work-patterns' as never)}
+              showChevron
+            />
+            <GroupedRow
+              title="My Documents & Contracts"
+              subtitle="Employment vault & policy acknowledgements"
+              leading={renderIcon('folder.lock', theme.bgBrandSoft, theme.brandPrimary)}
+              onPress={() => router.push('/ess/documents' as never)}
+              showChevron
+            />
+            <GroupedRow
+              title="Profile Change Requests"
+              subtitle="Submit verified phone, address & bank updates"
+              leading={renderIcon('person.check', theme.bgSuccessSoft, theme.success)}
+              onPress={() => router.push('/ess/profile-requests' as never)}
+              showChevron
+              isLast
+            />
+          </GroupedSection>
+        )}
 
         {/* 4. Talento App Preferences & Security (Screens 107–117) */}
-        <GroupedSection header="App & Security">
+        <GroupedSection header="App & Security" disableViewToggle>
           <GroupedRow
             title="Notification Settings"
             subtitle="Attendance, leave, payroll & broadcast alerts"
@@ -228,7 +349,7 @@ export default function ProfileSettingsTabScreen() {
                       },
                     ]}
                   >
-                    <AppText variant="captionSemiBold" color={active ? '#FFFFFF' : theme.textPrimary}>
+                    <AppText variant="captionSemiBold" color={active ? theme.textOnBrand : theme.textPrimary}>
                       {m.toUpperCase()}
                     </AppText>
                   </Pressable>
@@ -239,7 +360,7 @@ export default function ProfileSettingsTabScreen() {
         </GroupedSection>
 
         {/* 5. Talento Help & Support (Screens 118–123) */}
-        <GroupedSection header="Support & Legal">
+        <GroupedSection header="Support & Legal" disableViewToggle>
           <GroupedRow
             title="Help & Support · FAQ"
             subtitle="Answers, contact support, privacy & terms"
@@ -251,12 +372,13 @@ export default function ProfileSettingsTabScreen() {
         </GroupedSection>
 
         <AppButton
+          testID="profile-logout-btn"
           label="Log Out"
           variant="danger"
-          onPress={() => void handleSignOut()}
-          icon={<AppSymbol name="logout" size={18} color="#FFFFFF" weight="semibold" />}
+          onPress={handleSignOutPress}
+          icon={<AppSymbol name="logout" size={18} color={theme.textOnBrand} weight="semibold" />}
         />
-      </ScrollView>
+      </LiquidScrollView>
     </View>
   );
 }
@@ -273,11 +395,36 @@ const styles = StyleSheet.create({
   idCard: {
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
+    gap: 14,
   },
   idTop: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+  },
+  infoDivider: {
+    height: StyleSheet.hairlineWidth,
+  },
+  infoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 12,
+    columnGap: 10,
+  },
+  infoCell: {
+    width: '48%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  infoIconBox: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   qrBtn: {
     width: 42,
@@ -299,9 +446,11 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  bannerSub: {
+    opacity: 0.86,
   },
   rowIcon: {
     width: 34,

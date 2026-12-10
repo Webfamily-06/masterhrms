@@ -8,53 +8,52 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { getTabsForWorkspaceMode, WorkspaceTabSpec } from '@/components/navigation/workspace-tabs';
+import { useAppStore } from '@/store/app-store';
 import { Motion } from '@/theme/tokens';
 import { impactLight } from '@/utils/haptics';
-
-const TAB_ROUTES = [
-  { key: 'home', href: '/(tabs)/home' },
-  { key: 'attendance', href: '/(tabs)/attendance' },
-  { key: 'requests', href: '/(tabs)/requests' },
-  { key: 'profile', href: '/(tabs)/profile' },
-] as const;
+import { isHrUser } from '@/utils/roles';
 
 const SWIPE_DISTANCE_THRESHOLD = 55;
 const SWIPE_VELOCITY_THRESHOLD = 450;
 
-function resolveActiveTabIndex(segments: string[], pathname: string): number {
+function resolveActiveTabIndex(
+  tabs: readonly WorkspaceTabSpec[],
+  segments: string[],
+  pathname: string
+): number {
   const segList = Array.isArray(segments) ? segments : [];
   if (segList[0] === '(tabs)' && segList[1]) {
-    const idx = TAB_ROUTES.findIndex((t) => t.key === segList[1]);
+    const idx = tabs.findIndex((t) => t.name === segList[1]);
     if (idx !== -1) return idx;
   }
   const cleanPath = String(pathname || '').replace(/^\/+|\/+$/g, '');
   const firstSegment = cleanPath.split('/')[0];
-  return TAB_ROUTES.findIndex((t) => t.key === firstSegment);
+  return tabs.findIndex((t) => t.name === firstSegment);
 }
 
 interface TabSwipeNavigatorProps {
   children: React.ReactNode;
 }
 
-/**
- * Adds natural horizontal swipe-between-tabs gestures to all 5 NativeTabs root screens:
- * - Swipe towards the next tab (right-to-left) → navigates to the next tab
- * - Swipe towards the previous tab (left-to-right) → navigates to the previous tab
- * - Fails immediately on vertical scroll (`failOffsetY`) so vertical lists never stutter
- * - Provides subtle elastic rubber-band motion + light haptic confirmation
- */
 export function TabSwipeNavigator({ children }: TabSwipeNavigatorProps) {
   const router = useRouter();
   const segments = useSegments();
   const pathname = usePathname();
+  const user = useAppStore((s) => s.user);
+  const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
   const translateX = useSharedValue(0);
 
-  const activeIndex = useMemo(
-    () => resolveActiveTabIndex(segments, pathname),
-    [segments, pathname]
+  const tabRoutes = useMemo(
+    () => getTabsForWorkspaceMode(activeWorkspaceMode, isHrUser(user)),
+    [activeWorkspaceMode, user]
   );
 
-  // Only enable tab swiping on root tab screens (never hijack swipe-back on pushed detail screens)
+  const activeIndex = useMemo(
+    () => resolveActiveTabIndex(tabRoutes, segments, pathname),
+    [tabRoutes, segments, pathname]
+  );
+
   const isTabRoot = useMemo(() => {
     if (activeIndex < 0) return false;
     const segList: readonly string[] = segments;
@@ -67,12 +66,12 @@ export function TabSwipeNavigator({ children }: TabSwipeNavigatorProps) {
 
   const navigateToIndex = useCallback(
     (nextIndex: number) => {
-      const target = TAB_ROUTES[nextIndex];
+      const target = tabRoutes[nextIndex];
       if (!target) return;
       void impactLight();
       router.navigate(target.href as never);
     },
-    [router]
+    [router, tabRoutes]
   );
 
   const panGesture = useMemo(() => {
@@ -83,7 +82,7 @@ export function TabSwipeNavigator({ children }: TabSwipeNavigatorProps) {
       .failOffsetY([-14, 14])
       .onUpdate((e) => {
         const dx = e.translationX;
-        const canGoNext = activeIndex < TAB_ROUTES.length - 1;
+        const canGoNext = activeIndex < tabRoutes.length - 1;
         const canGoPrev = activeIndex > 0;
         const goingNext = dx < 0;
         const hasTarget = goingNext ? canGoNext : canGoPrev;
@@ -96,7 +95,7 @@ export function TabSwipeNavigator({ children }: TabSwipeNavigatorProps) {
         const { translationX, velocityX } = e;
         const triggerNext =
           (translationX < -SWIPE_DISTANCE_THRESHOLD || velocityX < -SWIPE_VELOCITY_THRESHOLD) &&
-          activeIndex < TAB_ROUTES.length - 1;
+          activeIndex < tabRoutes.length - 1;
         const triggerPrev =
           (translationX > SWIPE_DISTANCE_THRESHOLD || velocityX > SWIPE_VELOCITY_THRESHOLD) &&
           activeIndex > 0;
@@ -114,7 +113,7 @@ export function TabSwipeNavigator({ children }: TabSwipeNavigatorProps) {
       .onFinalize(() => {
         translateX.set(withSpring(0, Motion.springSettle));
       });
-  }, [activeIndex, isTabRoot, navigateToIndex, translateX]);
+  }, [activeIndex, isTabRoot, navigateToIndex, tabRoutes.length, translateX]);
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.get() }],

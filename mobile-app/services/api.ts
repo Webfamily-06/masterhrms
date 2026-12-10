@@ -25,6 +25,43 @@ export interface ApiRequestOptions {
   _retried?: boolean;
 }
 
+export type SystemInterceptMode =
+  | 'session_expired'
+  | 'subscription'
+  | 'maintenance'
+  | 'super_admin_blocked';
+
+type SystemInterceptHandler = (payload: {
+  mode: SystemInterceptMode;
+  message?: string;
+  code?: string;
+}) => void;
+
+let systemInterceptHandler: SystemInterceptHandler | null = null;
+
+export function registerSystemInterceptHandler(handler: SystemInterceptHandler | null): void {
+  systemInterceptHandler = handler;
+}
+
+function notifySystemIntercept(status: number, code?: string, message?: string, skipAuth?: boolean): void {
+  if (!systemInterceptHandler) return;
+  if (code === 'SUPER_ADMIN_MOBILE_ACCESS_DENIED') {
+    systemInterceptHandler({ mode: 'super_admin_blocked', code, message });
+    return;
+  }
+  if (status === 402 || code === 'SUBSCRIPTION_EXPIRED' || code === 'SUBSCRIPTION_SUSPENDED') {
+    systemInterceptHandler({ mode: 'subscription', code, message });
+    return;
+  }
+  if (status === 503 && (code === 'MAINTENANCE_MODE' || /maintenance/i.test(message || ''))) {
+    systemInterceptHandler({ mode: 'maintenance', code, message });
+    return;
+  }
+  if (status === 401 && !skipAuth) {
+    systemInterceptHandler({ mode: 'session_expired', code, message });
+  }
+}
+
 let inFlightRefresh: Promise<string | null> | null = null;
 
 async function tryRefreshAuthToken(baseUrl: string): Promise<string | null> {
@@ -133,6 +170,7 @@ export async function apiRequest<T = unknown>(
         (parsed && typeof parsed.message === 'string' && parsed.message) ||
         `Request failed (${response.status})`;
       const code = parsed && typeof parsed.code === 'string' ? parsed.code : undefined;
+      notifySystemIntercept(response.status, code, msg, options.skipAuth);
       throw new ApiError(msg, response.status, code, parsed);
     }
 
@@ -230,6 +268,7 @@ export async function apiUpload<T = unknown>(
         (parsed && typeof parsed.message === 'string' && parsed.message) ||
         `Upload failed (${response.status})`;
       const code = parsed && typeof parsed.code === 'string' ? parsed.code : undefined;
+      notifySystemIntercept(response.status, code, msg, false);
       throw new ApiError(msg, response.status, code, parsed);
     }
 

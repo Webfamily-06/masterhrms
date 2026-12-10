@@ -1,7 +1,7 @@
-﻿import React, { type ReactNode, useEffect, useState } from 'react';
-import { Image, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { type ReactNode, useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Image } from 'expo-image';
 import Animated, {
-  FadeInDown,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -11,6 +11,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { getLiquidGlassStyle } from '@/components/ui/liquid-glass';
+import { StaggerReveal } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { resolveMediaUrl } from '@/utils/media-url';
 
@@ -59,7 +61,7 @@ export function MasterHrmsCard({
   children: ReactNode;
 }) {
   const theme = useAppTheme();
-  const colors = useMasterHrmsColors();
+  const glassCard = getLiquidGlassStyle(theme, 'card');
   const scale = useSharedValue(1);
   const glowOpacity = useSharedValue(0);
 
@@ -84,16 +86,11 @@ export function MasterHrmsCard({
   }));
 
   const inner = (
-    <Animated.View
-      entering={FadeInDown.delay(Math.min(index, 8) * 55).springify().damping(22).stiffness(230)}
-    >
+    <StaggerReveal index={index}>
       <Animated.View
         style={[
           styles.cardShell,
-          {
-            backgroundColor: theme.bgSurface,
-            borderColor: colors.ringBorder,
-          },
+          glassCard,
           cardAnimStyle,
           style,
         ]}
@@ -111,7 +108,7 @@ export function MasterHrmsCard({
         ) : null}
         {children}
       </Animated.View>
-    </Animated.View>
+    </StaggerReveal>
   );
 
   if (pressable && onPress) {
@@ -233,7 +230,14 @@ export function MasterHrmsAvatar({
         {showImage ? (
           <Image
             source={{ uri: resolved! }}
-            style={styles.avatarImg}
+            style={[
+              styles.avatarImg,
+              { borderRadius: (ringColor ? size - 4 : size) / 2 },
+            ]}
+            contentFit="cover"
+            contentPosition="top"
+            cachePolicy="memory-disk"
+            transition={120}
             onError={() => setFailed(true)}
           />
         ) : (

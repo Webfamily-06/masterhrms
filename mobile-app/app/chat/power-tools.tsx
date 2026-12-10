@@ -4,10 +4,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
+import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
+import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
 import { EmptyState, LoadingState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -155,6 +158,29 @@ export default function ChatPowerToolsScreen() {
     onError: (e) => setFeedback(e instanceof Error ? e.message : 'Failed to schedule message.'),
   });
 
+  const scheduleMeetingMutation = useMutation({
+    mutationFn: () =>
+      chatApi.scheduleMeeting({
+        title: meetTitle.trim(),
+        meetingDate: meetDate,
+        startTime: meetStart,
+        endTime: meetEnd,
+        agenda: meetAgenda.trim(),
+        attendeeEmployeeIds: meetAttendees,
+      }),
+    onSuccess: () => {
+      void notifySuccess();
+      setFeedback(null);
+      void queryClient.invalidateQueries({ queryKey: ['chat-upcoming-meetings'] });
+      void queryClient.invalidateQueries({ queryKey: ['calendar-events'] });
+      router.back();
+    },
+    onError: (e) => {
+      void notifyError();
+      setFeedback(e instanceof Error ? e.message : 'Unable to schedule meeting.');
+    },
+  });
+
   const handleExport = async (format: 'xlsx' | 'csv' | 'json') => {
     try {
       const url = chatApi.getExportUrl(threadId, format);
@@ -178,6 +204,7 @@ export default function ChatPowerToolsScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: TITLES[tool] || 'Chat Tools' }} />
       <HeaderToolbar
         placement="left"
@@ -470,22 +497,44 @@ export default function ChatPowerToolsScreen() {
         {tool === 'schedule-meeting' ? (
           <View style={styles.stack}>
             <TextInput
+              testID="meeting-title-input"
               value={meetTitle}
               onChangeText={setMeetTitle}
               placeholder="Meeting title *"
               placeholderTextColor={theme.textMuted}
+              autoCapitalize="sentences"
+              returnKeyType="next"
               style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
             />
+            <DatePickerField
+              testID="meeting-date-picker"
+              label="Meeting Date"
+              value={meetDate}
+              onChange={setMeetDate}
+            />
             <View style={styles.rowGap}>
-              <TextInput value={meetDate} onChangeText={setMeetDate} placeholder="YYYY-MM-DD" placeholderTextColor={theme.textMuted} style={[styles.input, styles.flex, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]} />
-              <TextInput value={meetStart} onChangeText={setMeetStart} placeholder="10:00" placeholderTextColor={theme.textMuted} style={[styles.input, { width: 82, backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]} />
-              <TextInput value={meetEnd} onChangeText={setMeetEnd} placeholder="10:30" placeholderTextColor={theme.textMuted} style={[styles.input, { width: 82, backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]} />
+              <TimePickerField
+                testID="meeting-start-time-picker"
+                label="Start Time"
+                value={meetStart}
+                onChange={setMeetStart}
+                style={styles.flex}
+              />
+              <TimePickerField
+                testID="meeting-end-time-picker"
+                label="End Time"
+                value={meetEnd}
+                onChange={setMeetEnd}
+                style={styles.flex}
+              />
             </View>
             <TextInput
               value={meetAgenda}
               onChangeText={setMeetAgenda}
               placeholder="Agenda (optional)"
               placeholderTextColor={theme.textMuted}
+              autoCapitalize="sentences"
+              returnKeyType="done"
               style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
             />
             <AppText variant="micro" color={theme.textMuted}>ATTENDEES</AppText>
@@ -508,25 +557,14 @@ export default function ChatPowerToolsScreen() {
                 </Pressable>
               );
             })}
-            <Pressable
-              disabled={!meetTitle.trim()}
-              onPress={async () => {
-                await chatApi.scheduleMeeting({
-                  title: meetTitle.trim(),
-                  meetingDate: meetDate,
-                  startTime: meetStart,
-                  endTime: meetEnd,
-                  agenda: meetAgenda,
-                  attendeeEmployeeIds: meetAttendees,
-                });
-                void notifySuccess();
-                void queryClient.invalidateQueries({ queryKey: ['chat-upcoming-meetings'] });
-                router.back();
-              }}
-              style={[styles.primaryBtn, { backgroundColor: theme.brandPrimary, opacity: !meetTitle.trim() ? 0.5 : 1 }]}
-            >
-              <AppText variant="captionSemiBold" color={theme.textOnBrand}>Schedule Meeting</AppText>
-            </Pressable>
+            <AppButton
+              testID="schedule-meeting-submit-btn"
+              label={scheduleMeetingMutation.isPending ? 'Scheduling...' : 'Schedule Meeting'}
+              variant="primary"
+              loading={scheduleMeetingMutation.isPending}
+              disabled={!meetTitle.trim() || !meetDate}
+              onPress={() => scheduleMeetingMutation.mutate()}
+            />
           </View>
         ) : null}
 

@@ -489,22 +489,27 @@ function normalizeRoles(user: UserSession | null | undefined): string[] {
 }
 
 export function isTenantOrHrAdmin(user: UserSession | null | undefined): boolean {
+  if (!user) return false;
   const roles = normalizeRoles(user);
+  if (roles.some((r) => r === 'super_admin' || r === 'superadmin' || r === 'super admin')) {
+    return false;
+  }
   return roles.some((r) =>
-    ['super_admin', 'tenant_admin', 'workspace_admin', 'admin', 'owner', 'hr_admin', 'hr_manager'].includes(r)
+    ['tenant_admin', 'workspace_admin', 'admin', 'owner', 'hr_admin', 'hr_manager'].includes(r)
   );
 }
 
 /**
- * Super Admin (not impersonating a tenant) does NOT see workspace Chat.
- * All authenticated tenant members (HR, Tenant Admin, Manager, Employee, Vendor) have access.
+ * Super Admin is strictly prohibited from accessing the mobile app (including Chat).
+ * All authenticated tenant members (HR, Tenant Admin, Manager, Employee) have access.
  */
 export function canUseChatWorkspace(user: UserSession | null | undefined): boolean {
   if (!user) return false;
   const roles = normalizeRoles(user);
-  const isPureSuperAdmin =
-    (roles.includes('super_admin') || roles.includes('superadmin')) && !user.tenantId;
-  return !isPureSuperAdmin;
+  const isSuperAdmin = roles.some(
+    (r) => r === 'super_admin' || r === 'superadmin' || r === 'super admin'
+  );
+  return !isSuperAdmin;
 }
 
 export function hasChatActionPermission(

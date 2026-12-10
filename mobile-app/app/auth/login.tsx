@@ -41,6 +41,7 @@ import { getApiBaseUrl, setRuntimeApiOrigin } from '@/services/env';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { FontFamily, Motion, Radius, Shadows } from '@/theme/tokens';
+import { isSuperAdminUser } from '@/utils/roles';
 
 const ORBIT_DOTS = [
   { id: 'dot-blue', color: '#2563EB', angleDeg: -158, radius: 112, size: 9.5 },
@@ -154,7 +155,7 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
               </Defs>
               <Rect x={0} y={0} width={96} height={96} rx={26} fill="url(#squircleFill)" />
             </Svg>
-            <BrandLogo size={126} />
+            <BrandLogo size={82} />
           </View>
         </Animated.View>
       </View>
@@ -382,8 +383,8 @@ export default function LoginScreen() {
       }
 
       const mappedUser = hrmsApi.mapLoginUser(res, email);
-      if (mappedUser.roles.some((r) => r.toLowerCase() === 'super_admin')) {
-        throw new Error('Super Admin accounts cannot sign into the Employee Mobile App.');
+      if (isSuperAdminUser(mappedUser)) {
+        throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App. Please use the Web Portal.');
       }
 
       await setSession({
@@ -563,8 +564,8 @@ export default function LoginScreen() {
                   }}
                   style={({ pressed }) => [styles.tenantChip, pressed ? styles.pressed : undefined]}
                 >
-                  <AppSymbol name="building" size={12.5} color="#0D6EFD"  weight="semibold" />
-                  <AppText variant="micro" color="#0D6EFD" style={styles.tenantChipText}>
+                  <AppSymbol name="building" size={12.5} color={theme.accentInfo} weight="semibold" />
+                  <AppText variant="micro" color={theme.accentInfo} style={styles.tenantChipText}>
                     {tenant.slug}.masterhrms.com
                   </AppText>
                 </Pressable>
@@ -573,23 +574,29 @@ export default function LoginScreen() {
 
             {/* Inline Error / Info Feedback Banner */}
             {errorMsg ? (
-              <View testID="login-error-banner" style={styles.errorBanner}>
-                <AppSymbol name="exclamationmark.circle" size={16} color="#E11D48"  weight="semibold" />
-                <AppText variant="captionSemiBold" color="#BE123C" style={styles.bannerText} selectable>
+              <View
+                testID="login-error-banner"
+                style={[styles.errorBanner, { backgroundColor: theme.bgDangerSoft, borderColor: theme.danger }]}
+              >
+                <AppSymbol name="exclamationmark.circle" size={16} color={theme.danger} weight="semibold" />
+                <AppText variant="captionSemiBold" color={theme.danger} style={styles.bannerText} selectable>
                   {errorMsg}
                 </AppText>
                 <Pressable onPress={() => setErrorMsg(null)} hitSlop={8}>
-                  <AppSymbol name="xmark" size={15} color="#BE123C"  weight="semibold" />
+                  <AppSymbol name="xmark" size={15} color={theme.danger} weight="semibold" />
                 </Pressable>
               </View>
             ) : infoMsg ? (
-              <View testID="login-info-banner" style={styles.infoBanner}>
-                <AppSymbol name="info.circle" size={16} color="#0D6EFD"  weight="semibold" />
-                <AppText variant="caption" color="#1E40AF" style={styles.bannerText}>
+              <View
+                testID="login-info-banner"
+                style={[styles.infoBanner, { backgroundColor: theme.bgInfoSoft, borderColor: theme.accentInfo }]}
+              >
+                <AppSymbol name="info.circle" size={16} color={theme.accentInfo} weight="semibold" />
+                <AppText variant="caption" color={theme.accentInfo} style={styles.bannerText}>
                   {infoMsg}
                 </AppText>
                 <Pressable onPress={() => setInfoMsg(null)} hitSlop={8}>
-                  <AppSymbol name="xmark" size={15} color="#1E40AF"  weight="semibold" />
+                  <AppSymbol name="xmark" size={15} color={theme.accentInfo} weight="semibold" />
                 </Pressable>
               </View>
             ) : null}
@@ -618,7 +625,7 @@ export default function LoginScreen() {
                 renderIcon={(isFocused) => (
                   <AppSymbol name="envelope"
                     size={20}
-                    color={isFocused ? '#1D6FD8' : '#64748B'}
+                    color={isFocused ? theme.accentInfo : theme.textMuted}
                    weight="medium" />
                 )}
               />
@@ -645,7 +652,7 @@ export default function LoginScreen() {
                 renderIcon={(isFocused) => (
                   <AppSymbol name="lock"
                     size={20}
-                    color={isFocused ? '#1D6FD8' : '#64748B'}
+                    color={isFocused ? theme.accentInfo : theme.textMuted}
                    weight="medium" />
                 )}
                 rightAccessory={
@@ -659,7 +666,7 @@ export default function LoginScreen() {
                     {showPassword ? (
                       <AppSymbol name="eye" size={20} color="#475569"  weight="medium" />
                     ) : (
-                      <AppSymbol name="eye.slash" size={20} color="#64748B"  weight="medium" />
+                      <AppSymbol name="eye.slash" size={20} color={theme.textMuted} weight="medium" />
                     )}
                   </Pressable>
                 }
@@ -738,8 +745,8 @@ export default function LoginScreen() {
               hitSlop={8}
               style={({ pressed }) => [styles.footerRow, pressed ? styles.pressedOpacity : undefined]}
             >
-              <AppSymbol name="questionmark.shield" size={15} color="#64748B"  weight="medium" />
-              <AppText variant="caption" color="#64748B" style={styles.footerText}>
+              <AppSymbol name="questionmark.shield" size={15} color={theme.textMuted} weight="medium" />
+              <AppText variant="caption" color={theme.textSecondary} style={styles.footerText}>
                 Managed by your organization · Contact HR for access
               </AppText>
             </Pressable>

@@ -72,7 +72,7 @@ function AnimatedRing({
 }
 
 /* ============================================================================
- * EMPLOYEE ACTIVITY RINGS (Small 1x1 â€” tap to flip between Today & 7-Day Streak)
+ * EMPLOYEE ACTIVITY RINGS (Small 1x1 — tap to flip between Today & 7-Day Streak)
  * ========================================================================== */
 export function NativeAttendanceRingsWidget({
   data,
@@ -107,7 +107,7 @@ export function NativeAttendanceRingsWidget({
         symbol="bolt"
         tint={c.red}
         title="Activity"
-        subtitle={page === 0 ? `Today Â· ${data.primaryPct}% shift` : 'Last 7 days'}
+        subtitle={page === 0 ? `Today · ${data.primaryPct}% shift` : 'Last 7 days'}
       />
 
       {page === 0 ? (
@@ -157,7 +157,7 @@ export function NativeAttendanceRingsWidget({
             </AppText>
           </View>
           <AppText variant="caption" color={theme.textMuted} numberOfLines={1} style={styles.tinyLabel}>
-            {data.brokenLabel ? `${data.brokenLabel} Â· best ${data.bestStreak}d` : `On track Â· best ${data.bestStreak}d`}
+            {data.brokenLabel ? `${data.brokenLabel} · best ${data.bestStreak}d` : `On track · best ${data.bestStreak}d`}
           </AppText>
           <View style={styles.miniDaysRow}>
             {data.week.map((w, i) => (
@@ -250,7 +250,7 @@ export function NativeNextPayrollWidget({
         {data.hasPayslip ? formatCompactCurrency(data.netSalary, data.currency) : 'Scheduled'}
       </AppText>
       <AppText variant="caption" color={theme.textMuted} numberOfLines={1}>
-        {data.hasPayslip ? `Last net Â· ${data.periodLabel}` : `Cycle Â· ${data.periodLabel}`}
+        {data.hasPayslip ? `Last net · ${data.periodLabel}` : `Cycle · ${data.periodLabel}`}
       </AppText>
 
       <View style={[styles.payCountdownPill, { backgroundColor: c.fillSubtle }]}>
@@ -267,7 +267,7 @@ export function NativeNextPayrollWidget({
 }
 
 /* ============================================================================
- * HR LIVE WORKFORCE PULSE RINGS (Small 1x1 â€” 100% real-time HR headcount rings)
+ * HR LIVE WORKFORCE PULSE RINGS (Small 1x1 — 100% real-time HR headcount rings)
  * ========================================================================== */
 export function NativeWorkforcePulseWidget({
   presentToday,

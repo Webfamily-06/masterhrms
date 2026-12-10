@@ -4,6 +4,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
 import { prisma } from "../prisma.js";
+import { getDynamicEmailConfig } from "../lib/email.js";
 
 export const hrMailTemplatesRouter = Router();
 
@@ -715,7 +716,23 @@ hrMailTemplatesRouter.post(
           },
         }),
       ]);
-      const emailCfg = (emailSetting?.valueJson as any) || {};
+      let emailCfg = (emailSetting?.valueJson as any) || {};
+
+      // Fall back to authoritative Super Admin Platform SMTP when tenant has no custom SMTP
+      if (!emailCfg.host) {
+        const platformCfg = await getDynamicEmailConfig({ scope: "PLATFORM" }).catch(() => null);
+        if (platformCfg?.smtpHost) {
+          emailCfg = {
+            host: platformCfg.smtpHost,
+            port: platformCfg.smtpPort,
+            encryption: platformCfg.smtpEncryption,
+            username: platformCfg.smtpUser,
+            password: platformCfg.smtpPass,
+            fromAddress: platformCfg.smtpFromEmail || platformCfg.smtpUser,
+            fromName: tenant?.name || platformCfg.smtpFromName || "MasterHRMS",
+          };
+        }
+      }
 
       if (!emailCfg.host) {
         return res

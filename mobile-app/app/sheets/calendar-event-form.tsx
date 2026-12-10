@@ -16,6 +16,7 @@ import { AppText } from '@/components/ui/app-text';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
+import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { ApiError } from '@/services/api';
 import {
@@ -446,7 +447,13 @@ export default function CalendarEventFormSheet() {
           </GroupedRow>
 
           <GroupedRow>
-            <AppText variant="captionSemiBold">Date (YYYY-MM-DD) *</AppText>
+            <DatePickerField
+              testID="calendar-event-date-picker"
+              label="Event Date *"
+              value={date}
+              minDate={todayKey}
+              onChange={setDate}
+            />
             <View style={styles.chipWrap}>
               {[
                 { label: 'Today', key: addDaysToKey(0) },
@@ -477,19 +484,6 @@ export default function CalendarEventFormSheet() {
                 );
               })}
             </View>
-            <TextInput
-              value={date}
-              onChangeText={setDate}
-              keyboardType="numbers-and-punctuation"
-              autoCapitalize="none"
-              returnKeyType="next"
-              placeholder="2026-12-10"
-              placeholderTextColor={theme.textMuted}
-              style={[
-                styles.input,
-                { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-              ]}
-            />
           </GroupedRow>
 
           <GroupedRow>
@@ -541,42 +535,20 @@ export default function CalendarEventFormSheet() {
                 })}
               </ScrollView>
               <View style={styles.rowTwo}>
-                <View style={styles.flex}>
-                  <AppText variant="micro" color={theme.textSecondary}>
-                    Start Time
-                  </AppText>
-                  <TextInput
-                    value={startTime}
-                    onChangeText={setStartTime}
-                    keyboardType="numbers-and-punctuation"
-                    autoCapitalize="none"
-                    returnKeyType="next"
-                    placeholder="10:00"
-                    placeholderTextColor={theme.textMuted}
-                    style={[
-                      styles.input,
-                      { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                    ]}
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <AppText variant="micro" color={theme.textSecondary}>
-                    End Time
-                  </AppText>
-                  <TextInput
-                    value={endTime}
-                    onChangeText={setEndTime}
-                    keyboardType="numbers-and-punctuation"
-                    autoCapitalize="none"
-                    returnKeyType="next"
-                    placeholder="11:00"
-                    placeholderTextColor={theme.textMuted}
-                    style={[
-                      styles.input,
-                      { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                    ]}
-                  />
-                </View>
+                <TimePickerField
+                  testID="calendar-event-start-time-picker"
+                  label="Start Time"
+                  value={startTime}
+                  onChange={setStartTime}
+                  style={styles.flex}
+                />
+                <TimePickerField
+                  testID="calendar-event-end-time-picker"
+                  label="End Time"
+                  value={endTime}
+                  onChange={setEndTime}
+                  style={styles.flex}
+                />
               </View>
             </GroupedRow>
           ) : null}

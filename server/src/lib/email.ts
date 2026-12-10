@@ -52,38 +52,53 @@ export async function getDynamicEmailConfig(options: EmailConfigOptions = {}): P
   let otpEmailSubject: string | undefined = undefined;
   let otpEmailTemplate: string | undefined = undefined;
 
-  // 1. Authoritative SettingsService Registry check
-  try {
-    const emailGroup = await SettingsService.getGroup(
-      options.scope || "PLATFORM",
-      options.tenantId || null,
-      "email"
-    );
-    const hostVal = emailGroup.values["email.smtp_host"];
-    const userVal = emailGroup.values["email.smtp_user"];
-    const passVal = await SettingsService.get(
-      options.scope || "PLATFORM",
-      options.tenantId || null,
-      "email.smtp_password",
-      { decryptSecrets: true }
-    );
+  let resolvedFromRegistry = false;
 
-    if (hostVal && userVal) {
-      host = String(hostVal).trim();
-      port = Number(emailGroup.values["email.smtp_port"] || 587);
-      user = String(userVal).trim();
-      if (passVal) pass = String(passVal).trim();
-      encryption = (emailGroup.values["email.smtp_encryption"] || "tls") as any;
-      if (emailGroup.values["email.from_name"]) fromName = String(emailGroup.values["email.from_name"]);
-      if (emailGroup.values["email.from_email"]) fromEmail = String(emailGroup.values["email.from_email"]);
-      if (emailGroup.values["email.ignore_tls"] !== undefined) {
-        ignoreTls = Boolean(emailGroup.values["email.ignore_tls"]);
+  // 1. Authoritative SettingsService Registry check (TENANT override -> PLATFORM Super Admin SMTP)
+  const scopesToCheck: Array<{ s: "PLATFORM" | "TENANT"; id: string | null }> =
+    options.scope === "TENANT" && options.tenantId
+      ? [
+          { s: "TENANT", id: options.tenantId },
+          { s: "PLATFORM", id: null },
+        ]
+      : [{ s: "PLATFORM", id: null }];
+
+  for (const target of scopesToCheck) {
+    try {
+      const emailGroup = await SettingsService.getGroup(target.s, target.id, "email", {
+        decryptSecrets: true,
+      });
+      const v = emailGroup?.values || {};
+      const hostVal = v["email.smtp_host"];
+      const userVal = v["email.smtp_user"];
+
+      if (hostVal && userVal) {
+        host = String(hostVal).trim();
+        port = Number(v["email.smtp_port"] || 465);
+        user = String(userVal).trim();
+        const passVal = v["email.smtp_password"];
+        if (passVal && !String(passVal).includes("••••")) {
+          pass = String(passVal).trim();
+        }
+        encryption = (v["email.smtp_encryption"] || (port === 465 ? "ssl" : "tls")) as any;
+        if (v["email.from_name"]) fromName = String(v["email.from_name"]).trim();
+        if (v["email.from_email"]) fromEmail = String(v["email.from_email"]).trim();
+        else if (user.includes("@")) fromEmail = user;
+        if (v["email.ignore_tls"] !== undefined) {
+          ignoreTls = Boolean(v["email.ignore_tls"]);
+        }
+        resolvedFromRegistry = true;
+        break;
       }
+    } catch (settingsErr: any) {
+      console.warn(
+        `⚠️ Could not load email settings from SettingsService (${target.s}):`,
+        settingsErr?.message
+      );
     }
-  } catch (settingsErr: any) {
-    console.warn("⚠️ Could not load email settings from SettingsService registry:", settingsErr?.message);
   }
 
+  // 2. Legacy CMS page (only load OTP template overrides; NEVER overwrite authoritative SettingsService SMTP!)
   try {
     const page = await prisma.cmsPage.findFirst({
       where: { slug: "system-platform-settings" },
@@ -92,7 +107,7 @@ export async function getDynamicEmailConfig(options: EmailConfigOptions = {}): P
     if (page?.content) {
       const c = typeof page.content === "string" ? JSON.parse(page.content) : (page.content as any);
 
-      if (c.smtpHost && c.smtpUser) {
+      if (!resolvedFromRegistry && c.smtpHost && c.smtpUser) {
         host = String(c.smtpHost).trim();
         port = parseInt(String(c.smtpPort || "587"), 10);
         user = String(c.smtpUser).trim();
@@ -945,19 +960,50 @@ export async function sendPasswordResetEmail(options: {
       }
 
       const transporter = nodemailer.createTransport(transportOptions);
-      const info = await transporter.sendMail({
-        from: fromHeader,
-        to: toEmail,
-        subject: renderedSubject,
-        text: plainText,
-        html: renderedHtml,
-        headers: {
-          "X-Priority": "1",
-          "X-MSMail-Priority": "High",
-          "Importance": "high",
-          "X-Mailer": "Master HRMS Security Dispatcher",
-        },
-      });
+      const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.smtpUser);
+      const primaryFrom = config.smtpFromEmail || config.smtpUser;
+      let info: any;
+      try {
+        info = await transporter.sendMail({
+          from: `"${config.smtpFromName}" <${primaryFrom}>`,
+          replyTo: primaryFrom,
+          to: toEmail,
+          subject: renderedSubject,
+          text: plainText,
+          html: renderedHtml,
+          headers: {
+            "X-Priority": "1",
+            "X-MSMail-Priority": "High",
+            "Importance": "high",
+            "X-Mailer": "Master HRMS Security Dispatcher",
+          },
+        });
+      } catch (sendErr: any) {
+        if (
+          /550|5\.7\.1|relay|sender.*not allowed|SendAsDenied|mail from|owned by/i.test(
+            String(sendErr?.message || "")
+          ) &&
+          authUserIsEmail &&
+          primaryFrom.toLowerCase() !== config.smtpUser.toLowerCase()
+        ) {
+          info = await transporter.sendMail({
+            from: `"${config.smtpFromName}" <${config.smtpUser}>`,
+            replyTo: primaryFrom,
+            to: toEmail,
+            subject: renderedSubject,
+            text: plainText,
+            html: renderedHtml,
+            headers: {
+              "X-Priority": "1",
+              "X-MSMail-Priority": "High",
+              "Importance": "high",
+              "X-Mailer": "Master HRMS Security Dispatcher",
+            },
+          });
+        } else {
+          throw sendErr;
+        }
+      }
 
       console.log(`📨 Password reset email delivered to ${toEmail} via ${config.smtpHost} (ID: ${info.messageId})`);
       return { success: true, messageId: info.messageId };

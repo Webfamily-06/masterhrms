@@ -32,9 +32,10 @@ export function NativeSalesCrmMasterHrmsDeck({
     staleTime: 10000,
   });
 
+  const fullWidth = Math.max(280, Math.floor(width - 32));
   const halfWidth = Math.max(140, Math.floor((width - 32 - 12) / 2));
 
-  if (isLoading || !data || !data.pipelineFunnel) {
+  if (isLoading) {
     return (
       <View style={styles.section}>
         <View style={styles.pairRow}>
@@ -45,6 +46,38 @@ export function NativeSalesCrmMasterHrmsDeck({
     );
   }
 
+  if (!data) return null;
+
+  const showQuota = Boolean(
+    data.quotaAttainment?.periods?.some((p) => Number(p.closed || 0) > 0 || Number(p.target || 0) > 0)
+  );
+  const showWinRate = Boolean(
+    data.winRate?.segments &&
+      (Number(data.winRate.segments.All?.total || 0) > 0 ||
+        Number(data.winRate.segments.All?.won || 0) > 0)
+  );
+  const showFunnel = Boolean(
+    data.pipelineFunnel?.current?.some((n) => Number(n || 0) > 0) ||
+      data.pipelineFunnel?.previous?.some((n) => Number(n || 0) > 0)
+  );
+  const showClosing = mode !== 'sales' && Boolean(data.closingDeals?.deals?.length);
+  const showForecast =
+    mode !== 'crm' &&
+    Boolean(
+      data.forecast &&
+        (Number(data.forecast.quota || 0) > 0 ||
+          Number(data.forecast.commitEnd || 0) > 0 ||
+          data.forecast.closed.some((v) => v > 0))
+    );
+  const showReps = mode !== 'crm' && Boolean(data.repLeaderboard?.reps?.length);
+
+  if (!showQuota && !showWinRate && !showFunnel && !showClosing && !showForecast && !showReps) {
+    return null;
+  }
+
+  const pairCount = (showQuota ? 1 : 0) + (showWinRate ? 1 : 0);
+  const topWidth = pairCount === 2 ? halfWidth : fullWidth;
+
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
@@ -54,24 +87,30 @@ export function NativeSalesCrmMasterHrmsDeck({
         </AppText>
       </View>
 
-      <View style={styles.pairRow}>
-        <NativeQuotaAttainmentWidget
-          periods={data.quotaAttainment.periods}
-          currency={data.currency}
-          index={0}
-          cardWidth={halfWidth}
-        />
-        <NativeWinRateWidget
-          subtitle={data.winRate.subtitle}
-          segments={data.winRate.segments}
-          index={1}
-          cardWidth={halfWidth}
-        />
-      </View>
+      {pairCount > 0 ? (
+        <View style={styles.pairRow}>
+          {showQuota ? (
+            <NativeQuotaAttainmentWidget
+              periods={data.quotaAttainment.periods}
+              currency={data.currency}
+              index={0}
+              cardWidth={topWidth}
+            />
+          ) : null}
+          {showWinRate ? (
+            <NativeWinRateWidget
+              subtitle={data.winRate.subtitle}
+              segments={data.winRate.segments}
+              index={1}
+              cardWidth={topWidth}
+            />
+          ) : null}
+        </View>
+      ) : null}
 
-      <NativePipelineFunnelWidget data={data.pipelineFunnel} index={2} />
+      {showFunnel ? <NativePipelineFunnelWidget data={data.pipelineFunnel} index={2} /> : null}
 
-      {mode !== 'sales' ? (
+      {showClosing ? (
         <NativeClosingDealsWidget
           monthLabel={data.closingDeals.monthLabel}
           deals={data.closingDeals.deals}
@@ -80,16 +119,17 @@ export function NativeSalesCrmMasterHrmsDeck({
         />
       ) : null}
 
-      {mode !== 'crm' ? (
-        <>
-          <NativeForecastWidget data={data.forecast} currency={data.currency} index={4} />
-          <NativeRepLeaderboardWidget
-            subtitle={data.repLeaderboard.subtitle}
-            reps={data.repLeaderboard.reps}
-            currency={data.currency}
-            index={5}
-          />
-        </>
+      {showForecast ? (
+        <NativeForecastWidget data={data.forecast} currency={data.currency} index={4} />
+      ) : null}
+
+      {showReps ? (
+        <NativeRepLeaderboardWidget
+          subtitle={data.repLeaderboard.subtitle}
+          reps={data.repLeaderboard.reps}
+          currency={data.currency}
+          index={5}
+        />
       ) : null}
     </View>
   );

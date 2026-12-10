@@ -4,11 +4,15 @@ import * as Haptics from 'expo-haptics';
 import Animated, {
   Easing,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { getLiquidGlassStyle } from '@/components/ui/liquid-glass';
+import { IOS26_MOTION } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { Motion, Radius, Shadows } from '@/theme/tokens';
+import { Radius, Shadows } from '@/theme/tokens';
 import { AppText } from './app-text';
 
 export type ButtonVariant = 'primary' | 'info' | 'success' | 'danger' | 'outline' | 'soft';
@@ -27,6 +31,11 @@ interface AppButtonProps {
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
+/**
+ * iOS 26 Liquid Glass Reanimated Button:
+ * - Spring compression (`scale: 1 → 0.962`) & elastic settle (`damping: 16, stiffness: 380`)
+ * - Specular glass press sheen overlay + frosted glass fill for `outline` & `soft` variants
+ */
 export function AppButton({
   label,
   onPress,
@@ -39,31 +48,35 @@ export function AppButton({
   accessibilityLabel,
 }: AppButtonProps) {
   const theme = useAppTheme();
+  const reducedMotion = useReducedMotion();
   const scale = useSharedValue(1);
+  const sheen = useSharedValue(0);
   const isDisabled = disabled || loading;
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.get() }],
   }));
 
+  const sheenStyle = useAnimatedStyle(() => ({
+    opacity: sheen.get(),
+  }));
+
   const handlePressIn = useCallback(() => {
-    if (isDisabled) return;
+    if (isDisabled || reducedMotion) return;
     scale.set(
-      withTiming(Motion.pressScale, {
-        duration: Motion.pressDuration,
-        easing: Easing.bezier(0.23, 1, 0.32, 1),
+      withTiming(IOS26_MOTION.pressScale, {
+        duration: IOS26_MOTION.pressDownDuration,
+        easing: Easing.out(Easing.cubic),
       })
     );
-  }, [isDisabled, scale]);
+    sheen.set(withTiming(1, { duration: 90 }));
+  }, [isDisabled, reducedMotion, scale, sheen]);
 
   const handlePressOut = useCallback(() => {
-    scale.set(
-      withTiming(1, {
-        duration: Motion.pressDuration,
-        easing: Easing.bezier(0.23, 1, 0.32, 1),
-      })
-    );
-  }, [scale]);
+    if (reducedMotion) return;
+    scale.set(withSpring(1, IOS26_MOTION.pressSpring));
+    sheen.set(withTiming(0, { duration: 220, easing: Easing.out(Easing.quad) }));
+  }, [reducedMotion, scale, sheen]);
 
   const handlePress = useCallback(() => {
     if (isDisabled) return;
@@ -73,23 +86,35 @@ export function AppButton({
     onPress();
   }, [isDisabled, onPress]);
 
+  const glassPill = getLiquidGlassStyle(theme, 'pill');
+
   const palette = (() => {
     switch (variant) {
       case 'info':
-        return { bg: theme.accentInfo, fg: theme.textOnBrand, border: 'transparent', shadow: Shadows.blueGlow };
+        return { bg: theme.accentInfo, fg: theme.textOnBrand, glass: false, shadow: Shadows.blueGlow };
       case 'success':
-        return { bg: theme.success, fg: theme.textOnBrand, border: 'transparent', shadow: undefined };
+        return { bg: theme.success, fg: theme.textOnBrand, glass: false, shadow: undefined };
       case 'danger':
-        return { bg: theme.danger, fg: theme.textOnBrand, border: 'transparent', shadow: undefined };
+        return { bg: theme.danger, fg: theme.textOnBrand, glass: false, shadow: undefined };
       case 'outline':
-        return { bg: theme.bgSurface, fg: theme.textPrimary, border: theme.border, shadow: undefined };
+        return { bg: undefined, fg: theme.textPrimary, glass: true, shadow: undefined };
       case 'soft':
-        return { bg: theme.bgBrandSoft, fg: theme.brandPrimary, border: 'transparent', shadow: undefined };
+        return { bg: theme.bgBrandSoft, fg: theme.brandPrimary, glass: true, shadow: undefined };
       case 'primary':
       default:
-        return { bg: theme.brandPrimary, fg: theme.textOnBrand, border: 'transparent', shadow: Shadows.orangeGlow };
+        return { bg: theme.brandPrimary, fg: theme.textOnBrand, glass: false, shadow: Shadows.orangeGlow };
     }
   })();
+
+  const specularRim =
+    Platform.OS === 'web' && !palette.glass
+      ? ({
+          boxShadow:
+            theme.mode === 'dark'
+              ? '0 8px 22px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.22)'
+              : '0 8px 22px rgba(20,21,25,0.16), inset 0 1px 0 rgba(255,255,255,0.22)',
+        } as ViewStyle)
+      : undefined;
 
   return (
     <AnimatedPressable
@@ -104,13 +129,13 @@ export function AppButton({
       pressRetentionOffset={{ top: 8, bottom: 8, left: 8, right: 8 }}
       style={[
         styles.button,
+        palette.glass ? glassPill : undefined,
         {
-          backgroundColor: palette.bg,
-          borderColor: palette.border,
-          borderWidth: variant === 'outline' ? 1.2 : 0,
+          backgroundColor: palette.bg ?? glassPill.backgroundColor,
           opacity: isDisabled ? 0.55 : 1,
         },
         palette.shadow,
+        specularRim,
         animStyle,
         style,
       ]}
@@ -125,6 +150,21 @@ export function AppButton({
           </AppText>
         </>
       )}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          styles.sheenOverlay,
+          {
+            backgroundColor: palette.glass
+              ? theme.mode === 'dark'
+                ? 'rgba(255, 255, 255, 0.12)'
+                : 'rgba(255, 255, 255, 0.42)'
+              : 'rgba(255, 255, 255, 0.18)',
+          },
+          sheenStyle,
+        ]}
+      />
     </AnimatedPressable>
   );
 }
@@ -139,5 +179,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+    overflow: 'hidden',
+  },
+  sheenOverlay: {
+    borderRadius: Radius.md + 2,
   },
 });

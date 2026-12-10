@@ -840,7 +840,7 @@ cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
 
         // Overlay authoritative email/SMTP from SettingsService
         try {
-          const emailRes = await SettingsService.getGroup("email", "PLATFORM");
+          const emailRes = await SettingsService.getGroup("PLATFORM", null, "email");
           const eVals = emailRes?.values || {};
           if (eVals["email.smtp_host"]) content.smtpHost = eVals["email.smtp_host"];
           if (eVals["email.smtp_port"] !== undefined && eVals["email.smtp_port"] !== null) {

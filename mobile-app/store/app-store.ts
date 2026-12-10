@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { hydrateRuntimeApiOrigin } from '@/services/env';
+import { clearAllQueryCaches, registerQueryScopeResolver } from '@/services/query-client';
 import {
   deleteSecureItem,
   getJsonItem,
@@ -10,6 +11,21 @@ import {
   STORAGE_KEYS,
 } from '@/services/storage';
 import { ThemeMode } from '@/theme/tokens';
+import { isHrUser, isSuperAdminUser } from '@/utils/roles';
+
+export interface WorkspaceRoleSummary {
+  id?: string;
+  name?: string;
+  description?: string | null;
+  isActive?: boolean;
+  isSystem?: boolean;
+}
+
+export interface CoreModuleEntitlement {
+  key: string;
+  label?: string;
+  effectiveEnabled?: boolean;
+}
 
 export interface UserSession {
   id: string;
@@ -23,6 +39,13 @@ export interface UserSession {
   avatarUrl?: string | null;
   tenantId?: string | null;
   roles: string[];
+  workspaceRole?: WorkspaceRoleSummary | null;
+  permissions?: string[];
+  coreModules?: CoreModuleEntitlement[];
+  enabledModules?: string[];
+  activeAddons?: string[];
+  allowedDashboards?: string[];
+  authContextHydrated?: boolean;
 }
 
 export interface TenantInfo {
@@ -32,6 +55,21 @@ export interface TenantInfo {
   slug: string;
   primaryColor?: string;
   timezone?: string;
+}
+
+export type WorkspaceMode = 'employee' | 'hr';
+
+export type SystemStatusMode =
+  | 'session_expired'
+  | 'subscription'
+  | 'maintenance'
+  | 'super_admin_blocked'
+  | 'force_update';
+
+export interface SystemStatusState {
+  mode: SystemStatusMode;
+  message?: string;
+  code?: string;
 }
 
 export interface MfaPendingState {
@@ -105,6 +143,12 @@ export interface MobileBootstrapManifest {
   counts?: MobileBootstrapCounts;
 }
 
+let onSignOutCleanup: (() => void) | null = null;
+
+export function registerSignOutCleanup(cb: () => void): void {
+  onSignOutCleanup = cb;
+}
+
 interface AppState {
   hydrated: boolean;
   onboardingDone: boolean;
@@ -116,6 +160,8 @@ interface AppState {
   user: UserSession | null;
   tenant: TenantInfo;
   mobileBootstrap: MobileBootstrapManifest | null;
+  activeWorkspaceMode: WorkspaceMode;
+  systemStatus: SystemStatusState | null;
   isLocked: boolean;
   biometricEnabled: boolean;
   themeMode: ThemeMode;
@@ -136,12 +182,29 @@ interface AppState {
   resetPermissions: () => Promise<void>;
   setTenant: (tenant: TenantInfo) => Promise<void>;
   setMobileBootstrap: (manifest: MobileBootstrapManifest | null) => Promise<void>;
+  setActiveWorkspaceMode: (mode: WorkspaceMode) => Promise<void>;
+  setSystemStatus: (status: SystemStatusState | null) => void;
   setMfaPending: (mfa: MfaPendingState | null) => void;
   setSession: (payload: {
     token: string;
     refreshToken?: string;
     sessionId?: string;
     user: UserSession;
+  }) => Promise<void>;
+  mergeAuthMe: (payload: {
+    roles?: string[];
+    workspaceRole?: WorkspaceRoleSummary | null;
+    permissions?: string[];
+    coreModules?: CoreModuleEntitlement[];
+    enabledModules?: string[];
+    activeAddons?: string[];
+    allowedDashboards?: string[];
+    designation?: string;
+    department?: string;
+    fullName?: string;
+    avatarUrl?: string | null;
+    tenantId?: string | null;
+    tenant?: Partial<TenantInfo> | null;
   }) => Promise<void>;
   unlockSession: () => void;
   lockSession: () => void;
@@ -173,6 +236,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   user: null,
   tenant: INITIAL_TENANT,
   mobileBootstrap: null,
+  activeWorkspaceMode: 'employee',
+  systemStatus: null,
   isLocked: false,
   biometricEnabled: true,
   themeMode: 'system',
@@ -200,6 +265,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         hasLoggedInRaw,
         bioRaw,
         themeRaw,
+        workspaceModeRaw,
         queue,
         mobileBootstrap,
       ] = await Promise.all([
@@ -213,9 +279,46 @@ export const useAppStore = create<AppState>((set, get) => ({
         getSecureItem(STORAGE_KEYS.HAS_LOGGED_IN_BEFORE),
         getSecureItem(STORAGE_KEYS.BIOMETRIC_ENABLED),
         getSecureItem(STORAGE_KEYS.THEME_MODE),
+        getSecureItem(STORAGE_KEYS.WORKSPACE_MODE),
         getJsonItem<OfflinePunchItem[]>(STORAGE_KEYS.OFFLINE_PUNCH_QUEUE),
         getJsonItem<MobileBootstrapManifest>(STORAGE_KEYS.MOBILE_BOOTSTRAP),
       ]);
+
+      // Defense-in-depth: never hydrate a Super Admin session into the mobile app
+      if (user && isSuperAdminUser(user)) {
+        await Promise.all([
+          deleteSecureItem(STORAGE_KEYS.AUTH_TOKEN),
+          deleteSecureItem(STORAGE_KEYS.REFRESH_TOKEN),
+          deleteSecureItem(STORAGE_KEYS.SESSION_ID),
+          deleteSecureItem(STORAGE_KEYS.USER_PROFILE),
+          removeItem(STORAGE_KEYS.MOBILE_BOOTSTRAP),
+          removeItem(STORAGE_KEYS.WORKSPACE_MODE),
+        ]);
+        clearAllQueryCaches();
+        set({
+          hydrated: true,
+          onboardingDone: onboardingRaw === 'true',
+          permissionsDone: permissionsRaw === 'true',
+          hasLoggedInBefore: hasLoggedInRaw === 'true',
+          token: null,
+          refreshToken: null,
+          sessionId: null,
+          user: null,
+          tenant: tenant || INITIAL_TENANT,
+          mobileBootstrap: null,
+          activeWorkspaceMode: 'employee',
+          systemStatus: {
+            mode: 'super_admin_blocked',
+            code: 'SUPER_ADMIN_MOBILE_ACCESS_DENIED',
+            message: 'Super Admin accounts are restricted to the MasterHRMS Web Portal.',
+          },
+          biometricEnabled: bioRaw !== 'false',
+          isLocked: false,
+          themeMode: (themeRaw as ThemeMode) || 'system',
+          offlineQueue: [],
+        });
+        return;
+      }
 
       const biometricEnabled = bioRaw !== 'false';
       const hasSession = Boolean(token && user);
@@ -225,6 +328,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         Array.isArray(mobileBootstrap.enabledModuleKeys)
           ? mobileBootstrap
           : null;
+
+      const hrEligible = isHrUser(user);
+      const resolvedWorkspaceMode: WorkspaceMode = hrEligible
+        ? workspaceModeRaw === 'employee'
+          ? 'employee'
+          : 'hr'
+        : 'employee';
 
       set({
         hydrated: true,
@@ -237,6 +347,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         user,
         tenant: tenant || INITIAL_TENANT,
         mobileBootstrap: validBootstrap,
+        activeWorkspaceMode: resolvedWorkspaceMode,
         biometricEnabled,
         isLocked: hasSession && biometricEnabled,
         themeMode: (themeRaw as ThemeMode) || 'system',
@@ -281,17 +392,43 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ mobileBootstrap: manifest });
   },
 
+  setActiveWorkspaceMode: async (mode) => {
+    const user = get().user;
+    const safeMode: WorkspaceMode = mode === 'hr' && isHrUser(user) ? 'hr' : 'employee';
+    await setSecureItem(STORAGE_KEYS.WORKSPACE_MODE, safeMode);
+    set({ activeWorkspaceMode: safeMode });
+  },
+
+  setSystemStatus: (systemStatus) => set({ systemStatus }),
+
   setMfaPending: (mfaPending) => set({ mfaPending }),
 
   setSession: async ({ token, refreshToken, sessionId, user }) => {
+    if (isSuperAdminUser(user)) {
+      throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App. Please use the Web Portal.');
+    }
+
+    const prevUser = get().user;
+    const switchedIdentity =
+      Boolean(prevUser) &&
+      (prevUser?.id !== user.id || prevUser?.tenantId !== user.tenantId);
+    if (switchedIdentity) {
+      clearAllQueryCaches();
+    }
+
     const prevBootstrap = get().mobileBootstrap;
     const nextBootstrap =
       prevBootstrap && prevBootstrap.userId === user.id ? prevBootstrap : null;
+
+    const hrEligible = isHrUser(user);
+    const nextWorkspaceMode: WorkspaceMode = hrEligible ? 'hr' : 'employee';
+
     await Promise.all([
       setSecureItem(STORAGE_KEYS.AUTH_TOKEN, token),
       refreshToken ? setSecureItem(STORAGE_KEYS.REFRESH_TOKEN, refreshToken) : Promise.resolve(),
       sessionId ? setSecureItem(STORAGE_KEYS.SESSION_ID, sessionId) : Promise.resolve(),
       setJsonItem(STORAGE_KEYS.USER_PROFILE, user),
+      setSecureItem(STORAGE_KEYS.WORKSPACE_MODE, nextWorkspaceMode),
       setSecureItem(STORAGE_KEYS.HAS_LOGGED_IN_BEFORE, 'true'),
       setSecureItem(STORAGE_KEYS.ONBOARDING_DONE, 'true'),
       setSecureItem(STORAGE_KEYS.PERMISSIONS_DONE, 'true'),
@@ -305,11 +442,79 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessionId: sessionId || null,
       user,
       mobileBootstrap: nextBootstrap,
+      activeWorkspaceMode: nextWorkspaceMode,
+      systemStatus: null,
       hasLoggedInBefore: true,
       onboardingDone: true,
       permissionsDone: true,
       mfaPending: null,
       isLocked: false,
+    });
+  },
+
+  mergeAuthMe: async (payload) => {
+    const current = get().user;
+    if (!current) return;
+
+    const mergedUser: UserSession = {
+      ...current,
+      roles: Array.isArray(payload.roles) && payload.roles.length > 0 ? payload.roles : current.roles,
+      workspaceRole: payload.workspaceRole !== undefined ? payload.workspaceRole : current.workspaceRole,
+      permissions: Array.isArray(payload.permissions) ? payload.permissions : current.permissions,
+      coreModules: Array.isArray(payload.coreModules) ? payload.coreModules : current.coreModules,
+      enabledModules: Array.isArray(payload.enabledModules) ? payload.enabledModules : current.enabledModules,
+      activeAddons: Array.isArray(payload.activeAddons) ? payload.activeAddons : current.activeAddons,
+      allowedDashboards: Array.isArray(payload.allowedDashboards)
+        ? payload.allowedDashboards
+        : current.allowedDashboards,
+      designation: payload.designation || current.designation,
+      department: payload.department || current.department,
+      fullName: payload.fullName || current.fullName,
+      avatarUrl: payload.avatarUrl !== undefined ? payload.avatarUrl : current.avatarUrl,
+      tenantId: payload.tenantId || current.tenantId,
+      authContextHydrated: true,
+    };
+
+    // If /auth/me reveals Super Admin, immediately sign out and block
+    if (isSuperAdminUser(mergedUser)) {
+      await get().signOut();
+      set({
+        systemStatus: {
+          mode: 'super_admin_blocked',
+          code: 'SUPER_ADMIN_MOBILE_ACCESS_DENIED',
+          message: 'Super Admin accounts are restricted to the MasterHRMS Web Portal.',
+        },
+      });
+      return;
+    }
+
+    const currentTenant = get().tenant;
+    const nextTenant: TenantInfo = payload.tenant
+      ? {
+          ...currentTenant,
+          resolved: true,
+          id: payload.tenant.id || mergedUser.tenantId || currentTenant.id,
+          name: payload.tenant.name || currentTenant.name,
+          slug: payload.tenant.slug || currentTenant.slug,
+          primaryColor: payload.tenant.primaryColor || currentTenant.primaryColor,
+          timezone: payload.tenant.timezone || currentTenant.timezone,
+        }
+      : currentTenant;
+
+    const hrEligible = isHrUser(mergedUser);
+    const currentMode = get().activeWorkspaceMode;
+    const nextMode: WorkspaceMode = hrEligible ? currentMode : 'employee';
+
+    await Promise.all([
+      setJsonItem(STORAGE_KEYS.USER_PROFILE, mergedUser),
+      payload.tenant ? setJsonItem(STORAGE_KEYS.TENANT_INFO, nextTenant) : Promise.resolve(),
+      nextMode !== currentMode ? setSecureItem(STORAGE_KEYS.WORKSPACE_MODE, nextMode) : Promise.resolve(),
+    ]);
+
+    set({
+      user: mergedUser,
+      tenant: nextTenant,
+      activeWorkspaceMode: nextMode,
     });
   },
 
@@ -345,12 +550,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ shiftState: { ...s.shiftState, ...patch } })),
 
   signOut: async () => {
+    // Purge all in-memory TanStack Query caches and chat state so zero tenant/user data leaks across sessions
+    clearAllQueryCaches();
+    try {
+      onSignOutCleanup?.();
+    } catch {
+      // ignore cleanup errors during sign-out
+    }
+
     await Promise.all([
       deleteSecureItem(STORAGE_KEYS.AUTH_TOKEN),
       deleteSecureItem(STORAGE_KEYS.REFRESH_TOKEN),
       deleteSecureItem(STORAGE_KEYS.SESSION_ID),
       deleteSecureItem(STORAGE_KEYS.USER_PROFILE),
       removeItem(STORAGE_KEYS.MOBILE_BOOTSTRAP),
+      removeItem(STORAGE_KEYS.WORKSPACE_MODE),
       setJsonItem(STORAGE_KEYS.OFFLINE_PUNCH_QUEUE, []),
     ]);
     set({
@@ -359,6 +573,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessionId: null,
       user: null,
       mobileBootstrap: null,
+      activeWorkspaceMode: 'employee',
       mfaPending: null,
       isLocked: false,
       offlineQueue: [],
@@ -371,3 +586,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 }));
+
+registerQueryScopeResolver(() => {
+  const s = useAppStore.getState();
+  return {
+    tenantId: s.user?.tenantId || s.tenant.id || s.tenant.slug || 'anon',
+    userId: s.user?.id || 'anon',
+  };
+});

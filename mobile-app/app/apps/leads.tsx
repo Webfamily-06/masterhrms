@@ -19,6 +19,7 @@ import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
+import { LiquidGlassBackdrop, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { NativeSalesCrmMasterHrmsDeck } from '@/components/masterhrms-widgets/sales-crm-deck';
@@ -418,6 +419,7 @@ export default function CrmLeadsScreen() {
   const themeStyles = useMemo(() => createThemeStyles(theme), [theme]);
 
   const [stageFilter, setStageFilter] = useState<StageFilterKey>('all');
+  const [viewMode, setViewMode] = useState<ListViewMode>('list');
   const [searchQuery, setSearchQuery] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [advancingLeadId, setAdvancingLeadId] = useState<string | null>(null);
@@ -690,6 +692,7 @@ export default function CrmLeadsScreen() {
 
   return (
     <View style={[styles.safe, themeStyles.canvas]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'CRM Leads Pipeline' }} />
       <HeaderToolbar
         placement="right"
@@ -744,28 +747,31 @@ export default function CrmLeadsScreen() {
           </AppCard>
         </View>
 
-        {/* Search Input */}
-        <View style={[styles.searchBar, themeStyles.surface]}>
-          <AppSymbol name="magnifyingglass" size={17} color={theme.textMuted}  weight="medium" />
-          <TextInput
-            testID="leads-search-input"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search leads, companies, contacts..."
-            placeholderTextColor={theme.textMuted}
-            returnKeyType="search"
-            style={[styles.searchInput, themeStyles.searchInput]}
-          />
-          {searchQuery.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Clear search"
-              hitSlop={8}
-              onPress={handleClearSearch}
-            >
-              <AppSymbol name="xmark" size={16} color={theme.textMuted}  weight="medium" />
-            </Pressable>
-          ) : null}
+        {/* Search Input + List/Grid Toggle */}
+        <View style={styles.searchToolbar}>
+          <View style={[styles.searchBar, styles.flex, themeStyles.surface]}>
+            <AppSymbol name="magnifyingglass" size={17} color={theme.textMuted}  weight="medium" />
+            <TextInput
+              testID="leads-search-input"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search leads, companies, contacts..."
+              placeholderTextColor={theme.textMuted}
+              returnKeyType="search"
+              style={[styles.searchInput, themeStyles.searchInput]}
+            />
+            {searchQuery.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+                hitSlop={8}
+                onPress={handleClearSearch}
+              >
+                <AppSymbol name="xmark" size={16} color={theme.textMuted}  weight="medium" />
+              </Pressable>
+            ) : null}
+          </View>
+          <ViewModeToggle value={viewMode} onChange={setViewMode} testIDPrefix="leads-view" />
         </View>
 
         {/* Horizontal Stage Filter Pills */}
@@ -832,10 +838,16 @@ export default function CrmLeadsScreen() {
           </View>
         ) : (
           <FlashList
+            key={viewMode}
+            numColumns={viewMode === 'grid' ? 2 : 1}
             data={filteredLeads}
-            renderItem={renderLeadItem}
+            renderItem={(info) => (
+              <View style={viewMode === 'grid' ? styles.gridItemCell : undefined}>
+                {renderLeadItem(info)}
+              </View>
+            )}
             keyExtractor={leadKeyExtractor}
-            extraData={listExtraData}
+            extraData={`${listExtraData}-${viewMode}`}
             ListHeaderComponent={<NativeSalesCrmMasterHrmsDeck title="Live CRM Pipeline Pulse" mode="crm" />}
             ItemSeparatorComponent={LeadItemSeparator}
             contentContainerStyle={styles.listContent}
@@ -864,6 +876,15 @@ export default function CrmLeadsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
+  searchToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  gridItemCell: {
+    flex: 1,
+    paddingHorizontal: 4,
+  },
   headerActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',

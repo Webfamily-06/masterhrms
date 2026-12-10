@@ -17,7 +17,10 @@ export interface AppSymbolSpec {
 export const APP_SYMBOLS = {
   // Navigation & Actions
   'arrow.left': { sf: 'chevron.left', md: 'arrow_back' },
+  'arrow.backward': { sf: 'arrow.left', md: 'arrow_back' },
   'arrow.right': { sf: 'arrow.right', md: 'arrow_forward' },
+  'arrow.up.right': { sf: 'arrow.up.right', md: 'open_in_new' },
+  'delete.left': { sf: 'delete.left', md: 'backspace' },
   'chevron.right': { sf: 'chevron.right', md: 'chevron_right' },
   plus: { sf: 'plus', md: 'add' },
   xmark: { sf: 'xmark', md: 'close' },
@@ -201,7 +204,10 @@ export const APP_SYMBOLS = {
   'rectangle.portrait.and.arrow.right': { sf: 'rectangle.portrait.and.arrow.right', md: 'logout' },
   'wifi.exclamationmark': { sf: 'wifi.exclamationmark', md: 'wifi_off' },
   'calendar.badge.clock': { sf: 'calendar.badge.clock', md: 'event' },
+  'chart.bar': { sf: 'chart.bar', sfFilled: 'chart.bar.fill', md: 'bar_chart' },
   'chart.bar.fill': { sf: 'chart.bar.fill', md: 'poll' },
+  'square.grid.2x2': { sf: 'square.grid.2x2', sfFilled: 'square.grid.2x2.fill', md: 'grid_view' },
+  'list.bullet': { sf: 'list.bullet', md: 'format_list_bulleted' },
   nosign: { sf: 'nosign', md: 'block' },
   'checkmark.circle.fill': { sf: 'checkmark.circle.fill', md: 'done_all' },
   'exclamationmark.circle.fill': { sf: 'exclamationmark.circle.fill', md: 'error' },

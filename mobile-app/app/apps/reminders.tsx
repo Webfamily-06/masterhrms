@@ -8,6 +8,7 @@ import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -160,6 +161,7 @@ export default function RemindersAppScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'My Reminders' }} />
 
       <KeyboardAwareScrollView
@@ -252,7 +254,7 @@ export default function RemindersAppScreen() {
             message={`No ${filter === 'ALL' ? '' : filter.toLowerCase() + ' '}reminders found.`}
           />
         ) : (
-          <GroupedSection title="Reminders">
+          <GroupedSection title="Reminders" allowViewToggle>
             {filtered.map((item) => (
               <GroupedRow key={item.id}>
                 <View style={styles.rowBetween}>

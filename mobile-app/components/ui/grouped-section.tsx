@@ -1,11 +1,25 @@
-import React from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 import { Color } from 'expo-router';
-import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import {
+  getLiquidGlassStyle,
+  type ListViewMode,
+  ViewModeToggle,
+} from '@/components/ui/liquid-glass';
+import { SpringPressable } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Radius } from '@/theme/tokens';
 import { AppSymbol } from './app-symbol';
 import { AppText } from './app-text';
+
+const GroupedSectionViewModeContext = createContext<ListViewMode>('list');
 
 interface GroupedSectionProps {
   title?: string;
@@ -15,9 +29,20 @@ interface GroupedSectionProps {
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   separatorInset?: number;
+  /** Controlled view mode (optional). */
+  viewMode?: ListViewMode;
+  /** Default view mode when uncontrolled. */
+  defaultViewMode?: ListViewMode;
+  /** Callback when user toggles List ↔ Grid. */
+  onViewModeChange?: (mode: ListViewMode) => void;
+  /** Explicitly show/hide the List ↔ Grid toggle. Auto-enabled for structured data lists (>= 2 items) unless disabled. */
+  allowViewToggle?: boolean;
+  disableViewToggle?: boolean;
+  /** Optional testID prefix for the List/Grid toggle pill. */
+  toggleTestIDPrefix?: string;
+  /** Optional custom right accessory in section header. */
+  headerRight?: React.ReactNode;
 }
-
-const rowLayout = LinearTransition.duration(220);
 
 export function GroupedSection({
   title,
@@ -27,48 +52,133 @@ export function GroupedSection({
   style,
   contentStyle,
   separatorInset = 16,
+  viewMode: controlledMode,
+  defaultViewMode = 'list',
+  onViewModeChange,
+  allowViewToggle,
+  disableViewToggle = false,
+  toggleTestIDPrefix,
+  headerRight,
 }: GroupedSectionProps) {
   const theme = useAppTheme();
+  const reducedMotion = useReducedMotion();
+  const glassCard = getLiquidGlassStyle(theme, 'card');
   const heading = title ?? header;
   const items = React.Children.toArray(children).filter(Boolean);
 
+  const [internalMode, setInternalMode] = useState<ListViewMode>(defaultViewMode);
+  const effectiveMode = controlledMode ?? internalMode;
+
+  const handleModeChange = (next: ListViewMode) => {
+    if (controlledMode === undefined) {
+      setInternalMode(next);
+    }
+    onViewModeChange?.(next);
+  };
+
+  // Auto-detect structured data lists (>= 2 GroupedRows with title & no custom children)
+  const canAutoGrid = useMemo(() => {
+    if (disableViewToggle) return false;
+    if (allowViewToggle === true) return items.length >= 1;
+    if (allowViewToggle === false) return false;
+    if (items.length < 2) return false;
+    return items.every((child) => {
+      if (!React.isValidElement(child)) return false;
+      const p = child.props as Record<string, unknown> | undefined;
+      return Boolean(p && typeof p.title === 'string' && p.children === undefined);
+    });
+  }, [allowViewToggle, disableViewToggle, items]);
+
+  const showToggle = canAutoGrid && !headerRight;
+  const isGrid = (canAutoGrid || controlledMode === 'grid') && effectiveMode === 'grid';
+
+  const morphOpacity = useSharedValue(1);
+  const morphScale = useSharedValue(1);
+  const morphY = useSharedValue(0);
+
+  useEffect(() => {
+    if (reducedMotion) return;
+    morphOpacity.set(0.76);
+    morphScale.set(0.984);
+    morphY.set(6);
+    morphOpacity.set(withTiming(1, { duration: 190, easing: Easing.out(Easing.cubic) }));
+    morphScale.set(withTiming(1, { duration: 210, easing: Easing.out(Easing.cubic) }));
+    morphY.set(withTiming(0, { duration: 210, easing: Easing.out(Easing.cubic) }));
+  }, [isGrid, morphOpacity, morphScale, morphY, reducedMotion]);
+
+  const morphStyle = useAnimatedStyle(() => ({
+    opacity: morphOpacity.get(),
+    transform: [{ translateY: morphY.get() }, { scale: morphScale.get() }],
+  }));
+
+  const slug = useMemo(() => {
+    if (toggleTestIDPrefix) return toggleTestIDPrefix;
+    if (!heading) return 'section-view';
+    return `section-${heading.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+  }, [heading, toggleTestIDPrefix]);
+
   return (
     <View style={[styles.wrap, style]}>
-      {heading ? (
-        <AppText variant="micro" color={theme.textSecondary} style={styles.header}>
-          {heading.toUpperCase()}
-        </AppText>
+      {heading || showToggle || headerRight ? (
+        <View style={styles.headerRow}>
+          {heading ? (
+            <AppText variant="micro" color={theme.textSecondary} style={styles.header} numberOfLines={1}>
+              {heading.toUpperCase()}
+            </AppText>
+          ) : (
+            <View style={styles.flex} />
+          )}
+          {headerRight ? (
+            headerRight
+          ) : showToggle ? (
+            <ViewModeToggle
+              value={effectiveMode}
+              onChange={handleModeChange}
+              testIDPrefix={slug}
+            />
+          ) : null}
+        </View>
       ) : null}
 
-      <Animated.View
-        layout={rowLayout}
-        style={[
-          styles.surface,
-          { backgroundColor: theme.bgSurface },
-          contentStyle,
-        ]}
-      >
-        {items.map((child, index) => (
+      <GroupedSectionViewModeContext.Provider value={isGrid ? 'grid' : 'list'}>
+        {isGrid ? (
           <Animated.View
-            key={(React.isValidElement(child) && child.key) || index}
-            entering={FadeIn.duration(180)}
-            layout={rowLayout}
+            key="grid-container"
+            style={[styles.gridWrap, morphStyle, contentStyle]}
           >
-            {index > 0 ? (
+            {items.map((child, index) => (
               <View
-                style={[
-                  styles.separator,
-                  {
-                    backgroundColor: theme.border,
-                    marginLeft: separatorInset,
-                  },
-                ]}
-              />
-            ) : null}
-            {child}
+                key={(React.isValidElement(child) && child.key) || index}
+                style={styles.gridSlot}
+              >
+                {child}
+              </View>
+            ))}
           </Animated.View>
-        ))}
-      </Animated.View>
+        ) : (
+          <Animated.View
+            key="list-container"
+            style={[styles.surface, glassCard, morphStyle, contentStyle]}
+          >
+            {items.map((child, index) => (
+              <View key={(React.isValidElement(child) && child.key) || index}>
+                {index > 0 ? (
+                  <View
+                    style={[
+                      styles.separator,
+                      {
+                        backgroundColor: theme.borderSubtle,
+                        marginLeft: separatorInset,
+                      },
+                    ]}
+                  />
+                ) : null}
+                {child}
+              </View>
+            ))}
+          </Animated.View>
+        )}
+      </GroupedSectionViewModeContext.Provider>
 
       {footer ? (
         <AppText variant="caption" color={theme.textSecondary} style={styles.footer}>
@@ -104,8 +214,63 @@ export function GroupedRow({
   style,
 }: GroupedRowProps) {
   const theme = useAppTheme();
+  const viewMode = useContext(GroupedSectionViewModeContext);
   const highlightColor =
     Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
+
+  if (viewMode === 'grid') {
+    const glassCard = getLiquidGlassStyle(theme, 'card');
+    const gridInner =
+      children !== undefined ? (
+        children
+      ) : (
+        <View style={styles.gridCardInner}>
+          <View style={styles.gridTopRow}>
+            {leading ? (
+              <View style={styles.leadingWrap}>{leading}</View>
+            ) : (
+              <View style={[styles.gridDotPlaceholder, { backgroundColor: theme.bgBrandSoft }]}>
+                <View style={[styles.gridDotInner, { backgroundColor: theme.brandPrimary }]} />
+              </View>
+            )}
+            {showChevron ? (
+              <AppSymbol name="chevron.right" size={13} color={theme.textMuted} weight="semibold" />
+            ) : null}
+          </View>
+
+          <View style={styles.gridTextWrap}>
+            {title ? (
+              <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={2}>
+                {title}
+              </AppText>
+            ) : null}
+            {subtitle ? (
+              <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>
+                {subtitle}
+              </AppText>
+            ) : null}
+          </View>
+
+          {trailing ? <View style={styles.gridTrailingWrap}>{trailing}</View> : null}
+        </View>
+      );
+
+    if (onPress) {
+      return (
+        <SpringPressable
+          accessibilityRole="button"
+          accessibilityLabel={accessibilityLabel || title}
+          onPress={onPress}
+          pressScale={0.972}
+          style={[styles.gridCard, glassCard, style]}
+        >
+          {gridInner}
+        </SpringPressable>
+      );
+    }
+
+    return <View style={[styles.gridCard, glassCard, style]}>{gridInner}</View>;
+  }
 
   const content =
     children !== undefined ? (
@@ -154,18 +319,80 @@ export function GroupedRow({
 
 const styles = StyleSheet.create({
   wrap: {
-    gap: 6,
+    gap: 8,
+  },
+  flex: {
+    flex: 1,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 6,
   },
   header: {
-    paddingHorizontal: 14,
+    flex: 1,
+    paddingHorizontal: 8,
   },
   footer: {
     paddingHorizontal: 14,
   },
   surface: {
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     borderCurve: 'continuous',
     overflow: 'hidden',
+  },
+  gridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 10,
+  },
+  gridSlot: {
+    width: '48.3%',
+  },
+  gridCard: {
+    flex: 1,
+    minHeight: 132,
+    borderRadius: Radius.xl,
+    borderCurve: 'continuous',
+    padding: 13,
+    overflow: 'hidden',
+  },
+  gridCardInner: {
+    flex: 1,
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  gridTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  gridDotPlaceholder: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gridDotInner: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  gridTextWrap: {
+    gap: 3,
+  },
+  gridTrailingWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
   },
   separator: {
     height: StyleSheet.hairlineWidth,

@@ -9,6 +9,7 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { CircularProgress } from '@/components/ui/circular-progress';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -116,6 +117,7 @@ export default function TodoAppScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'Personal To-Do' }} />
 
       <KeyboardAwareScrollView
@@ -197,7 +199,7 @@ export default function TodoAppScreen() {
             message="Add a personal checklist item above to sync it with your HRMS workspace."
           />
         ) : (
-          <GroupedSection title="Checklist" separatorInset={48}>
+          <GroupedSection title="Checklist" separatorInset={48} allowViewToggle>
             {visibleTodos.map((t) => (
               <GroupedRow
                 key={t.id}

@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { AppText } from '@/components/ui/app-text';
@@ -19,9 +19,10 @@ export function NativeMeMasterHrmsDeck() {
     staleTime: 10000,
   });
 
+  const fullWidth = Math.max(280, Math.floor(width - 32));
   const halfWidth = Math.max(140, Math.floor((width - 32 - 12) / 2));
 
-  if (isLoading || !data || !data.activityRings) {
+  if (isLoading) {
     return (
       <View style={styles.section}>
         <View style={styles.pairRow}>
@@ -32,6 +33,37 @@ export function NativeMeMasterHrmsDeck() {
     );
   }
 
+  if (!data) return null;
+
+  // Hide any Live Workspace Pulse widget whose live data is 0 / empty
+  const showActivityRings = Boolean(
+    data.activityRings &&
+      (data.activityRings.primaryPct > 0 ||
+        data.activityRings.streak > 0 ||
+        data.activityRings.rings.some((r) => Number(r.value) > 0))
+  );
+
+  const showTeamWhosOut = Boolean(
+    data.teamWhosOut &&
+      Array.isArray(data.teamWhosOut.pages) &&
+      data.teamWhosOut.pages.some((p) => (p.people?.length || 0) > 0)
+  );
+
+  const showNextPayroll = Boolean(
+    data.nextPayroll &&
+      data.nextPayroll.hasPayslip &&
+      (Number(data.nextPayroll.netSalary || 0) > 0 || Number(data.nextPayroll.grossSalary || 0) > 0)
+  );
+
+  const showMyTrack = Boolean(data.myTrack && Number(data.myTrack.totalCount || 0) > 0);
+
+  if (!showActivityRings && !showTeamWhosOut && !showNextPayroll && !showMyTrack) {
+    return null;
+  }
+
+  const pairCount = (showActivityRings ? 1 : 0) + (showTeamWhosOut ? 1 : 0);
+  const topCardWidth = pairCount === 2 ? halfWidth : fullWidth;
+
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
@@ -41,17 +73,20 @@ export function NativeMeMasterHrmsDeck() {
         </AppText>
       </View>
 
-      {/* Row 1: Activity Rings (1x1) + Team Out (1x1) */}
-      <View style={styles.pairRow}>
-        <NativeAttendanceRingsWidget data={data.activityRings} index={0} cardWidth={halfWidth} />
-        <NativeWhosOutWidget data={data.teamWhosOut} title="Team Out" index={1} cardWidth={halfWidth} />
-      </View>
+      {pairCount > 0 ? (
+        <View style={styles.pairRow}>
+          {showActivityRings ? (
+            <NativeAttendanceRingsWidget data={data.activityRings} index={0} cardWidth={topCardWidth} />
+          ) : null}
+          {showTeamWhosOut ? (
+            <NativeWhosOutWidget data={data.teamWhosOut} title="Team Out" index={1} cardWidth={topCardWidth} />
+          ) : null}
+        </View>
+      ) : null}
 
-      {/* Row 2: Next Payroll (1x1 full-width paired if track empty, or compact card) */}
-      <NativeNextPayrollWidget data={data.nextPayroll} index={2} />
+      {showNextPayroll ? <NativeNextPayrollWidget data={data.nextPayroll} index={2} /> : null}
 
-      {/* Row 3: Personal Work Track if assigned tasks exist */}
-      {data.myTrack.totalCount > 0 ? (
+      {showMyTrack ? (
         <NativeOnboardingWidget data={data.myTrack} titleSuffix="work track" index={3} />
       ) : null}
     </View>

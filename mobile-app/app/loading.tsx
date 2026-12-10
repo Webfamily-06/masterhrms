@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Href, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
@@ -13,6 +13,7 @@ import { ApiError } from '@/services/api';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { isHrUser, isSuperAdminRoles } from '@/utils/roles';
 
 export default function LoadingSyncScreen() {
   const theme = useAppTheme();
@@ -20,6 +21,9 @@ export default function LoadingSyncScreen() {
   const isOnline = useAppStore((s) => s.isOnline);
   const token = useAppStore((s) => s.token);
   const tenant = useAppStore((s) => s.tenant);
+  const mergeAuthMe = useAppStore((s) => s.mergeAuthMe);
+  const setMobileBootstrap = useAppStore((s) => s.setMobileBootstrap);
+  const signOut = useAppStore((s) => s.signOut);
 
   const [step, setStep] = useState(1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -37,19 +41,62 @@ export default function LoadingSyncScreen() {
 
     setStep(1);
     try {
-      await hrmsApi.getDashboard();
+      // Hydrate authoritative RBAC, permissions, coreModules, and activeAddons from /api/v1/auth/me
+      const [meResult, bootstrapResult] = await Promise.allSettled([
+        hrmsApi.getAuthMe(),
+        hrmsApi.getMobileBootstrap(),
+      ]);
+
+      if (meResult.status === 'fulfilled') {
+        const me = meResult.value;
+        if (isSuperAdminRoles(me.roles)) {
+          await signOut();
+          router.replace('/system-status?mode=super_admin_blocked' as Href);
+          return;
+        }
+        await mergeAuthMe(me);
+      } else if (meResult.reason instanceof ApiError) {
+        const err = meResult.reason;
+        if (err.code === 'SUPER_ADMIN_MOBILE_ACCESS_DENIED') {
+          await signOut();
+          router.replace('/system-status?mode=super_admin_blocked' as Href);
+          return;
+        }
+        if (err.status === 401) {
+          setErrorMsg('Your session expired. Please sign in again.');
+          return;
+        }
+        if (err.status === 402) {
+          router.replace('/system-status?mode=subscription' as Href);
+          return;
+        }
+        if (err.status === 503) {
+          router.replace('/system-status?mode=maintenance' as Href);
+          return;
+        }
+      }
+
+      if (bootstrapResult.status === 'fulfilled') {
+        await setMobileBootstrap(bootstrapResult.value);
+      }
+
       setStep(2);
+      const latestUser = useAppStore.getState().user;
+      if (isHrUser(latestUser)) {
+        await hrmsApi.getHrDashboard().catch(() => {});
+      } else {
+        await hrmsApi.getDashboard().catch(() => {});
+      }
+
+      setStep(3);
       setTimeout(() => {
-        setStep(3);
         router.replace('/(tabs)/home');
-      }, 250);
+      }, 180);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
         setErrorMsg('Your session expired. Please sign in again.');
         return;
       }
-      // Do not trap valid HR/Tenant Admin or slow-network sessions on loading screen:
-      // enter Home directly where modules load independently with live retry.
       setStep(3);
       router.replace('/(tabs)/home');
     }
@@ -70,10 +117,10 @@ export default function LoadingSyncScreen() {
           <View style={styles.headerText}>
             <AppText variant="cardTitle">Preparing {tenant.name}</AppText>
             <AppText variant="caption" color={theme.accentInfo}>
-              Syncing live attendance, leave &amp; workspace apps...
+              Syncing permissions, modules &amp; workspace data...
             </AppText>
           </View>
-          <AppSymbol name="arrow.clockwise" size={20} color={theme.brandPrimary}  weight="medium" />
+          <AppSymbol name="arrow.clockwise" size={20} color={theme.brandPrimary} weight="medium" />
         </View>
       </AppCard>
 
@@ -88,22 +135,28 @@ export default function LoadingSyncScreen() {
           <AppButton
             label="Back to Sign In"
             variant="soft"
-            onPress={() => router.replace('/auth/login')}
+            onPress={async () => {
+              await signOut();
+              router.replace('/auth/login');
+            }}
           />
         </View>
       ) : (
         <>
           <AppCard padding={16} style={styles.checkCard}>
             {[
-              { label: 'Authenticating employee session', done: step >= 1 },
-              { label: 'Fetching live /me/dashboard metrics', done: step >= 2 },
-              { label: 'Opening Employee Home', done: step >= 3 },
+              { label: 'Verifying session & role permissions', done: step >= 1 },
+              { label: 'Syncing tenant modules & entitlements', done: step >= 2 },
+              { label: 'Opening your workspace', done: step >= 3 },
             ].map((item) => (
               <View key={item.label} style={styles.checkRow}>
-                <AppSymbol name="checkmark.circle"
+                <AppSymbol
+                  name="checkmark.circle"
                   size={18}
                   color={item.done ? theme.success : theme.textMuted}
-                 weight="medium" filled />
+                  weight="medium"
+                  filled
+                />
                 <AppText
                   variant="captionSemiBold"
                   color={item.done ? theme.textPrimary : theme.textSecondary}
@@ -129,7 +182,7 @@ export default function LoadingSyncScreen() {
           <View style={styles.progressSection}>
             <View style={styles.progressHead}>
               <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                Loading Employee Dashboard
+                Loading Master HRMS Workspace
               </AppText>
               <AppText variant="captionSemiBold" color={theme.brandPrimary} tabular>
                 {progressPct}%

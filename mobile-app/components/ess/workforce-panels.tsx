@@ -7,6 +7,7 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -156,43 +157,10 @@ export function EssTimesheetPanel() {
         <>
           <AppCard padding={16} style={styles.formCard}>
             <AppText variant="cardTitle">Request Attendance Regularization</AppText>
-            <TextInput
-              value={regDate}
-              onChangeText={setRegDate}
-              placeholder="Date (YYYY-MM-DD)"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
-              keyboardType="numbers-and-punctuation"
-              autoCapitalize="none"
-              returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-            />
+            <DatePickerField label="Attendance Date" value={regDate} onChange={setRegDate} />
             <View style={styles.rowGap}>
-              <TextInput
-                value={regIn}
-                onChangeText={setRegIn}
-                placeholder="In (09:30)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numbers-and-punctuation"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
-              <TextInput
-                value={regOut}
-                onChangeText={setRegOut}
-                placeholder="Out (18:30)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numbers-and-punctuation"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
+              <TimePickerField label="Check-In" value={regIn} onChange={setRegIn} style={styles.flex} />
+              <TimePickerField label="Check-Out" value={regOut} onChange={setRegOut} style={styles.flex} />
             </View>
             <TextInput
               value={regReason}
@@ -257,18 +225,7 @@ export function EssTimesheetPanel() {
               ]}
             />
             <View style={styles.rowGap}>
-              <TextInput
-                value={reqDate}
-                onChangeText={setReqDate}
-                placeholder="Date (YYYY-MM-DD)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numbers-and-punctuation"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
+              <DatePickerField label="Date" value={reqDate} onChange={setReqDate} style={styles.flex} />
               {reqType === 'OVERTIME' ? (
                 <TextInput
                   value={reqHours}
@@ -560,29 +517,21 @@ export function EssLeavePanel() {
               </ScrollView>
             ) : null}
             <View style={styles.rowGap}>
-              <TextInput
+              <DatePickerField
+                label="Start Date"
                 value={startDate}
-                onChangeText={setStartDate}
-                placeholder="Start YYYY-MM-DD"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numbers-and-punctuation"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                onChange={(iso) => {
+                  setStartDate(iso);
+                  if (!endDate || endDate < iso) setEndDate(iso);
+                }}
+                style={styles.flex}
               />
-              <TextInput
+              <DatePickerField
+                label="End Date"
                 value={endDate}
-                onChangeText={setEndDate}
-                placeholder="End YYYY-MM-DD"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numbers-and-punctuation"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                minDate={startDate}
+                onChange={setEndDate}
+                style={styles.flex}
               />
             </View>
             <TextInput

@@ -562,8 +562,60 @@ export const hrmsApi = {
     });
   },
 
-  async logout() {
-    return apiRequest<Record<string, unknown>>('/api/v1/auth/logout', { method: 'POST' });
+  async getAuthMe() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/auth/me');
+    const data = unwrapData<Record<string, unknown>>(res, res);
+    const profile = (data.profile as Record<string, unknown>) || {};
+    const tenantRaw = (data.tenant as Record<string, unknown>) || (profile.tenant as Record<string, unknown>) || null;
+    return {
+      id: String(data.id || ''),
+      email: String(data.email || ''),
+      tenantId: typeof data.tenantId === 'string' ? data.tenantId : typeof data.tenant_id === 'string' ? data.tenant_id : null,
+      fullName:
+        typeof profile.fullName === 'string'
+          ? profile.fullName
+          : typeof profile.full_name === 'string'
+            ? profile.full_name
+            : undefined,
+      avatarUrl: typeof profile.avatarUrl === 'string' ? profile.avatarUrl : undefined,
+      designation: typeof data.designation === 'string' ? data.designation : typeof profile.designation === 'string' ? profile.designation : undefined,
+      department: typeof profile.department === 'string' ? profile.department : undefined,
+      roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
+      workspaceRole:
+        data.workspaceRole && typeof data.workspaceRole === 'object'
+          ? (data.workspaceRole as {
+              id?: string;
+              name?: string;
+              description?: string | null;
+              isActive?: boolean;
+              isSystem?: boolean;
+            })
+          : null,
+      permissions: Array.isArray(data.permissions) ? data.permissions.map(String) : [],
+      coreModules: Array.isArray(data.coreModules)
+        ? (data.coreModules as Array<{ key: string; label?: string; effectiveEnabled?: boolean }>)
+        : [],
+      enabledModules: Array.isArray(data.enabledModules) ? data.enabledModules.map(String) : [],
+      activeAddons: Array.isArray(data.activeAddons) ? data.activeAddons.map(String) : [],
+      allowedDashboards: Array.isArray(data.allowedDashboards) ? data.allowedDashboards.map(String) : [],
+      tenant: tenantRaw
+        ? {
+            id: typeof tenantRaw.id === 'string' ? tenantRaw.id : undefined,
+            name: typeof tenantRaw.name === 'string' ? tenantRaw.name : undefined,
+            slug: typeof tenantRaw.slug === 'string' ? tenantRaw.slug : undefined,
+            primaryColor: typeof tenantRaw.primaryColor === 'string' ? tenantRaw.primaryColor : undefined,
+            timezone: typeof tenantRaw.timezone === 'string' ? tenantRaw.timezone : undefined,
+          }
+        : null,
+    };
+  },
+
+  async logout(tokenOverride?: string | null) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/logout', {
+      method: 'POST',
+      skipAuth: Boolean(tokenOverride),
+      headers: tokenOverride ? { Authorization: `Bearer ${tokenOverride}` } : undefined,
+    });
   },
 
   async forgotPassword(email: string) {
@@ -611,6 +663,7 @@ export const hrmsApi = {
     captureMode?: string;
     latitude?: number | null;
     longitude?: number | null;
+    accuracyMeters?: number | null;
     selfiePhotoUrl?: string | null;
     note?: string;
   }) {
@@ -628,6 +681,18 @@ export const hrmsApi = {
         longitude: payload.longitude ?? undefined,
         notes: payload.note || (payload.captureMode === 'wfh' ? 'Work From Home' : undefined),
       },
+    });
+  },
+
+  async getSmartAttendanceStatus() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/smart-attendance/my-status');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async enrollSmartAttendanceFace(selfiePhotoUrl: string) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/smart-attendance/enroll-face', {
+      method: 'POST',
+      body: { selfiePhotoUrl },
     });
   },
 
@@ -1176,68 +1241,209 @@ export const hrmsApi = {
   // ── WorkDo Super-App Vertical 2: Projects Management ───────────
   async getMobileProjects(search?: string): Promise<MobileProjectSummary[]> {
     const qs = buildQueryString(search ? { search } : undefined);
-    const res = await apiRequest<unknown>(`/api/projects/workspace${qs}`);
-    if (Array.isArray(res)) return res as MobileProjectSummary[];
-    const data = unwrapData<Record<string, unknown>>(res, {});
-    if (Array.isArray(data)) return data as MobileProjectSummary[];
+    try {
+      const res = await apiRequest<unknown>(`/api/projects/workspace${qs}`);
+      if (Array.isArray(res)) return res as MobileProjectSummary[];
+      const data = unwrapData<Record<string, unknown>>(res, {});
+      if (Array.isArray(data)) return data as MobileProjectSummary[];
 
-    const combined: MobileProjectSummary[] = [];
-    const seen = new Set<string>();
-    const buckets = [
-      ...(Array.isArray(data.favorites) ? data.favorites : []),
-      ...(Array.isArray(data.allProjects) ? data.allProjects : []),
-      ...(Array.isArray(data.companyStuff) ? data.companyStuff : []),
-      ...(Array.isArray(data.projects) ? data.projects : []),
-    ] as MobileProjectSummary[];
+      const combined: MobileProjectSummary[] = [];
+      const seen = new Set<string>();
+      const buckets = [
+        ...(Array.isArray(data.favorites) ? data.favorites : []),
+        ...(Array.isArray(data.allProjects) ? data.allProjects : []),
+        ...(Array.isArray(data.companyStuff) ? data.companyStuff : []),
+        ...(Array.isArray(data.projects) ? data.projects : []),
+      ] as MobileProjectSummary[];
 
-    for (const item of buckets) {
-      if (item && typeof item.id === 'string' && !seen.has(item.id)) {
-        seen.add(item.id);
-        combined.push(item);
+      for (const item of buckets) {
+        if (item && typeof item.id === 'string' && !seen.has(item.id)) {
+          seen.add(item.id);
+          combined.push(item);
+        }
       }
-    }
 
-    if (combined.length > 0) return combined;
-    return asArray<MobileProjectSummary>(res, ['projects', 'allProjects', 'items']);
+      if (combined.length > 0) return combined;
+      return asArray<MobileProjectSummary>(res, ['projects', 'allProjects', 'items']);
+    } catch (err) {
+      // Graceful fallback for HR / Employee accounts without `project.dashboard.view` admin perm:
+      // read tenant projects + personal workspace tasks from existing accessible endpoints.
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        const [dashRes, todosRes] = await Promise.all([
+          apiRequest<Record<string, unknown>>('/api/v1/me/dashboard').catch(() => ({})),
+          apiRequest<unknown>('/api/todos').catch(() => []),
+        ]);
+        const dash = unwrapData<Record<string, unknown>>(dashRes, {});
+        const rawProjects = Array.isArray(dash.projects)
+          ? (dash.projects as Record<string, unknown>[])
+          : [];
+        const rawTodos = asArray<Record<string, unknown>>(todosRes, ['todos', 'tasks', 'items']);
+        const q = (search || '').trim().toLowerCase();
+
+        const mapped: MobileProjectSummary[] = rawProjects
+          .map((p) => {
+            const total = Number(p.totalTasks ?? p.taskCount ?? 0);
+            const done = Number(p.completedTasks ?? 0);
+            const prog =
+              typeof p.progress === 'number'
+                ? p.progress
+                : total > 0
+                  ? Math.round((done / total) * 100)
+                  : 0;
+            return {
+              id: String(p.id || ''),
+              name: String(p.name || 'Project'),
+              status: typeof p.status === 'string' ? p.status : 'active',
+              priority: typeof p.priority === 'string' ? p.priority : 'medium',
+              progress: prog,
+              taskCount: total,
+              dueDate: typeof p.dueDate === 'string' ? p.dueDate : undefined,
+              clientName: typeof p.clientName === 'string' ? p.clientName : 'Internal',
+            };
+          })
+          .filter((p) => Boolean(p.id) && (!q || p.name.toLowerCase().includes(q)));
+
+        // Always include My Workspace Tasks bucket backed by /api/todos so task CRUD works
+        const doneTodos = rawTodos.filter((t) => Boolean(t.completed)).length;
+        const personalBucket: MobileProjectSummary = {
+          id: 'my-workspace-tasks',
+          name: 'My Workspace Tasks',
+          status: 'active',
+          priority: 'medium',
+          progress: rawTodos.length > 0 ? Math.round((doneTodos / rawTodos.length) * 100) : 0,
+          taskCount: rawTodos.length,
+          clientName: 'Personal',
+        };
+        if (!q || personalBucket.name.toLowerCase().includes(q)) {
+          mapped.unshift(personalBucket);
+        }
+        return mapped;
+      }
+      throw err;
+    }
   },
 
   async getMobileProjectDetail(projectId: string): Promise<MobileProjectDetail> {
-    const res = await apiRequest<Record<string, unknown>>(
-      `/api/projects/${encodeURIComponent(projectId)}/workspace-detail`
-    );
-    const data = unwrapData<Record<string, unknown>>(res, {});
-    return {
-      project:
-        data.project && typeof data.project === 'object'
-          ? (data.project as MobileProjectSummary)
-          : null,
-      tasks: Array.isArray(data.tasks) ? (data.tasks as MobileProjectTask[]) : [],
-      milestones: Array.isArray(data.milestones)
-        ? (data.milestones as Record<string, unknown>[])
-        : [],
-      myAccessLevel:
-        typeof data.myAccessLevel === 'string' ? data.myAccessLevel : undefined,
+    const loadPersonalTasksFallback = async (projectNameFallback = 'My Workspace Tasks'): Promise<MobileProjectDetail> => {
+      const [todosRes, dashRes] = await Promise.all([
+        apiRequest<unknown>('/api/todos').catch(() => []),
+        projectId !== 'my-workspace-tasks'
+          ? apiRequest<Record<string, unknown>>('/api/v1/me/dashboard').catch(() => ({}))
+          : Promise.resolve({}),
+      ]);
+      const rawTodos = asArray<Record<string, unknown>>(todosRes, ['todos', 'tasks', 'items']);
+      const dash = unwrapData<Record<string, unknown>>(dashRes, {});
+      const matchedProj = Array.isArray(dash.projects)
+        ? (dash.projects as Record<string, unknown>[]).find((p) => String(p.id) === projectId)
+        : undefined;
+
+      const tasks: MobileProjectTask[] = rawTodos.map((t, idx) => ({
+        id: String(t.id || idx),
+        projectId,
+        taskKey: `TSK-${idx + 1}`,
+        title: String(t.title || t.text || 'Task'),
+        description: typeof t.description === 'string' ? t.description : '',
+        status: t.completed ? 'done' : 'todo',
+        priority: typeof t.priority === 'string' ? t.priority : 'medium',
+        dueDate: typeof t.dueDate === 'string' ? t.dueDate : undefined,
+        assignee: typeof t.tag === 'string' && t.tag ? t.tag : 'Assigned to me',
+      }));
+
+      const done = tasks.filter((t) => t.status === 'done').length;
+      return {
+        project: {
+          id: projectId,
+          name: matchedProj ? String(matchedProj.name || projectNameFallback) : projectNameFallback,
+          status: matchedProj && typeof matchedProj.status === 'string' ? matchedProj.status : 'active',
+          progress: tasks.length > 0 ? Math.round((done / tasks.length) * 100) : Number(matchedProj?.progress || 0),
+          taskCount: tasks.length,
+        },
+        tasks,
+        milestones: [],
+        myAccessLevel: 'member',
+      };
     };
+
+    if (projectId === 'my-workspace-tasks') {
+      return loadPersonalTasksFallback('My Workspace Tasks');
+    }
+
+    try {
+      const res = await apiRequest<Record<string, unknown>>(
+        `/api/projects/${encodeURIComponent(projectId)}/workspace-detail`
+      );
+      const data = unwrapData<Record<string, unknown>>(res, {});
+      return {
+        project:
+          data.project && typeof data.project === 'object'
+            ? (data.project as MobileProjectSummary)
+            : null,
+        tasks: Array.isArray(data.tasks) ? (data.tasks as MobileProjectTask[]) : [],
+        milestones: Array.isArray(data.milestones)
+          ? (data.milestones as Record<string, unknown>[])
+          : [],
+        myAccessLevel:
+          typeof data.myAccessLevel === 'string' ? data.myAccessLevel : undefined,
+      };
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        return loadPersonalTasksFallback('Workspace Project');
+      }
+      throw err;
+    }
   },
 
   async createMobileProjectTask(
     projectId: string,
     payload: CreateMobileProjectTaskPayload
   ): Promise<MobileProjectTask> {
-    const res = await apiRequest<Record<string, unknown>>(
-      `/api/projects/${encodeURIComponent(projectId)}/tasks`,
-      {
+    const createViaTodos = async (): Promise<MobileProjectTask> => {
+      const res = await apiRequest<Record<string, unknown>>('/api/todos', {
         method: 'POST',
-        body: payload,
+        body: {
+          title: payload.title,
+          priority: payload.priority || 'medium',
+          dueDate: payload.dueDate || undefined,
+          tag: payload.assignee || 'Project',
+        },
+      });
+      const created = unwrapData<Record<string, unknown>>(res, {});
+      return {
+        id: String(created.id || ''),
+        projectId,
+        title: String(created.title || payload.title),
+        status: 'todo',
+        priority: payload.priority || 'medium',
+        dueDate: payload.dueDate,
+        assignee: payload.assignee,
+      };
+    };
+
+    if (projectId === 'my-workspace-tasks') {
+      return createViaTodos();
+    }
+
+    try {
+      const res = await apiRequest<Record<string, unknown>>(
+        `/api/projects/${encodeURIComponent(projectId)}/tasks`,
+        {
+          method: 'POST',
+          body: payload,
+        }
+      );
+      return unwrapData<MobileProjectTask>(res, {
+        id: '',
+        projectId,
+        title: payload.title,
+        status: payload.status || 'todo',
+        priority: payload.priority || 'medium',
+      });
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        return createViaTodos();
       }
-    );
-    return unwrapData<MobileProjectTask>(res, {
-      id: '',
-      projectId,
-      title: payload.title,
-      status: payload.status || 'todo',
-      priority: payload.priority || 'medium',
-    });
+      throw err;
+    }
   },
 
   async updateMobileProjectTask(
@@ -1245,20 +1451,46 @@ export const hrmsApi = {
     taskId: string,
     patch: UpdateMobileProjectTaskPayload
   ): Promise<MobileProjectTask> {
-    const res = await apiRequest<Record<string, unknown>>(
-      `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
-      {
+    const updateViaTodos = async (): Promise<MobileProjectTask> => {
+      const completed = patch.status === 'done' || patch.progress === 100;
+      await apiRequest<Record<string, unknown>>(`/api/todos/${encodeURIComponent(taskId)}`, {
         method: 'PUT',
-        body: patch,
+        body: { completed },
+      });
+      return {
+        id: taskId,
+        projectId,
+        title: patch.title || '',
+        status: completed ? 'done' : patch.status || 'in_progress',
+        priority: patch.priority || 'medium',
+      };
+    };
+
+    if (projectId === 'my-workspace-tasks') {
+      return updateViaTodos();
+    }
+
+    try {
+      const res = await apiRequest<Record<string, unknown>>(
+        `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+        {
+          method: 'PUT',
+          body: patch,
+        }
+      );
+      return unwrapData<MobileProjectTask>(res, {
+        id: taskId,
+        projectId,
+        title: patch.title || '',
+        status: patch.status || 'todo',
+        priority: patch.priority || 'medium',
+      });
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        return updateViaTodos();
       }
-    );
-    return unwrapData<MobileProjectTask>(res, {
-      id: taskId,
-      projectId,
-      title: patch.title || '',
-      status: patch.status || 'todo',
-      priority: patch.priority || 'medium',
-    });
+      throw err;
+    }
   },
 
   // ── WorkDo Super-App Vertical 3: Field Sales & Orders ──────────
@@ -1863,8 +2095,26 @@ export const hrmsApi = {
     return unwrapData<Record<string, unknown>>(res, {});
   },
 
-  async getHrEmployees(search?: string) {
-    const qs = buildQueryString(search ? { search } : undefined);
+  async getHrEmployees(
+    searchOrParams?:
+      | string
+      | { search?: string; page?: number; limit?: number; departmentId?: string; status?: string }
+  ) {
+    const query: Record<string, string | undefined> | undefined =
+      typeof searchOrParams === 'string'
+        ? searchOrParams
+          ? { search: searchOrParams }
+          : undefined
+        : searchOrParams
+          ? {
+              search: searchOrParams.search,
+              page: searchOrParams.page !== undefined ? String(searchOrParams.page) : undefined,
+              limit: searchOrParams.limit !== undefined ? String(searchOrParams.limit) : undefined,
+              departmentId: searchOrParams.departmentId,
+              status: searchOrParams.status,
+            }
+          : undefined;
+    const qs = buildQueryString(query);
     const res = await apiRequest<unknown>(`/api/v1/hr/employees${qs}`);
     return asArray<Record<string, unknown>>(res, ['employees', 'items']);
   },
@@ -1956,6 +2206,38 @@ export const hrmsApi = {
   async getHrPayrollRuns() {
     const res = await apiRequest<unknown>('/api/v1/hr/payroll/runs');
     return asArray<Record<string, unknown>>(res, ['runs', 'items']);
+  },
+
+  async getHrPayrollComponents() {
+    const res = await apiRequest<unknown>('/api/v1/hr/payroll/components');
+    return asArray<Record<string, unknown>>(res, ['components', 'items']);
+  },
+
+  async getHrPayslips(params?: { employeeId?: string; month?: number; year?: number }) {
+    const qs = buildQueryString(
+      params
+        ? {
+            employeeId: params.employeeId,
+            month: params.month !== undefined ? String(params.month) : undefined,
+            year: params.year !== undefined ? String(params.year) : undefined,
+          }
+        : undefined
+    );
+    const res = await apiRequest<unknown>(`/api/v1/hr/payroll/payslips${qs}`);
+    return asArray<Record<string, unknown>>(res, ['payslips', 'items']);
+  },
+
+  async getCompanyProfile() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/company-profile');
+    return unwrapData<Record<string, unknown>>(res, res);
+  },
+
+  async updateCompanyProfile(body: Record<string, unknown>) {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/company-profile', {
+      method: 'PUT',
+      body,
+    });
+    return unwrapData<Record<string, unknown>>(res, res);
   },
 
   async getHrReimbursements() {

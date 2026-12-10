@@ -90,8 +90,9 @@ export function UserAvatar({
         {showImage && uri ? (
           <Image
             source={{ uri }}
-            style={styles.image}
+            style={[styles.image, { borderRadius: size / 2 }]}
             contentFit="cover"
+            contentPosition="top"
             cachePolicy="memory-disk"
             transition={120}
             recyclingKey={uri}

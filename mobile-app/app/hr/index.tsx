@@ -9,7 +9,9 @@ import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
-import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
+import { DashboardKpiSkeleton } from '@/components/ui/skeletons';
 import { NativeHrMasterHrmsDeck } from '@/components/masterhrms-widgets/hr-deck';
 import { NativeFinanceMasterHrmsDeck } from '@/components/masterhrms-widgets/finance-deck';
 import { NativeSalesCrmMasterHrmsDeck } from '@/components/masterhrms-widgets/sales-crm-deck';
@@ -18,6 +20,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { canAccessHrModule, type HrMobileModuleKey, isCoreModuleEnabled } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
 
 interface HrSuiteRow {
@@ -34,6 +37,9 @@ export default function HrCommandHubScreen() {
   const router = useRouter();
   const user = useAppStore((s) => s.user);
   const allowed = isHrUser(user);
+  const financeEnabled = isCoreModuleEnabled(user, 'finance');
+  const salesCrmEnabled =
+    isCoreModuleEnabled(user, 'crm') || isCoreModuleEnabled(user, 'commerce');
   const [widgetSuite, setWidgetSuite] = useState<'hr' | 'finance' | 'sales'>('hr');
 
   const dashQuery = useQuery({
@@ -175,6 +181,17 @@ export default function HrCommandHubScreen() {
     [theme]
   );
 
+  const filteredSections = useMemo(() => {
+    return sections
+      .map((sec) => ({
+        ...sec,
+        rows: sec.rows.filter(
+          (row) => row.key === 'approvals' || canAccessHrModule(user, row.key as HrMobileModuleKey)
+        ),
+      }))
+      .filter((sec) => sec.rows.length > 0);
+  }, [sections, user]);
+
   if (!allowed) {
     return (
       <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
@@ -199,6 +216,7 @@ export default function HrCommandHubScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'HR Command Hub' }} />
       <HeaderToolbar
         placement="right"
@@ -218,7 +236,9 @@ export default function HrCommandHubScreen() {
         showsVerticalScrollIndicator={false}
       >
         {dashQuery.isLoading ? (
-          <LoadingState message="Syncing HR Command Hub..." />
+          <DashboardKpiSkeleton />
+        ) : dashQuery.isError ? (
+          <ErrorState message="Unable to sync HR Command Hub." onRetry={() => void dashQuery.refetch()} />
         ) : (
           <>
             <View style={styles.kpiRow}>
@@ -248,52 +268,54 @@ export default function HrCommandHubScreen() {
               </AppCard>
             </View>
 
-            <View style={[styles.suiteSwitchRow, { backgroundColor: theme.bgSurfaceAlt }]}>
-              {(
-                [
-                  { id: 'hr', label: 'HR' },
-                  { id: 'finance', label: 'Finance' },
-                  { id: 'sales', label: 'Sales & CRM' },
-                ] as const
-              ).map((tab) => {
-                const active = widgetSuite === tab.id;
-                return (
-                  <Pressable
-                    key={tab.id}
-                    onPress={() => {
-                      impactLight();
-                      setWidgetSuite(tab.id);
-                    }}
-                    style={[
-                      styles.suitePill,
-                      active && { backgroundColor: theme.bgSurface },
-                    ]}
-                  >
-                    <AppText
-                      variant="captionSemiBold"
-                      color={active ? theme.brandPrimary : theme.textSecondary}
+            {financeEnabled || salesCrmEnabled ? (
+              <View style={[styles.suiteSwitchRow, { backgroundColor: theme.bgSurfaceAlt }]}>
+                {(
+                  [
+                    { id: 'hr', label: 'HR' },
+                    ...(financeEnabled ? [{ id: 'finance' as const, label: 'Finance' }] : []),
+                    ...(salesCrmEnabled ? [{ id: 'sales' as const, label: 'Sales & CRM' }] : []),
+                  ] as const
+                ).map((tab) => {
+                  const active = widgetSuite === tab.id;
+                  return (
+                    <Pressable
+                      key={tab.id}
+                      onPress={() => {
+                        impactLight();
+                        setWidgetSuite(tab.id);
+                      }}
+                      style={[
+                        styles.suitePill,
+                        active && { backgroundColor: theme.bgSurface },
+                      ]}
                     >
-                      {tab.label}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-            </View>
+                      <AppText
+                        variant="captionSemiBold"
+                        color={active ? theme.brandPrimary : theme.textSecondary}
+                      >
+                        {tab.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
 
-            {widgetSuite === 'hr' ? (
+            {widgetSuite === 'finance' && financeEnabled ? (
+              <NativeFinanceMasterHrmsDeck title="Live Finance & Treasury" />
+            ) : widgetSuite === 'sales' && salesCrmEnabled ? (
+              <NativeSalesCrmMasterHrmsDeck title="Live Sales & CRM Pulse" mode="all" />
+            ) : (
               <NativeHrMasterHrmsDeck
                 presentToday={asNum(headcount.presentToday, 0)}
                 activeEmployees={asNum(headcount.active ?? headcount.total, 0)}
               />
-            ) : widgetSuite === 'finance' ? (
-              <NativeFinanceMasterHrmsDeck title="Live Finance & Treasury" />
-            ) : (
-              <NativeSalesCrmMasterHrmsDeck title="Live Sales & CRM Pulse" mode="all" />
             )}
           </>
         )}
 
-        {sections.map((section) => (
+        {filteredSections.map((section) => (
           <GroupedSection key={section.header} header={section.header}>
             {section.rows.map((row, idx) => (
               <GroupedRow

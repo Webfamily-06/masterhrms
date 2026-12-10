@@ -11,6 +11,7 @@ export function BrandLogo({ size = 56 }: { size?: number }) {
         source={LOGO_SOURCE}
         style={{ width: size, height: size }}
         contentFit="contain"
+        contentPosition="center"
         accessibilityLabel="Master HRMS Logo"
       />
     </View>
@@ -21,5 +22,6 @@ const styles = StyleSheet.create({
   wrap: {
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
 });

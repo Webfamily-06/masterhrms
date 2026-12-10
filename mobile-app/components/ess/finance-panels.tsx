@@ -8,7 +8,9 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { PayrollSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
@@ -36,12 +38,14 @@ export function EssPayrollPanel() {
     queryKey: ['ess-payslips'],
     queryFn: () => hrmsApi.getPayslips(),
     enabled: tab === 'payslips',
+    staleTime: 0,
   });
 
   const salaryQuery = useQuery({
     queryKey: ['ess-salary-structure'],
     queryFn: () => hrmsApi.getMySalaryStructure(),
     enabled: tab === 'salary',
+    staleTime: 0,
   });
 
   const taxQuery = useQuery({
@@ -101,7 +105,7 @@ export function EssPayrollPanel() {
 
       {tab === 'payslips' ? (
         payslipsQuery.isLoading ? (
-          <LoadingState message="Loading payroll records..." />
+          <PayrollSkeleton />
         ) : payslipsQuery.isError ? (
           <ErrorState message="Unable to load payslips." onRetry={() => void payslipsQuery.refetch()} />
         ) : payslips.length === 0 ? (
@@ -542,17 +546,11 @@ export function EssExpensesPanel() {
                   returnKeyType="next"
                   style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
                 />
-                <TextInput
+                <DatePickerField
+                  label="Expense Date"
                   value={expenseDate}
-                  onChangeText={setExpenseDate}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
-                  keyboardType="numbers-and-punctuation"
-                  autoCapitalize="none"
-                  returnKeyType="next"
-                  style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                  onChange={setExpenseDate}
+                  style={styles.flex}
                 />
               </View>
               <TextInput

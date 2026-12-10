@@ -46,9 +46,10 @@ export function NativeFinanceMasterHrmsDeck({
     [queryClient]
   );
 
+  const fullWidth = Math.max(280, Math.floor(width - 32));
   const halfWidth = Math.max(140, Math.floor((width - 32 - 12) / 2));
 
-  if (isLoading || !data || !data.accountBalance) {
+  if (isLoading) {
     return (
       <View style={styles.section}>
         <View style={styles.pairRow}>
@@ -59,6 +60,40 @@ export function NativeFinanceMasterHrmsDeck({
     );
   }
 
+  if (!data) return null;
+
+  const showBalance = Boolean(
+    data.accountBalance &&
+      (Math.abs(Number(data.accountBalance.balance || 0)) > 0 ||
+        Math.abs(Number(data.accountBalance.monthDelta || 0)) > 0)
+  );
+  const showGoal = Boolean(
+    data.savingsGoal &&
+      (Number(data.savingsGoal.saved || 0) > 0 || Number(data.savingsGoal.goal || 0) > 0)
+  );
+  const showCashFlow = Boolean(
+    data.cashFlow?.months?.some((m) => Number(m.inflow || 0) > 0 || Number(m.outflow || 0) > 0)
+  );
+  const showSpending = Boolean(
+    data.spending &&
+      ([...(data.spending.month || []), ...(data.spending.week || [])].some(
+        (row) =>
+          Number(row.travel || 0) +
+            Number(row.meals || 0) +
+            Number(row.software || 0) +
+            Number(row.office || 0) >
+          0
+      ))
+  );
+  const showBills = Boolean(data.upcomingBills?.bills && data.upcomingBills.bills.length > 0);
+
+  if (!showBalance && !showGoal && !showCashFlow && !showSpending && !showBills) {
+    return null;
+  }
+
+  const pairCount = (showBalance ? 1 : 0) + (showGoal ? 1 : 0);
+  const topWidth = pairCount === 2 ? halfWidth : fullWidth;
+
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
@@ -68,38 +103,50 @@ export function NativeFinanceMasterHrmsDeck({
         </AppText>
       </View>
 
-      <View style={styles.pairRow}>
-        <NativeAccountBalanceWidget
-          data={data.accountBalance}
+      {pairCount > 0 ? (
+        <View style={styles.pairRow}>
+          {showBalance ? (
+            <NativeAccountBalanceWidget
+              data={data.accountBalance}
+              currency={data.currency}
+              index={0}
+              cardWidth={topWidth}
+            />
+          ) : null}
+          {showGoal ? (
+            <NativeSavingsGoalWidget
+              data={data.savingsGoal}
+              currency={data.currency}
+              index={1}
+              cardWidth={topWidth}
+              onContribute={handleContribute}
+            />
+          ) : null}
+        </View>
+      ) : null}
+
+      {showCashFlow ? (
+        <NativeCashFlowWidget
+          subtitle={data.cashFlow.subtitle}
+          months={data.cashFlow.months}
           currency={data.currency}
-          index={0}
-          cardWidth={halfWidth}
+          index={2}
         />
-        <NativeSavingsGoalWidget
-          data={data.savingsGoal}
+      ) : null}
+
+      {showSpending ? (
+        <NativeSpendingWidget data={data.spending} currency={data.currency} index={3} />
+      ) : null}
+
+      {showBills ? (
+        <NativeUpcomingBillsWidget
+          subtitle={data.upcomingBills.subtitle}
+          bills={data.upcomingBills.bills}
           currency={data.currency}
-          index={1}
-          cardWidth={halfWidth}
-          onContribute={handleContribute}
+          index={4}
+          onPayBill={handlePayBill}
         />
-      </View>
-
-      <NativeCashFlowWidget
-        subtitle={data.cashFlow.subtitle}
-        months={data.cashFlow.months}
-        currency={data.currency}
-        index={2}
-      />
-
-      <NativeSpendingWidget data={data.spending} currency={data.currency} index={3} />
-
-      <NativeUpcomingBillsWidget
-        subtitle={data.upcomingBills.subtitle}
-        bills={data.upcomingBills.bills}
-        currency={data.currency}
-        index={4}
-        onPayBill={handlePayBill}
-      />
+      ) : null}
     </View>
   );
 }

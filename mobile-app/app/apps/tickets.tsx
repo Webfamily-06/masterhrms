@@ -18,6 +18,7 @@ import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
+import { LiquidGlassBackdrop, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -338,6 +339,7 @@ export default function SupportTicketsScreen() {
 
   const [statusFilter, setStatusFilter] = useState<TicketStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [viewMode, setViewMode] = useState<ListViewMode>('list');
 
   // Create Ticket modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -545,6 +547,7 @@ export default function SupportTicketsScreen() {
 
   return (
     <View style={[styles.safe, themeStyles.canvas]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: 'Support Tickets' }} />
       <HeaderToolbar
         placement="right"
@@ -623,28 +626,31 @@ export default function SupportTicketsScreen() {
           </View>
         </View>
 
-        {/* Search Input */}
-        <View style={[styles.searchBar, themeStyles.surface]}>
-          <AppSymbol name="magnifyingglass" size={17} color={theme.textMuted}  weight="medium" />
-          <TextInput
-            testID="tickets-search-input"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search ticket ID, subject, category..."
-            placeholderTextColor={theme.textMuted}
-            returnKeyType="search"
-            style={[styles.searchInput, themeStyles.searchInput]}
-          />
-          {searchQuery.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Clear ticket search"
-              hitSlop={8}
-              onPress={handleClearSearch}
-            >
-              <AppSymbol name="xmark" size={16} color={theme.textMuted}  weight="medium" />
-            </Pressable>
-          ) : null}
+        {/* Search Input + List/Grid Toggle */}
+        <View style={styles.searchToolbar}>
+          <View style={[styles.searchBar, styles.flex, themeStyles.surface]}>
+            <AppSymbol name="magnifyingglass" size={17} color={theme.textMuted}  weight="medium" />
+            <TextInput
+              testID="tickets-search-input"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search ticket ID, subject, category..."
+              placeholderTextColor={theme.textMuted}
+              returnKeyType="search"
+              style={[styles.searchInput, themeStyles.searchInput]}
+            />
+            {searchQuery.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear ticket search"
+                hitSlop={8}
+                onPress={handleClearSearch}
+              >
+                <AppSymbol name="xmark" size={16} color={theme.textMuted}  weight="medium" />
+              </Pressable>
+            ) : null}
+          </View>
+          <ViewModeToggle value={viewMode} onChange={setViewMode} testIDPrefix="tickets-view" />
         </View>
 
         {/* Horizontal Status Filter Pills */}
@@ -695,10 +701,16 @@ export default function SupportTicketsScreen() {
           </View>
         ) : (
           <FlashList
+            key={viewMode}
+            numColumns={viewMode === 'grid' ? 2 : 1}
             data={filteredTickets}
-            renderItem={renderTicketItem}
+            renderItem={(info) => (
+              <View style={viewMode === 'grid' ? styles.gridItemCell : undefined}>
+                {renderTicketItem(info)}
+              </View>
+            )}
             keyExtractor={ticketKeyExtractor}
-            extraData={listExtraData}
+            extraData={`${listExtraData}-${viewMode}`}
             ItemSeparatorComponent={TicketItemSeparator}
             contentContainerStyle={styles.listContent}
             refreshing={isRefetching}
@@ -726,6 +738,15 @@ export default function SupportTicketsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
+  searchToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  gridItemCell: {
+    flex: 1,
+    paddingHorizontal: 4,
+  },
   headerActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',

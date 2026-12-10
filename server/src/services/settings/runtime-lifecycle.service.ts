@@ -118,6 +118,38 @@ export class RuntimeLifecycleService {
       if (scope === "PLATFORM") {
         await EnvSyncService.syncPlatformGroup("email");
         hotReloaded.push("EnvSyncService:email");
+        // Keep legacy system-platform-settings CMS page synchronized (non-secret fields only)
+        try {
+          const db = rawPrisma || prisma;
+          const page = await db.cmsPage.findFirst({ where: { slug: "system-platform-settings" } });
+          if (page) {
+            const currentContent =
+              typeof page.content === "string"
+                ? JSON.parse(page.content)
+                : ((page.content as Record<string, any>) || {});
+            const emailGroup = await SettingsService.getGroup("PLATFORM", null, "email");
+            const ev = emailGroup?.values || {};
+            const nextContent = {
+              ...currentContent,
+              ...(ev["email.smtp_host"] ? { smtpHost: String(ev["email.smtp_host"]) } : {}),
+              ...(ev["email.smtp_port"] !== undefined ? { smtpPort: String(ev["email.smtp_port"]) } : {}),
+              ...(ev["email.smtp_user"] ? { smtpUser: String(ev["email.smtp_user"]) } : {}),
+              ...(ev["email.smtp_encryption"] ? { smtpEncryption: String(ev["email.smtp_encryption"]) } : {}),
+              ...(ev["email.from_name"] ? { smtpFromName: String(ev["email.from_name"]) } : {}),
+              ...(ev["email.from_email"] ? { smtpFromEmail: String(ev["email.from_email"]) } : {}),
+              ...(ev["email.reply_to"] !== undefined ? { smtpReplyTo: String(ev["email.reply_to"]) } : {}),
+              ...(ev["email.ignore_tls"] !== undefined ? { smtpIgnoreTls: Boolean(ev["email.ignore_tls"]) } : {}),
+              ...(ev["email.provider_type"] ? { smtpProvider: String(ev["email.provider_type"]) } : {}),
+            };
+            await db.cmsPage.update({
+              where: { id: page.id },
+              data: { content: nextContent },
+            });
+            hotReloaded.push("CmsPage:system-platform-settings");
+          }
+        } catch (syncErr: any) {
+          console.warn("[RuntimeLifecycleService] Failed to mirror platform SMTP to cmsPage:", syncErr?.message);
+        }
       }
     }
 

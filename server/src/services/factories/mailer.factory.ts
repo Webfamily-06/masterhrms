@@ -97,28 +97,44 @@ export class MailerFactory {
     let ignoreTls = process.env.SMTP_IGNORE_TLS === "true";
 
     try {
-      const emailGroup = await SettingsService.getGroup(scope, tenantId || null, "email", {
-        decryptSecrets: true,
-      });
+      const scopesToCheck: Array<{ s: SettingScopeType; id: string | null }> =
+        scope === "TENANT" && tenantId
+          ? [
+              { s: "TENANT", id: tenantId },
+              { s: "PLATFORM", id: null },
+            ]
+          : [{ s: "PLATFORM", id: null }];
 
-      if (emailGroup?.values && emailGroup.values["email.smtp_host"]) {
-        const v = emailGroup.values;
-        if (v["email.provider_type"]) providerType = String(v["email.provider_type"]);
-        if (v["email.smtp_host"]) host = String(v["email.smtp_host"]).trim();
-        if (v["email.smtp_port"] !== undefined && v["email.smtp_port"] !== null) {
-          port = Number(v["email.smtp_port"]);
+      let loadedFromRegistry = false;
+      for (const target of scopesToCheck) {
+        const emailGroup = await SettingsService.getGroup(target.s, target.id, "email", {
+          decryptSecrets: true,
+        }).catch(() => null);
+
+        if (emailGroup?.values && emailGroup.values["email.smtp_host"]) {
+          const v = emailGroup.values;
+          if (v["email.provider_type"]) providerType = String(v["email.provider_type"]);
+          if (v["email.smtp_host"]) host = String(v["email.smtp_host"]).trim();
+          if (v["email.smtp_port"] !== undefined && v["email.smtp_port"] !== null) {
+            port = Number(v["email.smtp_port"]);
+          }
+          if (v["email.smtp_user"]) user = String(v["email.smtp_user"]).trim();
+          if (v["email.smtp_password"] && !String(v["email.smtp_password"]).includes("••••")) {
+            pass = String(v["email.smtp_password"]).trim();
+          }
+          if (v["email.smtp_encryption"]) encryption = v["email.smtp_encryption"] as any;
+          if (v["email.from_name"]) fromName = String(v["email.from_name"]).trim();
+          if (v["email.from_email"]) fromEmail = String(v["email.from_email"]).trim();
+          else if (user.includes("@")) fromEmail = user;
+          if (v["email.reply_to"]) replyTo = String(v["email.reply_to"]).trim();
+          if (v["email.ignore_tls"] !== undefined) ignoreTls = Boolean(v["email.ignore_tls"]);
+          loadedFromRegistry = true;
+          break;
         }
-        if (v["email.smtp_user"]) user = String(v["email.smtp_user"]).trim();
-        if (v["email.smtp_password"] && !String(v["email.smtp_password"]).includes("••••")) {
-          pass = String(v["email.smtp_password"]).trim();
-        }
-        if (v["email.smtp_encryption"]) encryption = v["email.smtp_encryption"] as any;
-        if (v["email.from_name"]) fromName = String(v["email.from_name"]).trim();
-        if (v["email.from_email"]) fromEmail = String(v["email.from_email"]).trim();
-        if (v["email.reply_to"]) replyTo = String(v["email.reply_to"]).trim();
-        if (v["email.ignore_tls"] !== undefined) ignoreTls = Boolean(v["email.ignore_tls"]);
-      } else {
-        // Fallback check to system-platform-settings in cmsPage
+      }
+
+      if (!loadedFromRegistry) {
+        // Legacy fallback check to system-platform-settings in cmsPage
         try {
           const { prisma } = await import("../../prisma");
           const page = await prisma.cmsPage.findFirst({
@@ -169,10 +185,10 @@ export class MailerFactory {
   private static buildTransportOptions(settings: ResolvedSmtpSettings): any {
     const isSecure = settings.encryption === "ssl" || settings.port === 465;
 
-    const tlsOptions: any = {};
-    if (settings.ignoreTls) {
-      tlsOptions.rejectUnauthorized = false;
-    }
+    const tlsOptions: any = {
+      minVersion: "TLSv1.2",
+      rejectUnauthorized: !settings.ignoreTls,
+    };
 
     return {
       host: settings.host,
@@ -183,9 +199,9 @@ export class MailerFactory {
       pool: true,
       maxConnections: 5,
       maxMessages: 100,
-      connectionTimeout: 5000,
-      greetingTimeout: 5000,
-      socketTimeout: 10000,
+      connectionTimeout: 12000,
+      greetingTimeout: 10000,
+      socketTimeout: 20000,
     };
   }
 
@@ -331,17 +347,42 @@ export class MailerFactory {
       const transporter = await this.getTransporter(scope, options.tenantId);
       const settings = await this.resolveSettings(scope, options.tenantId);
 
-      const fromHeader = `"${options.fromName || settings.fromName}" <${options.fromEmail || settings.fromEmail}>`;
-
-      const result = await transporter.sendMail({
-        from: fromHeader,
+      const primaryFromEmail = options.fromEmail || settings.fromEmail || settings.user;
+      const resolvedFromName = options.fromName || settings.fromName;
+      const fromHeader = `"${resolvedFromName}" <${primaryFromEmail}>`;
+      const baseMail = {
         to: options.to,
         subject: options.subject,
         html: options.html,
         text: options.text,
-        replyTo: options.replyTo || settings.replyTo || options.fromEmail || settings.fromEmail,
+        replyTo: options.replyTo || settings.replyTo || primaryFromEmail,
         attachments: options.attachments,
-      });
+      };
+
+      let result: any;
+      try {
+        result = await transporter.sendMail({
+          ...baseMail,
+          from: fromHeader,
+        });
+      } catch (sendErr: any) {
+        const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.user);
+        if (
+          /550|5\.7\.1|relay|sender.*not allowed|SendAsDenied|mail from|owned by/i.test(
+            String(sendErr?.message || "")
+          ) &&
+          authUserIsEmail &&
+          primaryFromEmail.toLowerCase() !== settings.user.toLowerCase()
+        ) {
+          result = await transporter.sendMail({
+            ...baseMail,
+            from: `"${resolvedFromName}" <${settings.user}>`,
+            replyTo: primaryFromEmail,
+          });
+        } else {
+          throw sendErr;
+        }
+      }
 
       return { success: true, messageId: result.messageId };
     } catch (err: any) {

@@ -20,9 +20,11 @@ import {
   HrTrainingPanel,
 } from '@/components/hr/talent-org-panels';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
+import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { EmptyState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useAppStore } from '@/store/app-store';
+import { canAccessHrModule, type HrMobileModuleKey } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
 
 const HR_TITLES: Record<string, string> = {
@@ -49,14 +51,19 @@ export default function HrModuleScreen() {
   const key = String(module || 'approvals');
   const title = HR_TITLES[key] || 'HR Management';
 
-  if (!isHrUser(user)) {
+  const moduleAllowed =
+    isHrUser(user) &&
+    (key === 'approvals' || canAccessHrModule(user, key as HrMobileModuleKey));
+
+  if (!moduleAllowed) {
     return (
       <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
         <Stack.Screen options={{ title }} />
         <View style={styles.scroll}>
           <EmptyState
-            title="HR Access Required"
-            message="You do not have permission to view HR administrative modules."
+            illustration="permissions"
+            title="Access Restricted"
+            message="You do not have the required HR permission or tenant add-on enabled for this module."
           />
         </View>
       </View>
@@ -65,6 +72,7 @@ export default function HrModuleScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title }} />
       <KeyboardAwareScrollView
         contentInsetAdjustmentBehavior="automatic"

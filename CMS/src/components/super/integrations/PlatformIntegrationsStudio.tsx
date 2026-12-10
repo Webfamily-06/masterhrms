@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { getCanonicalPublicOrigin } from "@/lib/platform-domain";
 import { toast } from "sonner";
@@ -302,6 +302,103 @@ const PUSHER_CLUSTERS = [
 
 const MASK = "••••••••••••••••";
 
+const SECRET_SETTING_KEYS: Record<string, { group: string; key: string }> = {
+  "smtp:pass": { group: "email", key: "email.smtp_password" },
+  "resend:apiKey": { group: "email", key: "email.resend_api_key" },
+  "razorpay:keySecret": { group: "payments", key: "payments.razorpay_key_secret" },
+  "razorpay:webhookSecret": { group: "payments", key: "payments.razorpay_webhook_secret" },
+  "paypal:secret": { group: "payments", key: "payments.paypal_secret" },
+  "stripe:secretKey": { group: "payments", key: "payments.stripe_secret_key" },
+  "stripe:webhookSecret": { group: "payments", key: "payments.stripe_webhook_secret" },
+  "r2:secretKey": { group: "storage", key: "storage.s3_secret_key" },
+  "r2:cfApiToken": { group: "storage", key: "storage.r2_cf_api_token" },
+  "s3:secretKey": { group: "storage", key: "storage.aws_s3_secret_key" },
+  "sms:apiKey": { group: "messaging", key: "messaging.sms_api_key" },
+  "whatsapp-embedded-signup:appSecret": { group: "messaging", key: "messaging.whatsapp_app_secret" },
+  "whatsapp:accessToken": { group: "messaging", key: "messaging.whatsapp_access_token" },
+  "oauth-google:clientSecret": { group: "oauth", key: "oauth.google_client_secret" },
+  "oauth-apple:privateKey": { group: "oauth", key: "oauth.apple_private_key" },
+  "oauth-linkedin:clientSecret": { group: "oauth", key: "oauth.linkedin_client_secret" },
+  "oauth-facebook:clientSecret": { group: "oauth", key: "oauth.facebook_app_secret" },
+  "oauth-microsoft:clientSecret": { group: "oauth", key: "oauth.microsoft_client_secret" },
+  "oauth-github:clientSecret": { group: "oauth", key: "oauth.github_client_secret" },
+  "pusher:secret": { group: "pusher", key: "pusher.secret" },
+};
+
+interface SecretFieldContextValue {
+  draft: Record<string, any>;
+  showSecrets: Record<string, boolean>;
+  revealingSecrets: Record<string, boolean>;
+  updateField: (fieldKey: string, value: string) => void;
+  toggleSecretVisibility: (fieldKey: string, hasStored?: boolean) => void;
+}
+
+const SecretFieldContext = createContext<SecretFieldContextValue | null>(null);
+
+function SecretInput({
+  fieldKey,
+  label,
+  placeholder,
+  hasStored,
+}: {
+  fieldKey: string;
+  label: string;
+  placeholder: string;
+  hasStored?: boolean;
+}) {
+  const ctx = useContext(SecretFieldContext);
+  if (!ctx) return null;
+
+  const visible = Boolean(ctx.showSecrets[fieldKey]);
+  const isRevealing = Boolean(ctx.revealingSecrets[fieldKey]);
+  const rawVal = String(ctx.draft[fieldKey] ?? "");
+  const isMaskedPlaceholder = rawVal === MASK;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <Label className="text-xs font-semibold">{label}</Label>
+        <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+          {hasStored ? "Encrypted & Stored" : "Not set"}
+        </span>
+      </div>
+      <div className="relative">
+        <Input
+          type={visible ? "text" : "password"}
+          value={isMaskedPlaceholder ? "" : rawVal}
+          onChange={(e) => ctx.updateField(fieldKey, e.target.value)}
+          placeholder={
+            isMaskedPlaceholder
+              ? "Stored securely (click eye to view or type to replace)"
+              : placeholder
+          }
+          autoComplete="new-password"
+          data-testid={`secret-input-${fieldKey}`}
+          className="h-9 text-sm pr-10 font-sans"
+        />
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => ctx.toggleSecretVisibility(fieldKey, hasStored)}
+          disabled={isRevealing}
+          data-testid={`secret-toggle-${fieldKey}`}
+          className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 inline-flex items-center justify-center rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer disabled:opacity-50"
+          aria-label={visible ? `Hide ${label}` : `Show ${label}`}
+          title={visible ? "Hide password" : "Show password"}
+        >
+          {isRevealing ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : visible ? (
+            <EyeOff className="size-4" />
+          ) : (
+            <Eye className="size-4" />
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function getOAuthBackendOrigin() {
   return getCanonicalPublicOrigin();
 }
@@ -468,6 +565,7 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
 
 export function PlatformIntegrationsStudio() {
   const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
 
   const [category, setCategory] = useState<CategoryId>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
@@ -477,6 +575,7 @@ export function PlatformIntegrationsStudio() {
   // Per-modal working form state & UI helpers
   const [draft, setDraft] = useState<Record<string, any>>({});
   const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
+  const [revealingSecrets, setRevealingSecrets] = useState<Record<string, boolean>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [testBanner, setTestBanner] = useState<{ status: "idle" | "success" | "failed"; message: string; latencyMs?: number }>({
@@ -510,8 +609,8 @@ export function PlatformIntegrationsStudio() {
   // Load all canonical PLATFORM settings groups in a single batched request (avoids DB pool contention)
   const { data: groups, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["super-platform-integrations-all"],
-    staleTime: 30_000,
-    refetchOnWindowFocus: false,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     retry: 1,
     queryFn: async () => {
       const groupKeys = ["email", "payments", "storage", "messaging", "oauth", "pusher", "firebase"] as const;
@@ -713,6 +812,7 @@ export function PlatformIntegrationsStudio() {
     const g = groups || { email: {}, payments: {}, storage: {}, messaging: {}, oauth: {}, pusher: {}, firebase: {} };
     setTestBanner({ status: "idle", message: "" });
     setShowSecrets({});
+    setRevealingSecrets({});
     setCopiedCallback(false);
 
     if (id === "smtp") {
@@ -1161,8 +1261,21 @@ export function PlatformIntegrationsStudio() {
       }
 
       const itemName = CATALOG.find((c) => c.id === activeId)?.name || "Integration";
-      toast.success(`${itemName} configuration saved securely.`);
-      await refetch();
+      toast.success(`${itemName} configuration saved and activated in real time.`);
+      await Promise.all([
+        refetch(),
+        queryClient.invalidateQueries({ queryKey: ["super-platform-integrations-all"] }),
+        queryClient.invalidateQueries({ queryKey: ["realtime-platform-settings"] }),
+        queryClient.invalidateQueries({ queryKey: ["app-config"] }),
+        queryClient.invalidateQueries({ queryKey: ["email-status"] }),
+      ]);
+      try {
+        if (typeof BroadcastChannel !== "undefined") {
+          const bc = new BroadcastChannel("masterhrms_settings");
+          bc.postMessage({ type: "settings_updated", integration: activeId });
+          bc.close();
+        }
+      } catch {}
       setActiveId(null);
     } catch (err: any) {
       toast.error(err?.response?.data?.error || err?.message || "Failed to save configuration.");
@@ -1333,46 +1446,56 @@ export function PlatformIntegrationsStudio() {
 
   const activeItem = activeId ? CATALOG.find((c) => c.id === activeId) || null : null;
 
-  const SecretInput = ({
-    fieldKey,
-    label,
-    placeholder,
-    hasStored,
-  }: {
-    fieldKey: string;
-    label: string;
-    placeholder: string;
-    hasStored?: boolean;
-  }) => {
-    const visible = Boolean(showSecrets[fieldKey]);
-    return (
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <Label className="text-xs font-semibold">{label}</Label>
-          <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-            {hasStored ? "Encrypted & Stored" : "Not set"}
-          </span>
-        </div>
-        <div className="relative">
-          <Input
-            type={visible ? "text" : "password"}
-            value={draft[fieldKey] || ""}
-            onChange={(e) => setDraft((p) => ({ ...p, [fieldKey]: e.target.value }))}
-            placeholder={placeholder}
-            className="h-9 text-xs pr-9 font-mono"
-          />
-          <button
-            type="button"
-            onClick={() => setShowSecrets((p) => ({ ...p, [fieldKey]: !visible }))}
-            className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
-            aria-label={visible ? "Hide secret" : "Show secret"}
-          >
-            {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-          </button>
-        </div>
-      </div>
-    );
-  };
+  const updateSecretField = useCallback((fieldKey: string, value: string) => {
+    setDraft((p) => ({ ...p, [fieldKey]: value }));
+  }, []);
+
+  const toggleSecretVisibility = useCallback(
+    async (fieldKey: string, hasStored?: boolean) => {
+      const currentlyVisible = Boolean(showSecrets[fieldKey]);
+      if (currentlyVisible) {
+        setShowSecrets((p) => ({ ...p, [fieldKey]: false }));
+        return;
+      }
+
+      const currentVal = String(draft[fieldKey] ?? "");
+      const needsServerReveal = Boolean(hasStored && (!currentVal || currentVal === MASK));
+      const mapping = activeId ? SECRET_SETTING_KEYS[`${activeId}:${fieldKey}`] : undefined;
+
+      if (needsServerReveal && mapping) {
+        setRevealingSecrets((p) => ({ ...p, [fieldKey]: true }));
+        try {
+          const res: any = await api.post(`/v1/settings/PLATFORM/${mapping.group}/reveal`, {
+            key: mapping.key,
+          });
+          const revealed = String(res?.value ?? "");
+          if (revealed) {
+            setDraft((p) => ({ ...p, [fieldKey]: revealed }));
+          }
+          setShowSecrets((p) => ({ ...p, [fieldKey]: true }));
+        } catch (err: any) {
+          toast.error(err?.response?.data?.error || err?.message || "Could not reveal stored secret.");
+        } finally {
+          setRevealingSecrets((p) => ({ ...p, [fieldKey]: false }));
+        }
+        return;
+      }
+
+      setShowSecrets((p) => ({ ...p, [fieldKey]: true }));
+    },
+    [activeId, draft, showSecrets]
+  );
+
+  const secretContextValue = useMemo(
+    () => ({
+      draft,
+      showSecrets,
+      revealingSecrets,
+      updateField: updateSecretField,
+      toggleSecretVisibility,
+    }),
+    [draft, showSecrets, revealingSecrets, updateSecretField, toggleSecretVisibility]
+  );
 
   return (
     <div className="w-full min-w-0 space-y-5 page-enter">
@@ -1574,6 +1697,7 @@ export function PlatformIntegrationsStudio() {
                 </div>
               </DialogHeader>
 
+              <SecretFieldContext.Provider value={secretContextValue}>
               <div className="space-y-4 py-2">
                 {/* ── SMTP ── */}
                 {activeItem.id === "smtp" && (
@@ -1581,56 +1705,86 @@ export function PlatformIntegrationsStudio() {
                     <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 px-3.5 py-2.5">
                       <div>
                         <p className="text-xs font-semibold text-foreground">Use SMTP as Active Email Driver</p>
-                        <p className="text-[11px] text-muted-foreground">Route platform emails through this SMTP relay.</p>
+                        <p className="text-[11px] text-muted-foreground">Powers Reset Password, Welcome Mail, OTP &amp; all platform templates in real time.</p>
                       </div>
                       <Switch checked={Boolean(draft.setActiveDriver)} onCheckedChange={(v) => setDraft((p) => ({ ...p, setActiveDriver: v }))} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="space-y-1.5 sm:col-span-2">
                         <Label className="text-xs font-semibold">SMTP Host</Label>
-                        <Input value={draft.host || ""} onChange={(e) => setDraft((p) => ({ ...p, host: e.target.value }))} placeholder="smtp.hostinger.com" className="h-9 text-xs font-mono" />
+                        <Input value={draft.host || ""} onChange={(e) => setDraft((p) => ({ ...p, host: e.target.value }))} placeholder="mail.webfamily.in" className="h-9 text-sm font-sans" />
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold">Port</Label>
-                        <Input value={draft.port || "587"} onChange={(e) => setDraft((p) => ({ ...p, port: e.target.value }))} placeholder="587" className="h-9 text-xs font-mono" />
+                        <Input
+                          type="number"
+                          inputMode="numeric"
+                          value={draft.port || "465"}
+                          onChange={(e) => {
+                            const nextPort = e.target.value;
+                            setDraft((p) => ({
+                              ...p,
+                              port: nextPort,
+                              ...(nextPort === "465" ? { encryption: "ssl" } : nextPort === "587" ? { encryption: "tls" } : {}),
+                            }));
+                          }}
+                          placeholder="465"
+                          className="h-9 text-sm font-sans"
+                        />
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold">SMTP Username</Label>
-                        <Input value={draft.user || ""} onChange={(e) => setDraft((p) => ({ ...p, user: e.target.value }))} placeholder="user@domain.com" className="h-9 text-xs" />
+                        <Input value={draft.user || ""} onChange={(e) => setDraft((p) => ({ ...p, user: e.target.value }))} placeholder="support@webfamily.in" className="h-9 text-sm font-sans" />
                       </div>
                       <SecretInput fieldKey="pass" label="SMTP Password" placeholder="Enter SMTP password" hasStored={draft.hasPass} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold">Encryption</Label>
-                        <Select value={draft.encryption || "tls"} onValueChange={(v) => setDraft((p) => ({ ...p, encryption: v }))}>
-                          <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                        <Select
+                          value={draft.encryption || "ssl"}
+                          onValueChange={(v) => {
+                            setDraft((p) => {
+                              const curPort = String(p.port || "");
+                              const isStdPort = !curPort || ["25", "465", "587", "2525"].includes(curPort);
+                              const nextPort = isStdPort
+                                ? v === "ssl"
+                                  ? "465"
+                                  : v === "tls"
+                                    ? "587"
+                                    : "25"
+                                : curPort;
+                              return { ...p, encryption: v, port: nextPort };
+                            });
+                          }}
+                        >
+                          <SelectTrigger className="h-9 text-sm font-sans"><SelectValue /></SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="tls">TLS (STARTTLS)</SelectItem>
-                            <SelectItem value="ssl">SSL (Port 465)</SelectItem>
-                            <SelectItem value="none">None</SelectItem>
+                            <SelectItem value="tls">TLS (STARTTLS · 587)</SelectItem>
+                            <SelectItem value="ssl">SSL (Implicit · 465)</SelectItem>
+                            <SelectItem value="none">None (Port 25)</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold">From Name</Label>
-                        <Input value={draft.fromName || ""} onChange={(e) => setDraft((p) => ({ ...p, fromName: e.target.value }))} className="h-9 text-xs" />
+                        <Input value={draft.fromName || ""} onChange={(e) => setDraft((p) => ({ ...p, fromName: e.target.value }))} placeholder="Master HRMS" className="h-9 text-sm font-sans" />
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold">From Email</Label>
-                        <Input type="email" value={draft.fromEmail || ""} onChange={(e) => setDraft((p) => ({ ...p, fromEmail: e.target.value }))} className="h-9 text-xs" />
+                        <Input type="email" value={draft.fromEmail || ""} onChange={(e) => setDraft((p) => ({ ...p, fromEmail: e.target.value }))} placeholder="support@webfamily.in" className="h-9 text-sm font-sans" />
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold">Reply-To Email</Label>
-                        <Input type="email" value={draft.replyTo || ""} onChange={(e) => setDraft((p) => ({ ...p, replyTo: e.target.value }))} className="h-9 text-xs" />
+                        <Input type="email" value={draft.replyTo || ""} onChange={(e) => setDraft((p) => ({ ...p, replyTo: e.target.value }))} placeholder="support@webfamily.in" className="h-9 text-sm font-sans" />
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold">Test Recipient Email (Optional)</Label>
-                        <Input type="email" value={draft.testEmail || ""} onChange={(e) => setDraft((p) => ({ ...p, testEmail: e.target.value }))} placeholder="you@company.com (blank = handshake only)" className="h-9 text-xs" />
+                        <Input type="email" value={draft.testEmail || ""} onChange={(e) => setDraft((p) => ({ ...p, testEmail: e.target.value }))} placeholder="recipient@gmail.com (blank = handshake only)" className="h-9 text-sm font-sans" />
                       </div>
                     </div>
                     <div className="flex items-center justify-between rounded-lg border border-border/70 px-3.5 py-2">
@@ -2608,6 +2762,7 @@ export function PlatformIntegrationsStudio() {
                   </div>
                 )}
               </div>
+              </SecretFieldContext.Provider>
 
               <DialogFooter className="border-t border-border/60 pt-3 flex-wrap gap-2 sm:justify-between">
                 {activeItem.id === "whatsapp" && whatsappModalMode === "embedded" ? (

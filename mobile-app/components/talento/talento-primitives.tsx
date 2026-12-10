@@ -281,15 +281,15 @@ export function TalentoBalanceHeroCard({
       >
         <Defs>
           <LinearGradient id="talentoHeroGrad" x1="0" y1="0" x2="360" y2="176" gradientUnits="userSpaceOnUse">
-            <Stop offset="0%" stopColor="#7E73FF" />
-            <Stop offset="100%" stopColor="#6C61FE" />
+            <Stop offset="0%" stopColor="#141519" />
+            <Stop offset="100%" stopColor="#262934" />
           </LinearGradient>
         </Defs>
         <Rect x={0} y={0} width={360} height={176} fill="url(#talentoHeroGrad)" />
-        {/* Subtle geometric cube facets matching Talento Screen 26 */}
-        <Polygon points="210,12 275,48 210,84 145,48" fill="#FFFFFF" fillOpacity={0.07} />
-        <Polygon points="275,48 275,124 210,160 210,84" fill="#FFFFFF" fillOpacity={0.05} />
-        <Polygon points="60,82 120,115 60,150 0,115" fill="#FFFFFF" fillOpacity={0.05} />
+        {/* Subtle monochrome geometric facets matching HR Reference UI dark card */}
+        <Polygon points="210,12 275,48 210,84 145,48" fill="#FFFFFF" fillOpacity={0.05} />
+        <Polygon points="275,48 275,124 210,160 210,84" fill="#FFFFFF" fillOpacity={0.035} />
+        <Polygon points="60,82 120,115 60,150 0,115" fill="#FFFFFF" fillOpacity={0.035} />
       </Svg>
 
       <View style={styles.heroTopRow}>

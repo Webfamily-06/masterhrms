@@ -20,27 +20,17 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { getTabsForWorkspaceMode } from '@/components/navigation/workspace-tabs';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { IOS26_MOTION, useScrollMotionStore } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useAppStore } from '@/store/app-store';
 import { useChatStore } from '@/store/chat-store';
 import { canUseChatWorkspace } from '@/types/chat';
 import { impactLight } from '@/utils/haptics';
+import { canAccessEssModule, canAccessHrModule } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
-
-interface PrimaryTabSpec {
-  name: 'home' | 'attendance' | 'requests' | 'profile';
-  label: string;
-  symbol: AppSymbolName;
-}
-
-const PRIMARY_TABS: readonly PrimaryTabSpec[] = [
-  { name: 'home', label: 'Home', symbol: 'house' },
-  { name: 'attendance', label: 'Attendance', symbol: 'clock' },
-  { name: 'requests', label: 'Requests', symbol: 'tray' },
-  { name: 'profile', label: 'Profile', symbol: 'person' },
-] as const;
 
 interface QuickActionTile {
   key: string;
@@ -74,9 +64,17 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
   const { width: windowWidth } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const user = useAppStore((s) => s.user);
+  const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
   const canAccessHr = isHrUser(user);
+  const isHrMode = activeWorkspaceMode === 'hr' && canAccessHr;
+  const primaryTabs = useMemo(
+    () => getTabsForWorkspaceMode(activeWorkspaceMode, canAccessHr),
+    [activeWorkspaceMode, canAccessHr]
+  );
   const canChat = canUseChatWorkspace(user);
   const chatUnread = useChatStore((s) => s.unreadTotal);
+  const dockMinimized = useScrollMotionStore((s) => s.dockMinimized);
+  const setDockMinimized = useScrollMotionStore((s) => s.setDockMinimized);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [pressedTile, setPressedTile] = useState<string | null>(null);
@@ -85,22 +83,22 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
   const isDark = theme.mode === 'dark';
 
   const closedWidth = Math.max(
-    220,
-    Math.min(312, windowWidth - DOCK_MARGIN_X * 2 - FAB_SIZE - DOCK_GAP)
+    240,
+    Math.min(316, windowWidth - DOCK_MARGIN_X * 2 - FAB_SIZE - DOCK_GAP)
   );
   const openWidth = Math.max(
     closedWidth,
     Math.min(324, windowWidth - DOCK_MARGIN_X * 2 - FAB_SIZE - 8)
   );
-  const slotWidth = (closedWidth - PILL_PADDING * 2) / PRIMARY_TABS.length;
+  const slotWidth = (closedWidth - PILL_PADDING * 2) / primaryTabs.length;
 
   const activeRouteName = state.routes[state.index]?.name ?? 'home';
   const activeTabIndex = useMemo(() => {
-    const idx = PRIMARY_TABS.findIndex((t) => t.name === activeRouteName);
+    const idx = primaryTabs.findIndex((t) => t.name === activeRouteName);
     return idx >= 0 ? idx : 0;
-  }, [activeRouteName]);
+  }, [activeRouteName, primaryTabs]);
 
-  const showActiveLens = PRIMARY_TABS.some((t) => t.name === activeRouteName);
+  const showActiveLens = primaryTabs.some((t) => t.name === activeRouteName);
 
   // Reanimated shared values matching .reanimate/footer-tabbar/spec.md
   const morph = useSharedValue(0);
@@ -108,6 +106,21 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
   const lensX = useSharedValue(activeTabIndex * slotWidth);
   const lensStretch = useSharedValue(0);
   const scrubbing = useSharedValue(0);
+  const scrollMinimize = useSharedValue(0);
+
+  // Always restore dock to full scale when switching tabs
+  useEffect(() => {
+    setDockMinimized(false);
+  }, [activeRouteName, setDockMinimized]);
+
+  useEffect(() => {
+    const target = dockMinimized && !menuOpen ? 1 : 0;
+    if (reducedMotion) {
+      scrollMinimize.set(target);
+      return;
+    }
+    scrollMinimize.set(withSpring(target, IOS26_MOTION.pillSpring));
+  }, [dockMinimized, menuOpen, reducedMotion, scrollMinimize]);
 
   // Sync active sliding pill position & liquid stretch pulse when active tab changes
   useEffect(() => {
@@ -158,17 +171,17 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
 
   const navigateToIndex = useCallback(
     (index: number) => {
-      const target = PRIMARY_TABS[index];
+      const target = primaryTabs[index];
       if (!target) return;
       const route = state.routes.find((r) => r.name === target.name);
       void impactLight();
       if (route && navigateToTab) {
         navigateToTab(route.key);
       } else {
-        router.navigate(`/(tabs)/${target.name}` as never);
+        router.navigate(target.href as never);
       }
     },
-    [navigateToTab, router, state.routes]
+    [navigateToTab, primaryTabs, router, state.routes]
   );
 
   const handleToggleMenu = useCallback(() => {
@@ -207,12 +220,12 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
       .onUpdate((e) => {
         const clampedX = Math.max(
           0,
-          Math.min((PRIMARY_TABS.length - 1) * slotWidth, e.x - PILL_PADDING - slotWidth / 2)
+          Math.min((primaryTabs.length - 1) * slotWidth, e.x - PILL_PADDING - slotWidth / 2)
         );
         lensX.set(clampedX);
         const hoveredIdx = Math.max(
           0,
-          Math.min(PRIMARY_TABS.length - 1, Math.round(clampedX / slotWidth))
+          Math.min(primaryTabs.length - 1, Math.round(clampedX / slotWidth))
         );
         if (hoveredIdx !== lastScrubIndexRef.current) {
           lastScrubIndexRef.current = hoveredIdx;
@@ -223,11 +236,11 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
         scrubbing.set(withTiming(0, { duration: 150 }));
         const clampedX = Math.max(
           0,
-          Math.min((PRIMARY_TABS.length - 1) * slotWidth, e.x - PILL_PADDING - slotWidth / 2)
+          Math.min((primaryTabs.length - 1) * slotWidth, e.x - PILL_PADDING - slotWidth / 2)
         );
         const snapIdx = Math.max(
           0,
-          Math.min(PRIMARY_TABS.length - 1, Math.round(clampedX / slotWidth))
+          Math.min(primaryTabs.length - 1, Math.round(clampedX / slotWidth))
         );
         lensX.set(withSpring(snapIdx * slotWidth, { damping: 20, stiffness: 290, mass: 0.85 }));
         if (snapIdx !== activeTabIndex) {
@@ -237,15 +250,52 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
       .onFinalize(() => {
         scrubbing.set(withTiming(0, { duration: 150 }));
       });
-  }, [activeTabIndex, lensX, menuOpen, navigateToIndex, scrubbing, slotWidth]);
+  }, [activeTabIndex, lensX, menuOpen, navigateToIndex, primaryTabs.length, scrubbing, slotWidth]);
 
   const quickActions = useMemo((): QuickActionTile[] => {
+    if (isHrMode) {
+      const hrTiles: QuickActionTile[] = [
+        { key: 'hr-announce', label: 'Broadcast', symbol: 'megaphone', route: '/sheets/hr-announcement', accent: true },
+        ...(canAccessHrModule(user, 'attendance')
+          ? [{ key: 'hr-att', label: 'Roll Call', symbol: 'clock' as AppSymbolName, route: '/hr/attendance' }]
+          : []),
+        ...(canAccessHrModule(user, 'leave')
+          ? [{ key: 'hr-leave', label: 'HR Leave', symbol: 'calendar' as AppSymbolName, route: '/hr/leave' }]
+          : []),
+        ...(canAccessHrModule(user, 'payroll')
+          ? [{ key: 'hr-pay', label: 'Payroll', symbol: 'creditcard' as AppSymbolName, route: '/hr/payroll' }]
+          : []),
+        ...(canAccessHrModule(user, 'recruitment')
+          ? [{ key: 'hr-ats', label: 'Hiring', symbol: 'briefcase' as AppSymbolName, route: '/hr/recruitment' }]
+          : []),
+        ...(canAccessHrModule(user, 'lifecycle')
+          ? [{ key: 'hr-life', label: 'Lifecycle', symbol: 'award' as AppSymbolName, route: '/hr/lifecycle' }]
+          : []),
+        ...(canChat
+          ? [{ key: 'chat', label: 'Chat', symbol: 'bubble.and.bubble' as AppSymbolName, route: '/chat', badge: chatUnread }]
+          : []),
+        { key: 'calendar', label: 'Events', symbol: 'bell.badge', route: '/apps/calendar' },
+        ...(canAccessHrModule(user, 'documents')
+          ? [{ key: 'hr-docs', label: 'HR Docs', symbol: 'folder.lock' as AppSymbolName, route: '/hr/documents' }]
+          : []),
+        ...(canAccessHrModule(user, 'assets')
+          ? [{ key: 'hr-assets', label: 'Assets', symbol: 'laptop' as AppSymbolName, route: '/hr/assets' }]
+          : []),
+        ...(canAccessHrModule(user, 'reports')
+          ? [{ key: 'hr-reports', label: 'Reports', symbol: 'chart.line.uptrend' as AppSymbolName, route: '/hr/reports' }]
+          : []),
+        { key: 'hr-hub', label: 'All HR', symbol: 'building', route: '/hr', accent: true },
+      ];
+      return hrTiles.slice(0, 12);
+    }
+
     const items: QuickActionTile[] = [
-      { key: 'apps', label: 'Apps', symbol: 'magnifyingglass', route: '/(tabs)/apps', accent: true },
-      { key: 'punch', label: 'Punch', symbol: 'camera', route: '/ess/smart-punch' },
+      { key: 'punch', label: 'Punch', symbol: 'camera', route: '/ess/smart-punch', accent: true },
       { key: 'leave', label: 'Leave', symbol: 'calendar', route: '/ess/leave' },
-      { key: 'payroll', label: 'Payroll', symbol: 'creditcard', route: '/ess/payroll' },
-      { key: 'ewa', label: 'EWA', symbol: 'wallet', route: '/ess/ewa' },
+      { key: 'payroll', label: 'Payslips', symbol: 'creditcard', route: '/ess/payroll' },
+      ...(canAccessEssModule(user, 'ewa')
+        ? [{ key: 'ewa', label: 'EWA', symbol: 'wallet' as AppSymbolName, route: '/ess/ewa' }]
+        : [{ key: 'timesheet', label: 'Timesheet', symbol: 'clock' as AppSymbolName, route: '/ess/timesheet' }]),
       { key: 'claims', label: 'Claims', symbol: 'receipt', route: '/ess/expenses' },
       ...(canChat
         ? [{ key: 'chat', label: 'Chat', symbol: 'bubble.and.bubble' as AppSymbolName, route: '/chat', badge: chatUnread }]
@@ -253,13 +303,14 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
       { key: 'calendar', label: 'Events', symbol: 'bell.badge', route: '/apps/calendar' },
       { key: 'tasks', label: 'Tasks', symbol: 'checkmark.square', route: '/apps/tasks' },
       { key: 'people', label: 'People', symbol: 'person.2', route: '/ess/people' },
+      { key: 'docs', label: 'Docs', symbol: 'folder.lock', route: '/ess/documents' },
       { key: 'support', label: 'Help', symbol: 'lifepreserver', route: '/ess/support' },
       canAccessHr
         ? { key: 'hr', label: 'HR Hub', symbol: 'building', route: '/hr', accent: true }
-        : { key: 'docs', label: 'Docs', symbol: 'folder.lock', route: '/ess/documents' },
+        : { key: 'apps', label: 'Explore', symbol: 'square.grid.2x2', route: '/(tabs)/apps', accent: true },
     ];
-    return items;
-  }, [canAccessHr, canChat, chatUnread]);
+    return items.slice(0, 12);
+  }, [canAccessHr, canChat, chatUnread, isHrMode, user]);
 
   // Animated styles driven by `morph` (0 = 4-tab pill, 1 = 4×3 quick-action grid)
   const morphContainerStyle = useAnimatedStyle(() => {
@@ -324,23 +375,34 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
     opacity: interpolate(morph.get(), [0, 1], [0, 1], Extrapolation.CLAMP),
   }));
 
-  // Liquid Glass surface tokens tuned for Light & Dark Mode matching reference video
-  const glassBg = isDark ? 'rgba(28, 28, 32, 0.88)' : 'rgba(255, 255, 255, 0.88)';
-  const glassBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.08)';
-  const lensBg = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.075)';
-  const tileBg = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.06)';
-  const tilePressedBg = isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(15, 23, 42, 0.14)';
-  const iconActiveColor = theme.brandPrimary;
-  const iconIdleColor = isDark ? 'rgba(241, 245, 249, 0.78)' : 'rgba(15, 23, 42, 0.72)';
+  const dockScrollStyle = useAnimatedStyle(() => {
+    const m = scrollMinimize.get();
+    return {
+      opacity: interpolate(m, [0, 1], [1, 0.90]),
+      transform: [
+        { translateY: interpolate(m, [0, 1], [0, 11]) },
+        { scale: interpolate(m, [0, 1], [1, 0.94]) },
+      ],
+    };
+  });
+
+  // Liquid Glass + Monochrome-Noir Reference UI active pill tokens (Light & Dark Mode)
+  const glassBg = isDark ? 'rgba(24, 27, 36, 0.78)' : 'rgba(255, 255, 255, 0.78)';
+  const glassBorder = isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.92)';
+  const lensBg = theme.brandPrimary;
+  const tileBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(20, 21, 25, 0.055)';
+  const tilePressedBg = isDark ? 'rgba(255, 255, 255, 0.20)' : 'rgba(20, 21, 25, 0.13)';
+  const iconActiveColor = theme.textOnBrand;
+  const iconIdleColor = isDark ? 'rgba(241, 245, 249, 0.78)' : 'rgba(20, 21, 25, 0.72)';
 
   const webGlassStyle =
     Platform.OS === 'web'
       ? ({
-          backdropFilter: 'blur(24px) saturate(180%)',
-          WebkitBackdropFilter: 'blur(24px) saturate(180%)',
+          backdropFilter: 'blur(28px) saturate(200%)',
+          WebkitBackdropFilter: 'blur(28px) saturate(200%)',
           boxShadow: isDark
-            ? '0 12px 32px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
-            : '0 10px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95)',
+            ? '0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1.5px 0 rgba(255, 255, 255, 0.16)'
+            : '0 12px 32px rgba(15, 23, 42, 0.12), inset 0 1.5px 0 rgba(255, 255, 255, 0.98)',
         } as object)
       : undefined;
 
@@ -364,10 +426,10 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
         />
       </Animated.View>
 
-      <View
+      <Animated.View
         testID="liquid-footer-dock"
         pointerEvents="box-none"
-        style={[styles.dockWrap, { bottom: bottomOffset }]}
+        style={[styles.dockWrap, { bottom: bottomOffset }, dockScrollStyle]}
       >
         {/* Left Morphing Liquid Glass Pill ↔ 4×3 Quick Action Grid */}
         <Animated.View
@@ -403,7 +465,7 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
                 />
               ) : null}
 
-              {PRIMARY_TABS.map((tab, index) => {
+              {primaryTabs.map((tab, index) => {
                 const isFocused = activeRouteName === tab.name;
                 return (
                   <Pressable
@@ -417,7 +479,7 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
                   >
                     <AppSymbol
                       name={tab.symbol}
-                      size={22}
+                      size={20}
                       color={isFocused ? iconActiveColor : iconIdleColor}
                       weight={isFocused ? 'semibold' : 'medium'}
                       filled={isFocused}
@@ -503,8 +565,8 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
             style={[
               styles.fabButton,
               {
-                backgroundColor: glassBg,
-                borderColor: glassBorder,
+                backgroundColor: menuOpen ? theme.brandPrimary : glassBg,
+                borderColor: menuOpen ? theme.brandPrimary : glassBorder,
               },
               webGlassStyle,
             ]}
@@ -513,13 +575,13 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
               <AppSymbol
                 name="plus"
                 size={23}
-                color={menuOpen ? theme.brandPrimary : iconIdleColor}
+                color={menuOpen ? theme.textOnBrand : iconIdleColor}
                 weight="semibold"
               />
             </Animated.View>
           </Pressable>
         </Animated.View>
-      </View>
+      </Animated.View>
     </>
   );
 }

@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import * as Location from 'expo-location';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   EssBenefitsPanel,
@@ -15,6 +14,7 @@ import {
   EssTrainingPanel,
 } from '@/components/ess/growth-panels';
 import { asNum, asStr, formatCurrency, statusTone } from '@/components/ess/helpers';
+import { SmartPunchPanel } from '@/components/ess/smart-punch-panel';
 import { EssLeavePanel, EssTimesheetPanel } from '@/components/ess/workforce-panels';
 import {
   EssAssetsPanel,
@@ -30,6 +30,7 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
+import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -37,6 +38,7 @@ import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
+import { canAccessEssModule, type EssMobileModuleKey } from '@/utils/permissions';
 
 const MODULE_META: Record<string, { title: string; subtitle: string }> = {
   'smart-punch': { title: 'Smart Selfie & Field Punch', subtitle: 'GPS Verification · Field Visit' },
@@ -65,22 +67,19 @@ export default function EssModuleScreen() {
   const key = String(module || 'leave');
   const meta = MODULE_META[key] || { title: 'Employee Service', subtitle: 'Master HRMS ESS' };
 
-  const setShiftState = useAppStore((s) => s.setShiftState);
+  const user = useAppStore((s) => s.user);
+  const moduleEntitled = canAccessEssModule(user, key as EssMobileModuleKey);
 
   // EWA state
   const [ewaInput, setEwaInput] = useState('');
   const [ewaError, setEwaError] = useState<string | null>(null);
-
-  // Smart punch state
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [gpsStatus, setGpsStatus] = useState('Acquire GPS coordinates before punching');
-  const [punchError, setPunchError] = useState<string | null>(null);
   const [notifTab, setNotifTab] = useState<'general' | 'leave' | 'overtime'>('general');
 
   const ewaQuery = useQuery({
     queryKey: ['ess-ewa'],
     queryFn: () => hrmsApi.getMyEwa(),
-    enabled: key === 'ewa',
+    enabled: key === 'ewa' && moduleEntitled,
+    staleTime: 0,
   });
 
   const notificationsQuery = useQuery({
@@ -120,51 +119,24 @@ export default function EssModuleScreen() {
     },
   });
 
-  const handleAcquireGps = async () => {
-    setPunchError(null);
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        setGpsStatus('Location permission denied');
-        return;
-      }
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const lat = Number(loc.coords.latitude.toFixed(4));
-      const lng = Number(loc.coords.longitude.toFixed(4));
-      setCoords({ lat, lng });
-      setGpsStatus(`GPS Locked: ${lat}, ${lng}`);
-    } catch {
-      setGpsStatus('Unable to read GPS coordinates');
-    }
-  };
-
-  const smartPunchMutation = useMutation({
-    mutationFn: (captureMode: 'selfie_mobile' | 'field_gps') =>
-      hrmsApi.punchAttendance({
-        punchType: 'check_in',
-        captureMode,
-        latitude: coords?.lat ?? null,
-        longitude: coords?.lng ?? null,
-      }),
-    onSuccess: async (_res, captureMode) => {
-      setShiftState({
-        checkedIn: true,
-        checkInTime: new Date().toISOString(),
-        checkOutTime: null,
-        mode: captureMode === 'selfie_mobile' ? 'selfie_smart' : 'field_visit',
-      });
-      setPunchError(null);
-      void notifySuccess();
-      await queryClient.invalidateQueries({ queryKey: ['me-attendance-records'] });
-    },
-    onError: (err: unknown) => {
-      void notifyError();
-      setPunchError(err instanceof Error ? err.message : 'Unable to record attendance punch.');
-    },
-  });
+  if (!moduleEntitled) {
+    return (
+      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: meta.title }} />
+        <View style={styles.scroll}>
+          <EmptyState
+            illustration="permissions"
+            title="Add-On Not Enabled"
+            message="This optional Master HRMS add-on is not currently enabled for your organization."
+          />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+      <LiquidGlassBackdrop />
       <Stack.Screen options={{ title: meta.title }} />
       <KeyboardAwareScrollView
         contentInsetAdjustmentBehavior="automatic"
@@ -207,7 +179,22 @@ export default function EssModuleScreen() {
                     {[0.25, 0.5, 0.75].map((pct) => {
                       const amt = Math.max(100, Math.floor((ewaInfo.eligibleAmount * pct) / 100) * 100);
                       const active = ewaInput === String(amt);
-                      return (
+                      if (!moduleEntitled) {
+    return (
+      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: meta.title }} />
+        <View style={styles.scroll}>
+          <EmptyState
+            illustration="permissions"
+            title="Add-On Not Enabled"
+            message="This optional Master HRMS add-on is not currently enabled for your organization."
+          />
+        </View>
+      </View>
+    );
+  }
+
+  return (
                         <Pressable
                           key={pct}
                           onPress={() => setEwaInput(String(amt))}
@@ -273,44 +260,7 @@ export default function EssModuleScreen() {
           )
         ) : null}
 
-        {key === 'smart-punch' ? (
-          <AppCard padding={18} style={styles.card}>
-            <View style={styles.rowGap}>
-              <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
-                <AppSymbol name="camera" size={20} color={theme.brandPrimary} weight="medium" />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="cardTitle">Smart GPS & Field Verification</AppText>
-                <AppText variant="caption" color={theme.textSecondary}>
-                  {gpsStatus}
-                </AppText>
-              </View>
-            </View>
-            <AppButton
-              label="Acquire Live GPS"
-              variant="outline"
-              onPress={() => void handleAcquireGps()}
-              icon={<AppSymbol name="mappin.and.ellipse" size={16} color={theme.textPrimary} weight="medium" />}
-            />
-            {punchError ? <AppText variant="caption" color={theme.danger}>{punchError}</AppText> : null}
-            <View style={styles.rowGap}>
-              <AppButton
-                label="Smart Selfie Punch"
-                variant="primary"
-                loading={smartPunchMutation.isPending}
-                onPress={() => smartPunchMutation.mutate('selfie_mobile')}
-                style={styles.flex}
-              />
-              <AppButton
-                label="Field Visit"
-                variant="info"
-                loading={smartPunchMutation.isPending}
-                onPress={() => smartPunchMutation.mutate('field_gps')}
-                style={styles.flex}
-              />
-            </View>
-          </AppCard>
-        ) : null}
+        {key === 'smart-punch' ? <SmartPunchPanel /> : null}
 
         {key === 'notifications' ? (
           <View style={styles.card}>
@@ -336,14 +286,44 @@ export default function EssModuleScreen() {
                 return true;
               });
               if (filtered.length === 0) {
-                return (
+                if (!moduleEntitled) {
+    return (
+      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: meta.title }} />
+        <View style={styles.scroll}>
+          <EmptyState
+            illustration="permissions"
+            title="Add-On Not Enabled"
+            message="This optional Master HRMS add-on is not currently enabled for your organization."
+          />
+        </View>
+      </View>
+    );
+  }
+
+  return (
                   <EmptyState
                     title={`No ${notifTab === 'general' ? '' : notifTab.toUpperCase() + ' '}Notifications`}
                     message="Workspace alerts and approvals will appear here."
                   />
                 );
               }
-              return (
+              if (!moduleEntitled) {
+    return (
+      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: meta.title }} />
+        <View style={styles.scroll}>
+          <EmptyState
+            illustration="permissions"
+            title="Add-On Not Enabled"
+            message="This optional Master HRMS add-on is not currently enabled for your organization."
+          />
+        </View>
+      </View>
+    );
+  }
+
+  return (
                 <GroupedSection header={`${notifTab.toUpperCase()} NOTIFICATIONS (${filtered.length})`}>
                   {filtered.map((n, idx) => (
                     <GroupedRow
