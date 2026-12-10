@@ -1,7 +1,7 @@
 import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 import { chatApi } from '@/services/chat-api';
 import { chatRealtime } from '@/services/chat-realtime';
-import { requestPermission } from '@/services/permissions';
+import { isExpoGo, requestPermission } from '@/services/permissions';
 import {
   dismissIncomingCallLocalNotification,
   dismissOngoingCallNotification,
@@ -86,7 +86,7 @@ let cachedWebRtc: NativeWebRtcBindings | null | undefined;
 let cachedInCall: InCallManagerLike | null | undefined;
 
 export function getWebRtcBindings(): NativeWebRtcBindings | null {
-  if (cachedWebRtc !== undefined) return cachedWebRtc;
+  if (cachedWebRtc) return cachedWebRtc;
   if (Platform.OS === 'web') {
     const g = globalThis as unknown as {
       RTCPeerConnection?: NativeWebRtcBindings['RTCPeerConnection'];
@@ -105,16 +105,20 @@ export function getWebRtcBindings(): NativeWebRtcBindings | null {
       };
       return cachedWebRtc;
     }
+    return null;
+  }
+
+  // Expo Go does not include the native react-native-webrtc C++ binary
+  if (isExpoGo()) {
     cachedWebRtc = null;
     return null;
   }
 
-  // Probe native bridge BEFORE requiring react-native-webrtc so Expo Go never throws
+  // Probe native bridge BEFORE requiring react-native-webrtc so restricted runtimes never throw
   const hasNativeWebRtc = Boolean(
     NativeModules?.WebRTCModule || TurboModuleRegistry?.get?.('WebRTCModule')
   );
   if (!hasNativeWebRtc) {
-    cachedWebRtc = null;
     return null;
   }
 
@@ -127,9 +131,8 @@ export function getWebRtcBindings(): NativeWebRtcBindings | null {
       return cachedWebRtc;
     }
   } catch {
-    // Running inside Expo Go without dev-client native binary
+    // Running without native react-native-webrtc binary
   }
-  cachedWebRtc = null;
   return null;
 }
 
@@ -1125,21 +1128,28 @@ class WebRtcCallingEngine {
 
     const bindings = getWebRtcBindings();
     const getDisplayMedia =
-      bindings?.mediaDevices?.getDisplayMedia ||
-      (Platform.OS === 'web'
-        ? (navigator?.mediaDevices as unknown as {
-            getDisplayMedia?: (c?: Record<string, unknown>) => Promise<WebRtcMediaStreamLike>;
-          })?.getDisplayMedia?.bind(navigator.mediaDevices)
-        : undefined);
+      bindings?.mediaDevices?.getDisplayMedia
+        ? bindings.mediaDevices.getDisplayMedia.bind(bindings.mediaDevices)
+        : Platform.OS === 'web'
+          ? (navigator?.mediaDevices as unknown as {
+              getDisplayMedia?: (c?: Record<string, unknown>) => Promise<WebRtcMediaStreamLike>;
+            })?.getDisplayMedia?.bind(navigator.mediaDevices)
+          : undefined;
 
     if (!getDisplayMedia) {
       return {
         active: false,
-        error: 'Screen sharing requires Web browser support or a native ReplayKit/MediaProjection build.',
+        error: isExpoGo()
+          ? 'Screen sharing is unavailable in Expo Go. Install the Master HRMS native Android/iOS APK to share your screen.'
+          : 'Screen sharing is not supported on this device runtime.',
       };
     }
 
     try {
+      // Android 13+ requires POST_NOTIFICATIONS before starting MediaProjection foreground service
+      if (Platform.OS === 'android') {
+        await requestPermission('notifications').catch(() => {});
+      }
       const displayStream = await getDisplayMedia({ video: true, audio: false });
       this.screenStream = displayStream;
       const screenTrack = displayStream.getVideoTracks()[0] as

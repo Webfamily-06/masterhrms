@@ -329,6 +329,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
   const [, setTick] = useState(0);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [fallbackDismissed, setFallbackDismissed] = useState(false);
   const [swappedStage, setSwappedStage] = useState(false);
   const stageVideoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -640,17 +641,26 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
         </View>
       ) : null}
 
-      {!isWebRtcAvailable() ? (
+      {!isWebRtcAvailable() && !fallbackDismissed ? (
         <View style={styles.fallbackBanner}>
-          <AppText variant="micro" color="#FEF3C7">
-            Signaling active — native media streams require an EAS Development Build.
+          <AppSymbol name="info.circle" size={16} color="#FDE68A" filled />
+          <AppText variant="micro" color="#FEF3C7" style={styles.fallbackBannerText}>
+            Expo Go preview: install the Master HRMS native APK for live camera, mic &amp; screen share.
           </AppText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss notice"
+            onPress={() => setFallbackDismissed(true)}
+            hitSlop={8}
+          >
+            <AppSymbol name="xmark" size={14} color="#FDE68A" />
+          </Pressable>
         </View>
       ) : null}
 
       {notice ? (
         <View style={styles.noticePill}>
-          <AppText variant="micro" color="#FFFFFF">
+          <AppText variant="micro" color="#FFFFFF" style={styles.noticePillText}>
             {notice}
           </AppText>
         </View>
@@ -1045,23 +1055,45 @@ const styles = StyleSheet.create({
   topCenter: { alignItems: 'center', flex: 1, paddingHorizontal: 10 },
   qualityDot: { width: 10, height: 10, borderRadius: 5 },
   fallbackBanner: {
-    alignSelf: 'center',
-    backgroundColor: 'rgba(245,158,11,0.22)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: Radius.full,
-    marginTop: 8,
-    zIndex: 5,
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 122,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(120, 53, 15, 0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.35)',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    zIndex: 14,
+  },
+  fallbackBannerText: {
+    flex: 1,
+    lineHeight: 16,
   },
   noticePill: {
     position: 'absolute',
-    top: 104,
-    alignSelf: 'center',
-    backgroundColor: 'rgba(15,23,42,0.85)',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: Radius.full,
-    zIndex: 15,
+    top: 106,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    zIndex: 16,
+  },
+  noticePillText: {
+    textAlign: 'center',
+    lineHeight: 16,
   },
   extraPeersScroll: {
     position: 'absolute',
