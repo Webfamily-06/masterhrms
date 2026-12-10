@@ -994,9 +994,38 @@ class WebRtcCallingEngine {
       this.signalPollInFlight = true;
       try {
         const res = await chatApi.getCallSignals(callId, this.lastSignalCursor);
+
+        // Authoritative serverless call-termination detection (if Pusher drops `call:ended`)
+        const remoteStatus = String(res.callStatus || '').toUpperCase();
+        if (['ENDED', 'CANCELLED', 'REJECTED', 'MISSED'].includes(remoteStatus)) {
+          const active = useChatStore.getState().activeCall;
+          if (active && active.callId === callId) {
+            const durationSeconds = active.startedAt
+              ? Math.max(0, Math.round((Date.now() - active.startedAt) / 1000))
+              : 0;
+            this.cleanup();
+            useChatStore.getState().setActiveCall(null);
+            useChatStore.getState().setPostCallSummary({
+              name: active.targetName,
+              avatarUrl: active.targetAvatar,
+              callType: active.callType,
+              durationSeconds,
+              status: remoteStatus.toLowerCase(),
+              targetUserId: active.targetUserId,
+              threadId: active.threadId,
+            });
+          } else if (useChatStore.getState().activeGroupMeeting?.callId === callId) {
+            this.cleanup();
+            useChatStore.getState().setActiveGroupMeeting(null);
+          }
+          return;
+        }
+
         const signals = Array.isArray(res.signals) ? (res.signals as Array<Record<string, unknown>>) : [];
         const mediaStates = Array.isArray(res.mediaStates) ? (res.mediaStates as Array<Record<string, unknown>>) : [];
+        const chatMessages = Array.isArray(res.chatMessages) ? (res.chatMessages as Array<Record<string, unknown>>) : [];
         const isGroup = Boolean(curMeeting && !curCall);
+        const myId = useAppStore.getState().user?.id || '';
 
         for (const ev of signals) {
           const id = String(ev.id || '');
@@ -1023,7 +1052,7 @@ class WebRtcCallingEngine {
           if (!active || active.callId !== callId) continue;
           const mType = String(ms.type || '');
           const isActive = Boolean(ms.active);
-          if (mType === 'hold') {
+          if (mType === 'hold' || mType === 'call-hold') {
             useChatStore.getState().patchActiveCall({ remoteOnHold: isActive });
           } else if (mType === 'screen-share') {
             useChatStore.getState().patchActiveCall({
@@ -1033,6 +1062,28 @@ class WebRtcCallingEngine {
                 : null,
             });
           }
+        }
+
+        for (const cm of chatMessages) {
+          const id = String(cm.id || '');
+          if (id && this.seenSignalIds.has(`chat:${id}`)) continue;
+          if (id) this.seenSignalIds.add(`chat:${id}`);
+          if (typeof cm.createdAt === 'string') {
+            this.lastSignalCursor = cm.createdAt;
+          }
+          const content = typeof cm.content === 'string' ? cm.content.trim() : '';
+          if (!content) continue;
+          const senderId = String(cm.senderId || '');
+          useChatStore.getState().appendInCallMessage({
+            id: id || `callmsg_${Date.now()}`,
+            callId,
+            senderId,
+            senderName: String(cm.senderName || 'Colleague'),
+            senderAvatar: extractAvatarUrl(cm),
+            content,
+            createdAt: typeof cm.createdAt === 'string' ? cm.createdAt : new Date().toISOString(),
+            mine: Boolean(myId && senderId === myId),
+          });
         }
       } catch {
         // ignore transient polling error
@@ -1598,7 +1649,7 @@ class WebRtcCallingEngine {
 
       this.notifyStreams();
       if (call) {
-        store.patchActiveCall({ isScreenSharing: true });
+        store.patchActiveCall({ isScreenSharing: true, remoteScreenSharing: false, remoteScreenShareName: null });
         chatRealtime.emitCallEvent('call:media-state', {
           callId: call.callId,
           targetUserId: call.targetUserId,
@@ -1607,6 +1658,9 @@ class WebRtcCallingEngine {
         });
         await chatApi
           .sendCallMediaState(call.callId, { type: 'screen-share', active: true })
+          .catch(() => {});
+        void chatApi
+          .sendCallMediaState(call.callId, { type: 'video-mute', active: false })
           .catch(() => {});
       } else if (meeting) {
         store.patchActiveGroupMeeting({ isScreenSharing: true });

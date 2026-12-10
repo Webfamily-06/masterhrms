@@ -4665,9 +4665,22 @@ export function UnifiedChatApp({
       }
 
       if (data?.type === "screen-share") {
-        setRemoteIsScreenSharing(Boolean(data.active));
+        const sharing = Boolean(data.active);
+        setRemoteIsScreenSharing(sharing);
+        if (sharing) {
+          setRemoteIsVideoOff(false);
+          // If local side was sharing earlier, yield the stage to the newly presenting remote peer
+          if (screenStreamRef.current) {
+            try {
+              screenStreamRef.current.getTracks().forEach((t) => t.stop());
+            } catch {}
+            screenStreamRef.current = null;
+            setScreenStreamState(null);
+            setIsScreenSharing(false);
+          }
+        }
         toast.info(
-          data.active
+          sharing
             ? `${peerLabel} started sharing screen`
             : `${peerLabel} stopped sharing screen`
         );
@@ -4782,8 +4795,21 @@ export function UnifiedChatApp({
       try {
         const qs = lastSignalCursor ? `?after=${encodeURIComponent(lastSignalCursor)}` : "";
         const res: any = await api.get(`/api/calls/${encodeURIComponent(cId)}/signals${qs}`);
+
+        // Authoritative serverless call-termination detection (if Pusher drops `call:ended`)
+        const remoteStatus = String(res?.callStatus || "").toUpperCase();
+        if (["ENDED", "CANCELLED", "REJECTED", "MISSED"].includes(remoteStatus)) {
+          handleCallEnded({
+            callId: cId,
+            reason: res?.endReason || remoteStatus.toLowerCase(),
+            endedByName: activeCallTargetNameRef.current || activeCallTargetName || "Colleague",
+          });
+          return;
+        }
+
         const sigs: any[] = Array.isArray(res?.signals) ? res.signals : [];
         const states: any[] = Array.isArray(res?.mediaStates) ? res.mediaStates : [];
+        const chats: any[] = Array.isArray(res?.chatMessages) ? res.chatMessages : [];
         for (const ev of sigs) {
           if (ev.id && seenSignalIds.has(ev.id)) continue;
           if (ev.id) seenSignalIds.add(ev.id);
@@ -4795,6 +4821,12 @@ export function UnifiedChatApp({
           if (ms.id) seenSignalIds.add(ms.id);
           if (ms.createdAt) lastSignalCursor = ms.createdAt;
           handleMediaState(ms);
+        }
+        for (const cm of chats) {
+          if (cm.id && seenSignalIds.has(`chat:${cm.id}`)) continue;
+          if (cm.id) seenSignalIds.add(`chat:${cm.id}`);
+          if (cm.createdAt) lastSignalCursor = cm.createdAt;
+          handleInCallChatMessage(cm);
         }
       } catch {
         // ignore transient signal poll error

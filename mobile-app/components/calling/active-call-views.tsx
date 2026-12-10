@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -9,6 +9,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -311,9 +312,30 @@ function ControlBtn({
  */
 function InCallTeamChatDrawer({ onClose }: { onClose: () => void }) {
   const messages = useChatStore((s) => s.inCallMessages);
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const s1 = Keyboard.addListener(showEvt, (e) => {
+      const h = e.endCoordinates?.height || 0;
+      setKeyboardHeight(h);
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
+    });
+    const s2 = Keyboard.addListener(hideEvt, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      s1.remove();
+      s2.remove();
+    };
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
@@ -332,12 +354,19 @@ function InCallTeamChatDrawer({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const bottomOffset =
+    keyboardHeight > 0
+      ? keyboardHeight + 10
+      : Math.max(insets.bottom + 94, 108);
+  const sheetMaxHeight = Math.max(
+    185,
+    Math.min(380, windowHeight - bottomOffset - insets.top - 64)
+  );
+  const listMaxHeight = Math.max(76, sheetMaxHeight - 134);
+
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      style={styles.roomChatOverlay}
-    >
-      <View style={styles.roomChatSheet}>
+    <View style={[styles.roomChatOverlay, { bottom: bottomOffset }]}>
+      <View style={[styles.roomChatSheet, { maxHeight: sheetMaxHeight }]}>
         <View style={styles.inviteHeader}>
           <View>
             <AppText variant="cardTitle" color="#FFFFFF">
@@ -347,16 +376,24 @@ function InCallTeamChatDrawer({ onClose }: { onClose: () => void }) {
               Temporary chat · Clears automatically when call ends
             </AppText>
           </View>
-          <Pressable accessibilityLabel="Close in-call chat" onPress={onClose} hitSlop={10}>
+          <Pressable
+            accessibilityLabel="Close in-call chat"
+            onPress={() => {
+              Keyboard.dismiss();
+              onClose();
+            }}
+            hitSlop={10}
+          >
             <AppSymbol name="xmark.circle.fill" size={24} color="rgba(255,255,255,0.75)" />
           </Pressable>
         </View>
 
         <ScrollView
           ref={scrollRef}
-          style={styles.roomChatList}
+          style={[styles.roomChatList, { maxHeight: listMaxHeight }]}
           contentContainerStyle={styles.roomChatListContent}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
           {messages.length === 0 ? (
             <View style={styles.roomChatEmpty}>
@@ -427,7 +464,7 @@ function InCallTeamChatDrawer({ onClose }: { onClose: () => void }) {
           </Pressable>
         </View>
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

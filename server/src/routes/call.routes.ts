@@ -623,11 +623,11 @@ callRouter.get("/:callId/signals", requireAuth, async (req: AuthRequest, res: Re
     const events = await db.callEvent.findMany({
       where: {
         callId: dbCall.id,
-        eventType: { in: ["WEBRTC_SIGNAL", "CALL_MEDIA_STATE"] },
+        eventType: { in: ["WEBRTC_SIGNAL", "CALL_MEDIA_STATE", "CALL_CHAT"] },
         ...(validAfter ? { createdAt: { gt: validAfter } } : {}),
       },
       orderBy: { createdAt: "asc" },
-      take: 100,
+      take: 120,
     });
 
     const signals: Array<{
@@ -646,6 +646,15 @@ callRouter.get("/:callId/signals", requireAuth, async (req: AuthRequest, res: Re
       fromUserId: string;
       fromUserName?: string;
       fromUserAvatar?: string | null;
+      createdAt: string;
+    }> = [];
+    const chatMessages: Array<{
+      id: string;
+      callId: string;
+      senderId: string;
+      senderName: string;
+      senderAvatar: string | null;
+      content: string;
       createdAt: string;
     }> = [];
 
@@ -676,13 +685,29 @@ callRouter.get("/:callId/signals", requireAuth, async (req: AuthRequest, res: Re
             createdAt: ev.createdAt.toISOString(),
           });
         }
+      } else if (ev.eventType === "CALL_CHAT") {
+        if (meta.content) {
+          chatMessages.push({
+            id: String(meta.id || ev.id),
+            callId: String(meta.callId || callId),
+            senderId: String(meta.senderId || ev.actorId),
+            senderName: String(meta.senderName || "Colleague"),
+            senderAvatar: meta.senderAvatar ?? null,
+            content: String(meta.content),
+            createdAt: String(meta.createdAt || ev.createdAt.toISOString()),
+          });
+        }
       }
     }
 
     return res.json({
       success: true,
+      callStatus: dbCall.status,
+      endedAt: dbCall.endedAt ? dbCall.endedAt.toISOString() : null,
+      endReason: dbCall.endReason || null,
       signals,
       mediaStates,
+      chatMessages,
       serverTime: new Date().toISOString(),
     });
   } catch (error: any) {
@@ -1990,6 +2015,29 @@ callRouter.post("/:callId/chat", requireAuth, async (req: AuthRequest, res: Resp
     for (const pid of recipientIds) {
       io?.to(`user:${pid}`).emit("call:chat", messagePayload);
       void PusherService.triggerUserEvent(tenantId, pid, "call:chat", messagePayload).catch(() => {});
+    }
+
+    // Persist ephemeral in-call chat message in CallEvent scoped strictly to this callId (serverless sync between Web & Mobile)
+    const dbCallForChat = await db.call
+      .findFirst({
+        where: {
+          tenantId,
+          OR: [{ id: callId }, { roomKey: callId }, { roomKey: `group_meeting:${callId}` }],
+        },
+        select: { id: true },
+      })
+      .catch(() => null);
+    if (dbCallForChat) {
+      await db.callEvent
+        .create({
+          data: {
+            callId: dbCallForChat.id,
+            actorId: userId,
+            eventType: "CALL_CHAT",
+            metadata: messagePayload as any,
+          },
+        })
+        .catch(() => {});
     }
 
     return res.status(201).json({
