@@ -10,7 +10,13 @@ import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import {
+  ApprovalCardSkeleton,
+  CalendarSkeleton,
+  EmployeeRowSkeleton,
+  ProfileSkeleton,
+} from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
@@ -75,7 +81,7 @@ export function EssDocumentsPanel() {
 
       {tab === 'vault' ? (
         docsQuery.isLoading ? (
-          <LoadingState message="Loading HR document vault..." />
+          <EmployeeRowSkeleton count={4} />
         ) : (docsQuery.data || []).length === 0 ? (
           <EmptyState title="No Documents Shared" message="Employment letters and policies will appear here." />
         ) : (
@@ -152,7 +158,7 @@ export function EssDocumentsPanel() {
 
       {tab === 'contracts' ? (
         contractsQuery.isLoading ? (
-          <LoadingState message="Loading contracts..." />
+          <EmployeeRowSkeleton count={4} />
         ) : (contractsQuery.data || []).length === 0 ? (
           <EmptyState title="No Active Contracts" message="Signed employment agreements will appear here." />
         ) : (
@@ -287,7 +293,7 @@ export function EssAssetsPanel() {
 
       {tab === 'assigned' ? (
         assetsQuery.isLoading ? (
-          <LoadingState message="Loading assigned assets..." />
+          <EmployeeRowSkeleton count={4} />
         ) : (assetsQuery.data || []).length === 0 ? (
           <EmptyState title="No Assets Assigned" message="Company laptops and accessories assigned to you will appear here." />
         ) : (
@@ -470,7 +476,7 @@ export function EssPeoplePanel() {
             style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
           />
           {dirQuery.isLoading ? (
-            <LoadingState message="Loading colleague directory..." />
+            <EmployeeRowSkeleton count={6} />
           ) : filteredDirectory.length === 0 ? (
             <EmptyState title="No Colleagues Found" message="Try another name or department search." />
           ) : (
@@ -537,7 +543,7 @@ export function EssPeoplePanel() {
 
       {tab === 'announcements' ? (
         annQuery.isLoading ? (
-          <LoadingState message="Loading company announcements..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (annQuery.data || []).length === 0 ? (
           <EmptyState title="No Announcements" message="Company-wide broadcasts from HR will appear here." />
         ) : (
@@ -576,7 +582,7 @@ export function EssPeoplePanel() {
 
       {tab === 'holidays' ? (
         holQuery.isLoading ? (
-          <LoadingState message="Loading holiday calendar..." />
+          <CalendarSkeleton />
         ) : (holQuery.data || []).length === 0 ? (
           <EmptyState title="No Holidays Listed" message="Upcoming company holidays will appear here." />
         ) : (
@@ -601,7 +607,7 @@ export function EssPeoplePanel() {
 
       {tab === 'kudos' ? (
         engQuery.isLoading ? (
-          <LoadingState message="Loading social kudos feed..." />
+          <ApprovalCardSkeleton count={3} />
         ) : kudosFeed.length === 0 ? (
           <EmptyState title="No Kudos Posted Yet" message="Peer shoutouts and team celebrations will appear here." />
         ) : (
@@ -895,7 +901,7 @@ export function EssProfileRequestsPanel() {
       </AppCard>
 
       {reqsQuery.isLoading ? (
-        <LoadingState message="Loading profile change requests..." />
+        <ProfileSkeleton />
       ) : reqsQuery.isError ? (
         <ErrorState message="Unable to load profile requests." onRetry={() => void reqsQuery.refetch()} />
       ) : (reqsQuery.data || []).length === 0 ? (

@@ -12,7 +12,13 @@ import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import {
+  AttendanceLogSkeleton,
+  EmployeeRowSkeleton,
+  PayrollSkeleton,
+  ProfileSkeleton,
+} from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -209,7 +215,7 @@ export default function TalentoSectionScreen() {
         {/* ── PAYROLL DETAIL (Live Read-Only Breakdown — Zero Mock Edits) ── */}
         {key === 'payroll-detail' ? (
           hrPayslipsQuery.isLoading ? (
-            <LoadingState message="Loading live payroll breakdown..." />
+            <PayrollSkeleton />
           ) : hrPayslipsQuery.isError ? (
             <ErrorState message="Unable to load payroll breakdown." onRetry={() => void hrPayslipsQuery.refetch()} />
           ) : (() => {
@@ -285,7 +291,7 @@ export default function TalentoSectionScreen() {
         {/* ── PAYROLL HISTORY ── */}
         {key === 'payroll-history' ? (
           runsQuery.isLoading || payslipsQuery.isLoading ? (
-            <LoadingState message="Loading payroll history..." />
+            <PayrollSkeleton />
           ) : runsQuery.isError && payslipsQuery.isError ? (
             <ErrorState
               message="Unable to load payroll history."
@@ -336,7 +342,7 @@ export default function TalentoSectionScreen() {
         {/* ── COMPANY PROFILE (Wired to GET/PUT /api/v1/company-profile) ── */}
         {key === 'company-profile' ? (
           companyProfileQuery.isLoading ? (
-            <LoadingState message="Loading organization profile..." />
+            <ProfileSkeleton />
           ) : companyProfileQuery.isError ? (
             <ErrorState message="Unable to load company profile." onRetry={() => void companyProfileQuery.refetch()} />
           ) : (
@@ -432,7 +438,7 @@ export default function TalentoSectionScreen() {
         {/* ── WORK PATTERNS & WORKDAY SCHEDULE (Live Shifts — Zero Fake Fallbacks/Switches) ── */}
         {key === 'work-patterns' || key === 'workday-schedule' ? (
           shiftsQuery.isLoading ? (
-            <LoadingState message="Loading configured shift schedules..." />
+            <AttendanceLogSkeleton count={4} />
           ) : shiftsQuery.isError ? (
             <ErrorState message="Unable to load work patterns." onRetry={() => void shiftsQuery.refetch()} />
           ) : (shiftsQuery.data || []).length === 0 ? (
@@ -475,7 +481,7 @@ export default function TalentoSectionScreen() {
               message="You need payroll access permissions to inspect configured salary and statutory components."
             />
           ) : payrollComponentsQuery.isLoading ? (
-            <LoadingState message="Loading payroll components..." />
+            <PayrollSkeleton />
           ) : payrollComponentsQuery.isError ? (
             <ErrorState message="Unable to load salary components." onRetry={() => void payrollComponentsQuery.refetch()} />
           ) : (() => {
@@ -521,7 +527,7 @@ export default function TalentoSectionScreen() {
         {/* ── MANAGE ADMINS (Strictly Filtered by HR/Admin Role — Never Regular Employees) ── */}
         {key === 'manage-admins' ? (
           employeesQuery.isLoading ? (
-            <LoadingState message="Loading workspace administrators..." />
+            <EmployeeRowSkeleton count={5} />
           ) : employeesQuery.isError ? (
             <ErrorState message="Unable to load administrators." onRetry={() => void employeesQuery.refetch()} />
           ) : (() => {

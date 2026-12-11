@@ -19,8 +19,13 @@ import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { getLiquidGlassStyle, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { ApprovalCardSkeleton, EmployeeRowSkeleton } from '@/components/ui/skeletons';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import {
+  ApprovalCardSkeleton,
+  AttendanceLogSkeleton,
+  EmployeeRowSkeleton,
+  PayrollSkeleton,
+} from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { GroupStackedAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { ApiError } from '@/services/api';
@@ -861,7 +866,7 @@ export function HrEmployeesPanel() {
           ) : null}
         </>
       ) : orgQuery.isLoading ? (
-        <LoadingState message="Loading departments..." />
+        <EmployeeRowSkeleton count={5} />
       ) : orgDepts.length > 0 ? (
         <GroupedSection header={`Departments (${orgDepts.length})`}>
           {orgDepts.map((d, idx) => {
@@ -962,7 +967,7 @@ export function HrAttendancePanel() {
 
       {tab === 'live' ? (
         liveQuery.isLoading ? (
-          <LoadingState message="Loading live attendance..." />
+          <AttendanceLogSkeleton count={5} />
         ) : (
           <>
             <View style={styles.kpiRow}>
@@ -1006,7 +1011,7 @@ export function HrAttendancePanel() {
 
       {tab === 'records' ? (
         recordsQuery.isLoading ? (
-          <LoadingState message="Loading attendance records..." />
+          <AttendanceLogSkeleton count={5} />
         ) : (recordsQuery.data || []).length === 0 ? (
           <EmptyState title="No Records" message="Attendance logs will appear here." />
         ) : (
@@ -1026,7 +1031,7 @@ export function HrAttendancePanel() {
 
       {tab === 'overtime' ? (
         otQuery.isLoading ? (
-          <LoadingState message="Loading overtime requests..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (otQuery.data || []).length === 0 ? (
           <EmptyState title="No Overtime Requests" message="Employee overtime claims will appear here." />
         ) : (
@@ -1060,7 +1065,7 @@ export function HrAttendancePanel() {
 
       {tab === 'shifts' ? (
         shiftsQuery.isLoading ? (
-          <LoadingState message="Loading shifts..." />
+          <AttendanceLogSkeleton count={3} />
         ) : (shiftsQuery.data || []).length === 0 ? (
           <EmptyState title="No Shifts Configured" message="Work shifts configured in HR settings will appear here." />
         ) : (
@@ -1112,7 +1117,7 @@ export function HrLeavePanel() {
 
       {tab === 'apps' ? (
         appsQuery.isLoading ? (
-          <LoadingState message="Loading leave applications..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (appsQuery.data || []).length === 0 ? (
           <EmptyState title="No Leave Applications" message="Employee leave requests will appear here." />
         ) : (
@@ -1146,7 +1151,7 @@ export function HrLeavePanel() {
 
       {tab === 'balances' ? (
         balQuery.isLoading ? (
-          <LoadingState message="Loading leave balances..." />
+          <EmployeeRowSkeleton count={5} />
         ) : (balQuery.data || []).length === 0 ? (
           <EmptyState title="No Balances" message="Employee leave allocations will appear here." />
         ) : (
@@ -1166,7 +1171,7 @@ export function HrLeavePanel() {
 
       {tab === 'types' ? (
         typesQuery.isLoading ? (
-          <LoadingState message="Loading leave types..." />
+          <EmployeeRowSkeleton count={4} />
         ) : (typesQuery.data || []).length === 0 ? (
           <EmptyState title="No Leave Types" message="Configure leave types in HR settings." />
         ) : (
@@ -1268,7 +1273,7 @@ export function HrPayrollPanel() {
 
       {tab === 'runs' ? (
         runsQuery.isLoading ? (
-          <LoadingState message="Loading payroll runs..." />
+          <PayrollSkeleton />
         ) : (runsQuery.data || []).length === 0 ? (
           <EmptyState title="No Payroll Runs" message="Monthly payroll cycles will appear here." />
         ) : (
@@ -1288,7 +1293,7 @@ export function HrPayrollPanel() {
 
       {tab === 'claims' ? (
         claimsQuery.isLoading ? (
-          <LoadingState message="Loading reimbursements..." />
+          <PayrollSkeleton />
         ) : (claimsQuery.data || []).length === 0 ? (
           <EmptyState title="No Claims" message="Employee reimbursements will appear here." />
         ) : (
@@ -1322,7 +1327,7 @@ export function HrPayrollPanel() {
 
       {tab === 'loans' ? (
         loansQuery.isLoading ? (
-          <LoadingState message="Loading employee loans..." />
+          <PayrollSkeleton />
         ) : (loansQuery.data || []).length === 0 ? (
           <EmptyState title="No Loan Requests" message="Salary advances and loans will appear here." />
         ) : (
@@ -1356,7 +1361,7 @@ export function HrPayrollPanel() {
 
       {tab === 'ewa' ? (
         ewaQuery.isLoading ? (
-          <LoadingState message="Loading EWA drawdowns..." />
+          <PayrollSkeleton />
         ) : ewaRequests.length === 0 ? (
           <EmptyState title="No EWA Requests" message="Earned Wage Access drawdowns will appear here." />
         ) : (

@@ -20,7 +20,8 @@ import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { LiquidGlassBackdrop, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   type CreateMobileTicketPayload,
@@ -711,7 +712,7 @@ export default function SupportTicketsScreen() {
       <View style={styles.listContainer}>
         {isLoading ? (
           <View style={styles.stateWrap}>
-            <LoadingState message="Loading support ticket queue..." />
+            <ApprovalCardSkeleton count={3} />
           </View>
         ) : isError ? (
           <View style={styles.stateWrap}>

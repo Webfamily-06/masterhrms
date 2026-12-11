@@ -8,7 +8,8 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
-import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { AttendanceLogSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -81,7 +82,15 @@ export default function TalentoAttendanceStatusScreen() {
         />
 
         {hrLiveQuery.isLoading && dirQuery.isLoading ? (
-          <LoadingState message={`Loading ${screenTitle}...`} />
+          <AttendanceLogSkeleton count={5} />
+        ) : hrLiveQuery.isError && dirQuery.isError ? (
+          <ErrorState
+            message={`Unable to load ${screenTitle.toLowerCase()}.`}
+            onRetry={() => {
+              if (canAccessHr) void hrLiveQuery.refetch();
+              void dirQuery.refetch();
+            }}
+          />
         ) : people.length === 0 ? (
           <EmptyState title={`No Employees in ${screenTitle}`} message="Live status updates appear automatically as staff punch in or out." />
         ) : (

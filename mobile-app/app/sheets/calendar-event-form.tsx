@@ -17,6 +17,8 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
+import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
+import { ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { ApiError } from '@/services/api';
 import {
@@ -885,7 +887,19 @@ export default function CalendarEventFormSheet() {
               ]}
             />
           </GroupedRow>
-          {filteredRecipients.map((person) => {
+          {recipientsQuery.isLoading ? (
+            <GroupedRow>
+              <EmployeeRowSkeleton count={3} />
+            </GroupedRow>
+          ) : recipientsQuery.isError ? (
+            <GroupedRow>
+              <ErrorState
+                message="Unable to load eligible organization invitees."
+                onRetry={() => void recipientsQuery.refetch()}
+              />
+            </GroupedRow>
+          ) : (
+            filteredRecipients.map((person) => {
             const share = selectedShares.find((s) => s.recipientId === person.id);
             const selected = Boolean(share);
             return (
@@ -930,7 +944,8 @@ export default function CalendarEventFormSheet() {
                 </View>
               </GroupedRow>
             );
-          })}
+          })
+          )}
         </GroupedSection>
 
         {/* 5. Agenda / Notes */}

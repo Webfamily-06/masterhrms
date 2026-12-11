@@ -10,7 +10,8 @@ import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { DatePickerField } from '@/components/ui/picker-fields';
-import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -106,7 +107,12 @@ export default function ApplyLeaveSheet() {
         contentContainerStyle={styles.scroll}
       >
         {catalogQuery.isLoading ? (
-          <LoadingState message="Loading leave balances..." />
+          <ApprovalCardSkeleton count={2} />
+        ) : catalogQuery.isError ? (
+          <ErrorState
+            message="Unable to load leave types and balances."
+            onRetry={() => void catalogQuery.refetch()}
+          />
         ) : leaveTypes.length === 0 ? (
           <EmptyState
             illustration="leave-requests"

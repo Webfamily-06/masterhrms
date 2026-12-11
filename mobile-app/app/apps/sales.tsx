@@ -19,7 +19,8 @@ import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { PayrollSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { NativeSalesCrmMasterHrmsDeck } from '@/components/masterhrms-widgets/sales-crm-deck';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
@@ -713,7 +714,7 @@ export default function FieldSalesScreen() {
 
   const listEmpty = useMemo(() => {
     if (isLoading) {
-      return <LoadingState message="Loading field sales & POS ledger..." />;
+      return <PayrollSkeleton />;
     }
     if (isError) {
       return (

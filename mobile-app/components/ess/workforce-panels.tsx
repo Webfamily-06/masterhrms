@@ -9,7 +9,12 @@ import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import {
+  ApprovalCardSkeleton,
+  AttendanceLogSkeleton,
+  CalendarSkeleton,
+} from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -123,7 +128,7 @@ export function EssTimesheetPanel() {
 
       {tab === 'logs' ? (
         logsQuery.isLoading ? (
-          <LoadingState message="Loading attendance logs..." />
+          <AttendanceLogSkeleton count={5} />
         ) : logsQuery.isError ? (
           <ErrorState message="Unable to load attendance records." onRetry={() => void logsQuery.refetch()} />
         ) : (logsQuery.data || []).length === 0 ? (
@@ -189,7 +194,7 @@ export function EssTimesheetPanel() {
           </AppCard>
 
           {regQuery.isLoading ? (
-            <LoadingState message="Loading regularizations..." />
+            <ApprovalCardSkeleton count={3} />
           ) : (regQuery.data || []).length === 0 ? (
             <EmptyState title="No Regularization Requests" message="Your missed-punch corrections will appear here." />
           ) : (
@@ -268,7 +273,7 @@ export function EssTimesheetPanel() {
           </AppCard>
 
           {reqQuery.isLoading ? (
-            <LoadingState message="Loading WFH & overtime requests..." />
+            <ApprovalCardSkeleton count={3} />
           ) : (reqQuery.data || []).length === 0 ? (
             <EmptyState title="No Attendance Requests" message="Submit a WFH, overtime, or shift swap request above." />
           ) : (
@@ -293,7 +298,7 @@ export function EssTimesheetPanel() {
 
       {tab === 'policies' ? (
         shiftsQuery.isLoading || policiesQuery.isLoading ? (
-          <LoadingState message="Loading shift & attendance policies..." />
+          <AttendanceLogSkeleton count={3} />
         ) : (
           <>
             <AppCard padding={16} style={styles.formCard}>
@@ -463,7 +468,7 @@ export function EssLeavePanel() {
       {tab === 'apply' ? (
         <>
           {leaveBalanceQuery.isLoading ? (
-            <LoadingState message="Loading leave balances..." />
+            <ApprovalCardSkeleton count={3} />
           ) : leaveBalanceQuery.isError ? (
             <ErrorState message="Unable to load leave balances." onRetry={() => void leaveBalanceQuery.refetch()} />
           ) : leaveBalances.length === 0 ? (
@@ -564,7 +569,7 @@ export function EssLeavePanel() {
 
       {tab === 'history' ? (
         leavesQuery.isLoading ? (
-          <LoadingState message="Loading leave history..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (leavesQuery.data || []).length === 0 ? (
           <EmptyState title="No Leave Applications" message="Your submitted leave requests will appear here." />
         ) : (
@@ -606,7 +611,7 @@ export function EssLeavePanel() {
 
       {tab === 'calendar' ? (
         teamCalQuery.isLoading ? (
-          <LoadingState message="Loading team leave calendar..." />
+          <CalendarSkeleton />
         ) : (teamCalQuery.data || []).length === 0 ? (
           <EmptyState title="Team Available" message="No upcoming team member leaves scheduled." />
         ) : (
@@ -626,7 +631,7 @@ export function EssLeavePanel() {
 
       {tab === 'compoff' ? (
         compOffQuery.isLoading || policiesQuery.isLoading ? (
-          <LoadingState message="Loading comp-off & leave policies..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (
           <>
             <AppCard padding={16} style={styles.formCard}>

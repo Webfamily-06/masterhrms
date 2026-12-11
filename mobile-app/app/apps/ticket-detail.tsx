@@ -15,7 +15,8 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { ChatThreadSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi, type MobileSupportTicket } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -93,7 +94,7 @@ export default function TicketDetailScreen() {
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         >
           {detailQuery.isLoading ? (
-            <LoadingState message="Loading ticket conversation..." />
+            <ChatThreadSkeleton />
           ) : detailQuery.isError || !detail ? (
             <ErrorState
               message={

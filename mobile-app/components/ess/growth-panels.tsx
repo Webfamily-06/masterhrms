@@ -9,7 +9,8 @@ import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { ApprovalCardSkeleton, EmployeeRowSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -72,7 +73,7 @@ export function EssPerformancePanel() {
 
       {tab === 'goals' ? (
         okrsQuery.isLoading && perfGoalsQuery.isLoading ? (
-          <LoadingState message="Loading goals & OKRs..." />
+          <ApprovalCardSkeleton count={3} />
         ) : combinedGoals.length === 0 ? (
           <EmptyState title="No Active Goals" message="Your quarterly OKRs and performance targets will appear here." />
         ) : (
@@ -100,7 +101,7 @@ export function EssPerformancePanel() {
 
       {tab === 'reviews' ? (
         reviewsQuery.isLoading ? (
-          <LoadingState message="Loading appraisal reviews..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (reviewsQuery.data || []).length === 0 ? (
           <EmptyState title="No Appraisals Yet" message="Released performance reviews will appear here." />
         ) : (
@@ -139,7 +140,7 @@ export function EssPerformancePanel() {
 
       {tab === 'cycles' ? (
         cyclesQuery.isLoading ? (
-          <LoadingState message="Loading review cycles..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (cyclesQuery.data || []).length === 0 ? (
           <EmptyState title="No Review Cycles" message="Appraisal cycles scheduled by HR will appear here." />
         ) : (
@@ -211,7 +212,7 @@ export function EssTrainingPanel() {
 
       {tab === 'my' ? (
         trainingsQuery.isLoading ? (
-          <LoadingState message="Loading assigned courses..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (trainingsQuery.data || []).length === 0 ? (
           <EmptyState title="No Assigned Courses" message="Enroll in a training session from the Sessions tab." />
         ) : (
@@ -236,7 +237,7 @@ export function EssTrainingPanel() {
 
       {tab === 'sessions' ? (
         sessionsQuery.isLoading ? (
-          <LoadingState message="Loading training sessions..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (sessionsQuery.data || []).length === 0 ? (
           <EmptyState title="No Open Sessions" message="Upcoming live training sessions will appear here." />
         ) : (
@@ -273,7 +274,7 @@ export function EssTrainingPanel() {
 
       {tab === 'certs' ? (
         certsQuery.isLoading ? (
-          <LoadingState message="Loading certifications..." />
+          <EmployeeRowSkeleton count={4} />
         ) : (certsQuery.data || []).length === 0 ? (
           <EmptyState title="No Certifications Yet" message="Completed course certificates will appear here." />
         ) : (
@@ -412,7 +413,7 @@ export function EssLifecyclePanel() {
 
       {tab === 'awards' ? (
         awardsQuery.isLoading || promosQuery.isLoading ? (
-          <LoadingState message="Loading career milestones..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (awardsQuery.data || []).length === 0 && (promosQuery.data || []).length === 0 ? (
           <EmptyState title="No Milestones Yet" message="Awards, recognitions, and promotions will appear here." />
         ) : (
@@ -523,7 +524,7 @@ export function EssLifecyclePanel() {
 
       {tab === 'warnings' ? (
         warningsQuery.isLoading ? (
-          <LoadingState message="Loading formal notices..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (warningsQuery.data || []).length === 0 ? (
           <EmptyState title="Clean Standing" message="You have no active warning notices on file." />
         ) : (
@@ -561,7 +562,7 @@ export function EssLifecyclePanel() {
 
       {tab === 'resignation' ? (
         resignQuery.isLoading ? (
-          <LoadingState message="Checking separation status..." />
+          <ApprovalCardSkeleton count={2} />
         ) : resignQuery.data && (resignQuery.data.id || resignQuery.data.status) ? (
           <AppCard padding={16} style={styles.formCard}>
             <View style={styles.rowBetween}>
@@ -701,7 +702,7 @@ export function EssRecruitmentPanel() {
 
       {tab === 'jobs' ? (
         jobsQuery.isLoading ? (
-          <LoadingState message="Loading internal openings..." />
+          <ApprovalCardSkeleton count={3} />
         ) : jobsQuery.isError ? (
           <ErrorState message="Unable to load internal job openings." onRetry={() => void jobsQuery.refetch()} />
         ) : (jobsQuery.data || []).length === 0 ? (
@@ -745,7 +746,7 @@ export function EssRecruitmentPanel() {
 
       {tab === 'interviews' ? (
         interviewsQuery.isLoading ? (
-          <LoadingState message="Loading interviews..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (interviewsQuery.data || []).length === 0 ? (
           <EmptyState title="No Scheduled Interviews" message="Your panel or candidate interviews will appear here." />
         ) : (
@@ -765,7 +766,7 @@ export function EssRecruitmentPanel() {
 
       {tab === 'onboarding' ? (
         onboardingQuery.isLoading ? (
-          <LoadingState message="Loading onboarding checklist..." />
+          <EmployeeRowSkeleton count={4} />
         ) : onboardingTasks.length === 0 ? (
           <EmptyState title="Onboarding Complete" message="You have no pending onboarding checklist items." />
         ) : (
@@ -785,7 +786,7 @@ export function EssRecruitmentPanel() {
 
       {tab === 'assessments' ? (
         assessmentsQuery.isLoading ? (
-          <LoadingState message="Loading assessments..." />
+          <ApprovalCardSkeleton count={3} />
         ) : (assessmentsQuery.data || []).length === 0 ? (
           <EmptyState title="No Assigned Assessments" message="Skill tests and assessments will appear here." />
         ) : (

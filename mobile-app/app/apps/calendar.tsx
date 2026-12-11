@@ -20,7 +20,8 @@ import { AppText } from '@/components/ui/app-text';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { getLiquidGlassStyle, LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
-import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { CalendarSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { type CalendarEventRecord, hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -939,7 +940,15 @@ export default function CalendarAppScreen() {
 
         {/* Animated Events List */}
         {isLoading ? (
-          <LoadingState message="Syncing workspace calendar..." />
+          <CalendarSkeleton />
+        ) : primaryQuery.isError && compositeQuery.isError && allEvents.length === 0 ? (
+          <ErrorState
+            message="Unable to load workspace calendar events."
+            onRetry={() => {
+              void primaryQuery.refetch();
+              void compositeQuery.refetch();
+            }}
+          />
         ) : groupedSections.length === 0 ? (
           <Animated.View entering={FadeIn.duration(220)}>
             <EmptyState

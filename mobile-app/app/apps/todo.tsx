@@ -11,7 +11,8 @@ import { CircularProgress } from '@/components/ui/circular-progress';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -187,7 +188,7 @@ export default function TodoAppScreen() {
         ) : null}
 
         {isLoading ? (
-          <LoadingState message="Loading checklist..." />
+          <ApprovalCardSkeleton count={3} />
         ) : isError ? (
           <ErrorState
             message={error instanceof Error ? error.message : 'Unable to load to-do items.'}

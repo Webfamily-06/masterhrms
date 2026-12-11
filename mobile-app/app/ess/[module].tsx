@@ -32,7 +32,8 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { EmployeeRowSkeleton, PayrollSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -160,7 +161,7 @@ export default function EssModuleScreen() {
 
         {key === 'ewa' ? (
           ewaQuery.isLoading ? (
-            <LoadingState message="Checking accrued EWA eligibility..." />
+            <PayrollSkeleton />
           ) : ewaQuery.isError ? (
             <ErrorState message="Unable to load EWA eligibility." onRetry={() => void ewaQuery.refetch()} />
           ) : (
@@ -275,7 +276,7 @@ export default function EssModuleScreen() {
               ]}
             />
             {notificationsQuery.isLoading ? (
-              <LoadingState message="Loading notifications..." />
+              <EmployeeRowSkeleton count={5} />
             ) : notificationsQuery.isError ? (
               <ErrorState message="Unable to load notifications." onRetry={() => void notificationsQuery.refetch()} />
             ) : (() => {

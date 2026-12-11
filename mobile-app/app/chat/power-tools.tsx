@@ -11,7 +11,8 @@ import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
-import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { ApprovalCardSkeleton, EmployeeRowSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { getAuthHeaders } from '@/services/api';
@@ -293,7 +294,13 @@ export default function ChatPowerToolsScreen() {
               autoFocus
               style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
             />
-            {searchQuery.isLoading ? <LoadingState message="Searching..." /> : null}
+            {searchQuery.isLoading ? <EmployeeRowSkeleton count={3} /> : null}
+            {searchQuery.isError ? (
+              <ErrorState
+                message="Unable to search chat messages and files."
+                onRetry={() => void searchQuery.refetch()}
+              />
+            ) : null}
             {(searchQuery.data?.messages || []).map((m) => (
               <Pressable
                 key={m.id}
@@ -360,7 +367,12 @@ export default function ChatPowerToolsScreen() {
         {/* 3. STARRED MESSAGES */}
         {tool === 'starred' ? (
           starredQuery.isLoading ? (
-            <LoadingState message="Loading starred messages..." />
+            <ApprovalCardSkeleton count={3} />
+          ) : starredQuery.isError ? (
+            <ErrorState
+              message="Unable to load starred messages."
+              onRetry={() => void starredQuery.refetch()}
+            />
           ) : (starredQuery.data || []).length === 0 ? (
             <EmptyState title="No Starred Messages" message="Long-press any message and tap Star to bookmark it here." />
           ) : (

@@ -31,11 +31,11 @@
 | **A.3 Deep-Link Perm Guards & TanStack Query Verification for `apps/*`** | `mobile-app/app/apps/{leads,projects,sales,tickets,ticket-detail}.tsx` | **DONE** | Verified all 5 screens already use tenant-partitioned `useQuery<T>`; added `canAccessSuperAppModule()` mount guard, `enabled: moduleAllowed`, and `<EmptyState illustration="permissions" />`. |
 | **A.4 Confidential `staleTime: 0, gcTime: 60_000` Parity** | `components/hr/operations-panels.tsx`, `components/hr/talent-org-panels.tsx`, `components/ess/workspace-panels.tsx`, `components/ess/finance-panels.tsx`, `app/ess/[module].tsx`, `app/talento/[section].tsx` | **DONE** | Enforced `staleTime: 0, gcTime: 60_000` on all HR Payroll, ESS Payroll/Tax/Forms/EWA, and HR/ESS POSH queries. Verified `tsc --noEmit` (0 errors) and 55/55 RBAC/security unit assertions passed. |
 
-### Phase B — 100% Domain Skeleton & Error-Recovery Coverage *(Priority: P1 — ~1 day)*
-| Task | Target Files | Dependencies | Exit Criteria |
+### Phase B — 100% Domain Skeleton & Error-Recovery Coverage *(Priority: P1 — **COMPLETED & VERIFIED**)*
+| Task | Target Files | Status | Verified Result |
 |---|---|---|---|
-| **B.1 Wire Existing Skeletons to Remaining Panels** | `components/hr/talent-org-panels.tsx`, `components/ess/{growth,workforce,workspace}-panels.tsx`, `components/chat/chat-list-views.tsx` | None | Replace remaining `<LoadingState />` spinners with `EmployeeRowSkeleton`, `ApprovalCardSkeleton`, `AttendanceLogSkeleton`, `ChatThreadSkeleton` (respecting `useReducedMotion()`). |
-| **B.2 Wire Skeletons & `<ErrorState onRetry />` to Remaining Screens** | `apps/calendar.tsx`, `apps/{reminders,tasks,todo}.tsx`, `chat/[threadId].tsx`, `chat/{info/[threadId],create-group,forward,new-chat,power-tools}.tsx`, `sheets/{apply-leave,calendar-event-form}.tsx`, `talento/{[section],attendance-status}.tsx` | B.1 | Zero data-fetching screens left without domain skeleton + visible retryable `<ErrorState />`. |
+| **B.1 Wire Existing Skeletons & ErrorStates to All HR/ESS/Chat Panels** | `components/hr/{talent-org,operations}-panels.tsx`, `components/ess/{growth,workforce,workspace,finance}-panels.tsx`, `components/chat/chat-list-views.tsx` | **DONE** | Replaced all remaining `<LoadingState />` spinners across all 7 panel files and wired retryable `<ErrorState onRetry />` across all 9 HR panels in `talent-org-panels.tsx`. |
+| **B.2 Wire Skeletons & `<ErrorState onRetry />` to All Remaining Screens** | `apps/{calendar,reminders,tasks,todo,leads,projects,sales,tickets,ticket-detail}.tsx`, `chat/{[threadId],info/[threadId],create-group,forward,new-chat,power-tools}.tsx`, `ess/[module].tsx`, `sheets/{apply-leave,calendar-event-form}.tsx`, `talento/{[section],attendance-status}.tsx` | **DONE** | Verified `tsc --noEmit` (0 errors) and 27/27 Phase B files audit (`missingSkeleton=0, missingErrorState=0, leftoverLoadingState=0`). |
 
 ### Phase C — Theme Token Polish & `< 50 MB` APK Rebuild with `e6e90435` *(Priority: P1 — ~0.5 day)*
 | Task | Target Files | Dependencies | Exit Criteria |

@@ -6,7 +6,8 @@ import { useRouter } from 'expo-router';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { GroupStackedAvatar, UserAvatar } from '@/components/ui/user-avatar';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { ChatThreadSkeleton, EmployeeRowSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { useAppStore } from '@/store/app-store';
@@ -144,7 +145,7 @@ export function ChatsListView({ search }: { search: string }) {
       </View>
 
       {!token || query.isLoading ? (
-        <LoadingState message="Loading conversations..." />
+        <ChatThreadSkeleton />
       ) : query.isError ? (
         <ErrorState
           message={query.error instanceof Error ? query.error.message : 'Unable to load chats.'}
@@ -311,7 +312,7 @@ export function GroupsListView({ search }: { search: string }) {
       </View>
 
       {query.isLoading ? (
-        <LoadingState message="Loading groups..." />
+        <EmployeeRowSkeleton count={5} />
       ) : query.isError ? (
         <ErrorState
           message={query.error instanceof Error ? query.error.message : 'Unable to load groups.'}
@@ -479,7 +480,7 @@ export function ContactsListView({ search }: { search: string }) {
       </ScrollView>
 
       {query.isLoading ? (
-        <LoadingState message="Loading organization contacts..." />
+        <EmployeeRowSkeleton count={6} />
       ) : query.isError ? (
         <ErrorState
           message={query.error instanceof Error ? query.error.message : 'Unable to load contacts.'}
@@ -756,7 +757,7 @@ export function CallsListView({ search }: { search: string }) {
       ) : null}
 
       {callsQuery.isLoading ? (
-        <LoadingState message="Loading call logs..." />
+        <EmployeeRowSkeleton count={5} />
       ) : callsQuery.isError ? (
         <ErrorState
           message={callsQuery.error instanceof Error ? callsQuery.error.message : 'Unable to load call history.'}

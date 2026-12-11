@@ -6,7 +6,8 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { EmptyState } from '@/components/ui/state-view';
+import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { GroupStackedAvatar, UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
@@ -200,7 +201,17 @@ export default function ForwardMessageScreen() {
       </View>
 
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.listPad}>
-        {list.length === 0 ? (
+        {convQuery.isLoading && contactsQuery.isLoading ? (
+          <EmployeeRowSkeleton count={5} />
+        ) : convQuery.isError && contactsQuery.isError ? (
+          <ErrorState
+            message="Unable to load chat recipients."
+            onRetry={() => {
+              void convQuery.refetch();
+              void contactsQuery.refetch();
+            }}
+          />
+        ) : list.length === 0 ? (
           <EmptyState
             compact
             illustration={tab === 'group' ? 'groups' : 'teams'}

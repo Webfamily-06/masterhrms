@@ -7,7 +7,8 @@ import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
@@ -145,7 +146,16 @@ export default function NewChatScreen() {
 
       {tab === 'direct' ? (
         contactsQuery.isLoading ? (
-          <LoadingState message="Loading colleagues..." />
+          <View style={styles.listPad}>
+            <EmployeeRowSkeleton count={5} />
+          </View>
+        ) : contactsQuery.isError ? (
+          <View style={styles.listPad}>
+            <ErrorState
+              message="Unable to load colleagues directory."
+              onRetry={() => void contactsQuery.refetch()}
+            />
+          </View>
         ) : (
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"

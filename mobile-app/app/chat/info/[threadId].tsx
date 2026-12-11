@@ -7,7 +7,8 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
@@ -569,7 +570,12 @@ export default function ChatInfoScreen() {
         {/* Activity Timeline Tab */}
         {tab === 'activity' && isGroup ? (
           activityQuery.isLoading ? (
-            <LoadingState message="Loading group activity..." />
+            <EmployeeRowSkeleton count={4} />
+          ) : activityQuery.isError ? (
+            <ErrorState
+              message="Unable to load group activity timeline."
+              onRetry={() => void activityQuery.refetch()}
+            />
           ) : (activityQuery.data || []).length === 0 ? (
             <EmptyState title="No Activity Yet" message="Group membership and settings events appear here." />
           ) : (
@@ -602,7 +608,12 @@ export default function ChatInfoScreen() {
               ]}
             />
             {filesQuery.isLoading ? (
-              <LoadingState message="Loading shared files..." />
+              <EmployeeRowSkeleton count={4} />
+            ) : filesQuery.isError ? (
+              <ErrorState
+                message="Unable to load shared files."
+                onRetry={() => void filesQuery.refetch()}
+              />
             ) : (filesQuery.data || []).length === 0 ? (
               <EmptyState title="No Shared Files" message="Photos, videos, and documents shared in this chat appear here." />
             ) : (

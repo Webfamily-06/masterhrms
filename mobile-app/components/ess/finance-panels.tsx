@@ -11,7 +11,7 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { PayrollSkeleton } from '@/components/ui/skeletons';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -226,7 +226,7 @@ export function EssPayrollPanel() {
 
       {tab === 'salary' ? (
         salaryQuery.isLoading ? (
-          <LoadingState message="Loading salary structure..." />
+          <PayrollSkeleton />
         ) : salaryQuery.isError ? (
           <ErrorState message="Unable to load salary structure." onRetry={() => void salaryQuery.refetch()} />
         ) : (
@@ -274,7 +274,7 @@ export function EssPayrollPanel() {
 
       {tab === 'tax' ? (
         taxQuery.isLoading ? (
-          <LoadingState message="Loading tax declaration..." />
+          <PayrollSkeleton />
         ) : (
           <AppCard padding={16} style={styles.formCard}>
             <View style={styles.rowBetween}>
@@ -342,7 +342,7 @@ export function EssPayrollPanel() {
 
       {tab === 'forms' ? (
         formsQuery.isLoading ? (
-          <LoadingState message="Loading Form 16 & statutory documents..." />
+          <PayrollSkeleton />
         ) : (formsQuery.data || []).length === 0 ? (
           <EmptyState title="No Statutory Forms Yet" message="Form 16 and annual tax certificates will appear here once published." />
         ) : (
@@ -463,7 +463,7 @@ export function EssExpensesPanel() {
 
       {tab === 'claims' ? (
         dataQuery.isLoading ? (
-          <LoadingState message="Loading reimbursements..." />
+          <PayrollSkeleton />
         ) : dataQuery.isError ? (
           <ErrorState message="Unable to load reimbursements." onRetry={() => void dataQuery.refetch()} />
         ) : reimbursements.length === 0 ? (
@@ -490,7 +490,7 @@ export function EssExpensesPanel() {
 
       {tab === 'loans' ? (
         dataQuery.isLoading ? (
-          <LoadingState message="Loading loans & advances..." />
+          <PayrollSkeleton />
         ) : loans.length === 0 ? (
           <EmptyState title="No Active Loans" message="Salary advances and employee loans will appear here." />
         ) : (
@@ -654,7 +654,7 @@ export function EssBenefitsPanel() {
     queryFn: () => hrmsApi.getMyBenefits(),
   });
 
-  if (benefitsQuery.isLoading) return <LoadingState message="Loading benefits & ESOPs..." />;
+  if (benefitsQuery.isLoading) return <PayrollSkeleton />;
   if (benefitsQuery.isError) {
     return <ErrorState message="Unable to load benefits." onRetry={() => void benefitsQuery.refetch()} />;
   }

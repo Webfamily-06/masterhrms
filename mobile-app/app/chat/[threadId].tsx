@@ -17,7 +17,8 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { ChatThreadSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
@@ -743,7 +744,7 @@ export default function ChatThreadScreen() {
 
       {/* Messages Feed + Floating Top/Bottom Scroll Button */}
       {messagesQuery.isLoading ? (
-        <LoadingState message="Loading messages..." />
+        <ChatThreadSkeleton />
       ) : messagesQuery.isError ? (
         <ErrorState
           message={messagesQuery.error instanceof Error ? messagesQuery.error.message : 'Unable to load thread.'}

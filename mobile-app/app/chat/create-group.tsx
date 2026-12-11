@@ -8,7 +8,8 @@ import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { LoadingState } from '@/components/ui/state-view';
+import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
+import { ErrorState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
@@ -314,7 +315,16 @@ export default function CreateGroupScreen() {
           <KeyboardInsetSpacer />
         </ScrollView>
       ) : templatesQuery.isLoading ? (
-        <LoadingState message="Loading HRMS organization templates..." />
+        <View style={styles.scroll}>
+          <EmployeeRowSkeleton count={4} />
+        </View>
+      ) : templatesQuery.isError ? (
+        <View style={styles.scroll}>
+          <ErrorState
+            message="Unable to load HRMS organization templates."
+            onRetry={() => void templatesQuery.refetch()}
+          />
+        </View>
       ) : (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.scroll}>
           {allOrgTemplates.map((sec) => (

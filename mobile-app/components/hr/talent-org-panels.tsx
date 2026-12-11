@@ -10,7 +10,13 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { EmptyState, LoadingState } from '@/components/ui/state-view';
+import {
+  ApprovalCardSkeleton,
+  DashboardKpiSkeleton,
+  EmployeeRowSkeleton,
+  WidgetChartSkeleton,
+} from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -40,7 +46,9 @@ export function HrRecruitmentPanel() {
 
       {tab === 'jobs' ? (
         jobsQuery.isLoading ? (
-          <LoadingState message="Loading job postings..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : jobsQuery.isError ? (
+          <ErrorState message="Unable to load job postings." onRetry={() => void jobsQuery.refetch()} />
         ) : (jobsQuery.data || []).length === 0 ? (
           <EmptyState title="No Job Postings" message="Published requisitions will appear here." />
         ) : (
@@ -60,7 +68,9 @@ export function HrRecruitmentPanel() {
 
       {tab === 'candidates' ? (
         candQuery.isLoading ? (
-          <LoadingState message="Loading candidate pipeline..." />
+          <EmployeeRowSkeleton count={5} />
+        ) : candQuery.isError ? (
+          <ErrorState message="Unable to load candidate pipeline." onRetry={() => void candQuery.refetch()} />
         ) : (candQuery.data || []).length === 0 ? (
           <EmptyState title="No Candidates" message="Applicants in the ATS pipeline will appear here." />
         ) : (
@@ -80,7 +90,9 @@ export function HrRecruitmentPanel() {
 
       {tab === 'interviews' ? (
         ivQuery.isLoading ? (
-          <LoadingState message="Loading interviews..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : ivQuery.isError ? (
+          <ErrorState message="Unable to load scheduled interviews." onRetry={() => void ivQuery.refetch()} />
         ) : (ivQuery.data || []).length === 0 ? (
           <EmptyState title="No Scheduled Interviews" message="Candidate interviews will appear here." />
         ) : (
@@ -100,7 +112,9 @@ export function HrRecruitmentPanel() {
 
       {tab === 'offers' ? (
         offQuery.isLoading ? (
-          <LoadingState message="Loading offers..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : offQuery.isError ? (
+          <ErrorState message="Unable to load candidate offers." onRetry={() => void offQuery.refetch()} />
         ) : (offQuery.data || []).length === 0 ? (
           <EmptyState title="No Offers Issued" message="Candidate offer letters will appear here." />
         ) : (
@@ -138,7 +152,9 @@ export function HrPerformancePanel() {
       />
       {tab === 'cycles' ? (
         cyclesQuery.isLoading ? (
-          <LoadingState message="Loading appraisal cycles..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : cyclesQuery.isError ? (
+          <ErrorState message="Unable to load appraisal cycles." onRetry={() => void cyclesQuery.refetch()} />
         ) : (cyclesQuery.data || []).length === 0 ? (
           <EmptyState title="No Appraisal Cycles" message="Performance review cycles will appear here." />
         ) : (
@@ -155,7 +171,9 @@ export function HrPerformancePanel() {
           </GroupedSection>
         )
       ) : reviewsQuery.isLoading ? (
-        <LoadingState message="Loading employee reviews..." />
+        <EmployeeRowSkeleton count={5} />
+      ) : reviewsQuery.isError ? (
+        <ErrorState message="Unable to load employee reviews." onRetry={() => void reviewsQuery.refetch()} />
       ) : (reviewsQuery.data || []).length === 0 ? (
         <EmptyState title="No Reviews" message="Employee appraisals will appear here." />
       ) : (
@@ -192,7 +210,9 @@ export function HrTrainingPanel() {
       />
       {tab === 'programs' ? (
         progQuery.isLoading ? (
-          <LoadingState message="Loading training programs..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : progQuery.isError ? (
+          <ErrorState message="Unable to load training programs." onRetry={() => void progQuery.refetch()} />
         ) : (progQuery.data || []).length === 0 ? (
           <EmptyState title="No Training Programs" message="L&D catalog programs will appear here." />
         ) : (
@@ -209,7 +229,9 @@ export function HrTrainingPanel() {
           </GroupedSection>
         )
       ) : sesQuery.isLoading ? (
-        <LoadingState message="Loading sessions..." />
+        <ApprovalCardSkeleton count={3} />
+      ) : sesQuery.isError ? (
+        <ErrorState message="Unable to load training sessions." onRetry={() => void sesQuery.refetch()} />
       ) : (sesQuery.data || []).length === 0 ? (
         <EmptyState title="No Sessions" message="Scheduled training sessions will appear here." />
       ) : (
@@ -282,7 +304,9 @@ export function HrLifecyclePanel() {
 
       {tab === 'resignations' ? (
         resQuery.isLoading ? (
-          <LoadingState message="Loading resignations..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : resQuery.isError ? (
+          <ErrorState message="Unable to load resignation queue." onRetry={() => void resQuery.refetch()} />
         ) : (resQuery.data || []).length === 0 ? (
           <EmptyState title="No Active Resignations" message="Employee exit notices will appear here." />
         ) : (
@@ -325,7 +349,9 @@ export function HrLifecyclePanel() {
 
       {tab === 'probation' ? (
         probQuery.isLoading ? (
-          <LoadingState message="Loading probation reviews..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : probQuery.isError ? (
+          <ErrorState message="Unable to load probation reviews." onRetry={() => void probQuery.refetch()} />
         ) : (probQuery.data || []).length === 0 ? (
           <EmptyState title="No Probation Reviews" message="Employees under probation will appear here." />
         ) : (
@@ -360,7 +386,9 @@ export function HrLifecyclePanel() {
 
       {tab === 'trips' ? (
         tripsQuery.isLoading ? (
-          <LoadingState message="Loading business trips..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : tripsQuery.isError ? (
+          <ErrorState message="Unable to load business trips." onRetry={() => void tripsQuery.refetch()} />
         ) : (tripsQuery.data || []).length === 0 ? (
           <EmptyState title="No Business Trips" message="Employee travel requests will appear here." />
         ) : (
@@ -395,7 +423,9 @@ export function HrLifecyclePanel() {
 
       {tab === 'complaints' ? (
         compQuery.isLoading ? (
-          <LoadingState message="Loading grievances..." />
+          <ApprovalCardSkeleton count={3} />
+        ) : compQuery.isError ? (
+          <ErrorState message="Unable to load workplace grievances." onRetry={() => void compQuery.refetch()} />
         ) : (compQuery.data || []).length === 0 ? (
           <EmptyState title="No Open Grievances" message="Employee complaints and escalations will appear here." />
         ) : (
@@ -450,7 +480,9 @@ export function HrAssetsPanel() {
       />
       {tab === 'inventory' ? (
         assetsQuery.isLoading ? (
-          <LoadingState message="Loading asset inventory..." />
+          <EmployeeRowSkeleton count={5} />
+        ) : assetsQuery.isError ? (
+          <ErrorState message="Unable to load asset inventory." onRetry={() => void assetsQuery.refetch()} />
         ) : (assetsQuery.data || []).length === 0 ? (
           <EmptyState title="No Assets Registered" message="Company IT equipment will appear here." />
         ) : (
@@ -467,7 +499,9 @@ export function HrAssetsPanel() {
           </GroupedSection>
         )
       ) : reqsQuery.isLoading ? (
-        <LoadingState message="Loading asset requests..." />
+        <ApprovalCardSkeleton count={3} />
+      ) : reqsQuery.isError ? (
+        <ErrorState message="Unable to load asset requests." onRetry={() => void reqsQuery.refetch()} />
       ) : requests.length === 0 ? (
         <EmptyState title="No Pending Asset Requests" message="Equipment and repair requests will appear here." />
       ) : (
@@ -529,7 +563,9 @@ export function HrDocumentsPanel() {
       />
       {tab === 'docs' ? (
         docsQuery.isLoading ? (
-          <LoadingState message="Loading HR documents..." />
+          <EmployeeRowSkeleton count={5} />
+        ) : docsQuery.isError ? (
+          <ErrorState message="Unable to load HR documents." onRetry={() => void docsQuery.refetch()} />
         ) : (docsQuery.data || []).length === 0 ? (
           <EmptyState title="No Documents" message="Uploaded HR documents will appear here." />
         ) : (
@@ -549,7 +585,9 @@ export function HrDocumentsPanel() {
 
       {tab === 'contracts' ? (
         contractsQuery.isLoading ? (
-          <LoadingState message="Loading contracts..." />
+          <EmployeeRowSkeleton count={4} />
+        ) : contractsQuery.isError ? (
+          <ErrorState message="Unable to load contracts." onRetry={() => void contractsQuery.refetch()} />
         ) : (contractsQuery.data || []).length === 0 ? (
           <EmptyState title="No Contracts" message="Employee and vendor contracts will appear here." />
         ) : (
@@ -569,7 +607,9 @@ export function HrDocumentsPanel() {
 
       {tab === 'letters' ? (
         lettersQuery.isLoading ? (
-          <LoadingState message="Loading HR letters..." />
+          <EmployeeRowSkeleton count={4} />
+        ) : lettersQuery.isError ? (
+          <ErrorState message="Unable to load HR letters." onRetry={() => void lettersQuery.refetch()} />
         ) : (lettersQuery.data || []).length === 0 ? (
           <EmptyState title="No Letters Generated" message="Issued HR letters and NOCs will appear here." />
         ) : (
@@ -608,7 +648,9 @@ export function HrOrganizationPanel() {
       />
 
       {annQuery.isLoading ? (
-        <LoadingState message="Loading announcements..." />
+        <ApprovalCardSkeleton count={3} />
+      ) : annQuery.isError ? (
+        <ErrorState message="Unable to load organization announcements." onRetry={() => void annQuery.refetch()} />
       ) : (annQuery.data || []).length > 0 ? (
         <GroupedSection header="Recent Broadcasts">
           {(annQuery.data || []).slice(0, 15).map((a, idx) => (
@@ -651,7 +693,15 @@ export function HrCompliancePanel() {
     gcTime: 60_000,
   });
 
-  if (poshQuery.isLoading) return <LoadingState message="Loading POSH & compliance overview..." />;
+  if (poshQuery.isLoading) return <DashboardKpiSkeleton />;
+  if (poshQuery.isError) {
+    return (
+      <ErrorState
+        message="Unable to load POSH & compliance overview."
+        onRetry={() => void poshQuery.refetch()}
+      />
+    );
+  }
   const raw = poshQuery.data || {};
   const cases = Array.isArray(raw.cases) ? (raw.cases as Record<string, unknown>[]) : [];
   const calendar = Array.isArray(raw.calendar) ? (raw.calendar as Record<string, unknown>[]) : [];
@@ -694,7 +744,23 @@ export function HrReportsPanel() {
   const analyticsQuery = useQuery({ queryKey: ['hr-analytics-ai'], queryFn: () => hrmsApi.getHrAnalyticsOverview() });
 
   if (dashQuery.isLoading && analyticsQuery.isLoading) {
-    return <LoadingState message="Loading workforce analytics..." />;
+    return (
+      <View style={styles.stack}>
+        <DashboardKpiSkeleton />
+        <WidgetChartSkeleton />
+      </View>
+    );
+  }
+  if (dashQuery.isError && analyticsQuery.isError) {
+    return (
+      <ErrorState
+        message="Unable to load workforce analytics."
+        onRetry={() => {
+          void dashQuery.refetch();
+          void analyticsQuery.refetch();
+        }}
+      />
+    );
   }
 
   const headcount = (dashQuery.data?.headcount as Record<string, unknown> | undefined) || {};

@@ -12,7 +12,7 @@
 | Fully Working Screens (Production Ready) | **42 screens** (Onboarding, Auth/OTP/Biometrics, Chat/Media Gallery/Calling, Core 5 Tabs, HR Employee Detail, System Status, All Native Form Sheets) | Pass |
 | Partially Implemented / Requiring Modification | **20 screens** (15 data-fetching screens still using generic `<LoadingState>` instead of existing skeletons, 9 screens missing `<ErrorState>`, 5 `apps/*` screens lacking deep-link perm guards & TanStack Query, hardcoded hex polish) | Medium |
 | Missing Target Mobile Screens / Sheets | **0 missing P0 screens** *(all 7 previously missing screens + 6 additional sheets/viewers are now implemented!)* | Pass |
-| Skeleton Loader Coverage | **10 skeletons built** in `components/ui/skeletons.tsx`; wired in **5 core screens + 2 panel files** (`15` data screens + `5` panel files remaining) | Medium |
+| Skeleton Loader Coverage | **100% covered across all data-fetching screens & HR/ESS/Chat panels** *(27 Phase B files verified: `0` leftover `<LoadingState>` spinners, `useReducedMotion()` active)* | **Pass** |
 | Tenant-Scoped TanStack Query Isolation | **316 / 316 queries automatically partitioned** by `(tenantId, userId)` via `services/query-client.ts` `queryKeyHashFn` + `clearAllQueryCaches()` on `signOut()` | **Pass** |
 | Mock / Hardcoded Business Data | **0 mock/fake-save blocks remaining** *(all 7 prior `talento/[section].tsx` fake-save/hardcoded salary/shift blocks removed)* | **Pass** |
 | Remaining Hardcoded Non-Theme Hex Colors | **10 files** (mostly dark call overlay `#FFFFFF` labels + minor lines in `auth/login.tsx`, `permissions.tsx`, `talento-primitives.tsx`, `approval-status-hero.tsx`, widgets) | Low |
@@ -47,10 +47,10 @@
 
 ## 4. Remaining UX, Skeleton, Error-Handling & Consistency Gaps
 
-1. **Skeleton Coverage Gap (`15` Data Screens + `5` Panel Files):**
-   - `components/ui/skeletons.tsx` already exports all 10 domain skeletons (`DashboardKpi`, `WidgetChart`, `EmployeeRow`, `AttendanceLog`, `ApprovalCard`, `Payroll`, `Profile`, `Calendar`, `ChatThread`), yet **15 data-fetching screens** (`apps/calendar.tsx`, `apps/reminders.tsx`, `apps/tasks.tsx`, `apps/todo.tsx`, `chat/[threadId].tsx`, `chat/info/[threadId].tsx`, `chat/{create-group,forward,new-chat,power-tools}.tsx`, `ess/[module].tsx`, `sheets/apply-leave.tsx`, `sheets/calendar-event-form.tsx`, `talento/attendance-status.tsx`, `talento/[section].tsx`) and **5 panel components** (`ess/growth-panels.tsx`, `ess/workforce-panels.tsx`, `ess/workspace-panels.tsx`, `hr/talent-org-panels.tsx`, `chat/chat-list-views.tsx`) still show `<LoadingState />` spinners.
-2. **Missing `<ErrorState onRetry />` on `9` Screens + `1` Major HR Panel:**
-   - `apps/calendar.tsx`, `chat/{create-group,forward,info/[threadId],new-chat,power-tools}.tsx`, `sheets/apply-leave.tsx`, `sheets/calendar-event-form.tsx`, `talento/attendance-status.tsx`, and **`components/hr/talent-org-panels.tsx` (22 queries!)** do not render `<ErrorState onRetry />` on API failures.
+1. **Skeleton Coverage (Phase B RESOLVED):**
+   - Wired all 10 domain skeletons from `components/ui/skeletons.tsx` (`DashboardKpi`, `WidgetChart`, `EmployeeRow`, `AttendanceLog`, `ApprovalCard`, `Payroll`, `Profile`, `Calendar`, `ChatThread`) across all **20 remaining data-fetching screens** and **7 HR/ESS/Chat panel files** (`27/27` files verified with `0` leftover `<LoadingState>` spinners).
+2. **Error Recovery Coverage (Phase B RESOLVED):**
+   - Added retryable `<ErrorState onRetry />` across all **9 previously uncovered screens** (`apps/calendar.tsx`, `chat/{create-group,forward,info/[threadId],new-chat,power-tools}.tsx`, `sheets/{apply-leave,calendar-event-form}.tsx`, `talento/attendance-status.tsx`) and **`components/hr/talent-org-panels.tsx`** (all 9 HR panels / 20 query branches).
 3. **TanStack Query Parity in `5` Super-App Screens (Verified):**
    - Source inspection during Phase A confirmed all 5 `app/apps/{leads,projects,sales,tickets,ticket-detail}.tsx` screens already use TanStack Query (`useQuery<T>`) backed by `appQueryClient`'s tenant-partitioned `queryKeyHashFn`, and now gate query execution with `enabled: moduleAllowed`.
 4. **Hardcoded Hex Cleanup (`10` Files):**

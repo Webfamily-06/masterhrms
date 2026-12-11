@@ -21,7 +21,8 @@ import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { LiquidGlassBackdrop, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
+import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   hrmsApi,
@@ -928,7 +929,7 @@ export default function ProjectsWorkspaceScreen() {
 
   const listEmpty = useMemo(() => {
     if (isProjectsLoading || (Boolean(effectiveProjectId) && isDetailLoading)) {
-      return <LoadingState message="Loading project workspace & tasks..." />;
+      return <ApprovalCardSkeleton count={3} />;
     }
     if (isProjectsError) {
       return (
