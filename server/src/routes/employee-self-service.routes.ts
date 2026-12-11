@@ -24,8 +24,8 @@ import {
   generateDigitalIdQrDataUrl,
   generateEmployeeVCard,
   generateWalletCardPdfBuffer,
-  getAppleWalletConfig,
 } from "../services/digital-id-wallet.service";
+import { getResolvedDigitalWalletConfig } from "../services/digital-id-wallet-config.service";
 
 export const employeeSelfServiceRouter = Router();
 
@@ -3172,11 +3172,12 @@ employeeSelfServiceRouter.get("/digital-id", async (req: EmployeeAuthRequest, re
     }
 
     const { verificationToken, verificationUrl } = buildVerificationPayload(idData);
-    const [qrDataUrl, googleWallet] = await Promise.all([
+    const [qrDataUrl, walletConfig] = await Promise.all([
       generateDigitalIdQrDataUrl(verificationUrl),
-      Promise.resolve(buildGoogleWalletPass(idData, verificationUrl)),
+      getResolvedDigitalWalletConfig(),
     ]);
-    const appleCfg = getAppleWalletConfig();
+    const googleWallet = buildGoogleWalletPass(idData, verificationUrl, walletConfig.google);
+    const appleCfg = walletConfig.apple;
 
     return res.json({
       success: true,
@@ -3205,7 +3206,7 @@ employeeSelfServiceRouter.get("/digital-id", async (req: EmployeeAuthRequest, re
           passTypeIdentifier: appleCfg.passTypeIdentifier,
           teamIdentifier: appleCfg.teamIdentifier || null,
           downloadPath: "/api/v1/me/digital-id/apple-wallet",
-          missingEnvVars: appleCfg.missingEnvVars,
+          missingEnvVars: appleCfg.missingFields,
         },
         googleWallet,
         fallbackExports: {
@@ -3230,17 +3231,17 @@ employeeSelfServiceRouter.get("/digital-id/apple-wallet", async (req: EmployeeAu
     if (!idData) {
       return res.status(404).json({ error: "Employee record not found" });
     }
-    const cfg = getAppleWalletConfig();
-    if (!cfg.configured) {
+    const walletConfig = await getResolvedDigitalWalletConfig();
+    if (!walletConfig.apple.configured) {
       return res.status(501).json({
-        error: "Apple Wallet PassKit signing certificates are not configured yet on this server.",
+        error: "Apple Wallet PassKit signing certificates are not configured yet in Super Admin Panel.",
         code: "APPLE_WALLET_NOT_CONFIGURED",
-        missingEnvVars: cfg.missingEnvVars,
+        missingEnvVars: walletConfig.apple.missingFields,
         fallbackPdfPath: "/api/v1/me/digital-id/card.pdf",
       });
     }
     const { verificationUrl } = buildVerificationPayload(idData);
-    const pkpassBuf = await generateApplePkpassBuffer(idData, verificationUrl);
+    const pkpassBuf = await generateApplePkpassBuffer(idData, verificationUrl, walletConfig.apple);
     const safeCode = idData.employeeCode.replace(/[^a-zA-Z0-9_-]/g, "");
     res.setHeader("Content-Type", "application/vnd.apple.pkpass");
     res.setHeader("Content-Disposition", `attachment; filename="MasterHRMS-ID-${safeCode}.pkpass"`);

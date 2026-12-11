@@ -8,6 +8,7 @@ import archiver from "archiver";
 import jwt from "jsonwebtoken";
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
+import { type ResolvedDigitalWalletConfig } from "./digital-id-wallet-config.service";
 
 export interface DigitalIdEmployeeData {
   tenantId: string;
@@ -240,11 +241,20 @@ export async function generateDigitalIdQrDataUrl(verificationUrl: string): Promi
 
 export function buildGoogleWalletPass(
   data: DigitalIdEmployeeData,
-  verificationUrl: string
+  verificationUrl: string,
+  resolvedConfig?: ResolvedDigitalWalletConfig["google"]
 ): WalletCapabilities["googleWallet"] {
-  const issuerId = (process.env.GOOGLE_WALLET_ISSUER_ID || "").trim() || null;
-  const serviceEmail = (process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL || "").trim() || null;
-  const privateKey = resolvePemEnv("GOOGLE_WALLET_PRIVATE_KEY");
+  const issuerId =
+    resolvedConfig !== undefined
+      ? resolvedConfig.issuerId
+      : (process.env.GOOGLE_WALLET_ISSUER_ID || "").trim() || null;
+  const serviceEmail =
+    resolvedConfig !== undefined
+      ? resolvedConfig.serviceAccountEmail
+      : (process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL || "").trim() || null;
+  const privateKey =
+    resolvedConfig !== undefined ? resolvedConfig.privateKey : resolvePemEnv("GOOGLE_WALLET_PRIVATE_KEY");
+  const isEnabled = resolvedConfig !== undefined ? resolvedConfig.enabled : true;
 
   const missingEnvVars: string[] = [];
   if (!issuerId) missingEnvVars.push("GOOGLE_WALLET_ISSUER_ID");
@@ -344,7 +354,7 @@ export function buildGoogleWalletPass(
   }
 
   let saveUrl: string | null = null;
-  const configured = missingEnvVars.length === 0 && Boolean(serviceEmail && privateKey);
+  const configured = isEnabled && missingEnvVars.length === 0 && Boolean(serviceEmail && privateKey);
 
   if (configured && serviceEmail && privateKey) {
     const claims = {
@@ -499,9 +509,21 @@ export function buildApplePassJson(
  */
 export async function generateApplePkpassBuffer(
   data: DigitalIdEmployeeData,
-  verificationUrl: string
+  verificationUrl: string,
+  resolvedApple?: ResolvedDigitalWalletConfig["apple"]
 ): Promise<Buffer> {
-  const cfg = getAppleWalletConfig();
+  const cfg = resolvedApple
+    ? {
+        configured: resolvedApple.configured,
+        passTypeIdentifier: resolvedApple.passTypeIdentifier,
+        teamIdentifier: resolvedApple.teamIdentifier,
+        passCertPem: resolvedApple.passCertPem,
+        passKeyPem: resolvedApple.passKeyPem,
+        wwdrCertPem: resolvedApple.wwdrCertPem,
+        passKeyPassphrase: resolvedApple.passKeyPassphrase,
+        missingEnvVars: resolvedApple.missingFields,
+      }
+    : getAppleWalletConfig();
   if (!cfg.configured || !cfg.passCertPem || !cfg.passKeyPem || !cfg.wwdrCertPem) {
     throw new Error(
       `Apple Wallet signing certificates are not configured on this server. Missing: ${cfg.missingEnvVars.join(", ")}`

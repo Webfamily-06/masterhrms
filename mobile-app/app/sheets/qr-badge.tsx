@@ -125,13 +125,13 @@ export default function QrBadgeSheet() {
         void notifySuccess();
         setWalletNotice({
           tone: 'info',
-          text: 'Saved Wallet ID Card PDF. To enable native iOS .pkpass signing, add APPLE_WALLET_TEAM_ID & PassKit certs in server .env.',
+          text: 'Saved Wallet ID Card PDF. Configure Apple PassKit certificates in Super Admin → Integrations to enable native .pkpass.',
         });
       } else {
         void notifyError();
         setWalletNotice({
           tone: 'error',
-          text: 'Apple Wallet signing certs not configured on server yet (APPLE_WALLET_TEAM_ID / PASS_CERT_PEM).',
+          text: 'Apple Wallet PassKit certificates are not configured in Super Admin → Integrations yet.',
         });
       }
     } finally {
@@ -161,13 +161,13 @@ export default function QrBadgeSheet() {
         void notifySuccess();
         setWalletNotice({
           tone: 'info',
-          text: 'Saved Wallet ID Card PDF. To enable 1-tap Google Wallet JWT save, add GOOGLE_WALLET_ISSUER_ID & service key in server .env.',
+          text: 'Saved Wallet ID Card PDF. Configure Google Wallet Issuer ID & key in Super Admin → Integrations to enable 1-tap Wallet save.',
         });
       } else {
         void notifyError();
         setWalletNotice({
           tone: 'error',
-          text: 'Google Wallet issuer credentials not configured on server yet (GOOGLE_WALLET_ISSUER_ID).',
+          text: 'Google Wallet credentials are not configured in Super Admin → Integrations yet.',
         });
       }
     } finally {
