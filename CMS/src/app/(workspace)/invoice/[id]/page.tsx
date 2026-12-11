@@ -170,8 +170,12 @@ function InvoiceDetailPage() {
     queryKey: ["sys-config", tenantId],
     queryFn: async () => {
       try {
-        const res = await api.get<{ currency?: string }>("/settings/system");
-        return res || { currency: "INR" };
+        const res: any = await api.get("/v1/settings/TENANT/general");
+        const vals = res?.values || res?.data?.values || res || {};
+        return {
+          currency: vals["general.default_currency"] || vals["general.currency"] || vals.currency || "INR",
+          timezone: vals["general.timezone"] || vals.timezone,
+        };
       } catch {
         return { currency: "INR" };
       }

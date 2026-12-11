@@ -1,7 +1,9 @@
 import { Router, Response } from "express";
 import { NoticeBoardService } from "./notice-board.service";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
+import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 
+const db = rawPrisma || proxiedPrisma;
 export const noticeBoardRouter = Router();
 
 noticeBoardRouter.use(requireAuth as any);
@@ -61,8 +63,8 @@ const handleCreateNotice = async (req: AuthRequest, res: Response) => {
 noticeBoardRouter.post("/", handleCreateNotice);
 noticeBoardRouter.post("/notices", handleCreateNotice);
 
-// 4. Get a single notice
-noticeBoardRouter.get("/:id", async (req: AuthRequest, res: Response) => {
+// 4. Get a single notice (mounts /:id and /notices/:id)
+const handleGetNotice = async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId || req.user?.tenantId;
     const { id } = req.params;
@@ -74,18 +76,54 @@ noticeBoardRouter.get("/:id", async (req: AuthRequest, res: Response) => {
   } catch (err: any) {
     res.status(404).json({ error: err.message || "Notice not found" });
   }
-});
+};
+noticeBoardRouter.get("/notices/:id", handleGetNotice);
+noticeBoardRouter.get("/:id", handleGetNotice);
 
-// 5. Acknowledge a notice
-noticeBoardRouter.post("/:id/acknowledge", async (req: AuthRequest, res: Response) => {
+// 4b. Update a notice (mounts PUT /:id and PUT /notices/:id)
+const handleUpdateNotice = async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId;
+    const userId = req.user?.userId;
+    const { id } = req.params;
+
+    if (!tenantId || !userId) {
+      return res.status(400).json({ error: "Tenant and user context required" });
+    }
+
+    const notice = await NoticeBoardService.updateNotice(tenantId, id, userId, req.body || {});
+    res.json({ success: true, notice });
+  } catch (err: any) {
+    res.status(err?.message === "Notice not found" ? 404 : 400).json({ error: err.message || "Failed to update notice" });
+  }
+};
+noticeBoardRouter.put("/notices/:id", handleUpdateNotice);
+noticeBoardRouter.put("/:id", handleUpdateNotice);
+
+// 5. Acknowledge a notice (mounts /:id/acknowledge and /notices/:id/acknowledge)
+const handleAcknowledgeNotice = async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId || req.user?.tenantId;
     const { id } = req.params;
-    const { employeeId, comments } = req.body;
+    const { comments } = req.body || {};
+    let employeeId: string | undefined = req.body?.employeeId;
 
     if (!tenantId) return res.status(400).json({ error: "Tenant context required" });
+    if (!employeeId && req.user?.userId) {
+      const emp = await db.employee.findFirst({
+        where: {
+          tenantId,
+          OR: [
+            { userId: req.user.userId },
+            ...(req.user.email ? [{ email: req.user.email.toLowerCase() }] : []),
+          ],
+        },
+        select: { id: true },
+      });
+      employeeId = emp?.id;
+    }
     if (!employeeId) {
-      return res.status(400).json({ error: "Employee ID is required for acknowledgement" });
+      return res.status(400).json({ error: "Employee profile is required to acknowledge this notice" });
     }
 
     const ack = await NoticeBoardService.acknowledgeNotice(tenantId, id, employeeId, comments);
@@ -93,10 +131,12 @@ noticeBoardRouter.post("/:id/acknowledge", async (req: AuthRequest, res: Respons
   } catch (err: any) {
     res.status(400).json({ error: err.message || "Failed to acknowledge notice" });
   }
-});
+};
+noticeBoardRouter.post("/notices/:id/acknowledge", handleAcknowledgeNotice);
+noticeBoardRouter.post("/:id/acknowledge", handleAcknowledgeNotice);
 
-// 6. Delete a notice
-noticeBoardRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
+// 6. Delete a notice (mounts DELETE /:id and DELETE /notices/:id)
+const handleDeleteNotice = async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId || req.user?.tenantId;
     const userId = req.user?.userId;
@@ -111,4 +151,6 @@ noticeBoardRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
   } catch (err: any) {
     res.status(400).json({ error: err.message || "Failed to delete notice" });
   }
-});
+};
+noticeBoardRouter.delete("/notices/:id", handleDeleteNotice);
+noticeBoardRouter.delete("/:id", handleDeleteNotice);

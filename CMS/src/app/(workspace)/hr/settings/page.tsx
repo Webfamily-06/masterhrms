@@ -684,10 +684,18 @@ function Settings() {
   // 2FA Mutations
   const generateQrMutation = useMutation({
     mutationFn: async () => {
-      return await api.post("/auth/2fa/generate", {});
+      return await api.post("/auth/2fa/totp/initiate", {});
     },
     onSuccess: (data: any) => {
-      setQrData(data);
+      const unwrapped = data?.data || data || {};
+      setQrData({
+        secret: unwrapped.secret || "",
+        qrCodeDataUrl: unwrapped.qrCodeDataUrl || unwrapped.qrCode || "",
+        otpauthUrl: unwrapped.otpauthUrl || "",
+      });
+      if (Array.isArray(unwrapped.backupCodes) && unwrapped.backupCodes.length > 0) {
+        setGeneratedBackupCodes(unwrapped.backupCodes);
+      }
       setSetupStep(1);
       setIsSetupModalOpen(true);
     },
@@ -696,13 +704,16 @@ function Settings() {
 
   const enable2faMutation = useMutation({
     mutationFn: async () => {
-      return await api.post("/auth/2fa/enable", {
+      return await api.post("/auth/2fa/totp/confirm", {
         password: confirmPassword,
         token: confirmTotpToken,
       });
     },
     onSuccess: (data: any) => {
-      setGeneratedBackupCodes(data.backupCodes || []);
+      const unwrapped = data?.data || data || {};
+      if (Array.isArray(unwrapped.backupCodes) && unwrapped.backupCodes.length > 0) {
+        setGeneratedBackupCodes(unwrapped.backupCodes);
+      }
       setSetupStep(3);
       refetch2FA();
       toast.success("Two-Factor Authentication activated successfully!");
@@ -735,7 +746,10 @@ function Settings() {
       });
     },
     onSuccess: (data: any) => {
-      setGeneratedBackupCodes(data.backupCodes || []);
+      const unwrapped = data?.data || data || {};
+      if (Array.isArray(unwrapped.backupCodes) && unwrapped.backupCodes.length > 0) {
+        setGeneratedBackupCodes(unwrapped.backupCodes);
+      }
       setIsBackupCodesModalOpen(true);
       refetch2FA();
       toast.success("New backup codes generated!");

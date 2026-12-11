@@ -157,6 +157,71 @@ export class NoticeBoardService {
   }
 
   /**
+   * Update an existing notice/announcement.
+   */
+  static async updateNotice(
+    tenantId: string,
+    noticeId: string,
+    actorUserId: string,
+    input: Partial<CreateNoticeInput> & { targetDepartment?: string | null; requiresAcknowledgement?: boolean }
+  ) {
+    const existing = await db.announcement.findFirst({
+      where: { id: noticeId, tenantId },
+    });
+    if (!existing) {
+      throw new Error("Notice not found");
+    }
+
+    const rawPriority = typeof input.priority === "string" ? input.priority.toLowerCase() : undefined;
+    const normalizedPriority =
+      rawPriority === "urgent" || rawPriority === "high" || rawPriority === "low" || rawPriority === "normal"
+        ? rawPriority
+        : rawPriority === "critical"
+        ? "urgent"
+        : rawPriority === "warning"
+        ? "high"
+        : rawPriority === "info"
+        ? "normal"
+        : existing.priority;
+
+    const updated = await db.announcement.update({
+      where: { id: existing.id },
+      data: {
+        ...(typeof input.title === "string" && input.title.trim() ? { title: input.title.trim() } : {}),
+        ...(typeof input.content === "string" && input.content.trim() ? { content: input.content.trim() } : {}),
+        ...(input.summary !== undefined ? { summary: input.summary ? input.summary.trim() : null } : {}),
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        priority: normalizedPriority,
+        ...(input.targetDepartmentId !== undefined
+          ? { targetDepartmentId: input.targetDepartmentId || null }
+          : input.targetDepartment !== undefined
+          ? { targetDepartmentId: input.targetDepartment || null }
+          : {}),
+        ...(input.isPinned !== undefined ? { isPinned: Boolean(input.isPinned) } : {}),
+        ...(input.acknowledgementRequired !== undefined
+          ? { acknowledgementRequired: Boolean(input.acknowledgementRequired) }
+          : input.requiresAcknowledgement !== undefined
+          ? { acknowledgementRequired: Boolean(input.requiresAcknowledgement) }
+          : {}),
+      },
+      include: {
+        targetDepartment: true,
+      },
+    });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: actorUserId,
+      action: "notice-board.notice.updated",
+      entityType: "Announcement",
+      entityId: updated.id,
+      newState: { title: updated.title, priority: updated.priority, category: updated.category },
+    }).catch(() => {});
+
+    return updated;
+  }
+
+  /**
    * Get single notice by ID and tenantId.
    */
   static async getNotice(tenantId: string, noticeId: string) {

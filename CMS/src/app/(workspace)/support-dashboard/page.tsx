@@ -1,859 +1,268 @@
 'use client';
 
-import { useState, useEffect, lazy, Suspense, useMemo } from "react";
+import React, { Suspense, useMemo } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { toast } from "sonner";
-import { Link } from "@/src/lib/router-compat";
+import { PageHeader } from "@/components/ui/page-header";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/system-states";
 
-const Chart = lazy(() => import("react-apexcharts"));
+const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
+
+interface TicketRow {
+  id: string;
+  ticketNumber?: string;
+  subject: string;
+  category?: string;
+  priority?: string;
+  status?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
 
 export default function SupportDashboardPage() {
+  const { data: tickets = [], isLoading, refetch } = useQuery<TicketRow[]>({
+    queryKey: ["support-dashboard-tickets"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/helpdesk/tickets?limit=100");
+        const rows = res?.tickets || res?.data || (Array.isArray(res) ? res : []);
+        return Array.isArray(rows) ? rows : [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 25_000,
+  });
 
-	// Support Ticket Trends (height: 220)
-	const ticketTrendsOptions: ApexCharts.ApexOptions = useMemo(() => ({
-		chart: { height: 220, type: 'area', toolbar: { show: false } },
-		stroke: { curve: 'smooth', width: 2 },
-		colors: ['#0d6efd', '#10b981'],
-		xaxis: { categories: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] }
-	}), []);
-	const ticketTrendsSeries = useMemo(() => [
-		{ name: 'Opened', data: [35, 45, 40, 55, 60, 48, 52] },
-		{ name: 'Resolved', data: [30, 40, 42, 50, 58, 45, 50] }
-	], []);
+  const { data: statsData } = useQuery<any>({
+    queryKey: ["support-dashboard-stats"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/helpdesk/summary/stats");
+        return res?.data || res || {};
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 25_000,
+  });
 
-	// Ticket Status Bar (height: 220)
-	const ticketStatusOptions: ApexCharts.ApexOptions = useMemo(() => ({
-		chart: { height: 220, type: 'bar', toolbar: { show: false } },
-		plotOptions: { bar: { columnWidth: '45%', borderRadius: 4 } },
-		colors: ['#03C95A'],
-		xaxis: { categories: ['Open', 'In Progress', 'Pending', 'Closed'] }
-	}), []);
-	const ticketStatusSeries = useMemo(() => [{ name: 'Tickets', data: [28, 42, 18, 95] }], []);
+  const metrics = useMemo(() => {
+    const total = statsData?.total ?? tickets.length;
+    const open =
+      statsData?.open ??
+      tickets.filter((t) => ["open", "new", "pending"].includes(String(t.status || "").toLowerCase())).length;
+    const inProgress =
+      statsData?.inProgress ??
+      tickets.filter((t) => ["in_progress", "assigned"].includes(String(t.status || "").toLowerCase())).length;
+    const resolved =
+      statsData?.resolved ??
+      tickets.filter((t) => ["resolved", "closed"].includes(String(t.status || "").toLowerCase())).length;
+    const resolutionRate = total > 0 ? Math.round((resolved / total) * 100) : 0;
 
-	// SLA Compliance Radial Gauge (height: 230) matching SmartHR
-	const slaComplianceOptions: ApexCharts.ApexOptions = useMemo(() => ({
-		chart: { height: 230, type: 'radialBar', sparkline: { enabled: true } },
-		colors: ['#F26522'],
-		plotOptions: {
-			radialBar: {
-				startAngle: -110,
-				endAngle: 250,
-				hollow: { size: '62%' },
-				track: { background: 'rgba(255, 255, 255, 0.08)', strokeWidth: '100%' },
-				dataLabels: {
-					name: { show: false },
-					value: {
-						fontSize: '24px',
-						fontWeight: 600,
-						color: '#f8fafc',
-						offsetY: 0,
-						formatter: (val: any) => `${Number(val).toFixed(1)}%`
-					}
-				}
-			}
-		},
-		stroke: { lineCap: 'round' }
-	}), []);
-	const slaComplianceSeries = useMemo(() => [80.5], []);
+    const priorityCounts: Record<string, number> = { low: 0, medium: 0, high: 0, urgent: 0 };
+    const categoryCounts: Record<string, number> = {};
+    for (const t of tickets) {
+      const p = String(t.priority || "medium").toLowerCase();
+      priorityCounts[p] = (priorityCounts[p] || 0) + 1;
+      const cat = t.category || "General";
+      categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
+    }
 
-	// Backlog Growth Line (height: 220)
-	const backlogGrowthOptions: ApexCharts.ApexOptions = useMemo(() => ({
-		chart: { height: 220, type: 'line', toolbar: { show: false } },
-		stroke: { curve: 'straight', width: 2 },
-		colors: ['#FF6F28'],
-		xaxis: { categories: ['Week 1', 'Week 2', 'Week 3', 'Week 4'] }
-	}), []);
-	const backlogGrowthSeries = useMemo(() => [{ name: 'Backlog', data: [14, 18, 12, 9] }], []);
+    return { total, open, inProgress, resolved, resolutionRate, priorityCounts, categoryCounts };
+  }, [tickets, statsData]);
 
-	// Tickets by Category Semi-Donut (height: 200) matching SmartHR ticket-category
-	const ticketCategoryOptions: ApexCharts.ApexOptions = useMemo(() => ({
-		chart: { height: 200, type: 'donut', toolbar: { show: false } },
-		plotOptions: {
-			pie: {
-				startAngle: -90,
-				endAngle: 90,
-				offsetY: 10,
-				donut: {
-					size: '72%',
-					labels: { show: false }
-				}
-			}
-		},
-		colors: ['#F68B4A', '#6E8F99', '#45C676', '#F2BE1A', '#4C8DFF', '#E53935'],
-		labels: ['IT Support', 'HR', 'Payroll', 'Access', 'Hardware', 'Other'],
-		legend: { show: false },
-		dataLabels: { enabled: false },
-		stroke: { width: 3, colors: ['#ffffff'] }
-	}), []);
-	const ticketCategorySeries = useMemo(() => [30, 12, 10, 18, 8, 12], []);
+  const categoryEntries = Object.entries(metrics.categoryCounts).slice(0, 6);
 
-	const [isMounted, setIsMounted] = useState(false);
+  return (
+    <div className="w-full min-w-0 space-y-6 page-enter">
+      <PageHeader
+        title="Support & Helpdesk Dashboard"
+        description="Live ticket queue velocity, priority breakdown, and SLA resolution overview."
+        actions={
+          <div className="flex items-center gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+              <i className="ph ph-arrows-clockwise mr-1.5" />
+              Refresh
+            </Button>
+            <Link href="/me/helpdesk">
+              <Button type="button" size="sm" variant="primary">
+                <i className="ph ph-plus mr-1.5" />
+                Manage Tickets
+              </Button>
+            </Link>
+          </div>
+        }
+      />
 
-	useEffect(() => {
-		setIsMounted(true);
-	}, []);
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          { label: "Total Tickets", value: metrics.total, icon: "ph-lifebuoy", accent: "bg-primary/10 text-primary" },
+          { label: "Open / Pending", value: metrics.open, icon: "ph-envelope-open", accent: "bg-amber-500/10 text-amber-600" },
+          { label: "In Progress", value: metrics.inProgress, icon: "ph-spinner", accent: "bg-sky-500/10 text-sky-600" },
+          {
+            label: `Resolved (${metrics.resolutionRate}%)`,
+            value: metrics.resolved,
+            icon: "ph-check-circle",
+            accent: "bg-emerald-500/10 text-emerald-600",
+          },
+        ].map((kpi) => (
+          <Card key={kpi.label} className="border border-border/80 rounded-xl bg-card shadow-xs">
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{kpi.label}</p>
+                <p className="text-2xl font-bold text-foreground mt-1">{kpi.value}</p>
+              </div>
+              <div className={`size-10 rounded-lg flex items-center justify-center ${kpi.accent}`}>
+                <i className={`ph-duotone ${kpi.icon} text-xl`} />
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
 
-	return (
-		<div className="dashboard-scope w-full min-w-0 page-enter">
-			{/*  Breadcrumb  */}
-			<div className="d-md-flex d-block align-items-center justify-content-between page-breadcrumb mb-3">
-				<div className="my-auto mb-2">
-					<h2 className="mb-1">Help Desk Dashboard</h2>
-					<nav>
-						<ol className="breadcrumb mb-0">
-							<li className="breadcrumb-item">
-								<a href="index.html"><i className="ti ti-smart-home"></i></a>
-							</li>
-							<li className="breadcrumb-item">
-								Dashboard
-							</li>
-							<li className="breadcrumb-item active" aria-current="page">Help Desk Dashboard</li>
-						</ol>
-					</nav>
-				</div>
-				<div className="d-flex my-xl-auto right-content align-items-center flex-wrap">
-					<a href="#" className="btn btn-white me-2 mb-2"> <i className="ti ti-user"></i> Assign Agent</a>
-					<a href="#" className="btn btn-secondary me-2 mb-2"> <i className="ti ti-clock-check"></i> Close
-						Ticket</a>
-					<a href="#" className="btn btn-primary-gradient mb-2"> <i className="ti ti-plus"></i> Create Ticket</a>
-					<div className="ms-2 mb-2 head-icons">
-						<a href="#" onClick={(e) => e.preventDefault()} className="" data-bs-toggle="tooltip" data-bs-placement="top"
-							data-bs-original-title="Collapse" id="collapse-header">
-							<i className="ti ti-chevrons-up"></i>
-						</a>
-					</div>
-				</div>
-			</div>
-			{/*  /Breadcrumb  */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+          <CardContent className="p-5">
+            <h2 className="text-base font-semibold text-foreground mb-3">Tickets by Priority</h2>
+            {metrics.total === 0 ? (
+              <EmptyState compact illustration="cases" title="No ticket priority data" />
+            ) : (
+              <Suspense fallback={<div className="h-[240px] animate-pulse bg-muted/40 rounded-lg" />}>
+                <Chart
+                  type="bar"
+                  height={240}
+                  series={[
+                    {
+                      name: "Tickets",
+                      data: [
+                        metrics.priorityCounts.low || 0,
+                        metrics.priorityCounts.medium || 0,
+                        metrics.priorityCounts.high || 0,
+                        metrics.priorityCounts.urgent || 0,
+                      ],
+                    },
+                  ]}
+                  options={{
+                    chart: { toolbar: { show: false } },
+                    colors: ["#0284c7", "#0d6efd", "#f59e0b", "#e11d48"],
+                    plotOptions: { bar: { distributed: true, borderRadius: 6, columnWidth: "48%" } },
+                    xaxis: { categories: ["Low", "Medium", "High", "Urgent"] },
+                    legend: { show: false },
+                  }}
+                />
+              </Suspense>
+            )}
+          </CardContent>
+        </Card>
 
-			{/*  Processing  */}
-			<div className="row">
-				<div className="col-xl-2 col-lg-4 col-md-6">
-					<div className="card shadow-none ticket-card bg-primary-transparent card-1">
-						<div className="card-body">
-							<div className="d-inline-flex flex-column gap-3">
-								<div className="avatar avatar-lg bg-primary rounded-3 flex-shrink-0">
-									<i className="ti ti-users-plus text-white fs-24"></i>
-								</div>
-								<p className="mb-0 text-gray-6">Total Tickets</p>
-								<h2 className="mb-0">2,847</h2>
-								<div>
-									<div
-										className="rounded-pill bg-light fs-13 text-gray-9 d-inline-flex align-items-center gap-2 p-2px ps-2">
-										+12.5%
-										<p
-											className="btn pe-none btn-sm btn-icon bg-success rounded-circle d-flex align-items-center justify-content-center text-white">
-											<i className="ti ti-arrow-up-right fs-20 "></i>
-										</p>
-									</div>
-								</div>
-							</div>
-						</div>
-						<span className="bg-primary"></span>
-					</div>
-				</div>
-				<div className="col-xl-2 col-lg-4 col-md-6">
-					<div className="card shadow-none ticket-card bg-secondary-transparent card-2">
-						<div className="card-body">
-							<div className="d-inline-flex flex-column gap-3">
-								<div className="avatar avatar-lg bg-secondary rounded-3 flex-shrink-0">
-									<i className="ti ti-users-plus text-white fs-24"></i>
-								</div>
-								<p className="mb-0 text-gray-6">Open Tickets</p>
-								<h2 className="mb-0">342</h2>
-								<div>
-									<div
-										className="rounded-pill bg-light fs-13 text-gray-9 d-inline-flex align-items-center gap-2 p-2px ps-2">
-										+8.2%
-										<p
-											className="btn btn-sm pe-none btn-icon bg-success rounded-circle d-flex align-items-center justify-content-center text-white">
-											<i className="ti ti-arrow-up-right fs-20 "></i>
-										</p>
-									</div>
-								</div>
-							</div>
-						</div>
-						<span className="bg-secondary"></span>
-					</div>
-				</div>
-				<div className="col-xl-2 col-lg-4 col-md-6">
-					<div className="card shadow-none ticket-card bg-success-transparent card-3">
-						<div className="card-body">
-							<div className="d-inline-flex flex-column gap-3">
-								<div className="avatar avatar-lg bg-success rounded-3 flex-shrink-0">
-									<i className="ti ti-users-plus text-white fs-24"></i>
-								</div>
-								<p className="mb-0 text-gray-6">Resolved Today</p>
-								<h2 className="mb-0">128</h2>
-								<div>
-									<div
-										className="rounded-pill bg-light fs-13 text-gray-9 d-inline-flex align-items-center gap-2 p-2px ps-2">
-										+15.5%
-										<p
-											className="btn pe-none btn-sm btn-icon bg-success rounded-circle d-flex align-items-center justify-content-center text-white">
-											<i className="ti ti-arrow-up-right fs-20 "></i>
-										</p>
-									</div>
-								</div>
-							</div>
-						</div>
-						<span className="bg-success"></span>
-					</div>
-				</div>
-				<div className="col-xl-2 col-lg-4 col-md-6">
-					<div className="card shadow-none ticket-card bg-info-transparent card-4">
-						<div className="card-body">
-							<div className="d-inline-flex flex-column gap-3">
-								<div className="avatar avatar-lg bg-info rounded-3 flex-shrink-0">
-									<i className="ti ti-users-plus text-white fs-24"></i>
-								</div>
-								<p className="mb-0 text-gray-6">Avg Time</p>
-								<h2 className="mb-0">2.4h</h2>
-								<div>
-									<div
-										className="rounded-pill bg-light fs-13 text-gray-9 d-inline-flex align-items-center gap-2 p-2px ps-2">
-										+12.3%
-										<p
-											className="btn pe-none btn-sm btn-icon bg-success rounded-circle d-flex align-items-center justify-content-center text-white">
-											<i className="ti ti-arrow-up-right fs-20 "></i>
-										</p>
-									</div>
-								</div>
-							</div>
-						</div>
-						<span className="bg-info"></span>
-					</div>
-				</div>
-				<div className="col-xl-2 col-lg-4 col-md-6">
-					<div className="card shadow-none border-0 ticket-card bg-danger-transparent card-5">
-						<div className="card-body">
-							<div className="d-inline-flex flex-column gap-3">
-								<div className="avatar avatar-lg bg-danger rounded-3 flex-shrink-0">
-									<i className="ti ti-users-plus text-white fs-24"></i>
-								</div>
-								<p className="mb-0 text-gray-6">Overdue</p>
-								<h2 className="mb-0">23</h2>
-								<div>
-									<div
-										className="rounded-pill bg-light fs-13 text-gray-9 d-inline-flex align-items-center gap-2 p-2px ps-2">
-										-5.2%
-										<p
-											className="btn pe-none btn-sm btn-icon bg-danger rounded-circle d-flex align-items-center justify-content-center text-white">
-											<i className="ti ti-arrow-down-right fs-20 "></i>
-										</p>
-									</div>
-								</div>
-							</div>
-						</div>
-						<span className="bg-danger"></span>
-					</div>
-				</div>
-				<div className="col-xl-2 col-lg-4 col-md-6">
-					<div className="card shadow-none ticket-card bg-pink-transparent card-6">
-						<div className="card-body">
-							<div className="d-inline-flex flex-column gap-3">
-								<div className="avatar avatar-lg bg-pink rounded-3 flex-shrink-0">
-									<i className="ti ti-users-plus text-white fs-24"></i>
-								</div>
-								<p className="mb-0 text-gray-6">Active Agents</p>
-								<h2 className="mb-0">42</h2>
-								<div>
-									<div
-										className="rounded-pill bg-light fs-13 text-gray-9 d-inline-flex align-items-center gap-2 p-2px ps-2">
-										+8.2%
-										<p
-											className="btn pe-none btn-sm btn-icon bg-success rounded-circle d-flex align-items-center justify-content-center text-white">
-											<i className="ti ti-arrow-up-right fs-20 "></i>
-										</p>
-									</div>
-								</div>
-							</div>
-						</div>
-						<span className="bg-pink"></span>
-					</div>
-				</div>
-			</div>
+        <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+          <CardContent className="p-5">
+            <h2 className="text-base font-semibold text-foreground mb-3">Tickets by Category</h2>
+            {categoryEntries.length === 0 ? (
+              <EmptyState compact illustration="charts" title="No category breakdown yet" />
+            ) : (
+              <Suspense fallback={<div className="h-[240px] animate-pulse bg-muted/40 rounded-lg" />}>
+                <Chart
+                  type="donut"
+                  height={240}
+                  series={categoryEntries.map(([, count]) => count)}
+                  options={{
+                    labels: categoryEntries.map(([name]) => name),
+                    colors: ["#0d6efd", "#16a34a", "#f59e0b", "#7c3aed", "#0284c7", "#e11d48"],
+                    legend: { position: "bottom" },
+                  }}
+                />
+              </Suspense>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
-			{/*  start row  */}
-			<div className="row">
-				<div className="col-xxl-6 d-flex">
-					{/*  Ticket Trends  */}
-					<div className="card flex-fill">
-						<div className="card-body">
-							<div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-2">
-								<h3 className="mb-0 card-title">Ticket Trends</h3>
-								<div className="dropdown">
-									<a href="#" onClick={(e) => e.preventDefault()}
-										className="border btn btn-white btn-md fw-normal d-inline-flex align-items-center justify-content-center rounded gap-1 fw-medium"
-										data-bs-toggle="dropdown">
-										<i className="ti ti-calendar fs-14"></i> Monthly
-									</a>
-									<ul className="dropdown-menu mt-2 p-3">
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Today
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Weekly
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Monthly
-											</a>
-										</li>
-									</ul>
-								</div>
-							</div>
-
-							<div>
-								<div id="ticket-trends">
-									{isMounted && (
-										<Suspense fallback={<div className="h-48 flex items-center justify-center text-muted-foreground text-xs">Loading chart...</div>}>
-											<Chart options={ticketTrendsOptions} series={ticketTrendsSeries} type="area" height={220} width="100%" />
-										</Suspense>
-									)}
-								</div>
-								<div className="d-flex align-items-center justify-content-center gap-3 flex-wrap">
-									<p className="d-flex align-items-center gap-1 mb-0 text-dark"> <i
-										className="ti ti-circle-filled text-primary fs-14"></i> Created </p>
-									<p className="d-flex align-items-center gap-1 mb-0 text-dark"> <i
-										className="ti ti-circle-filled text-secondary fs-14"></i> Resolved </p>
-								</div>
-							</div>
-						</div>
-					</div>
-				</div>
-				<div className="col-xxl-6 d-flex">
-					{/*  Ticket Trends  */}
-					<div className="card flex-fill">
-						<div className="card-body">
-							<div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
-								<h3 className="mb-0 card-title">Tickets By Status</h3>
-								<div className="dropdown">
-									<a href="#" onClick={(e) => e.preventDefault()}
-										className="border btn btn-white btn-md fw-normal d-inline-flex align-items-center justify-content-center rounded gap-1 fw-medium"
-										data-bs-toggle="dropdown">
-										<i className="ti ti-calendar fs-14"></i> Monthly
-									</a>
-									<ul className="dropdown-menu mt-2 p-3">
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Today
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Weekly
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Monthly
-											</a>
-										</li>
-									</ul>
-								</div>
-							</div>
-
-							<div className="row align-items-center justify-content-center">
-								<div className="col-lg-6">
-									<div id="ticket-status">
-										{isMounted && (
-											<Suspense fallback={<div className="h-48 flex items-center justify-center text-muted-foreground text-xs">Loading chart...</div>}>
-												<Chart options={ticketStatusOptions} series={ticketStatusSeries} type="bar" height={220} width="100%" />
-											</Suspense>
-										)}
-									</div>
-								</div>
-								<div className="col-lg-6">
-									<div className="d-flex justify-content-between align-items-center mb-3">
-										<p className="mb-0">Total Tickets</p>
-										<h2 className="main-title">968</h2>
-									</div>
-									<div className="d-flex flex-column gap-3">
-										<div
-											className="bg-light d-flex align-items-center justify-content-between rounded-pill px-3 py-2">
-											<p className="mb-0 d-flex align-items-center gap-1"><i
-												className="ti ti-square-filled fs-8 text-primary"></i> Open</p>
-											<p className="mb-0 fw-semibold text-dark">653</p>
-										</div>
-										<div
-											className="bg-light d-flex align-items-center justify-content-between rounded-pill px-3 py-2">
-											<p className="mb-0 d-flex align-items-center gap-1"><i
-												className="ti ti-square-filled fs-8 text-info"></i> In Progres</p>
-											<p className="mb-0 fw-semibold text-dark">342</p>
-										</div>
-										<div
-											className="bg-light d-flex align-items-center justify-content-between rounded-pill px-3 py-2">
-											<p className="mb-0 d-flex align-items-center gap-1"><i
-												className="ti ti-square-filled fs-8 text-warning"></i> On Hold</p>
-											<p className="mb-0 fw-semibold text-dark">185</p>
-										</div>
-										<div
-											className="bg-light d-flex align-items-center justify-content-between rounded-pill px-3 py-2">
-											<p className="mb-0 d-flex align-items-center gap-1"><i
-												className="ti ti-square-filled fs-8 text-purple"></i> Closed</p>
-											<p className="mb-0 fw-semibold text-dark">67</p>
-										</div>
-									</div>
-								</div>
-							</div>
-						</div>
-					</div>
-				</div>
-			</div>
-			{/*  end row  */}
-
-			{/*  start row  */}
-			<div className="row mb-4 row-gap-4">
-				<div className="col-xxl-4 col-xl-6 d-flex">
-					<div className="card mb-0 flex-fill">
-						<div className="card-body">
-							<div className="d-flex align-items-center justify-content-between flex-wrap gap-3 ">
-								<h3 className="mb-0 card-title">SLA Compliance</h3>
-								<div className="dropdown">
-									<a href="#" onClick={(e) => e.preventDefault()}
-										className="border btn btn-white btn-md fw-normal d-inline-flex align-items-center justify-content-center rounded gap-1 fw-medium"
-										data-bs-toggle="dropdown">
-										<i className="ti ti-calendar fs-14"></i> Monthly
-									</a>
-									<ul className="dropdown-menu mt-2 p-3">
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Today
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Weekly
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Monthly
-											</a>
-										</li>
-									</ul>
-								</div>
-							</div>
-							<div className="sla-wrapper">
-								<div id="sla-compliance">
-									{isMounted && (
-										<Suspense fallback={<div className="h-48 flex items-center justify-center text-muted-foreground text-xs">Loading chart...</div>}>
-											<Chart options={slaComplianceOptions} series={slaComplianceSeries} type="radialBar" height={220} width="100%" />
-										</Suspense>
-									)}
-								</div>
-							</div>
-							<div className="d-flex flex-column gap-3">
-								<div className="d-flex align-items-center justify-content-between">
-									<div className="d-flex align-items-center">
-										<span className="bg-success rounded-pill me-2 d-inline-block" style={{ width: 4, height: 16 }}></span>
-										<p className="mb-0 fs-13 text-muted-foreground">First Response SLA</p>
-									</div>
-									<span
-										className="badge bg-success d-inline-flex align-items-center gap-1 rounded-pill fs-13">96.2%</span>
-								</div>
-
-								<div className="d-flex align-items-center justify-content-between">
-									<div className="d-flex align-items-center">
-										<span className="bg-success rounded-pill me-2 d-inline-block" style={{ width: 4, height: 16 }}></span>
-										<p className="mb-0 fs-13 text-muted-foreground">Resolution SLA</p>
-									</div>
-									<span
-										className="badge bg-success d-inline-flex align-items-center gap-1 rounded-pill fs-13">92.8%</span>
-								</div>
-
-								<div className="d-flex align-items-center justify-content-between">
-									<div className="d-flex align-items-center">
-										<span className="bg-warning rounded-pill me-2 d-inline-block" style={{ width: 4, height: 16 }}></span>
-										<p className="mb-0 fs-13 text-muted-foreground">Escalation SLA</p>
-									</div>
-									<span
-										className="badge bg-danger d-inline-flex align-items-center gap-1 rounded-pill fs-13">89.5%</span>
-								</div>
-							</div>
-						</div>
-					</div>
-				</div>
-				{/*  end col  */}
-
-				<div className="col-xxl-4 col-xl-6">
-					<div className="card mb-0">
-						<div className="card-body">
-							<div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
-								<h3 className="mb-0 card-title">Backlog Growth</h3>
-								<div className="dropdown">
-									<a href="#" onClick={(e) => e.preventDefault()}
-										className="border btn btn-white btn-md fw-normal d-inline-flex align-items-center justify-content-center rounded gap-1 fw-medium"
-										data-bs-toggle="dropdown">
-										<i className="ti ti-calendar fs-14"></i> Monthly
-									</a>
-									<ul className="dropdown-menu mt-2 p-3">
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Today
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Weekly
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Monthly
-											</a>
-										</li>
-									</ul>
-								</div>
-							</div>
-
-							<div id="backlog-growth">
-								{isMounted && (
-									<Suspense fallback={<div className="h-48 flex items-center justify-center text-muted-foreground text-xs">Loading chart...</div>}>
-										<Chart options={backlogGrowthOptions} series={backlogGrowthSeries} type="line" height={220} width="100%" />
-									</Suspense>
-								)}
-							</div>
-
-							<p className="mb-0 gap-2 text-dark text-center">
-								<span className="badge bg-success rounded-circle p-1 me-2">
-									<i className="ti ti-caret-up-filled text-white fs-14"></i>
-								</span>
-								12% Compared to Last Week
-							</p>
-						</div>
-					</div>
-				</div>
-				{/*  end col  */}
-
-				<div className="col-xxl-4 col-xl-12">
-					<div className="card mb-0">
-						<div className="card-body">
-							<div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-2">
-								<h3 className="mb-0 card-title">Tickets by Category</h3>
-								<div className="dropdown">
-									<a href="#" onClick={(e) => e.preventDefault()}
-										className="border btn btn-white btn-md fw-normal d-inline-flex align-items-center justify-content-center rounded gap-1 fw-medium"
-										data-bs-toggle="dropdown">
-										<i className="ti ti-calendar fs-14"></i> Monthly
-									</a>
-									<ul className="dropdown-menu mt-2 p-3">
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Today
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Weekly
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Monthly
-											</a>
-										</li>
-									</ul>
-								</div>
-							</div>
-
-							<div className="position-relative mb-4" style={{ height: "200px" }}>
-								<div className="chart-canvas-wrapper" style={{ minHeight: "200px" }}>
-									{isMounted && (
-										<Suspense fallback={<div className="h-48 flex items-center justify-center text-muted-foreground text-xs">Loading chart...</div>}>
-											<Chart options={ticketCategoryOptions} series={ticketCategorySeries} type="donut" height={200} width="100%" />
-										</Suspense>
-									)}
-								</div>
-							</div>
-
-							<div className="row row-gap-3">
-								<div className="col-lg-4 col-md-4">
-									<div className="border-start border-2 border-primary/60 text-center ps-2 py-1">
-										<p className="d-inline-flex align-items-center mb-1 fs-12 text-muted-foreground">IT Support</p>
-										<h4 className="fs-14 mb-0 text-foreground">485</h4>
-									</div>
-								</div>
-
-								<div className="col-lg-4 col-md-4">
-									<div className="border-start border-2 border-slate-500/60 text-center ps-2 py-1">
-										<p className="d-inline-flex align-items-center mb-1 fs-12 text-muted-foreground">HR</p>
-										<h4 className="fs-14 mb-0 text-foreground">342</h4>
-									</div>
-								</div>
-
-								<div className="col-lg-4 col-md-4">
-									<div className="border-start border-2 border-success/60 text-center ps-2 py-1">
-										<p className="d-inline-flex align-items-center mb-1 fs-12 text-muted-foreground">Payroll</p>
-										<h4 className="fs-14 mb-0 text-foreground">268</h4>
-									</div>
-								</div>
-
-								<div className="col-lg-4 col-md-4">
-									<div className="border-start border-2 border-warning/60 text-center ps-2 py-1">
-										<p className="d-inline-flex align-items-center mb-1 fs-12 text-muted-foreground">Access</p>
-										<h4 className="fs-14 mb-0 text-foreground">195</h4>
-									</div>
-								</div>
-
-								<div className="col-lg-4 col-md-4">
-									<div className="border-start border-2 border-info/60 text-center ps-2 py-1">
-										<p className="d-inline-flex align-items-center mb-1 fs-12 text-muted-foreground">Hardware</p>
-										<h4 className="fs-14 mb-0 text-foreground">412</h4>
-									</div>
-								</div>
-
-								<div className="col-lg-4 col-md-4">
-									<div className="border-start border-2 border-danger/60 text-center ps-2 py-1">
-										<p className="d-inline-flex align-items-center mb-1 fs-12 text-muted-foreground">Other</p>
-										<h4 className="fs-14 mb-0 text-foreground">145</h4>
-									</div>
-								</div>
-
-							</div>
-						</div>
-					</div>
-				</div>
-				{/*  end col  */}
-			</div>
-			{/*  end row  */}
-
-			<div className="row">
-				<div className="col-xxl-8 col-xl-12">
-					<div className="card">
-						<div className="card-body">
-							<div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
-								<h3 className="mb-0 card-title">Agent Performance</h3>
-								<div className="dropdown">
-									<a href="#" onClick={(e) => e.preventDefault()}
-										className="border btn btn-white btn-md fw-normal d-inline-flex align-items-center justify-content-center rounded gap-1 fw-medium"
-										data-bs-toggle="dropdown">
-										<i className="ti ti-calendar fs-14"></i> Monthly
-									</a>
-									<ul className="dropdown-menu mt-2 p-3">
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Today
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Weekly
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Monthly
-											</a>
-										</li>
-									</ul>
-								</div>
-							</div>
-							<div className="agent-grid-wrapper">
-								<div className="card shadow-none">
-									<div className="d-flex align-items-center">
-										<a href="invoice-details.html" className="avatar">
-											<img src="/assets/img/avatar/avatar-01.png"
-												className="img-fluid rounded-circle" alt="img" />
-										</a>
-										<div className="ms-2">
-											<h4 className="fw-medium fs-14 mb-1">Michael Johnson</h4>
-											<p className="d-inline-flex align-items-center mb-0"><i
-												className="ti ti-star-filled text-warning me-1"></i>4.6</p>
-										</div>
-									</div>
-									<div>
-										<p className="fs-13 mb-1">Avg Resolution Time</p>
-										<p className="fw-medium mb-0 text-dark">1.8h</p>
-									</div>
-									<div>
-										<div className="d-flex justify-content-between align-items-center chart-title">
-											<p className="text-dark mb-0">Resolution Rate</p>
-											<p className="text-dark mb-0">70%</p>
-										</div>
-										<div className="agent-performance" data-filled="17"></div>
-									</div>
-								</div>
-								<div className="card shadow-none">
-									<div className="d-flex align-items-center">
-										<a href="invoice-details.html" className="avatar">
-											<img src="/assets/img/avatar/avatar-02.png"
-												className="img-fluid rounded-circle" alt="img" />
-										</a>
-										<div className="ms-2">
-											<h4 className="fw-medium fs-14 mb-1">Emily Davis</h4>
-											<p className="d-inline-flex align-items-center mb-0"><i
-												className="ti ti-star-filled text-warning me-1"></i>4.8</p>
-										</div>
-									</div>
-									<div>
-										<p className="fs-13 mb-1">Avg Resolution Time</p>
-										<p className="fw-medium mb-0 text-dark">1.4h</p>
-									</div>
-									<div>
-										<div className="d-flex justify-content-between align-items-center chart-title">
-											<p className="text-dark mb-0">Resolution Rate</p>
-											<p className="text-dark mb-0">95%</p>
-										</div>
-										<div className="agent-performance" data-filled="19"></div>
-									</div>
-								</div>
-								<div className="card shadow-none">
-									<div className="d-flex align-items-center">
-										<a href="invoice-details.html" className="avatar">
-											<img src="/assets/img/avatar/avatar-03.jpg"
-												className="img-fluid rounded-circle" alt="img" />
-										</a>
-										<div className="ms-2">
-											<h4 className="fw-medium fs-14 mb-1">Robert Martinez</h4>
-											<p className="d-inline-flex align-items-center mb-0"><i
-												className="ti ti-star-filled text-warning me-1"></i>4.3</p>
-										</div>
-									</div>
-									<div>
-										<p className="fs-13 mb-1">Avg Resolution Time</p>
-										<p className="fw-medium mb-0 text-dark">1.1h</p>
-									</div>
-									<div>
-										<div className="d-flex justify-content-between align-items-center chart-title">
-											<p className="text-dark mb-0">Resolution Rate</p>
-											<p className="text-dark mb-0">60%</p>
-										</div>
-										<div className="agent-performance" data-filled="16"></div>
-									</div>
-								</div>
-								<div className="card mb-0 shadow-none">
-									<div className="d-flex align-items-center">
-										<a href="invoice-details.html" className="avatar">
-											<img src="/assets/img/avatar/avatar-04.png"
-												className="img-fluid rounded-circle" alt="img" />
-										</a>
-										<div className="ms-2">
-											<h4 className="fw-medium fs-14 mb-1">Megan Walker</h4>
-											<p className="d-inline-flex align-items-center mb-0"><i
-												className="ti ti-star-filled text-warning me-1"></i>4.5 </p>
-										</div>
-									</div>
-									<div>
-										<p className="fs-13 mb-1">Avg Resolution Time</p>
-										<p className="fw-medium mb-0 text-dark">1.9h</p>
-									</div>
-									<div>
-										<div className="d-flex justify-content-between align-items-center chart-title">
-											<p className="text-dark mb-0">Resolution Rate</p>
-											<p className="text-dark mb-0">80%</p>
-										</div>
-										<div className="agent-performance" data-filled="18"></div>
-									</div>
-								</div>
-							</div>
-						</div>
-					</div>
-				</div>
-				{/*  Clock-In/Out  */}
-				<div className="col-xxl-4 col-xl-12 d-flex">
-					<div className="card flex-fill">
-						<div className="card-body">
-							<div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-2">
-								<h3 className="mb-0 card-title">Activity Feed</h3>
-								<div className="dropdown">
-									<a href="#" onClick={(e) => e.preventDefault()}
-										className="border btn btn-white btn-md fw-normal d-inline-flex align-items-center justify-content-center rounded gap-1 fw-medium"
-										data-bs-toggle="dropdown">
-										<i className="ti ti-calendar fs-14"></i> Today
-									</a>
-									<ul className="dropdown-menu mt-2 p-3">
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Today
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Weekly
-											</a>
-										</li>
-										<li>
-											<a href="#" onClick={(e) => e.preventDefault()} className="dropdown-item rounded-1">
-												Monthly
-											</a>
-										</li>
-									</ul>
-								</div>
-							</div>
-
-							<div className="">
-								<div className="d-flex align-items-center justify-content-between mb-3 p-2 br-5">
-									<div className="d-flex align-items-center">
-										<span
-											className="avatar rounded-circle bg-transparent-primary text-primary mb-2 flex-shrink-0">
-											<i className="ti ti-brand-hipchat fs-16"></i>
-										</span>
-										<div className="ms-3">
-											<h4 className="fs-14 fw-medium text-truncate mb-1">Michael Chen replied to
-												TKT-1247</h4>
-											<p className="fs-13 mb-1">Added troubleshooting steps for connect</p>
-											<p className="fs-13"><i className="ti ti-clock-record"></i> 5 min ago</p>
-										</div>
-									</div>
-								</div>
-								<div className="d-flex align-items-center justify-content-between mb-3 p-2 br-5">
-									<div className="d-flex align-items-center">
-										<span
-											className="avatar rounded-circle bg-transparent-secondary text-secondary mb-2 flex-shrink-0">
-											<i className="ti ti-user fs-16"></i>
-										</span>
-										<div className="ms-3">
-											<h4 className="fs-14 fw-medium text-truncate mb-1">New ticket assigned to
-												Sarah Johnson</h4>
-											<p className="fs-13 mb-1">TKT-1248: Network connectivity issues</p>
-											<p className="fs-13"><i className="ti ti-clock-record"></i> 12 min ago</p>
-										</div>
-									</div>
-								</div>
-								<div className="d-flex align-items-center justify-content-between mb-3 p-2 br-5">
-									<div className="d-flex align-items-center">
-										<span
-											className="avatar rounded-circle bg-transparent-success text-success mb-2 flex-shrink-0">
-											<i className="ti ti-checklist fs-16"></i>
-										</span>
-										<div className="ms-3">
-											<h4 className="fs-14 fw-medium text-truncate mb-1">TKT-1240 marked as
-												resolved</h4>
-											<p className="fs-13 mb-1">Password reset completed successfully</p>
-											<p className="fs-13"><i className="ti ti-clock-record"></i> 34 min ago</p>
-										</div>
-									</div>
-								</div>
-								<div className="d-flex align-items-center justify-content-between mb-3 p-2 br-5">
-									<div className="d-flex align-items-center">
-										<span
-											className="avatar rounded-circle bg-transparent-danger text-danger mb-2 flex-shrink-0">
-											<i className="ti ti-calendar-x fs-16"></i>
-										</span>
-										<div className="ms-3">
-											<h4 className="fs-14 fw-medium text-truncate mb-1">SLA deadline approaching
-											</h4>
-											<p className="fs-13 mb-1">TKT-1239 has 2 hours remaining</p>
-											<p className="fs-13"><i className="ti ti-clock-record"></i> 45 min ago</p>
-										</div>
-									</div>
-								</div>
-							</div>
-							<a href="#" className="btn btn-light btn-md w-100 py-2">View All Activity</a>
-						</div>
-					</div>
-				</div>
-				{/*  /Clock-In/Out  */}
-			</div>
-
-
-		</div>
-	);
+      <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+        <div className="px-5 py-4 border-b border-border/70 flex items-center justify-between">
+          <h2 className="text-base font-semibold text-foreground">Recent Support Tickets</h2>
+          <Link href="/me/helpdesk" className="text-xs font-medium text-primary hover:underline">
+            View All Tickets
+          </Link>
+        </div>
+        {isLoading ? (
+          <CardContent className="p-6 text-sm text-muted-foreground">Loading support tickets...</CardContent>
+        ) : tickets.length === 0 ? (
+          <CardContent className="p-6">
+            <EmptyState
+              illustration="cases"
+              title="No support tickets found"
+              description="All employee and client support requests will be tracked live here."
+            />
+          </CardContent>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border/80">
+                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">
+                    Ticket
+                  </th>
+                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">
+                    Category
+                  </th>
+                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-center">
+                    Priority
+                  </th>
+                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-center">
+                    Status
+                  </th>
+                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-right">
+                    Created
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {tickets.slice(0, 12).map((t) => {
+                  const pr = String(t.priority || "medium").toLowerCase();
+                  const st = String(t.status || "open").toLowerCase();
+                  return (
+                    <tr key={t.id} className="hover:bg-muted/40 transition-colors">
+                      <td className="p-3">
+                        <div className="font-medium text-foreground">{t.subject}</div>
+                        <div className="text-xs font-mono text-muted-foreground">
+                          {t.ticketNumber || `#${t.id.slice(0, 8)}`}
+                        </div>
+                      </td>
+                      <td className="p-3 text-xs text-muted-foreground">{t.category || "General"}</td>
+                      <td className="p-3 text-center">
+                        <Badge
+                          variant={pr === "urgent" || pr === "high" ? "destructive" : pr === "low" ? "soft" : "warning"}
+                          className="text-[10px] uppercase"
+                        >
+                          {pr}
+                        </Badge>
+                      </td>
+                      <td className="p-3 text-center">
+                        <Badge
+                          variant={st === "resolved" || st === "closed" ? "success" : st === "in_progress" ? "info" : "warning"}
+                          className="text-[10px] uppercase"
+                        >
+                          {st.replace("_", " ")}
+                        </Badge>
+                      </td>
+                      <td className="p-3 text-right text-xs text-muted-foreground">
+                        {t.createdAt ? new Date(t.createdAt).toLocaleDateString() : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
 }

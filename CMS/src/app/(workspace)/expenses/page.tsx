@@ -212,7 +212,7 @@ function ExpensesPage() {
     queryKey: ["provident-funds", tenantId],
     queryFn: async () => {
       try {
-        const res = await api.get("/hrm-extensions/provident-funds?limit=100");
+        const res = await api.get("/provident-funds?limit=100");
         return Array.isArray((res as any)?.data) ? (res as any).data : [];
       } catch {
         return [];
@@ -223,7 +223,7 @@ function ExpensesPage() {
   const pfList = useMemo(() => {
     return (serverPFs as any[]).map((p: any) => {
       const emp = p.employee;
-      const empName = emp ? (emp.firstName || "" + " " + emp.lastName || "").trim() : (p.employeeId || "Staff Member");
+      const empName = emp ? `${emp.firstName || ""} ${emp.lastName || ""}`.trim() : (p.employeeId || "Staff Member");
       const dept = emp?.department?.name || "Operations";
       return {
         id: p.id,
@@ -240,7 +240,7 @@ function ExpensesPage() {
   }, [serverPFs]);
 
   const createPFMut = useMutation({
-    mutationFn: async (payload: any) => api.post("/hrm-extensions/provident-funds", payload),
+    mutationFn: async (payload: any) => api.post("/provident-funds", payload),
     onSuccess: () => {
       toast.success("Provident Fund enrollment saved to database!");
       qc.invalidateQueries({ queryKey: ["provident-funds"] });
@@ -250,7 +250,7 @@ function ExpensesPage() {
   });
 
   const deletePFMut = useMutation({
-    mutationFn: async (id: string) => api.delete("/hrm-extensions/provident-funds/" + id),
+    mutationFn: async (id: string) => api.delete("/provident-funds/" + id),
     onSuccess: () => {
       toast.success("Provident Fund record removed.");
       qc.invalidateQueries({ queryKey: ["provident-funds"] });
