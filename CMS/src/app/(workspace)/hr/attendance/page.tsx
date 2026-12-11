@@ -1,7 +1,5 @@
 'use client';
-import {  createFileRoute  } from "@/src/lib/router-compat";
-import AttendancePage from "@/src/app/(workspace)/attendance/page";
 
+import AttendanceRecordsPage from "./records/page";
 
-
-export default AttendancePage;
+export default AttendanceRecordsPage;
