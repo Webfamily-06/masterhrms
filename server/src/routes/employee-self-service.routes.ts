@@ -16,6 +16,16 @@ import { EmployeeChangeRequestService } from "../services/employee-change-reques
 import { ReportingManagerChangeService } from "../services/reporting-manager-change.service";
 import { LeaveService, LeaveHttpError } from "../services/leave.service";
 import { getMeMasterHrmsWidgets } from "../services/masterhrms-widgets.service";
+import {
+  buildGoogleWalletPass,
+  buildVerificationPayload,
+  type DigitalIdEmployeeData,
+  generateApplePkpassBuffer,
+  generateDigitalIdQrDataUrl,
+  generateEmployeeVCard,
+  generateWalletCardPdfBuffer,
+  getAppleWalletConfig,
+} from "../services/digital-id-wallet.service";
 
 export const employeeSelfServiceRouter = Router();
 
@@ -49,6 +59,7 @@ const ESS_DIRECT_PREFIXES = [
   "/finance-widgets",
   "/widgets",
   "/live-activities",
+  "/digital-id",
 ];
 employeeSelfServiceRouter.use((req, res, next) => {
   const handlesPath = ESS_DIRECT_PREFIXES.some(
@@ -3087,6 +3098,200 @@ employeeSelfServiceRouter.post("/live-activities/sync", async (req: EmployeeAuth
   } catch (err: any) {
     console.error("[POST /me/live-activities/sync] Error:", err);
     return res.status(500).json({ error: "Failed to sync live activity" });
+  }
+});
+
+// ── Digital Employee ID & Apple/Google Wallet Pass Endpoints ──────────────────
+
+async function loadDigitalIdEmployeeData(req: EmployeeAuthRequest): Promise<DigitalIdEmployeeData | null> {
+  const db = rawPrisma || prisma;
+  const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
+
+  const [emp, tenant] = await Promise.all([
+    db.employee.findUnique({
+      where: { id: employeeId },
+      include: {
+        department: { select: { name: true } },
+        designation: { select: { name: true } },
+        branch: { select: { name: true, address: true } },
+        manager: { select: { firstName: true, lastName: true } },
+        user: { select: { profile: { select: { avatarUrl: true } } } },
+      },
+    }),
+    db.tenant.findUnique({
+      where: { id: tenantId },
+      select: { name: true, logoUrl: true },
+    }),
+  ]);
+
+  if (!emp) return null;
+
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+  const host = String(req.headers["x-forwarded-host"] || req.get("host") || "masterhrms.com").split(",")[0].trim();
+  const publicBaseUrl = (process.env.PUBLIC_API_URL || `${proto}://${host}`).replace(/\/+$/, "");
+
+  const fullName = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email || "Employee";
+  const managerName = emp.manager
+    ? `${emp.manager.firstName || ""} ${emp.manager.lastName || ""}`.trim() || null
+    : null;
+  const joinedRaw = (emp as any).joinDate || emp.createdAt;
+
+  return {
+    tenantId,
+    tenantName: tenant?.name || "Master HRMS",
+    tenantPrimaryColor: "#6C61FE",
+    tenantLogoUrl: tenant?.logoUrl || null,
+    employeeId: emp.id,
+    employeeCode: emp.employeeCode || `EMP-${emp.id.slice(0, 6).toUpperCase()}`,
+    fullName,
+    designation: emp.designation?.name || "Employee",
+    department: emp.department?.name || "General",
+    email: emp.email || "",
+    phone: emp.phone || null,
+    branchName: emp.branch?.name || null,
+    branchAddress: emp.branch?.address || null,
+    managerName,
+    joiningDate: joinedRaw instanceof Date ? joinedRaw.toISOString().slice(0, 10) : null,
+    status: String(emp.status || "ACTIVE"),
+    avatarUrl: (emp as any).user?.profile?.avatarUrl || null,
+    publicBaseUrl,
+  };
+}
+
+/**
+ * GET /api/v1/me/digital-id
+ * Returns live Digital Employee ID metadata, real scannable QR PNG data URL,
+ * Google Wallet Generic Pass save URL (when configured), and Apple Wallet .pkpass availability.
+ */
+employeeSelfServiceRouter.get("/digital-id", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const idData = await loadDigitalIdEmployeeData(req);
+    if (!idData) {
+      return res.status(404).json({ error: "Employee record not found" });
+    }
+
+    const { verificationToken, verificationUrl } = buildVerificationPayload(idData);
+    const [qrDataUrl, googleWallet] = await Promise.all([
+      generateDigitalIdQrDataUrl(verificationUrl),
+      Promise.resolve(buildGoogleWalletPass(idData, verificationUrl)),
+    ]);
+    const appleCfg = getAppleWalletConfig();
+
+    return res.json({
+      success: true,
+      data: {
+        card: {
+          tenantName: idData.tenantName,
+          tenantPrimaryColor: idData.tenantPrimaryColor,
+          employeeId: idData.employeeId,
+          employeeCode: idData.employeeCode,
+          fullName: idData.fullName,
+          designation: idData.designation,
+          department: idData.department,
+          email: idData.email,
+          phone: idData.phone,
+          branchName: idData.branchName,
+          managerName: idData.managerName,
+          joiningDate: idData.joiningDate,
+          status: idData.status,
+          avatarUrl: idData.avatarUrl,
+        },
+        verificationToken,
+        verificationUrl,
+        qrDataUrl,
+        appleWallet: {
+          configured: appleCfg.configured,
+          passTypeIdentifier: appleCfg.passTypeIdentifier,
+          teamIdentifier: appleCfg.teamIdentifier || null,
+          downloadPath: "/api/v1/me/digital-id/apple-wallet",
+          missingEnvVars: appleCfg.missingEnvVars,
+        },
+        googleWallet,
+        fallbackExports: {
+          walletCardPdfPath: "/api/v1/me/digital-id/card.pdf",
+          vcardPath: "/api/v1/me/digital-id/vcard.vcf",
+        },
+      },
+    });
+  } catch (err: any) {
+    console.error("[GET /me/digital-id] Error:", err);
+    return res.status(500).json({ error: "Failed to build Digital Employee ID" });
+  }
+});
+
+/**
+ * GET /api/v1/me/digital-id/apple-wallet
+ * Streams a signed Apple Wallet PassKit .pkpass archive (application/vnd.apple.pkpass).
+ */
+employeeSelfServiceRouter.get("/digital-id/apple-wallet", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const idData = await loadDigitalIdEmployeeData(req);
+    if (!idData) {
+      return res.status(404).json({ error: "Employee record not found" });
+    }
+    const cfg = getAppleWalletConfig();
+    if (!cfg.configured) {
+      return res.status(501).json({
+        error: "Apple Wallet PassKit signing certificates are not configured yet on this server.",
+        code: "APPLE_WALLET_NOT_CONFIGURED",
+        missingEnvVars: cfg.missingEnvVars,
+        fallbackPdfPath: "/api/v1/me/digital-id/card.pdf",
+      });
+    }
+    const { verificationUrl } = buildVerificationPayload(idData);
+    const pkpassBuf = await generateApplePkpassBuffer(idData, verificationUrl);
+    const safeCode = idData.employeeCode.replace(/[^a-zA-Z0-9_-]/g, "");
+    res.setHeader("Content-Type", "application/vnd.apple.pkpass");
+    res.setHeader("Content-Disposition", `attachment; filename="MasterHRMS-ID-${safeCode}.pkpass"`);
+    return res.send(pkpassBuf);
+  } catch (err: any) {
+    console.error("[GET /me/digital-id/apple-wallet] Error:", err);
+    return res.status(500).json({ error: err?.message || "Failed to generate Apple Wallet pass" });
+  }
+});
+
+/**
+ * GET /api/v1/me/digital-id/card.pdf
+ * Streams a wallet-proportioned Digital Employee ID PDF with embedded scannable QR code.
+ */
+employeeSelfServiceRouter.get("/digital-id/card.pdf", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const idData = await loadDigitalIdEmployeeData(req);
+    if (!idData) {
+      return res.status(404).json({ error: "Employee record not found" });
+    }
+    const { verificationUrl } = buildVerificationPayload(idData);
+    const pdfBuf = await generateWalletCardPdfBuffer(idData, verificationUrl);
+    const safeCode = idData.employeeCode.replace(/[^a-zA-Z0-9_-]/g, "");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="MasterHRMS-ID-${safeCode}.pdf"`);
+    return res.send(pdfBuf);
+  } catch (err: any) {
+    console.error("[GET /me/digital-id/card.pdf] Error:", err);
+    return res.status(500).json({ error: "Failed to generate Digital ID card PDF" });
+  }
+});
+
+/**
+ * GET /api/v1/me/digital-id/vcard.vcf
+ * Streams a standards-compliant vCard 3.0 (.vcf) file for iOS & Android Contacts.
+ */
+employeeSelfServiceRouter.get("/digital-id/vcard.vcf", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const idData = await loadDigitalIdEmployeeData(req);
+    if (!idData) {
+      return res.status(404).json({ error: "Employee record not found" });
+    }
+    const { verificationUrl } = buildVerificationPayload(idData);
+    const vcf = generateEmployeeVCard(idData, verificationUrl);
+    const safeCode = idData.employeeCode.replace(/[^a-zA-Z0-9_-]/g, "");
+    res.setHeader("Content-Type", "text/vcard; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="MasterHRMS-${safeCode}.vcf"`);
+    return res.send(vcf);
+  } catch (err: any) {
+    console.error("[GET /me/digital-id/vcard.vcf] Error:", err);
+    return res.status(500).json({ error: "Failed to generate Employee vCard" });
   }
 });
 

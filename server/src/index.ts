@@ -246,6 +246,7 @@ import { publicFilesRouter } from "./routes/public-files.routes";
 import { webdavRouter } from "./routes/webdav.routes";
 import { appConfigRouter } from "./routes/app-config.routes";
 import { employeeSelfServiceRouter } from "./routes/employee-self-service.routes";
+import { verifyDigitalIdToken } from "./services/digital-id-wallet.service";
 import { hrProfileChangesRouter } from "./routes/hr-profile-changes.routes";
 import { companyProfileRouter } from "./routes/company-profile.routes";
 import { SettingsService } from "./services/settings/settings.service";
@@ -620,6 +621,49 @@ app.get(["/api/health", "/health"], (_req, res) => {
     timestamp: new Date().toISOString(),
     service: "Master HRMS API",
   });
+});
+
+// Public Digital Employee ID QR verification endpoint (scanned from Apple Wallet, Google Wallet, or ID Badge)
+app.get("/api/v1/digital-id/verify/:token", async (req, res) => {
+  try {
+    const decoded = verifyDigitalIdToken(String(req.params.token || ""));
+    if (!decoded || typeof decoded.e !== "string") {
+      return res.status(404).json({
+        verified: false,
+        error: "Invalid or tampered Digital Employee ID badge.",
+      });
+    }
+    const emp = await (rawPrisma || prisma).employee.findUnique({
+      where: { id: decoded.e },
+      select: {
+        id: true,
+        employeeCode: true,
+        firstName: true,
+        lastName: true,
+        status: true,
+        department: { select: { name: true } },
+        designation: { select: { name: true } },
+        tenant: { select: { name: true } },
+      },
+    });
+    if (!emp) {
+      return res.status(404).json({ verified: false, error: "Employee badge no longer active." });
+    }
+    const active = String(emp.status || "").toUpperCase() === "ACTIVE";
+    return res.json({
+      verified: active,
+      status: emp.status,
+      employeeCode: emp.employeeCode,
+      fullName: `${emp.firstName || ""} ${emp.lastName || ""}`.trim(),
+      designation: emp.designation?.name || "Employee",
+      department: emp.department?.name || "General",
+      organization: emp.tenant?.name || "Master HRMS",
+      verifiedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error("[GET /api/v1/digital-id/verify] Error:", err);
+    return res.status(500).json({ verified: false, error: "Unable to verify badge right now." });
+  }
 });
 
 // GET /api/health/queues — Non-PII concurrency, login worker pool & outbox queue observability (PERF-002 / QUEUE-001)

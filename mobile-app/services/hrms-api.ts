@@ -2882,6 +2882,48 @@ export const hrmsApi = {
     return unwrapData<Record<string, unknown>>(res, {});
   },
 
+  async getMyDigitalId(): Promise<{
+    card: {
+      tenantName: string;
+      tenantPrimaryColor?: string | null;
+      employeeId: string;
+      employeeCode: string;
+      fullName: string;
+      designation: string;
+      department: string;
+      email: string;
+      phone?: string | null;
+      branchName?: string | null;
+      managerName?: string | null;
+      joiningDate?: string | null;
+      status: string;
+      avatarUrl?: string | null;
+    };
+    verificationToken: string;
+    verificationUrl: string;
+    qrDataUrl: string;
+    appleWallet: {
+      configured: boolean;
+      passTypeIdentifier: string;
+      teamIdentifier: string | null;
+      downloadPath: string;
+      missingEnvVars: string[];
+    };
+    googleWallet: {
+      configured: boolean;
+      issuerId: string | null;
+      saveUrl: string | null;
+      missingEnvVars: string[];
+    };
+    fallbackExports: {
+      walletCardPdfPath: string;
+      vcardPath: string;
+    };
+  }> {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/digital-id');
+    return unwrapData(res, {} as never);
+  },
+
   mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {
     const u = (raw.user as Record<string, unknown>) || {};
     const p = (u.profile as Record<string, unknown>) || {};
