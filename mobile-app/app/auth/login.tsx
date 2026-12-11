@@ -47,7 +47,7 @@ import { getApiBaseUrl, setRuntimeApiOrigin } from '@/services/env';
 import { hrmsApi } from '@/services/hrms-api';
 import { setSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { useAppStore } from '@/store/app-store';
-import { FontFamily, Motion, Radius, Shadows } from '@/theme/tokens';
+import { FontFamily, LightTheme, Motion, Radius, Shadows } from '@/theme/tokens';
 import { isSuperAdminUser } from '@/utils/roles';
 
 const ORBIT_DOTS = [
@@ -156,7 +156,7 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
               <Defs>
                 <LinearGradient id="squircleFill" x1="0" y1="0" x2="96" y2="96" gradientUnits="userSpaceOnUse">
                   <Stop offset="0%" stopColor="#F5F8FF" />
-                  <Stop offset="50%" stopColor="#FFFFFF" />
+                  <Stop offset="50%" stopColor={LightTheme.bgSurface} />
                   <Stop offset="100%" stopColor="#FFF7F2" />
                 </LinearGradient>
               </Defs>
@@ -1119,7 +1119,7 @@ const styles = StyleSheet.create({
     marginBottom: 1.5,
   },
   textInput: {
-    color: '#0F172A',
+    color: LightTheme.textPrimary,
     padding: 0,
     margin: 0,
   },
@@ -1237,7 +1237,7 @@ const styles = StyleSheet.create({
     padding: 20,
     gap: 15,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
+    borderColor: LightTheme.border,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -1263,7 +1263,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: Radius.full,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LightTheme.bgSurfaceAlt,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1271,9 +1271,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 9,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LightTheme.bgCanvas,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
+    borderColor: LightTheme.border,
     borderRadius: 12,
     borderCurve: 'continuous',
     padding: 11,
@@ -1297,12 +1297,12 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderCurve: 'continuous',
     borderWidth: 1.15,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#F8FAFC',
+    borderColor: LightTheme.border,
+    backgroundColor: LightTheme.bgCanvas,
     paddingHorizontal: 12,
     fontSize: 13.5,
     fontFamily: FontFamily.medium,
-    color: '#0F172A',
+    color: LightTheme.textPrimary,
   },
   modalActionBtn: {
     height: 44,
@@ -1319,9 +1319,9 @@ const styles = StyleSheet.create({
     minWidth: 68,
     borderRadius: 12,
     borderCurve: 'continuous',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LightTheme.bgSurfaceAlt,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#CBD5E1',
+    borderColor: LightTheme.border,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 14,

@@ -15,7 +15,7 @@
 | Skeleton Loader Coverage | **100% covered across all data-fetching screens & HR/ESS/Chat panels** *(27 Phase B files verified: `0` leftover `<LoadingState>` spinners, `useReducedMotion()` active)* | **Pass** |
 | Tenant-Scoped TanStack Query Isolation | **316 / 316 queries automatically partitioned** by `(tenantId, userId)` via `services/query-client.ts` `queryKeyHashFn` + `clearAllQueryCaches()` on `signOut()` | **Pass** |
 | Mock / Hardcoded Business Data | **0 mock/fake-save blocks remaining** *(all 7 prior `talento/[section].tsx` fake-save/hardcoded salary/shift blocks removed)* | **Pass** |
-| Remaining Hardcoded Non-Theme Hex Colors | **10 files** (mostly dark call overlay `#FFFFFF` labels + minor lines in `auth/login.tsx`, `permissions.tsx`, `talento-primitives.tsx`, `approval-status-hero.tsx`, widgets) | Low |
+| Remaining Hardcoded Non-Theme Hex Colors | **0 violations across all 10 Phase C.1 target files** *(centralized `CallSurfaceTokens` + `LightTheme`/`DarkTheme` tokens; preserved onboarding SVG artwork)* | **Pass** |
 | Super Admin Mobile Prohibition | **Enforced on Backend (`403`) + 23 client guard points** (`utils/roles.ts`, `types/chat.ts`, `store/app-store.ts`, `services/api.ts`, `app/_layout.tsx`, `app/loading.tsx`, `app/system-status.tsx`) | **Pass** |
 | Native iOS 26 Hygiene (`Alert.alert` / `<Modal>` / Lucide) | **0 `Alert.alert`**, **0 `<Modal>`**, **0 `lucide-react-native` / `@expo/vector-icons`** across all 142 app & component files | **Pass** |
 
@@ -53,8 +53,8 @@
    - Added retryable `<ErrorState onRetry />` across all **9 previously uncovered screens** (`apps/calendar.tsx`, `chat/{create-group,forward,info/[threadId],new-chat,power-tools}.tsx`, `sheets/{apply-leave,calendar-event-form}.tsx`, `talento/attendance-status.tsx`) and **`components/hr/talent-org-panels.tsx`** (all 9 HR panels / 20 query branches).
 3. **TanStack Query Parity in `5` Super-App Screens (Verified):**
    - Source inspection during Phase A confirmed all 5 `app/apps/{leads,projects,sales,tickets,ticket-detail}.tsx` screens already use TanStack Query (`useQuery<T>`) backed by `appQueryClient`'s tenant-partitioned `queryKeyHashFn`, and now gate query execution with `enabled: moduleAllowed`.
-4. **Hardcoded Hex Cleanup (`10` Files):**
-   - `auth/login.tsx` (2 lines), `permissions.tsx` (4 lines), `talento-primitives.tsx` (4 lines), `approval-status-hero.tsx` (4 lines), `hr-widgets.tsx` (1 line), `sales-crm-widgets.tsx` (1 line), `+html.tsx` (1 line), plus dark-stage calling views (`pre-call.tsx`, `active-call-views.tsx`, `global-call-overlay.tsx` — intentional always-dark call chrome should use dedicated `CallSurfaceTokens` instead of raw `#FFFFFF`).
+4. **Hardcoded Hex Cleanup (Phase C.1 RESOLVED):**
+   - Exported semantic `CallSurfaceTokens` in `theme/tokens.ts` and cleaned all **10 flagged files** (`+html.tsx`, `auth/login.tsx`, `permissions.tsx`, `chat/pre-call.tsx`, `calling/active-call-views.tsx`, `calling/global-call-overlay.tsx`, `masterhrms-widgets/{hr,sales-crm}-widgets.tsx`, `talento-primitives.tsx`, `approval-status-hero.tsx`) — verified `0` remaining hex violations and `0` TS errors.
 5. **Custom `<Tabs>` vs Stock `<NativeTabs>` Architectural Note:**
    - `app/(tabs)/_layout.tsx` uses `<Tabs tabBar={LiquidGlassTabBar}>` powered by native `expo-glass-effect` on iOS 26+ to support the user-requested animated Liquid Glass floating pill + quick-action `+` dock. Keep documented as an explicit product trade-off vs stock `expo-router/native-tabs`.
 

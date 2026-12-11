@@ -11,6 +11,7 @@ import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { DarkTheme, LightTheme } from '@/theme/tokens';
 import { impactLight } from '@/utils/haptics';
 import {
   formatCompactCurrency,
@@ -530,7 +531,7 @@ export function NativeForecastWidget({
             cy={y(data.closed[now] ?? 0)}
             r={4}
             fill={c.blue}
-            stroke={theme.mode === 'dark' ? '#1C1C1E' : '#FFFFFF'}
+            stroke={theme.mode === 'dark' ? DarkTheme.bgSurface : LightTheme.bgSurface}
             strokeWidth={2}
           />
         </Svg>

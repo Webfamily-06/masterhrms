@@ -47,6 +47,17 @@ export const TalentoAvatarTints = [
   '#CFFAFE',
 ] as const;
 
+/**
+ * Semantic tokens for always-dark calling stages, video surfaces, and high-contrast
+ * badge/hero strokes (replaces raw '#FFFFFF' / '#000000' literals in calling & hero views).
+ */
+export const CallSurfaceTokens = {
+  stageBg: '#000000',
+  onDark: '#FFFFFF',
+  onDarkMuted: 'rgba(255, 255, 255, 0.72)',
+  heroInk: '#212121',
+} as const;
+
 export interface StringThemePalette {
   mode: 'light' | 'dark';
   bgCanvas: string;

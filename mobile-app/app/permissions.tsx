@@ -51,7 +51,7 @@ import {
   subscribePermissionChanges,
 } from '@/services/permissions';
 import { useAppStore } from '@/store/app-store';
-import { FontFamily, Motion, Radius, Shadows } from '@/theme/tokens';
+import { FontFamily, LightTheme, Motion, Radius, Shadows } from '@/theme/tokens';
 
 interface PermissionVisualStyle {
   iconBg: string;
@@ -88,14 +88,14 @@ const PERMISSION_STYLES: Record<PermissionId, PermissionVisualStyle> = {
   notifications: {
     iconBg: '#FFFBEB',
     iconColor: '#D97706',
-    tagBg: '#F1F5F9',
+    tagBg: LightTheme.bgSurfaceAlt,
     tagColor: '#475569',
   },
   media: {
     iconBg: '#ECFDF5',
     iconColor: '#059669',
-    tagBg: '#F1F5F9',
-    tagColor: '#64748B',
+    tagBg: LightTheme.bgSurfaceAlt,
+    tagColor: LightTheme.textSecondary,
   },
 };
 
@@ -272,7 +272,7 @@ function PermissionRowCard({
           </Pressable>
         ) : isUnavailable ? (
           <View style={styles.naPill}>
-            <AppText variant="micro" color="#94A3B8" style={styles.naLabel}>
+            <AppText variant="micro" color={theme.textMuted} style={styles.naLabel}>
               N/A
             </AppText>
           </View>
@@ -766,7 +766,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.92)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
+    borderColor: LightTheme.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -817,7 +817,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.96)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#F1F5F9',
+    borderColor: LightTheme.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -844,7 +844,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     backgroundColor: '#EDF2F7',
     borderWidth: 0.75,
-    borderColor: '#E2E8F0',
+    borderColor: LightTheme.border,
     overflow: 'hidden',
     marginTop: 5,
   },
@@ -868,7 +868,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   cardDefault: {
-    borderColor: '#E2E8F0',
+    borderColor: LightTheme.border,
   },
   cardGranted: {
     borderColor: '#BBF7D0',
@@ -980,9 +980,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 6.5,
     borderRadius: Radius.full,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LightTheme.bgCanvas,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
+    borderColor: LightTheme.border,
   },
   naLabel: {
     fontSize: 11,
@@ -1013,7 +1013,7 @@ const styles = StyleSheet.create({
   divider: {
     width: '100%',
     height: 1,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LightTheme.bgSurfaceAlt,
   },
   privacyRow: {
     flexDirection: 'row',
@@ -1034,9 +1034,9 @@ const styles = StyleSheet.create({
     height: 54,
     minWidth: 96,
     borderRadius: Radius.full,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LightTheme.bgCanvas,
     borderWidth: 1.2,
-    borderColor: '#E2E8F0',
+    borderColor: LightTheme.border,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 22,

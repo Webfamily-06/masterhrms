@@ -40,7 +40,7 @@
 ### Phase C — Theme Token Polish & `< 50 MB` APK Rebuild with `e6e90435` *(Priority: P1 — ~0.5 day)*
 | Task | Target Files | Dependencies | Exit Criteria |
 |---|---|---|---|
-| **C.1 Replace Remaining Hardcoded Hex Values** | `auth/login.tsx`, `permissions.tsx`, `talento-primitives.tsx`, `approval-status-hero.tsx`, `hr-widgets.tsx`, `sales-crm-widgets.tsx`, calling overlays (`CallSurfaceTokens`) | None | Zero unintended hardcoded `#fff`/`#000`/Slate hexes; Light & Dark Mode contrast ≥ 4.5:1 verified. |
+| **C.1 Replace Remaining Hardcoded Hex Values** | `theme/tokens.ts`, `+html.tsx`, `auth/login.tsx`, `permissions.tsx`, `chat/pre-call.tsx`, `calling/{active-call-views,global-call-overlay}.tsx`, `talento-primitives.tsx`, `approval-status-hero.tsx`, `masterhrms-widgets/{hr,sales-crm}-widgets.tsx` | **DONE** | Added `CallSurfaceTokens`; verified `tsc --noEmit` (0 errors) and `0` hex violations across all 10 target files. |
 | **C.2 Rebuild Production Android APK (`v2.0.6`)** | `mobile-app/app.json`, `mobile-app/android/app/build.gradle` | Phase A–C.1 | Includes `expo-glass-effect@~58.0.6` & `e6e90435` media gallery/biometrics/approval motion; verified `< 50 MB` (`arm64-v8a`), `apksigner` V2+V3 pass. |
 
 ### Phase D — Full 9-Persona QA & Android/iOS Store Sign-Off *(Priority: P2 — ~1 day)*

@@ -18,7 +18,7 @@ import {
 } from '@/services/push-notifications';
 import { webrtcEngine, type WebRtcMediaStreamLike } from '@/services/webrtc-engine';
 import { useChatStore } from '@/store/chat-store';
-import { Radius } from '@/theme/tokens';
+import { CallSurfaceTokens, Radius } from '@/theme/tokens';
 import { impactLight, notifySuccess } from '@/utils/haptics';
 
 function RemoteAudioElement({ stream }: { stream: WebRtcMediaStreamLike }) {
@@ -224,7 +224,7 @@ export function GlobalCallOverlay() {
                 size={112}
               />
             </View>
-            <AppText variant="heading" color="#FFFFFF">
+            <AppText variant="heading" color={CallSurfaceTokens.onDark}>
               {incomingCall.isGroupCall ? incomingCall.groupName || 'Group Meeting' : incomingCall.callerName}
             </AppText>
             <AppText variant="caption" color="rgba(255,255,255,0.78)">
@@ -238,8 +238,8 @@ export function GlobalCallOverlay() {
               onPress={() => void webrtcEngine.rejectIncomingCall(incomingCall)}
               style={[styles.answerBtn, { backgroundColor: '#E11D48' }]}
             >
-              <AppSymbol name="phone.down.fill" size={26} color="#FFFFFF" />
-              <AppText variant="micro" color="#FFFFFF">Decline</AppText>
+              <AppSymbol name="phone.down.fill" size={26} color={CallSurfaceTokens.onDark} />
+              <AppText variant="micro" color={CallSurfaceTokens.onDark}>Decline</AppText>
             </Pressable>
             <Pressable
               accessibilityLabel="Accept call"
@@ -249,9 +249,9 @@ export function GlobalCallOverlay() {
               <AppSymbol
                 name={incomingCall.callType === 'video' ? 'video.fill' : 'phone.fill'}
                 size={26}
-                color="#FFFFFF"
+                color={CallSurfaceTokens.onDark}
               />
-              <AppText variant="micro" color="#FFFFFF">Accept</AppText>
+              <AppText variant="micro" color={CallSurfaceTokens.onDark}>Accept</AppText>
             </Pressable>
           </View>
         </View>
@@ -279,7 +279,7 @@ export function GlobalCallOverlay() {
                 size={38}
               />
               <View style={styles.flex}>
-                <AppText variant="captionSemiBold" color="#FFFFFF" numberOfLines={1}>
+                <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark} numberOfLines={1}>
                   {activeCall ? activeCall.targetName : activeGroupMeeting?.groupName}
                 </AppText>
                 <AppText variant="micro" color="#86EFAC">
@@ -294,7 +294,7 @@ export function GlobalCallOverlay() {
               <AppSymbol
                 name={(activeCall?.isMuted || activeGroupMeeting?.isMuted) ? 'mic.slash' : 'mic.fill'}
                 size={16}
-                color="#FFFFFF"
+                color={CallSurfaceTokens.onDark}
               />
             </Pressable>
             <Pressable
@@ -303,7 +303,7 @@ export function GlobalCallOverlay() {
               }
               style={[styles.pipBtn, { backgroundColor: '#E11D48' }]}
             >
-              <AppSymbol name="phone.down.fill" size={16} color="#FFFFFF" />
+              <AppSymbol name="phone.down.fill" size={16} color={CallSurfaceTokens.onDark} />
             </Pressable>
           </Animated.View>
         </GestureDetector>

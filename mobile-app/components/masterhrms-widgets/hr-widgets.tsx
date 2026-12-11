@@ -17,6 +17,7 @@ import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-nativ
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { DarkTheme, LightTheme } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import {
   formatCompactCurrency,
@@ -1225,7 +1226,7 @@ export function NativeAttritionWidget({
               cy={points[idx].y}
               r={4.2}
               fill={above ? c.red : c.purple}
-              stroke={theme.mode === 'dark' ? '#1C1C1E' : '#FFFFFF'}
+              stroke={theme.mode === 'dark' ? DarkTheme.bgSurface : LightTheme.bgSurface}
               strokeWidth={2}
             />
           ) : null}

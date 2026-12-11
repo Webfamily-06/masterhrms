@@ -33,6 +33,7 @@ import {
 } from '@/services/webrtc-engine';
 import { useAppStore } from '@/store/app-store';
 import { useChatStore } from '@/store/chat-store';
+import { CallSurfaceTokens } from '@/theme/tokens';
 import { Radius } from '@/theme/tokens';
 import type { CallSessionState, GroupMeetingState } from '@/types/chat';
 import { impactLight, notifySuccess } from '@/utils/haptics';
@@ -242,7 +243,7 @@ function DraggableCallPip({
             avatarSize={44}
           />
           <View style={styles.pipLabelPill}>
-            <AppText variant="micro" color="#FFFFFF" numberOfLines={1}>
+            <AppText variant="micro" color={CallSurfaceTokens.onDark} numberOfLines={1}>
               {label}
             </AppText>
           </View>
@@ -289,10 +290,10 @@ function ControlBtn({
           },
         ]}
       >
-        <AppSymbol name={icon} size={20} color="#FFFFFF" />
+        <AppSymbol name={icon} size={20} color={CallSurfaceTokens.onDark} />
         {badgeCount && badgeCount > 0 ? (
           <View style={styles.ctrlBadge}>
-            <AppText variant="micro" color="#FFFFFF">
+            <AppText variant="micro" color={CallSurfaceTokens.onDark}>
               {badgeCount > 9 ? '9+' : String(badgeCount)}
             </AppText>
           </View>
@@ -369,7 +370,7 @@ function InCallTeamChatDrawer({ onClose }: { onClose: () => void }) {
       <View style={[styles.roomChatSheet, { maxHeight: sheetMaxHeight }]}>
         <View style={styles.inviteHeader}>
           <View>
-            <AppText variant="cardTitle" color="#FFFFFF">
+            <AppText variant="cardTitle" color={CallSurfaceTokens.onDark}>
               Team Chat (In Call)
             </AppText>
             <AppText variant="micro" color="rgba(255,255,255,0.62)">
@@ -427,7 +428,7 @@ function InCallTeamChatDrawer({ onClose }: { onClose: () => void }) {
                         {m.senderName}
                       </AppText>
                     ) : null}
-                    <AppText variant="caption" color="#FFFFFF">
+                    <AppText variant="caption" color={CallSurfaceTokens.onDark}>
                       {m.content}
                     </AppText>
                     {timeStr ? (
@@ -460,7 +461,7 @@ function InCallTeamChatDrawer({ onClose }: { onClose: () => void }) {
             onPress={() => void handleSend()}
             style={[styles.roomSendBtn, (!text.trim() || sending) && styles.disabledRow]}
           >
-            <AppSymbol name="paperplane.fill" size={16} color="#FFFFFF" />
+            <AppSymbol name="paperplane.fill" size={16} color={CallSurfaceTokens.onDark} />
           </Pressable>
         </View>
       </View>
@@ -759,14 +760,14 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
           }
           style={styles.topPill}
         >
-          <AppSymbol name="pip.enter" size={16} color="#FFFFFF" />
-          <AppText variant="micro" color="#FFFFFF">
+          <AppSymbol name="pip.enter" size={16} color={CallSurfaceTokens.onDark} />
+          <AppText variant="micro" color={CallSurfaceTokens.onDark}>
             Minimize
           </AppText>
         </Pressable>
 
         <View style={styles.topCenter}>
-          <AppText variant="captionSemiBold" color="#FFFFFF" numberOfLines={1}>
+          <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark} numberOfLines={1}>
             {call.extraPeers.length > 0
               ? `${call.targetName} + ${call.extraPeers.length}`
               : call.targetName}
@@ -787,7 +788,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
               }}
               style={styles.topIconCircle}
             >
-              <AppSymbol name="camera.rotate" size={16} color="#FFFFFF" />
+              <AppSymbol name="camera.rotate" size={16} color={CallSurfaceTokens.onDark} />
             </Pressable>
           ) : null}
           <View
@@ -812,8 +813,8 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
           {/* Presenter Header Banner */}
           <View style={styles.presenterBar}>
             <View style={styles.presenterBadge}>
-              <AppSymbol name="rectangle.on.rectangle" size={13} color="#FFFFFF" />
-              <AppText variant="micro" color="#FFFFFF" numberOfLines={1}>
+              <AppSymbol name="rectangle.on.rectangle" size={13} color={CallSurfaceTokens.onDark} />
+              <AppText variant="micro" color={CallSurfaceTokens.onDark} numberOfLines={1}>
                 {call.isScreenSharing
                   ? 'You are presenting your screen'
                   : `${call.remoteScreenShareName || call.targetName} is presenting`}
@@ -826,8 +827,8 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
                 onPress={() => void handleToggleScreenShare()}
                 style={styles.stopSharePill}
               >
-                <AppSymbol name="stop.fill" size={13} color="#FFFFFF" />
-                <AppText variant="micro" color="#FFFFFF">
+                <AppSymbol name="stop.fill" size={13} color={CallSurfaceTokens.onDark} />
+                <AppText variant="micro" color={CallSurfaceTokens.onDark}>
                   Stop
                 </AppText>
               </Pressable>
@@ -857,7 +858,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
             />
             <View style={styles.liveShareTag}>
               <View style={styles.liveShareDot} />
-              <AppText variant="micro" color="#FFFFFF">
+              <AppText variant="micro" color={CallSurfaceTokens.onDark}>
                 Live Screen
               </AppText>
             </View>
@@ -890,7 +891,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
                     avatarSize={46}
                   />
                   <View style={styles.tileLabelBar}>
-                    <AppText variant="micro" color="#FFFFFF" numberOfLines={1} style={styles.flex}>
+                    <AppText variant="micro" color={CallSurfaceTokens.onDark} numberOfLines={1} style={styles.flex}>
                       {p.name}
                     </AppText>
                     {p.isMuted ? <AppSymbol name="mic.slash" size={11} color="#FCA5A5" /> : null}
@@ -933,7 +934,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
                     onVideoElement={idx === 0 ? (el) => { stageVideoRef.current = el; } : undefined}
                   />
                   <View style={styles.tileLabelBar}>
-                    <AppText variant="micro" color="#FFFFFF" numberOfLines={1} style={styles.flex}>
+                    <AppText variant="micro" color={CallSurfaceTokens.onDark} numberOfLines={1} style={styles.flex}>
                       {tile.name}
                     </AppText>
                     <View
@@ -968,7 +969,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
           <View style={styles.pulseOuter}>
             <UserAvatar name={call.targetName} avatarUrl={call.targetAvatar} size={118} />
           </View>
-          <AppText variant="heading" color="#FFFFFF">
+          <AppText variant="heading" color={CallSurfaceTokens.onDark}>
             {call.targetName}
           </AppText>
           <AppText variant="caption" color="rgba(255,255,255,0.75)" tabular>
@@ -1010,7 +1011,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
 
       {notice ? (
         <View style={styles.noticePill}>
-          <AppText variant="micro" color="#FFFFFF" style={styles.noticePillText}>
+          <AppText variant="micro" color={CallSurfaceTokens.onDark} style={styles.noticePillText}>
             {notice}
           </AppText>
         </View>
@@ -1028,7 +1029,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
             <View key={peer.userId} style={styles.extraPeerChip}>
               <UserAvatar name={peer.name} avatarUrl={peer.avatarUrl} size={26} />
               <View>
-                <AppText variant="micro" color="#FFFFFF" numberOfLines={1}>
+                <AppText variant="micro" color={CallSurfaceTokens.onDark} numberOfLines={1}>
                   {peer.name}
                 </AppText>
                 <AppText variant="micro" color={peer.status === 'joined' ? '#86EFAC' : '#FDE68A'}>
@@ -1061,7 +1062,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
       {inviteOpen ? (
         <View style={styles.inviteSheet}>
           <View style={styles.inviteHeader}>
-            <AppText variant="cardTitle" color="#FFFFFF">
+            <AppText variant="cardTitle" color={CallSurfaceTokens.onDark}>
               Add Colleague to Call
             </AppText>
             <Pressable
@@ -1115,7 +1116,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
                       online={c.isOnline}
                     />
                     <View style={styles.flex}>
-                      <AppText variant="body" color="#FFFFFF">
+                      <AppText variant="body" color={CallSurfaceTokens.onDark}>
                         {c.name}
                       </AppText>
                       <AppText variant="micro" color="rgba(255,255,255,0.65)">
@@ -1265,13 +1266,13 @@ export function ActiveGroupMeetingView({ meeting }: { meeting: GroupMeetingState
           }
           style={styles.topPill}
         >
-          <AppSymbol name="pip.enter" size={16} color="#FFFFFF" />
-          <AppText variant="micro" color="#FFFFFF">
+          <AppSymbol name="pip.enter" size={16} color={CallSurfaceTokens.onDark} />
+          <AppText variant="micro" color={CallSurfaceTokens.onDark}>
             Minimize
           </AppText>
         </Pressable>
         <View style={styles.topCenter}>
-          <AppText variant="captionSemiBold" color="#FFFFFF" numberOfLines={1}>
+          <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark} numberOfLines={1}>
             {meeting.groupName}
           </AppText>
           <AppText variant="micro" color="rgba(255,255,255,0.7)" tabular>
@@ -1299,7 +1300,7 @@ export function ActiveGroupMeetingView({ meeting }: { meeting: GroupMeetingState
                 onVideoElement={idx === 0 ? (el) => { firstVideoRef.current = el; } : undefined}
               />
               <View style={styles.tileLabelBar}>
-                <AppText variant="micro" color="#FFFFFF" numberOfLines={1} style={styles.flex}>
+                <AppText variant="micro" color={CallSurfaceTokens.onDark} numberOfLines={1} style={styles.flex}>
                   {t.name}
                 </AppText>
                 {t.isMuted ? <AppSymbol name="mic.slash" size={12} color="#FCA5A5" /> : null}
@@ -1489,7 +1490,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     overflow: 'hidden',
-    backgroundColor: '#000000',
+    backgroundColor: CallSurfaceTokens.stageBg,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.18)',
     position: 'relative',
@@ -1687,7 +1688,7 @@ const styles = StyleSheet.create({
   },
   roomInput: {
     flex: 1,
-    color: '#FFFFFF',
+    color: CallSurfaceTokens.onDark,
     fontSize: 14,
     paddingVertical: 6,
   },

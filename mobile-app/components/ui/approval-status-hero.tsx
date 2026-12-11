@@ -16,7 +16,7 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { LiquidGlassSurface } from '@/components/ui/liquid-glass';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { Radius } from '@/theme/tokens';
+import { CallSurfaceTokens, DarkTheme, LightTheme, Radius } from '@/theme/tokens';
 import { impactLight, impactMedium } from '@/utils/haptics';
 
 export type ApprovalVisualState = 'approved' | 'pending' | 'rejected';
@@ -363,7 +363,7 @@ export function ApprovalStatusHero({
               />
               <Stop
                 offset="100%"
-                stopColor={isDark ? '#141722' : '#FFFFFF'}
+                stopColor={isDark ? DarkTheme.bgSurface : LightTheme.bgSurface}
                 stopOpacity={isDark ? 0.15 : 0.04}
               />
             </LinearGradient>
@@ -377,7 +377,7 @@ export function ApprovalStatusHero({
         <View
           style={[
             styles.closeNotchBay,
-            { backgroundColor: isDark ? 'rgba(18, 20, 28, 0.85)' : '#FFFFFF' },
+            { backgroundColor: isDark ? 'rgba(18, 20, 28, 0.85)' : LightTheme.bgSurface },
           ]}
         >
           <LiquidGlassSurface
@@ -474,7 +474,7 @@ export function ApprovalStatusHero({
               <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
                 <Path
                   d="M6 3h12M6 21h12M7.5 3v4.2c0 1.4.7 2.7 1.8 3.5L12 12l-2.7 1.3c-1.1.8-1.8 2.1-1.8 3.5V21M16.5 3v4.2c0 1.4-.7 2.7-1.8 3.5L12 12l2.7 1.3c1.1.8 1.8 2.1 1.8 3.5V21"
-                  stroke="#FFFFFF"
+                  stroke={CallSurfaceTokens.onDark}
                   strokeWidth={2.3}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -484,7 +484,7 @@ export function ApprovalStatusHero({
               <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
                 <Path
                   d="M5 13l4.5 4.5L19 7.5"
-                  stroke="#FFFFFF"
+                  stroke={CallSurfaceTokens.onDark}
                   strokeWidth={3}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -494,7 +494,7 @@ export function ApprovalStatusHero({
               <Svg width={13} height={13} viewBox="0 0 24 24" fill="none">
                 <Path
                   d="M6.5 6.5l11 11M17.5 6.5l-11 11"
-                  stroke="#FFFFFF"
+                  stroke={CallSurfaceTokens.onDark}
                   strokeWidth={3}
                   strokeLinecap="round"
                 />
@@ -601,7 +601,7 @@ const styles = StyleSheet.create({
   },
   docSheet: {
     position: 'absolute',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: LightTheme.bgSurface,
     borderRadius: 10,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -611,7 +611,7 @@ const styles = StyleSheet.create({
   docSheetBack: {
     width: 72,
     height: 94,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LightTheme.bgCanvas,
   },
   docSheetMid: {
     width: 76,

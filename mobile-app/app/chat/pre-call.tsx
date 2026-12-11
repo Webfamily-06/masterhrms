@@ -12,7 +12,7 @@ import {
   webrtcEngine,
   type WebRtcMediaStreamLike,
 } from '@/services/webrtc-engine';
-import { Radius } from '@/theme/tokens';
+import { CallSurfaceTokens, Radius } from '@/theme/tokens';
 import type { CallType } from '@/types/chat';
 import { impactLight, notifySuccess } from '@/utils/haptics';
 
@@ -270,7 +270,7 @@ export default function PreCallSetupScreen() {
             <View style={styles.previewTopRight}>
               <View style={styles.previewBadge}>
                 <AppSymbol name="shield.checkmark" size={12} color="#22C55E" filled />
-                <AppText variant="micro" color="#FFFFFF">
+                <AppText variant="micro" color={CallSurfaceTokens.onDark}>
                   {permissionChecking ? 'Checking...' : camEnabled ? 'HD Preview' : 'Cam Off'}
                 </AppText>
               </View>
@@ -281,7 +281,7 @@ export default function PreCallSetupScreen() {
                   onPress={handleFlipCamera}
                   style={styles.flipOverlayBtn}
                 >
-                  <AppSymbol name="camera.rotate" size={16} color="#FFFFFF" />
+                  <AppSymbol name="camera.rotate" size={16} color={CallSurfaceTokens.onDark} />
                 </Pressable>
               ) : null}
             </View>
@@ -294,7 +294,7 @@ export default function PreCallSetupScreen() {
                   { backgroundColor: micEnabled ? '#22C55E' : '#F59E0B' },
                 ]}
               />
-              <AppText variant="micro" color="#FFFFFF">
+              <AppText variant="micro" color={CallSurfaceTokens.onDark}>
                 {micEnabled ? 'Mic Live' : 'Mic Muted'}
               </AppText>
             </View>
@@ -313,7 +313,7 @@ export default function PreCallSetupScreen() {
                   !micEnabled && { backgroundColor: '#E11D48' },
                 ]}
               >
-                <AppSymbol name={micEnabled ? 'mic.fill' : 'mic.slash'} size={16} color="#FFFFFF" />
+                <AppSymbol name={micEnabled ? 'mic.fill' : 'mic.slash'} size={16} color={CallSurfaceTokens.onDark} />
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -327,7 +327,7 @@ export default function PreCallSetupScreen() {
                   !camEnabled && { backgroundColor: '#E11D48' },
                 ]}
               >
-                <AppSymbol name={camEnabled ? 'video.fill' : 'video.slash'} size={16} color="#FFFFFF" />
+                <AppSymbol name={camEnabled ? 'video.fill' : 'video.slash'} size={16} color={CallSurfaceTokens.onDark} />
               </Pressable>
             </View>
           </View>
@@ -514,9 +514,9 @@ export default function PreCallSetupScreen() {
             <AppSymbol
               name={callType === 'video' ? 'video.fill' : 'phone.fill'}
               size={17}
-              color="#FFFFFF"
+              color={CallSurfaceTokens.onDark}
             />
-            <AppText variant="bodySemiBold" color="#FFFFFF">
+            <AppText variant="bodySemiBold" color={CallSurfaceTokens.onDark}>
               {starting
                 ? 'Starting...'
                 : isGroup

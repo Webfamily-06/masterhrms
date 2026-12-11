@@ -5,7 +5,7 @@ import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { Radius, TalentoStatusColors } from '@/theme/tokens';
+import { CallSurfaceTokens, LightTheme, Radius, TalentoStatusColors } from '@/theme/tokens';
 
 export interface TalentoPersonMini {
   id: string;
@@ -287,9 +287,9 @@ export function TalentoBalanceHeroCard({
         </Defs>
         <Rect x={0} y={0} width={360} height={176} fill="url(#talentoHeroGrad)" />
         {/* Subtle monochrome geometric facets matching HR Reference UI dark card */}
-        <Polygon points="210,12 275,48 210,84 145,48" fill="#FFFFFF" fillOpacity={0.05} />
-        <Polygon points="275,48 275,124 210,160 210,84" fill="#FFFFFF" fillOpacity={0.035} />
-        <Polygon points="60,82 120,115 60,150 0,115" fill="#FFFFFF" fillOpacity={0.035} />
+        <Polygon points="210,12 275,48 210,84 145,48" fill={CallSurfaceTokens.onDark} fillOpacity={0.05} />
+        <Polygon points="275,48 275,124 210,160 210,84" fill={CallSurfaceTokens.onDark} fillOpacity={0.035} />
+        <Polygon points="60,82 120,115 60,150 0,115" fill={CallSurfaceTokens.onDark} fillOpacity={0.035} />
       </Svg>
 
       <View style={styles.heroTopRow}>
@@ -314,7 +314,7 @@ export function TalentoBalanceHeroCard({
         </View>
       </View>
 
-      <AppText variant="display" color="#FFFFFF" tabular style={styles.heroAmount}>
+      <AppText variant="display" color={CallSurfaceTokens.onDark} tabular style={styles.heroAmount}>
         {hidden ? '₹ ••,••,•••' : amountText}
       </AppText>
 
@@ -465,7 +465,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 36,
     borderRadius: Radius.full,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: LightTheme.bgSurface,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
