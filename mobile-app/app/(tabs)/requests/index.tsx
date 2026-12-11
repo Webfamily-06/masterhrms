@@ -26,8 +26,8 @@ import {
 } from '@/components/ui/liquid-glass';
 import { AnimatedCounter, LiquidScrollView, StaggerReveal } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
-import { OpenCoreHeroBanner, OpenCoreQuickActionRow } from '@/components/ui/opencore-page-kit';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import { MasterHrmsHeroBanner, MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ApprovalCardSkeleton, PayrollSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
@@ -210,7 +210,7 @@ export default function PayrollAndRequestsTabScreen() {
         {/* ── MY REQUESTS ── */}
         {scope === 'mine' ? (
           <>
-            <OpenCoreHeroBanner
+            <MasterHrmsHeroBanner
               asset="leave"
               title="Leaves & Requests"
               subtitle="Track applications, approvals & self-service forms"
@@ -223,7 +223,7 @@ export default function PayrollAndRequestsTabScreen() {
               ]}
             />
 
-            <OpenCoreQuickActionRow
+            <MasterHrmsQuickActionRow
               actions={[
                 {
                   key: 'leave',
@@ -260,14 +260,14 @@ export default function PayrollAndRequestsTabScreen() {
               <GroupedRow
                 title="Attendance Regularization / WFH"
                 subtitle="Fix missed check-ins or request WFH"
-                leading={<OpenCoreAssetIcon name="clipboard" size={20} containerSize={36} backgroundColor={theme.bgWarningSoft} radius={Radius.sm} />}
+                leading={<MasterHrmsAssetIcon name="clipboard" size={20} containerSize={36} backgroundColor={theme.bgWarningSoft} radius={Radius.sm} />}
                 onPress={() => router.push('/sheets/submit-regularization' as never)}
                 showChevron
               />
               <GroupedRow
                 title="Profile / Bank Change Request"
                 subtitle="Submit verified personal detail updates"
-                leading={<OpenCoreAssetIcon name="profile" size={20} containerSize={36} backgroundColor={theme.bgInfoSoft} radius={Radius.sm} />}
+                leading={<MasterHrmsAssetIcon name="profile" size={20} containerSize={36} backgroundColor={theme.bgInfoSoft} radius={Radius.sm} />}
                 onPress={() => router.push('/sheets/profile-change-request' as never)}
                 showChevron
                 isLast
@@ -366,7 +366,7 @@ export default function PayrollAndRequestsTabScreen() {
             />
           ) : (
             <>
-              <OpenCoreHeroBanner
+              <MasterHrmsHeroBanner
                 asset="salary"
                 title="Payroll & Payslips"
                 subtitle="Confidential salary statements & tax forms"
@@ -384,7 +384,7 @@ export default function PayrollAndRequestsTabScreen() {
                 ]}
               />
 
-              <OpenCoreQuickActionRow
+              <MasterHrmsQuickActionRow
                 actions={[
                   {
                     key: 'payroll',
@@ -434,7 +434,7 @@ export default function PayrollAndRequestsTabScreen() {
                     return (
                       <GroupedRow
                         key={asStr(slip.id) || String(idx)}
-                        leading={<OpenCoreAssetIcon name="file_pdf" size={22} containerSize={38} backgroundColor={theme.bgBrandSoft} radius={Radius.sm} />}
+                        leading={<MasterHrmsAssetIcon name="file_pdf" size={22} containerSize={38} backgroundColor={theme.bgBrandSoft} radius={Radius.sm} />}
                         title={asStr(slip.monthLabel || slip.period || slip.title, 'Monthly Payslip')}
                         subtitle={formatShortDate(slip.payDate || slip.createdAt)}
                         trailing={

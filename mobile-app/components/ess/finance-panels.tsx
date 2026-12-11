@@ -8,8 +8,8 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
-import { OpenCoreHeroBanner, OpenCoreQuickActionRow } from '@/components/ui/opencore-page-kit';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import { MasterHrmsHeroBanner, MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { PayrollSkeleton } from '@/components/ui/skeletons';
@@ -188,7 +188,7 @@ export function EssPayrollPanel() {
 
   return (
     <View style={styles.stack}>
-      <OpenCoreHeroBanner
+      <MasterHrmsHeroBanner
         asset="salary"
         title="Payroll & Salary"
         subtitle={asStr(latestPayslip?.monthLabel || latestPayslip?.period, 'Current Month Overview')}
@@ -206,7 +206,7 @@ export function EssPayrollPanel() {
         ]}
       />
 
-      <OpenCoreQuickActionRow
+      <MasterHrmsQuickActionRow
         actions={[
           ...(latestPayslip?.id
             ? [
@@ -349,7 +349,7 @@ export function EssPayrollPanel() {
                     title={label}
                     subtitle={`Gross: ${salaryVisible ? formatCurrency(gross) : '₹ ••,•••'} · Net: ${salaryVisible ? formatCurrency(net) : '₹ ••,•••'}`}
                     leading={
-                      <OpenCoreAssetIcon
+                      <MasterHrmsAssetIcon
                         name="file_pdf"
                         size={22}
                         containerSize={38}
@@ -770,7 +770,7 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
 
   return (
     <View style={styles.stack}>
-      <OpenCoreHeroBanner
+      <MasterHrmsHeroBanner
         asset={tab === 'loans' ? 'receive_cash' : 'expense'}
         title={tab === 'loans' ? 'Loans & Advances' : 'Reimbursements & Claims'}
         subtitle="Track receipts, mileage claims & loan EMI schedules"
@@ -808,7 +808,7 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
                 title={asStr(item.title, 'Expense Claim')}
                 subtitle={`${formatShortDate(item.expenseDate || item.createdAt)} · ${formatCurrency(asNum(item.amount, 0))}${item.merchant ? ` · ${asStr(item.merchant)}` : ''}`}
                 leading={
-                  <OpenCoreAssetIcon
+                  <MasterHrmsAssetIcon
                     name="expense"
                     size={22}
                     containerSize={38}

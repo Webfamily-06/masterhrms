@@ -382,8 +382,8 @@ export default function TransfersPage() {
       {/* Warehouse Summary Cards if available */}
       {warehouseSummaries.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {warehouseSummaries.map((ws: any) => (
-            <Card key={ws.warehouseId} className="border border-border/70 bg-card/60 backdrop-blur-xs">
+          {warehouseSummaries.map((ws: any, wsIdx: number) => (
+            <Card key={ws.warehouseId || ws.id || wsIdx} className="border border-border/70 bg-card/60 backdrop-blur-xs">
               <CardContent className="p-4">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2">

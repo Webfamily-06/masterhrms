@@ -41,9 +41,9 @@ export default function ProjectResourceCapacityPage() {
   const [search, setSearch] = useState("");
 
   const query = useQuery<CapacityResponse>({
-    queryKey: ["opencore-projects-capacity"],
+    queryKey: ["masterhrms-projects-capacity"],
     queryFn: async () => {
-      const res: any = await api.get("/v1/opencore/projects/capacity");
+      const res: any = await api.get("/v1/masterhrms-suite/projects/capacity");
       const data = res?.data || res || {};
       return {
         summary: data.summary || {
@@ -84,7 +84,7 @@ export default function ProjectResourceCapacityPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Resource Capacity Planning"
-        description="PMCore workload allocation, billable utilization, and availability matrix across active project tasks and timesheets."
+        description="MasterHRMS workload allocation, billable utilization, and availability matrix across active project tasks and timesheets."
         actions={
           <Button type="button" size="sm" variant="outline" onClick={() => query.refetch()}>
             <i className="ph ph-arrows-clockwise mr-1.5" />

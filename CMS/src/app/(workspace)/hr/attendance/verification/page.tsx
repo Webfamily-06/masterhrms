@@ -249,7 +249,7 @@ export default function AttendanceVerificationMastersPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Attendance Verification Masters"
-        description="Configure GeofenceSystem zones, Office IP whitelists, Static & Rotating Dynamic QR checkpoints, and multi-client Work Sites."
+        description="Configure Geofence zones, Office IP whitelists, Static & Rotating Dynamic QR checkpoints, and multi-client Work Sites."
       />
 
       {feedback && (
@@ -633,7 +633,7 @@ export default function AttendanceVerificationMastersPage() {
                   <EmptyState
                     illustration="departments"
                     title="No work sites registered"
-                    description="Register branch offices, construction sites, or client premises for SiteAttendance check-ins."
+                    description="Register branch offices, construction sites, or client premises for Work Site check-ins."
                   />
                 </div>
               ) : (

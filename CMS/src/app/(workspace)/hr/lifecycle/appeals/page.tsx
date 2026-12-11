@@ -46,9 +46,9 @@ export default function DisciplinaryAppealsPage() {
   const [feedback, setFeedback] = useState<{ type: "success" | "danger"; text: string } | null>(null);
 
   const query = useQuery<{ appeals: AppealRow[]; warnings: WarningItem[] }>({
-    queryKey: ["opencore-disciplinary-appeals"],
+    queryKey: ["masterhrms-disciplinary-appeals"],
     queryFn: async () => {
-      const res: any = await api.get("/v1/opencore/disciplinary/appeals");
+      const res: any = await api.get("/v1/masterhrms-suite/disciplinary/appeals");
       const data = res?.data || res || {};
       return {
         appeals: Array.isArray(data.appeals) ? data.appeals : [],
@@ -61,7 +61,7 @@ export default function DisciplinaryAppealsPage() {
   const createMutation = useMutation({
     mutationFn: async () => {
       const selectedWarning = (query.data?.warnings || []).find((w) => w.id === warningId);
-      return api.post("/v1/opencore/disciplinary/appeals", {
+      return api.post("/v1/masterhrms-suite/disciplinary/appeals", {
         warningId,
         employeeId: selectedWarning?.employeeId || undefined,
         reason,
@@ -74,7 +74,7 @@ export default function DisciplinaryAppealsPage() {
       setWarningId("");
       setReason("");
       setEvidenceUrl("");
-      queryClient.invalidateQueries({ queryKey: ["opencore-disciplinary-appeals"] });
+      queryClient.invalidateQueries({ queryKey: ["masterhrms-disciplinary-appeals"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Failed to submit appeal." });
@@ -84,7 +84,7 @@ export default function DisciplinaryAppealsPage() {
   const reviewMutation = useMutation({
     mutationFn: async () => {
       if (!reviewing) return;
-      return api.patch(`/v1/opencore/disciplinary/appeals/${reviewing.id}/review`, {
+      return api.patch(`/v1/masterhrms-suite/disciplinary/appeals/${reviewing.id}/review`, {
         status: reviewStatus,
         decisionNotes,
       });
@@ -93,7 +93,7 @@ export default function DisciplinaryAppealsPage() {
       setFeedback({ type: "success", text: "Appeal decision recorded." });
       setReviewing(null);
       setDecisionNotes("");
-      queryClient.invalidateQueries({ queryKey: ["opencore-disciplinary-appeals"] });
+      queryClient.invalidateQueries({ queryKey: ["masterhrms-disciplinary-appeals"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Failed to record decision." });

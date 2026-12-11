@@ -5,31 +5,31 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { getLiquidGlassStyle } from '@/components/ui/liquid-glass';
 import { SpringPressable, StaggerReveal } from '@/components/ui/motion-primitives';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
-import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { BrandColors, CallSurfaceTokens, Radius } from '@/theme/tokens';
 import { impactLight } from '@/utils/haptics';
 
-export type OpenCoreHeroTone = 'brand' | 'info' | 'success' | 'violet' | 'warning' | 'danger';
+export type MasterHrmsHeroTone = 'brand' | 'info' | 'success' | 'violet' | 'warning' | 'danger';
 
-export interface OpenCoreHeroStat {
+export interface MasterHrmsHeroStat {
   label: string;
   value: string;
 }
 
-export interface OpenCoreHeroBannerProps {
-  asset: OpenCoreAssetKey;
+export interface MasterHrmsHeroBannerProps {
+  asset: MasterHrmsAssetKey;
   title: string;
   subtitle?: string;
   badgeLabel?: string;
-  tone?: OpenCoreHeroTone;
+  tone?: MasterHrmsHeroTone;
   highlightLabel?: string;
   highlightValue?: string;
   highlightSub?: string;
   masked?: boolean;
   onToggleMask?: () => void;
-  stats?: OpenCoreHeroStat[];
+  stats?: MasterHrmsHeroStat[];
   rightSlot?: ReactNode;
   children?: ReactNode;
 }
@@ -67,10 +67,10 @@ export function BrandGradientCard({
 }
 
 /**
- * Reusable Open Core Branded Hero Container merged with MasterHRMS Liquid Glass & Dark Mode tokens.
+ * Reusable MasterHRMS Branded Hero Container merged with MasterHRMS Liquid Glass & Dark Mode tokens.
  * Powers consistent visual rhythm across Payroll, Attendance, Leave, Selfie, Profile, Digital ID, and ESS screens.
  */
-export function OpenCoreHeroBanner({
+export function MasterHrmsHeroBanner({
   asset,
   title,
   subtitle,
@@ -84,7 +84,7 @@ export function OpenCoreHeroBanner({
   stats,
   rightSlot,
   children,
-}: OpenCoreHeroBannerProps) {
+}: MasterHrmsHeroBannerProps) {
   const theme = useAppTheme();
   const { width } = useWindowDimensions();
   const isCompact = width < 390;
@@ -136,7 +136,7 @@ export function OpenCoreHeroBanner({
         ]}
       >
         <View style={[styles.heroHeader, isCompact ? styles.heroHeaderCompact : null]}>
-          <OpenCoreAssetIcon
+          <MasterHrmsAssetIcon
             name={asset}
             size={isCompact ? 24 : 28}
             containerSize={isCompact ? 40 : 46}
@@ -239,18 +239,18 @@ export function OpenCoreHeroBanner({
   );
 }
 
-export interface OpenCoreQuickAction {
+export interface MasterHrmsQuickAction {
   key: string;
   label: string;
-  asset: OpenCoreAssetKey;
+  asset: MasterHrmsAssetKey;
   bg?: ColorValue;
   onPress: () => void;
 }
 
 /**
- * Cloned Open Core Quick Actions Row (2 to 4 Liquid Glass tiles with 3D assets).
+ * Cloned MasterHRMS Quick Actions Row (2 to 4 Liquid Glass tiles with 3D assets).
  */
-export function OpenCoreQuickActionRow({ actions }: { actions: OpenCoreQuickAction[] }) {
+export function MasterHrmsQuickActionRow({ actions }: { actions: MasterHrmsQuickAction[] }) {
   const theme = useAppTheme();
   const { width } = useWindowDimensions();
   const isCompact = width < 390;
@@ -273,7 +273,7 @@ export function OpenCoreQuickActionRow({ actions }: { actions: OpenCoreQuickActi
               getLiquidGlassStyle(theme, 'card'),
             ]}
           >
-            <OpenCoreAssetIcon
+            <MasterHrmsAssetIcon
               name={act.asset}
               size={isCompact ? 20 : 22}
               containerSize={isCompact ? 34 : 38}

@@ -8,10 +8,10 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { resolveFileTypeAsset } from '@/constants/opencore-assets';
+import { resolveFileTypeAsset } from '@/constants/masterhrms-assets';
 import {
   ApprovalCardSkeleton,
   CalendarSkeleton,
@@ -175,7 +175,7 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
                       title={asStr(doc.title || doc.name || doc.fileName, 'Document')}
                       subtitle={[asStr(doc.category || doc.documentType, 'HR Document'), expiry ? `Exp ${expiry}` : null].filter(Boolean).join(' · ')}
                       leading={
-                        <OpenCoreAssetIcon
+                        <MasterHrmsAssetIcon
                           name={resolveFileTypeAsset(asStr(doc.fileName || doc.fileUrl || doc.title))}
                           size={22}
                           containerSize={36}

@@ -9316,7 +9316,7 @@ model TenantWishesSetting {
   @@map("tenant_wishes_settings")
 }
 
-// ─── Open Core HR & Business Suite Parity Models (Phases 4 & 5) ──────────────
+// ─── MasterHRMS Enterprise Suite & Field Operations Models ──────────────
 
 model AttendanceBreak {
   id              String    @id @default(uuid()) @db.VarChar(36)

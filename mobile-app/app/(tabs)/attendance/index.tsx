@@ -15,10 +15,10 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { LiquidScrollView } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
-import { OpenCoreHeroBanner, OpenCoreQuickActionRow } from '@/components/ui/opencore-page-kit';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import { MasterHrmsHeroBanner, MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
+import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { AttendanceLogSkeleton } from '@/components/ui/skeletons';
 import { SlideToPunch } from '@/components/ui/slide-to-punch';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
@@ -34,7 +34,7 @@ const PUNCH_MODES: readonly {
   key: 'office_gps' | 'selfie_smart' | 'field_visit' | 'wfh';
   label: string;
   symbol: AppSymbolName;
-  asset: OpenCoreAssetKey;
+  asset: MasterHrmsAssetKey;
 }[] = [
   { key: 'office_gps', label: 'Office GPS', symbol: 'mappin.and.ellipse', asset: 'map_marker' },
   { key: 'selfie_smart', label: 'Selfie AI', symbol: 'camera', asset: 'camera' },
@@ -192,8 +192,8 @@ export default function AttendanceTabScreen() {
         showsVerticalScrollIndicator={false}
       >
         <OfflineBanner />
-        {/* Cloned Open Core Attendance Hero Banner */}
-        <OpenCoreHeroBanner
+        {/* Cloned MasterHRMS Attendance Hero Banner */}
+        <MasterHrmsHeroBanner
           asset={shiftState.checkedIn ? 'time' : 'map_marker'}
           title={shiftState.checkedIn ? 'On Duty · Shift Active' : 'Attendance Check-In'}
           subtitle={gpsStatus}
@@ -206,8 +206,8 @@ export default function AttendanceTabScreen() {
           ]}
         />
 
-        {/* Cloned Open Core Attendance Quick Actions */}
-        <OpenCoreQuickActionRow
+        {/* Cloned MasterHRMS Attendance Quick Actions */}
+        <MasterHrmsQuickActionRow
           actions={[
             {
               key: 'selfie',
@@ -282,7 +282,7 @@ export default function AttendanceTabScreen() {
                     },
                   ]}
                 >
-                  <OpenCoreAssetIcon name={m.asset} size={17} />
+                  <MasterHrmsAssetIcon name={m.asset} size={17} />
                   <AppText
                     variant="micro"
                     color={active ? theme.brandPrimary : theme.textSecondary}
@@ -329,14 +329,14 @@ export default function AttendanceTabScreen() {
           <GroupedRow
             title="Submit Regularization / WFH"
             subtitle="Correct missed punches or request work-from-home"
-            leading={<OpenCoreAssetIcon name="clipboard" size={20} containerSize={36} backgroundColor={theme.bgWarningSoft} radius={Radius.sm} />}
+            leading={<MasterHrmsAssetIcon name="clipboard" size={20} containerSize={36} backgroundColor={theme.bgWarningSoft} radius={Radius.sm} />}
             onPress={() => router.push('/sheets/submit-regularization' as never)}
             showChevron
           />
           <GroupedRow
             title="Timesheets, Shifts & Policies"
             subtitle="Log project hours and inspect assigned shifts"
-            leading={<OpenCoreAssetIcon name="history" size={20} containerSize={36} backgroundColor={theme.bgInfoSoft} radius={Radius.sm} />}
+            leading={<MasterHrmsAssetIcon name="history" size={20} containerSize={36} backgroundColor={theme.bgInfoSoft} radius={Radius.sm} />}
             onPress={() => router.push('/ess/timesheet')}
             showChevron
             isLast

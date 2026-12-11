@@ -32,9 +32,9 @@ import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
-import { OpenCoreHeroBanner, type OpenCoreHeroTone } from '@/components/ui/opencore-page-kit';
+import { MasterHrmsHeroBanner, type MasterHrmsHeroTone } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
+import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { EmployeeRowSkeleton, PayrollSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -46,7 +46,7 @@ import { canAccessEssModule, type EssMobileModuleKey } from '@/utils/permissions
 
 const MODULE_META: Record<
   string,
-  { title: string; subtitle: string; asset: OpenCoreAssetKey; tone?: OpenCoreHeroTone; hasOwnHero?: boolean }
+  { title: string; subtitle: string; asset: MasterHrmsAssetKey; tone?: MasterHrmsHeroTone; hasOwnHero?: boolean }
 > = {
   'smart-punch': { title: 'Smart Selfie & Field Punch', subtitle: 'GPS Verification · Field Visit', asset: 'camera', hasOwnHero: true },
   timesheet: { title: 'Timesheet & Regularization', subtitle: 'Logs · Regularize · WFH · Shift', asset: 'history', hasOwnHero: true },
@@ -76,7 +76,7 @@ export default function EssModuleScreen() {
   const meta = MODULE_META[key] || {
     title: 'Employee Service',
     subtitle: 'Master HRMS ESS',
-    asset: 'clipboard' as OpenCoreAssetKey,
+    asset: 'clipboard' as MasterHrmsAssetKey,
   };
 
   const user = useAppStore((s) => s.user);
@@ -156,7 +156,7 @@ export default function EssModuleScreen() {
         contentContainerStyle={styles.scroll}
       >
         {!meta.hasOwnHero ? (
-          <OpenCoreHeroBanner
+          <MasterHrmsHeroBanner
             asset={meta.asset}
             title={meta.title}
             subtitle={meta.subtitle}

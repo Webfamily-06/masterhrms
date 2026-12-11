@@ -134,7 +134,7 @@ fieldOperationsRouter.get("/monitoring/timeline", async (req: AuthRequest, res: 
   }
 });
 
-// Single & Offline Batch Telemetry Ingestion (OfflineTracking Add-on)
+// Single & Offline Batch Telemetry Ingestion (MasterHRMS Offline GPS Sync)
 fieldOperationsRouter.post("/telemetry", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
@@ -200,7 +200,7 @@ fieldOperationsRouter.post("/telemetry/batch", async (req: AuthRequest, res: Res
   }
 });
 
-// ─── 2. Registered Devices & UID Binding (UidLogin Add-on) ───────────────────
+// ─── 2. Registered Devices & UID Binding (MasterHRMS Device UID Binding) ───────────────────
 
 fieldOperationsRouter.get("/devices", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
@@ -271,7 +271,7 @@ fieldOperationsRouter.patch("/devices/:id/revoke", async (req: AuthRequest, res:
   }
 });
 
-// ─── 3. SOS Emergency Alerts (FieldManager SOS) ──────────────────────────────
+// ─── 3. SOS Emergency Alerts (MasterHRMS SOS Alerts) ──────────────────────────────
 
 fieldOperationsRouter.get("/sos", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
@@ -345,7 +345,7 @@ fieldOperationsRouter.patch("/sos/:id/resolve", async (req: AuthRequest, res: Re
   }
 });
 
-// ─── 4. Field Tasks (FieldTask Add-on) ───────────────────────────────────────
+// ─── 4. Field Tasks (MasterHRMS Field Tasks) ───────────────────────────────────────
 
 fieldOperationsRouter.get("/tasks", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
@@ -428,7 +428,7 @@ fieldOperationsRouter.delete("/tasks/:id", async (req: AuthRequest, res: Respons
   }
 });
 
-// ─── 5. Journey Plans / Beat Routes (JourneyPlans Add-on) ────────────────────
+// ─── 5. Journey Plans / Beat Routes (MasterHRMS Journey Plans) ────────────────────
 
 fieldOperationsRouter.get("/journey-plans", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
@@ -485,7 +485,7 @@ fieldOperationsRouter.delete("/journey-plans/:id", async (req: AuthRequest, res:
   }
 });
 
-// ─── 6. Field Payment Collections (PaymentCollection Add-on -> Accounting Sync) ─
+// ─── 6. Field Payment Collections (MasterHRMS Payment Collections -> Accounting Sync) ─
 
 fieldOperationsRouter.get("/collections", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
@@ -567,7 +567,7 @@ fieldOperationsRouter.patch("/collections/:id/verify", async (req: AuthRequest, 
   }
 });
 
-// ─── 7. Sales Targets & Achievement (SalesTarget Add-on) ─────────────────────
+// ─── 7. Sales Targets & Achievement (MasterHRMS Sales Targets) ─────────────────────
 
 fieldOperationsRouter.get("/sales-targets", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);

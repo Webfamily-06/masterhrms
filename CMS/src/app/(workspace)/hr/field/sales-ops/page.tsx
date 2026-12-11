@@ -199,7 +199,7 @@ export default function FieldSalesOpsHubPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Field Tasks, Journey Plans, Collections & Sales Targets"
-        description="Unified field execution suite covering FieldTask assignments, JourneyPlans beat routes, PaymentCollection verification, and SalesTarget tracking."
+        description="Unified field execution suite covering Field Task assignments, Journey Plan beat routes, Payment Collection verification, and Sales Target tracking."
       />
 
       {feedback && (

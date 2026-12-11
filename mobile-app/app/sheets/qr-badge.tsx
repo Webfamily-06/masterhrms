@@ -18,8 +18,8 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { SpringPressable, StaggerReveal } from '@/components/ui/motion-primitives';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
-import { BrandGradientCard } from '@/components/ui/opencore-page-kit';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import { BrandGradientCard } from '@/components/ui/masterhrms-page-kit';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -251,7 +251,7 @@ export default function QrBadgeSheet() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {/* Cloned Open Core Branded Digital ID Outer Gradient Shell */}
+        {/* Cloned MasterHRMS Branded Digital ID Outer Gradient Shell */}
         <StaggerReveal index={0}>
           <BrandGradientCard
             colors={gradientColors}
@@ -263,7 +263,7 @@ export default function QrBadgeSheet() {
             {/* Company Branding Header */}
             <View style={styles.brandHeader}>
               <View style={styles.brandRow}>
-                <OpenCoreAssetIcon
+                <MasterHrmsAssetIcon
                   name="shield"
                   size={20}
                   containerSize={34}
@@ -341,28 +341,28 @@ export default function QrBadgeSheet() {
               ) : (
                 <View style={styles.backBody}>
                   <View style={[styles.detailTile, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                    <OpenCoreAssetIcon name="profile" size={16} containerSize={30} backgroundColor={theme.bgInfoSoft} radius={Radius.sm} />
+                    <MasterHrmsAssetIcon name="profile" size={16} containerSize={30} backgroundColor={theme.bgInfoSoft} radius={Radius.sm} />
                     <View style={styles.flex}>
                       <AppText variant="micro" color={theme.textMuted}>EMPLOYEE CODE</AppText>
                       <AppText variant="captionSemiBold" color={theme.textPrimary} selectable>{empCode}</AppText>
                     </View>
                   </View>
                   <View style={[styles.detailTile, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                    <OpenCoreAssetIcon name="info" size={16} containerSize={30} backgroundColor={theme.bgVioletSoft} radius={Radius.sm} />
+                    <MasterHrmsAssetIcon name="info" size={16} containerSize={30} backgroundColor={theme.bgVioletSoft} radius={Radius.sm} />
                     <View style={styles.flex}>
                       <AppText variant="micro" color={theme.textMuted}>WORK EMAIL</AppText>
                       <AppText variant="captionSemiBold" color={theme.textPrimary} selectable numberOfLines={1}>{email}</AppText>
                     </View>
                   </View>
                   <View style={[styles.detailTile, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                    <OpenCoreAssetIcon name="team" size={16} containerSize={30} backgroundColor={theme.bgSuccessSoft} radius={Radius.sm} />
+                    <MasterHrmsAssetIcon name="team" size={16} containerSize={30} backgroundColor={theme.bgSuccessSoft} radius={Radius.sm} />
                     <View style={styles.flex}>
                       <AppText variant="micro" color={theme.textMuted}>CONTACT PHONE</AppText>
                       <AppText variant="captionSemiBold" color={theme.textPrimary} selectable>{phone}</AppText>
                     </View>
                   </View>
                   <View style={[styles.detailTile, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                    <OpenCoreAssetIcon name="business_building" size={16} containerSize={30} backgroundColor={theme.bgWarningSoft} radius={Radius.sm} />
+                    <MasterHrmsAssetIcon name="business_building" size={16} containerSize={30} backgroundColor={theme.bgWarningSoft} radius={Radius.sm} />
                     <View style={styles.flex}>
                       <AppText variant="micro" color={theme.textMuted}>DEPARTMENT & MANAGER</AppText>
                       <AppText variant="captionSemiBold" color={theme.textPrimary}>{department} · {manager}</AppText>
@@ -501,7 +501,7 @@ export default function QrBadgeSheet() {
             pressScale={0.95}
             style={[styles.flipBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
           >
-            <OpenCoreAssetIcon name="file_pdf" size={15} />
+            <MasterHrmsAssetIcon name="file_pdf" size={15} />
             <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
               {busyAction === 'pdf' ? 'Saving...' : 'ID PDF'}
             </AppText>
@@ -512,7 +512,7 @@ export default function QrBadgeSheet() {
             pressScale={0.95}
             style={[styles.flipBtn, { backgroundColor: theme.bgBrandSoft, borderColor: theme.borderSubtle }]}
           >
-            <OpenCoreAssetIcon name="share" size={15} />
+            <MasterHrmsAssetIcon name="share" size={15} />
             <AppText variant="captionSemiBold" color={theme.brandPrimary} numberOfLines={1}>
               {busyAction === 'vcf' ? 'Saving...' : 'vCard'}
             </AppText>

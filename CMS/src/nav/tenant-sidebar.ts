@@ -1,5 +1,5 @@
 /**
- * Authoritative Tenant Sidebar Menu Structure & Order (Open Core Unified Architecture).
+ * Authoritative Tenant Sidebar Menu Structure & Order (MasterHRMS Unified Architecture).
  *
  * Canonical domain ordering:
  *   1. Main (Dashboards & Applications)
@@ -562,7 +562,7 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
 
 /**
  * Legacy export kept empty for backward compatibility — all items have been
- * reassigned into canonical Open Core sections in `TENANT_SIDEBAR_SECTIONS`.
+ * reassigned into canonical MasterHRMS sections in `TENANT_SIDEBAR_SECTIONS`.
  */
 export const TENANT_UNDEFINED_GROUPS: TenantNavItem[] = [];
 

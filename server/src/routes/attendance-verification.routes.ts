@@ -55,7 +55,7 @@ function ipMatchesRule(clientIp: string, rule: string): boolean {
   return false;
 }
 
-// ─── 1. Geofence Groups (GeofenceSystem Add-on) ──────────────────────────────
+// ─── 1. Geofence Groups (MasterHRMS Geofence Verification) ──────────────────────────────
 
 attendanceVerificationRouter.get("/geofences", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
@@ -142,7 +142,7 @@ attendanceVerificationRouter.post("/geofences/validate", async (req: AuthRequest
   }
 });
 
-// ─── 2. IP Groups (IpAddressAttendance Add-on) ───────────────────────────────
+// ─── 2. IP Groups (MasterHRMS IP Verification) ───────────────────────────────
 
 attendanceVerificationRouter.get("/ip-groups", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
@@ -216,7 +216,7 @@ attendanceVerificationRouter.post("/ip-groups/validate", async (req: AuthRequest
   }
 });
 
-// ─── 3. QR & Dynamic QR Checkpoints (QRAttendance + DynamicQrAttendance) ─────
+// ─── 3. QR & Dynamic QR Checkpoints (MasterHRMS Static & Dynamic QR) ─────
 
 attendanceVerificationRouter.get("/qr-groups", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
@@ -305,7 +305,7 @@ attendanceVerificationRouter.post("/qr-groups/verify", async (req: AuthRequest, 
   }
 });
 
-// ─── 4. Work Sites (SiteAttendance + LocationManagement Add-ons) ─────────────
+// ─── 4. Work Sites (MasterHRMS Work Sites) ─────────────
 
 attendanceVerificationRouter.get("/sites", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);

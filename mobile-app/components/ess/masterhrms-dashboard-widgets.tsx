@@ -8,8 +8,8 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { getLiquidGlassStyle } from '@/components/ui/liquid-glass';
 import { AnimatedCounter, SpringPressable, StaggerReveal } from '@/components/ui/motion-primitives';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
-import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { type DashboardPayload } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -20,7 +20,7 @@ import { canAccessEssModule, type EssMobileModuleKey } from '@/utils/permissions
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 
-function getGreetingInfo(): { greeting: string; subtitle: string; asset: OpenCoreAssetKey } {
+function getGreetingInfo(): { greeting: string; subtitle: string; asset: MasterHrmsAssetKey } {
   const hour = new Date().getHours();
   if (hour < 12) {
     return { greeting: 'Good Morning', subtitle: 'Ready for a productive workday', asset: 'sun' };
@@ -45,10 +45,10 @@ function formatClockTime(iso?: string | null): string {
 }
 
 /**
- * 1. Open Core Greeting & Offline Sync Status Banner
- * Clones Open Core HomeScreen greeting card + Open Core 2.0 Cloud Sync pill.
+ * 1. MasterHRMS Greeting & Offline Sync Status Banner
+ * Clones MasterHRMS HomeScreen greeting card + MasterHRMS 2.0 Cloud Sync pill.
  */
-export function OpenCoreGreetingSyncCard({
+export function MasterHrmsGreetingSyncCard({
   dashboard,
 }: {
   dashboard?: DashboardPayload;
@@ -92,7 +92,7 @@ export function OpenCoreGreetingSyncCard({
     <StaggerReveal index={0}>
       <AppCard padding={14} style={styles.greetingCard}>
         <View style={styles.greetingRow}>
-          <OpenCoreAssetIcon
+          <MasterHrmsAssetIcon
             name={asset}
             size={30}
             containerSize={46}
@@ -128,7 +128,7 @@ export function OpenCoreGreetingSyncCard({
 
         {birthday ? (
           <View style={[styles.birthdayStrip, { backgroundColor: theme.bgVioletSoft }]}>
-            <OpenCoreAssetIcon name="team" size={18} />
+            <MasterHrmsAssetIcon name="team" size={18} />
             <AppText variant="captionSemiBold" color={theme.accentViolet} style={styles.flex} numberOfLines={2}>
               {birthday.isToday
                 ? `Wish ${birthday.fullName} a Happy Birthday today!`
@@ -151,10 +151,10 @@ export function OpenCoreGreetingSyncCard({
 }
 
 /**
- * 2. Open Core Attendance Mode & Weekly Shift Schedule Strip
- * Clones Open Core AttendanceComponent + AttendanceTypeWidget + Weekly Shift Bar.
+ * 2. MasterHRMS Attendance Mode & Weekly Shift Schedule Strip
+ * Clones MasterHRMS AttendanceComponent + AttendanceTypeWidget + Weekly Shift Bar.
  */
-export function OpenCoreAttendanceShiftStrip({
+export function MasterHrmsAttendanceShiftStrip({
   dashboard,
   isCheckedIn,
 }: {
@@ -180,7 +180,7 @@ export function OpenCoreAttendanceShiftStrip({
       <AppCard padding={14} style={styles.sectionCard}>
         <View style={styles.rowBetween}>
           <View style={styles.rowGap}>
-            <OpenCoreAssetIcon
+            <MasterHrmsAssetIcon
               name="time"
               size={22}
               containerSize={36}
@@ -245,7 +245,7 @@ export function OpenCoreAttendanceShiftStrip({
           })}
         </View>
 
-        {/* 3 Direct Open Core Attendance Shortcuts */}
+        {/* 3 Direct MasterHRMS Attendance Shortcuts */}
         <View style={styles.attActionRow}>
           <SpringPressable
             onPress={() => {
@@ -255,7 +255,7 @@ export function OpenCoreAttendanceShiftStrip({
             pressScale={0.95}
             style={[styles.attActionBtn, { backgroundColor: theme.bgBrandSoft }]}
           >
-            <OpenCoreAssetIcon name="camera" size={16} />
+            <MasterHrmsAssetIcon name="camera" size={16} />
             <AppText variant="micro" color={theme.brandPrimary} numberOfLines={1}>
               Selfie / Visit
             </AppText>
@@ -268,7 +268,7 @@ export function OpenCoreAttendanceShiftStrip({
             pressScale={0.95}
             style={[styles.attActionBtn, { backgroundColor: theme.bgInfoSoft }]}
           >
-            <OpenCoreAssetIcon name="history" size={16} />
+            <MasterHrmsAssetIcon name="history" size={16} />
             <AppText variant="micro" color={theme.accentInfo} numberOfLines={1}>
               History
             </AppText>
@@ -281,7 +281,7 @@ export function OpenCoreAttendanceShiftStrip({
             pressScale={0.95}
             style={[styles.attActionBtn, { backgroundColor: theme.bgVioletSoft }]}
           >
-            <OpenCoreAssetIcon name="clipboard" size={16} />
+            <MasterHrmsAssetIcon name="clipboard" size={16} />
             <AppText variant="micro" color={theme.accentViolet} numberOfLines={1}>
               Regularize
             </AppText>
@@ -293,10 +293,10 @@ export function OpenCoreAttendanceShiftStrip({
 }
 
 /**
- * 3. Open Core Monthly Attendance Breakdown Widget
+ * 3. MasterHRMS Monthly Attendance Breakdown Widget
  * Live from GET /api/v1/me/dashboard attendanceSummary.distribution.
  */
-export function OpenCoreMonthlyBreakdownCard({
+export function MasterHrmsMonthlyBreakdownCard({
   dashboard,
 }: {
   dashboard?: DashboardPayload;
@@ -335,7 +335,7 @@ export function OpenCoreMonthlyBreakdownCard({
         <AppCard padding={14} style={styles.sectionCard}>
           <View style={styles.rowBetween}>
             <View style={styles.rowGap}>
-              <OpenCoreAssetIcon
+              <MasterHrmsAssetIcon
                 name="chart"
                 size={22}
                 containerSize={36}
@@ -392,7 +392,7 @@ export function OpenCoreMonthlyBreakdownCard({
 interface QuickModuleTile {
   key: string;
   label: string;
-  asset: OpenCoreAssetKey;
+  asset: MasterHrmsAssetKey;
   route: string;
   tintBg: ColorValue;
   essKey?: EssMobileModuleKey;
@@ -400,11 +400,11 @@ interface QuickModuleTile {
 }
 
 /**
- * 4. Open Core 3-Column 3D Employee Modules Launcher Grid
- * Clones Open Core HomeScreen._buildModernModulesGrid() & WidgetsComponent
+ * 4. MasterHRMS 3-Column 3D Employee Modules Launcher Grid
+ * Clones MasterHRMS HomeScreen._buildModernModulesGrid() & WidgetsComponent
  * using the cloned 3D PNG assets merged seamlessly into MasterHRMS Liquid Glass tiles.
  */
-export function OpenCoreModulesQuickGrid() {
+export function MasterHrmsModulesQuickGrid() {
   const theme = useAppTheme();
   const router = useRouter();
   const user = useAppStore((s) => s.user);
@@ -482,7 +482,7 @@ export function OpenCoreModulesQuickGrid() {
               pressScale={0.94}
               style={[styles.moduleTile, getLiquidGlassStyle(theme, 'card')]}
             >
-              <OpenCoreAssetIcon
+              <MasterHrmsAssetIcon
                 name={tile.asset}
                 size={26}
                 containerSize={44}

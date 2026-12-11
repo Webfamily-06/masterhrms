@@ -103,7 +103,7 @@ export default function FieldMonitoringAndSosPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Field Workforce Monitoring & SOS Command"
-        description="Real-time GPS telemetry cards, daily route timelines, emergency SOS dispatch, and mobile UID device bindings (FieldManager + OfflineTracking)."
+        description="Real-time GPS telemetry cards, daily route timelines, emergency SOS dispatch, and mobile UID device bindings (MasterHRMS Field Ops & Offline GPS Sync)."
         actions={
           <Button type="button" size="sm" variant="outline" onClick={() => liveQuery.refetch()}>
             <i className="ph ph-arrows-clockwise mr-1.5" />

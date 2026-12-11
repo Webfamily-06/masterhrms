@@ -7,7 +7,7 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
-import { OpenCoreHeroBanner } from '@/components/ui/opencore-page-kit';
+import { MasterHrmsHeroBanner } from '@/components/ui/masterhrms-page-kit';
 import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
@@ -202,7 +202,7 @@ export function EssTimesheetPanel() {
 
   return (
     <View style={styles.stack}>
-      <OpenCoreHeroBanner
+      <MasterHrmsHeroBanner
         asset="history"
         title="Attendance & Timesheets"
         subtitle={`${monthLabel} · Daily logs, WFH & regularization`}
@@ -858,7 +858,7 @@ export function EssLeavePanel() {
 
   return (
     <View style={styles.stack}>
-      <OpenCoreHeroBanner
+      <MasterHrmsHeroBanner
         asset="leave"
         title="Leave Balance & Plans"
         subtitle="Apply leaves, half-day requests & comp-off credits"

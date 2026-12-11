@@ -83,11 +83,11 @@ export default function AttendanceMatrixAndStationPage() {
   const [feedback, setFeedback] = useState<{ type: "success" | "danger"; text: string } | null>(null);
 
   const matrixQuery = useQuery<MatrixResponse>({
-    queryKey: ["opencore-attendance-matrix", month, departmentId],
+    queryKey: ["masterhrms-attendance-matrix", month, departmentId],
     queryFn: async () => {
       const qs = new URLSearchParams({ month });
       if (departmentId !== "all") qs.set("departmentId", departmentId);
-      const res: any = await api.get(`/v1/opencore/attendance/matrix?${qs.toString()}`);
+      const res: any = await api.get(`/v1/masterhrms-suite/attendance/matrix?${qs.toString()}`);
       const data = res?.data || res || {};
       return {
         month: data.month || month,
@@ -102,10 +102,10 @@ export default function AttendanceMatrixAndStationPage() {
   });
 
   const breaksQuery = useQuery<{ breaks: BreakItem[]; activeBreak: BreakItem | null }>({
-    queryKey: ["opencore-attendance-breaks"],
+    queryKey: ["masterhrms-attendance-breaks"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/v1/opencore/attendance/breaks");
+        const res: any = await api.get("/v1/masterhrms-suite/attendance/breaks");
         const data = res?.data || res || {};
         return {
           breaks: Array.isArray(data.breaks) ? data.breaks : [],
@@ -122,7 +122,7 @@ export default function AttendanceMatrixAndStationPage() {
     mutationFn: async () => api.post("/v1/me/attendance/check-in", { source: "web_station" }),
     onSuccess: () => {
       setFeedback({ type: "success", text: "Checked in successfully from Web Attendance Station." });
-      queryClient.invalidateQueries({ queryKey: ["opencore-attendance-matrix"] });
+      queryClient.invalidateQueries({ queryKey: ["masterhrms-attendance-matrix"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Check-in failed." });
@@ -133,7 +133,7 @@ export default function AttendanceMatrixAndStationPage() {
     mutationFn: async () => api.post("/v1/me/attendance/check-out", { source: "web_station" }),
     onSuccess: () => {
       setFeedback({ type: "success", text: "Checked out successfully." });
-      queryClient.invalidateQueries({ queryKey: ["opencore-attendance-matrix"] });
+      queryClient.invalidateQueries({ queryKey: ["masterhrms-attendance-matrix"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Check-out failed." });
@@ -141,10 +141,10 @@ export default function AttendanceMatrixAndStationPage() {
   });
 
   const startBreakMutation = useMutation({
-    mutationFn: async () => api.post("/v1/opencore/attendance/breaks/start", { breakType, isPaid: breakType === "tea" }),
+    mutationFn: async () => api.post("/v1/masterhrms-suite/attendance/breaks/start", { breakType, isPaid: breakType === "tea" }),
     onSuccess: () => {
       setFeedback({ type: "success", text: `Started ${breakType} break timer.` });
-      queryClient.invalidateQueries({ queryKey: ["opencore-attendance-breaks"] });
+      queryClient.invalidateQueries({ queryKey: ["masterhrms-attendance-breaks"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Could not start break." });
@@ -152,10 +152,10 @@ export default function AttendanceMatrixAndStationPage() {
   });
 
   const stopBreakMutation = useMutation({
-    mutationFn: async (breakId?: string) => api.post("/v1/opencore/attendance/breaks/stop", { breakId }),
+    mutationFn: async (breakId?: string) => api.post("/v1/masterhrms-suite/attendance/breaks/stop", { breakId }),
     onSuccess: () => {
       setFeedback({ type: "success", text: "Break ended and duration logged." });
-      queryClient.invalidateQueries({ queryKey: ["opencore-attendance-breaks"] });
+      queryClient.invalidateQueries({ queryKey: ["masterhrms-attendance-breaks"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Could not stop break." });
@@ -164,9 +164,9 @@ export default function AttendanceMatrixAndStationPage() {
 
   const cellMutation = useMutation({
     mutationFn: async (payload: { employeeId: string; date: string; status: string }) =>
-      api.post("/v1/opencore/attendance/matrix/cell", payload),
+      api.post("/v1/masterhrms-suite/attendance/matrix/cell", payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["opencore-attendance-matrix"] });
+      queryClient.invalidateQueries({ queryKey: ["masterhrms-attendance-matrix"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Cell update failed." });
@@ -233,7 +233,7 @@ export default function AttendanceMatrixAndStationPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Monthly Attendance Matrix & Web Check-In"
-        description="Interactive employee-by-day attendance calendar with inline status overrides, live Web Check-in station, and BreakSystem timers."
+        description="Interactive employee-by-day attendance calendar with inline status overrides, live Web Check-in station, and Break Tracker timers."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" variant="outline" onClick={() => matrixQuery.refetch()}>
@@ -517,7 +517,7 @@ export default function AttendanceMatrixAndStationPage() {
       {/* Recent Break Logs */}
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
         <CardHeader className="pb-3 flex flex-row items-center justify-between">
-          <CardTitle className="text-base font-semibold">Recent Break Logs (BreakSystem)</CardTitle>
+          <CardTitle className="text-base font-semibold">Recent Break Logs (Break Tracker)</CardTitle>
           <Badge variant="soft">{breaksQuery.data?.breaks.length || 0} Sessions</Badge>
         </CardHeader>
         <CardContent className="p-0">

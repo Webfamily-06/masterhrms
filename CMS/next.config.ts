@@ -114,10 +114,14 @@ const nextConfig: NextConfig = {
         destination: '/resources#case-studies',
         permanent: false,
       },
-      // ─── Phase 2 Canonical Route Deduplication Redirects (Open Core Unified Architecture) ───
+      // ─── Phase 2 Canonical Route Deduplication Redirects (MasterHRMS Unified Architecture) ───
       // Typos & Legacy Workspace Aliases
       { source: '/tenet', destination: '/tenant/dashboard', permanent: true },
       { source: '/tenet/:path*', destination: '/tenant/:path*', permanent: true },
+      { source: '/admin-dashboard', destination: '/tenant/dashboard', permanent: true },
+      { source: '/sales-invoices', destination: '/invoices', permanent: true },
+      { source: '/leave-requests', destination: '/hr/leave/applications', permanent: true },
+      { source: '/payroll-list', destination: '/hr/payroll/runs', permanent: true },
       { source: '/employee', destination: '/me/dashboard', permanent: true },
       { source: '/employee/dashboard', destination: '/me/dashboard', permanent: true },
       { source: '/employee-dashboard', destination: '/me/dashboard', permanent: true },

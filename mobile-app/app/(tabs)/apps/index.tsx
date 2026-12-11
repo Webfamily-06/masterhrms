@@ -10,9 +10,9 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { getLiquidGlassStyle, LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { LiquidScrollView, SpringPressable } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { EmptyState } from '@/components/ui/state-view';
-import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
+import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import {
@@ -43,7 +43,7 @@ interface HubTileItem {
   label: string;
   subtitle: string;
   route: string;
-  asset: OpenCoreAssetKey;
+  asset: MasterHrmsAssetKey;
   bg: ColorValue;
   essKey?: EssMobileModuleKey;
   moduleKey?: HrMobileModuleKey;
@@ -96,9 +96,9 @@ export default function AppsHubScreen() {
     return map;
   }, [effectiveBootstrap]);
 
-  // 5 Required Quick Productivity Buttons inside Footer -> Apps (using cloned Open Core assets)
+  // 5 Required Quick Productivity Buttons inside Footer -> Apps (using cloned MasterHRMS assets)
   const quickFiveApps = useMemo(
-    (): Array<{ key: string; label: string; route: string; asset: OpenCoreAssetKey; bg: ColorValue }> => [
+    (): Array<{ key: string; label: string; route: string; asset: MasterHrmsAssetKey; bg: ColorValue }> => [
       { key: 'chat', label: 'Chat', route: '/apps/chat', asset: 'chat', bg: theme.bgInfoSoft },
       { key: 'calendar', label: 'Calendar', route: '/apps/calendar', asset: 'calendar', bg: theme.bgBrandSoft },
       { key: 'task', label: 'Task', route: '/apps/tasks', asset: 'checklist', bg: theme.bgVioletSoft },
@@ -115,7 +115,7 @@ export default function AppsHubScreen() {
       label: string;
       subtitle: string;
       route: string;
-      asset: OpenCoreAssetKey;
+      asset: MasterHrmsAssetKey;
       bg: ColorValue;
     }> => [
       {
@@ -183,7 +183,7 @@ export default function AppsHubScreen() {
     return all.filter((item) => !item.moduleKey || canAccessHrModule(user, item.moduleKey));
   }, [theme, user]);
 
-  // Open Core 2.0 4-Group Employee Work Hub merged cleanly with MasterHRMS live routes
+  // MasterHRMS 2.0 4-Group Employee Work Hub merged cleanly with MasterHRMS live routes
   const categories = useMemo(() => {
     const raw: Array<{ title: string; items: HubTileItem[] }> = [
       {
@@ -293,7 +293,7 @@ export default function AppsHubScreen() {
               title={item.label}
               subtitle={item.subtitle}
               leading={
-                <OpenCoreAssetIcon
+                <MasterHrmsAssetIcon
                   name={item.asset}
                   size={22}
                   containerSize={38}
@@ -338,7 +338,7 @@ export default function AppsHubScreen() {
               ]}
             >
               <View style={styles.pastelTileTop}>
-                <OpenCoreAssetIcon
+                <MasterHrmsAssetIcon
                   name={item.asset}
                   size={24}
                   containerSize={42}
@@ -396,7 +396,7 @@ export default function AppsHubScreen() {
           </View>
         ) : null}
 
-        {/* Pinned 5-Button Productivity Dock with Cloned Open Core Visuals */}
+        {/* Pinned 5-Button Productivity Dock with Cloned MasterHRMS Visuals */}
         <AppCard padding={16} elevated style={styles.dockCard}>
           <View style={styles.dockHeader}>
             <AppText variant="cardTitle">Quick Productivity Hub</AppText>
@@ -460,7 +460,7 @@ export default function AppsHubScreen() {
                 glassSheen={false}
                 style={styles.dockItem}
               >
-                <OpenCoreAssetIcon
+                <MasterHrmsAssetIcon
                   name={asset}
                   size={isCompact ? 24 : 28}
                   containerSize={isCompact ? 44 : 52}
@@ -534,7 +534,7 @@ export default function AppsHubScreen() {
                       { backgroundColor: theme.bgCanvas, borderColor: theme.border },
                     ]}
                   >
-                    <OpenCoreAssetIcon
+                    <MasterHrmsAssetIcon
                       name={asset}
                       size={24}
                       containerSize={42}

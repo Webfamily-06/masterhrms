@@ -12,8 +12,8 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { DateTileBadge } from '@/components/ui/date-tile-badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
-import { OpenCoreHeroBanner } from '@/components/ui/opencore-page-kit';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import { MasterHrmsHeroBanner } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { EmptyState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -439,7 +439,7 @@ export function SmartPunchPanel() {
 
   return (
     <View style={styles.stack}>
-      <OpenCoreHeroBanner
+      <MasterHrmsHeroBanner
         asset={section === 'visits' ? 'visit' : 'camera'}
         title={section === 'visits' ? 'Field Visits & Routes' : 'Smart Selfie Attendance'}
         subtitle={

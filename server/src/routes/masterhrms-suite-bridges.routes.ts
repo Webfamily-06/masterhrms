@@ -4,9 +4,9 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 
 const db = rawPrisma || proxiedPrisma;
-export const opencoreSuiteBridgesRouter = Router();
+export const masterhrmsSuiteBridgesRouter = Router();
 
-opencoreSuiteBridgesRouter.use(requireAuth as any, resolveTenantContext as any);
+masterhrmsSuiteBridgesRouter.use(requireAuth as any, resolveTenantContext as any);
 
 function getTenantId(req: AuthRequest, res: Response): string | null {
   const tid = req.tenantId || req.user?.tenantId;
@@ -32,9 +32,9 @@ async function resolveCallerEmployeeId(tenantId: string, req: AuthRequest): Prom
   return emp?.id || null;
 }
 
-// ─── 1. Monthly Attendance Matrix Calendar (open_core_bs parity) ─────────────
+// ─── 1. Monthly Attendance Matrix Calendar (MasterHRMS Suite) ─────────────
 
-opencoreSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -195,7 +195,7 @@ opencoreSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, re
   }
 });
 
-opencoreSuiteBridgesRouter.post("/attendance/matrix/cell", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.post("/attendance/matrix/cell", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -233,9 +233,9 @@ opencoreSuiteBridgesRouter.post("/attendance/matrix/cell", async (req: AuthReque
   }
 });
 
-// ─── 2. BreakSystem Add-on (Start / Stop / List Breaks) ──────────────────────
+// ─── 2. MasterHRMS Break Tracker (Start / Stop / List Breaks) ──────────────────────
 
-opencoreSuiteBridgesRouter.get("/attendance/breaks", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.get("/attendance/breaks", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -253,7 +253,7 @@ opencoreSuiteBridgesRouter.get("/attendance/breaks", async (req: AuthRequest, re
   }
 });
 
-opencoreSuiteBridgesRouter.post("/attendance/breaks/start", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.post("/attendance/breaks/start", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -285,7 +285,7 @@ opencoreSuiteBridgesRouter.post("/attendance/breaks/start", async (req: AuthRequ
   }
 });
 
-opencoreSuiteBridgesRouter.post("/attendance/breaks/stop", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.post("/attendance/breaks/stop", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -312,9 +312,9 @@ opencoreSuiteBridgesRouter.post("/attendance/breaks/stop", async (req: AuthReque
   }
 });
 
-// ─── 3. SystemCore Order-to-Accounting Posting History & Sync Queue ──────────
+// ─── 3. MasterHRMS Order-to-Accounting Posting History & Sync Queue ──────────
 
-opencoreSuiteBridgesRouter.get("/accounting/postings", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.get("/accounting/postings", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -337,7 +337,7 @@ opencoreSuiteBridgesRouter.get("/accounting/postings", async (req: AuthRequest, 
   }
 });
 
-opencoreSuiteBridgesRouter.post("/accounting/postings/sync-all", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.post("/accounting/postings/sync-all", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -399,7 +399,7 @@ opencoreSuiteBridgesRouter.post("/accounting/postings/sync-all", async (req: Aut
   }
 });
 
-opencoreSuiteBridgesRouter.post("/accounting/postings/:id/retry", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.post("/accounting/postings/:id/retry", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -422,9 +422,9 @@ opencoreSuiteBridgesRouter.post("/accounting/postings/:id/retry", async (req: Au
   }
 });
 
-// ─── 4. PMCore Resource Capacity Planning ────────────────────────────────────
+// ─── 4. MasterHRMS Resource Capacity Planning ────────────────────────────────────
 
-opencoreSuiteBridgesRouter.get("/projects/capacity", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.get("/projects/capacity", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -509,9 +509,9 @@ opencoreSuiteBridgesRouter.get("/projects/capacity", async (req: AuthRequest, re
   }
 });
 
-// ─── 5. Disciplinary Appeals Workflow (open_core_bs parity) ──────────────────
+// ─── 5. Disciplinary Appeals Workflow (MasterHRMS Suite) ──────────────────
 
-opencoreSuiteBridgesRouter.get("/disciplinary/appeals", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.get("/disciplinary/appeals", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -540,7 +540,7 @@ opencoreSuiteBridgesRouter.get("/disciplinary/appeals", async (req: AuthRequest,
   }
 });
 
-opencoreSuiteBridgesRouter.post("/disciplinary/appeals", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.post("/disciplinary/appeals", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -567,7 +567,7 @@ opencoreSuiteBridgesRouter.post("/disciplinary/appeals", async (req: AuthRequest
   }
 });
 
-opencoreSuiteBridgesRouter.patch("/disciplinary/appeals/:id/review", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.patch("/disciplinary/appeals/:id/review", async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 

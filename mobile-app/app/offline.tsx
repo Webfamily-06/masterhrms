@@ -11,7 +11,7 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { SpringPressable } from '@/components/ui/motion-primitives';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -102,7 +102,7 @@ export default function OfflineScreen() {
           </AppText>
         </View>
         <View style={styles.hero}>
-          <OpenCoreAssetIcon
+          <MasterHrmsAssetIcon
             name="location_routes"
             size={44}
             containerSize={76}
@@ -154,7 +154,7 @@ export default function OfflineScreen() {
 
         <AppCard padding={14} style={styles.actionCard}>
           <View style={styles.rowItem}>
-            <OpenCoreAssetIcon
+            <MasterHrmsAssetIcon
               name="time"
               size={24}
               containerSize={42}
@@ -178,7 +178,7 @@ export default function OfflineScreen() {
 
         <SpringPressable onPress={() => router.push('/sheets/qr-badge')} pressScale={0.97}>
           <AppCard padding={14} style={styles.rowItem}>
-            <OpenCoreAssetIcon
+            <MasterHrmsAssetIcon
               name="profile"
               size={24}
               containerSize={42}
@@ -196,7 +196,7 @@ export default function OfflineScreen() {
         </SpringPressable>
 
         <AppCard padding={14} style={styles.rowItem}>
-          <OpenCoreAssetIcon
+          <MasterHrmsAssetIcon
             name="mobile_security_lock"
             size={24}
             containerSize={42}

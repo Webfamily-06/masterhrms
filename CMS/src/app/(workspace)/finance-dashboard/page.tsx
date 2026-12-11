@@ -49,8 +49,8 @@ export default function FinanceDashboardPage() {
     queryKey: ["finance-dashboard-expenses"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/expenses?limit=50");
-        const rows = res?.expenses || res?.data || (Array.isArray(res) ? res : []);
+        const res: any = await api.get("/expenses/claims?limit=50");
+        const rows = res?.claims || res?.expenses || res?.data || (Array.isArray(res) ? res : []);
         return Array.isArray(rows) ? rows : [];
       } catch {
         return [];

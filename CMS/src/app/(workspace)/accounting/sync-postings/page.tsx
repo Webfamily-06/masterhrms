@@ -53,9 +53,9 @@ export default function AccountingSyncPostingsPage() {
   const [feedback, setFeedback] = useState<{ type: "success" | "danger"; text: string } | null>(null);
 
   const query = useQuery<PostingResponse>({
-    queryKey: ["opencore-accounting-postings"],
+    queryKey: ["masterhrms-accounting-postings"],
     queryFn: async () => {
-      const res: any = await api.get("/v1/opencore/accounting/postings");
+      const res: any = await api.get("/v1/masterhrms-suite/accounting/postings");
       const data = res?.data || res || {};
       return {
         stats: data.stats || { total: 0, synced: 0, pending: 0, failed: 0, totalSyncedAmount: 0 },
@@ -66,11 +66,11 @@ export default function AccountingSyncPostingsPage() {
   });
 
   const syncAllMutation = useMutation({
-    mutationFn: async () => api.post("/v1/opencore/accounting/postings/sync-all", {}),
+    mutationFn: async () => api.post("/v1/masterhrms-suite/accounting/postings/sync-all", {}),
     onSuccess: (res: any) => {
       const msg = res?.message || res?.data?.message || "Synced paid orders and verified collections to ledger history.";
       setFeedback({ type: "success", text: msg });
-      queryClient.invalidateQueries({ queryKey: ["opencore-accounting-postings"] });
+      queryClient.invalidateQueries({ queryKey: ["masterhrms-accounting-postings"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Auto-sync failed." });
@@ -78,10 +78,10 @@ export default function AccountingSyncPostingsPage() {
   });
 
   const retryMutation = useMutation({
-    mutationFn: async (id: string) => api.post(`/v1/opencore/accounting/postings/${id}/retry`, {}),
+    mutationFn: async (id: string) => api.post(`/v1/masterhrms-suite/accounting/postings/${id}/retry`, {}),
     onSuccess: () => {
       setFeedback({ type: "success", text: "Posting retried and synced successfully." });
-      queryClient.invalidateQueries({ queryKey: ["opencore-accounting-postings"] });
+      queryClient.invalidateQueries({ queryKey: ["masterhrms-accounting-postings"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Retry failed." });
@@ -106,7 +106,7 @@ export default function AccountingSyncPostingsPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Order-to-Accounting Posting History & Sync Queue"
-        description="SystemCore ledger synchronization log linking paid Sales Orders, Purchase Orders, and Verified Field Collections into Accounting."
+        description="MasterHRMS ledger synchronization log linking paid Sales Orders, Purchase Orders, and Verified Field Collections into Accounting."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" variant="outline" onClick={() => query.refetch()}>

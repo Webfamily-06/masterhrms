@@ -11,9 +11,9 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { LiquidScrollView, SpringPressable, StaggerReveal } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
-import { BrandGradientCard, OpenCoreQuickActionRow } from '@/components/ui/opencore-page-kit';
-import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
+import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import { BrandGradientCard, MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
+import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   type BiometricCapability,
@@ -151,8 +151,8 @@ export default function ProfileSettingsTabScreen() {
     router.push('/sheets/confirm-action' as Href);
   };
 
-  const renderAssetIcon = (asset: OpenCoreAssetKey, bg: typeof theme.bgBrandSoft) => (
-    <OpenCoreAssetIcon name={asset} size={20} containerSize={36} backgroundColor={bg} radius={Radius.sm} />
+  const renderAssetIcon = (asset: MasterHrmsAssetKey, bg: typeof theme.bgBrandSoft) => (
+    <MasterHrmsAssetIcon name={asset} size={20} containerSize={36} backgroundColor={bg} radius={Radius.sm} />
   );
 
   const handleShareApp = async () => {
@@ -192,7 +192,7 @@ export default function ProfileSettingsTabScreen() {
         showsVerticalScrollIndicator={false}
       >
         <OfflineBanner />
-        {/* 1. Cloned Open Core Branded Profile Identity Hero */}
+        {/* 1. Cloned MasterHRMS Branded Profile Identity Hero */}
         <StaggerReveal index={0}>
           <BrandGradientCard
             colors={heroGradient}
@@ -314,8 +314,8 @@ export default function ProfileSettingsTabScreen() {
           </BrandGradientCard>
         </StaggerReveal>
 
-        {/* Quick Account Shortcuts (Cloned Open Core 3D Action Strip) */}
-        <OpenCoreQuickActionRow
+        {/* Quick Account Shortcuts (Cloned MasterHRMS 3D Action Strip) */}
+        <MasterHrmsQuickActionRow
           actions={[
             {
               key: 'profile',
@@ -360,7 +360,7 @@ export default function ProfileSettingsTabScreen() {
           pressScale={0.97}
           style={[styles.workspaceBanner, { backgroundColor: theme.brandPrimary }]}
         >
-          <OpenCoreAssetIcon
+          <MasterHrmsAssetIcon
             name={canAccessHr ? 'business_building' : 'clipboard'}
             size={22}
             containerSize={40}
@@ -465,7 +465,7 @@ export default function ProfileSettingsTabScreen() {
           </GroupedSection>
         )}
 
-        {/* 4. App Preferences & Security (Cloned Open Core Settings Flow) */}
+        {/* 4. App Preferences & Security (Cloned MasterHRMS Settings Flow) */}
         <GroupedSection header="App & Security" disableViewToggle>
           <GroupedRow
             title="Notification Settings"

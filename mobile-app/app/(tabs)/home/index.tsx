@@ -4,11 +4,11 @@ import { Stack, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, employeeDisplayName, formatShortDate } from '@/components/ess/helpers';
 import {
-  OpenCoreAttendanceShiftStrip,
-  OpenCoreGreetingSyncCard,
-  OpenCoreModulesQuickGrid,
-  OpenCoreMonthlyBreakdownCard,
-} from '@/components/ess/opencore-dashboard-widgets';
+  MasterHrmsAttendanceShiftStrip,
+  MasterHrmsGreetingSyncCard,
+  MasterHrmsModulesQuickGrid,
+  MasterHrmsMonthlyBreakdownCard,
+} from '@/components/ess/masterhrms-dashboard-widgets';
 import { WorkspaceModeSwitcher } from '@/components/navigation/workspace-mode-switcher';
 import { NativeFinanceMasterHrmsDeck } from '@/components/masterhrms-widgets/finance-deck';
 import { NativeHrMasterHrmsDeck } from '@/components/masterhrms-widgets/hr-deck';
@@ -486,8 +486,8 @@ export default function HomeTabScreen() {
           />
         ) : (
           <>
-            {/* Cloned Open Core Greeting & Offline Sync Status Banner */}
-            <OpenCoreGreetingSyncCard dashboard={meDashQuery.data} />
+            {/* Cloned MasterHRMS Greeting & Offline Sync Status Banner */}
+            <MasterHrmsGreetingSyncCard dashboard={meDashQuery.data} />
 
             {/* Quick Self-Service Punch Bar */}
             <View
@@ -618,14 +618,14 @@ export default function HomeTabScreen() {
               ))}
             </View>
 
-            {/* Cloned Open Core Weekly Shift & Attendance Strip */}
-            <OpenCoreAttendanceShiftStrip dashboard={meDashQuery.data} isCheckedIn={isCheckedIn} />
+            {/* Cloned MasterHRMS Weekly Shift & Attendance Strip */}
+            <MasterHrmsAttendanceShiftStrip dashboard={meDashQuery.data} isCheckedIn={isCheckedIn} />
 
-            {/* Cloned Open Core 3D Employee Modules Quick Grid */}
-            <OpenCoreModulesQuickGrid />
+            {/* Cloned MasterHRMS 3D Employee Modules Quick Grid */}
+            <MasterHrmsModulesQuickGrid />
 
-            {/* Cloned Open Core Monthly Attendance Snapshot */}
-            <OpenCoreMonthlyBreakdownCard dashboard={meDashQuery.data} />
+            {/* Cloned MasterHRMS Monthly Attendance Snapshot */}
+            <MasterHrmsMonthlyBreakdownCard dashboard={meDashQuery.data} />
 
             {/* Live MasterHRMS Animated Workspace Pulse Widgets */}
             <NativeMeMasterHrmsDeck />

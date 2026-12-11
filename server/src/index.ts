@@ -263,7 +263,7 @@ import { backupRestoreRouter } from "./modules/backup-restore/backup-restore.rou
 import { activityLogsRouter } from "./modules/activity-logs/activity-logs.routes";
 import { internalRemindersRouter } from "./modules/internal-reminders/internal-reminders.routes";
 import { publicApiRouter } from "./modules/public-api/public-api.routes";
-import { opencoreSuiteBridgesRouter } from "./routes/opencore-suite-bridges.routes";
+import { masterhrmsSuiteBridgesRouter } from "./routes/masterhrms-suite-bridges.routes";
 import { attendanceVerificationRouter } from "./routes/attendance-verification.routes";
 import { fieldOperationsRouter } from "./routes/field-operations.routes";
 import { noticeBoardRouter } from "./modules/notice-board/notice-board.routes";
@@ -1035,7 +1035,7 @@ app.use(["/api/verticals/healthcare", "/api/v1/verticals/healthcare"], verticals
 app.use(["/api/verticals/education", "/api/v1/verticals/education"], verticalsEducationRouter);
 app.use(["/api/verticals/operations", "/api/v1/verticals/operations"], verticalsOperationsRouter);
 app.use(["/api/verticals/packs", "/api/v1/verticals/packs"], verticalsPacksRouter);
-app.use(["/api/opencore", "/api/v1/opencore"], opencoreSuiteBridgesRouter);
+app.use(["/api/masterhrms-suite", "/api/v1/masterhrms-suite"], masterhrmsSuiteBridgesRouter);
 app.use(["/api/attendance-verification", "/api/v1/attendance-verification"], attendanceVerificationRouter);
 app.use(["/api/field-ops", "/api/v1/field-ops"], fieldOperationsRouter);
 

@@ -1,11 +1,11 @@
 import React from 'react';
 import { type ColorValue, StyleSheet, View, type ViewStyle } from 'react-native';
 import { Image, type ImageStyle } from 'expo-image';
-import { OPENCORE_ASSETS, type OpenCoreAssetKey } from '@/constants/opencore-assets';
+import { MASTERHRMS_ASSETS, type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { Radius } from '@/theme/tokens';
 
-interface OpenCoreAssetIconProps {
-  name: OpenCoreAssetKey;
+interface MasterHrmsAssetIconProps {
+  name: MasterHrmsAssetKey;
   size?: number;
   containerSize?: number;
   backgroundColor?: ColorValue;
@@ -15,7 +15,7 @@ interface OpenCoreAssetIconProps {
   imageStyle?: ImageStyle;
 }
 
-export function OpenCoreAssetIcon({
+export function MasterHrmsAssetIcon({
   name,
   size = 24,
   containerSize,
@@ -24,8 +24,8 @@ export function OpenCoreAssetIcon({
   radius = Radius.md,
   style,
   imageStyle,
-}: OpenCoreAssetIconProps) {
-  const source = OPENCORE_ASSETS[name];
+}: MasterHrmsAssetIconProps) {
+  const source = MASTERHRMS_ASSETS[name];
 
   if (!containerSize && !backgroundColor) {
     return (
