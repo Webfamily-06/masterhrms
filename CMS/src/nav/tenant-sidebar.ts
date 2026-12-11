@@ -236,6 +236,7 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         children: [
           { key: "pm_projects", label: "Projects", path: "/projects" },
           { key: "pm_proj_workload", label: "Team Workload", path: "/projects/workload" },
+          { key: "pm_proj_capacity", label: "Capacity Planning", path: "/projects/capacity" },
           { key: "pm_proj_analytics", label: "Project Analytics", path: "/project-analytics" },
           { key: "pm_project_report", label: "Project Report", path: "/project-report" },
           { key: "pm_system_setup", label: "Project Templates", path: "/projects/templates" },
@@ -317,6 +318,7 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
             path: "/accounting?tab=accounts",
           },
           { key: "af_system_setup", label: "Fiscal Periods", path: "/accounting?tab=periods" },
+          { key: "af_sync_postings", label: "Posting History & Sync", path: "/accounting/sync-postings" },
         ],
       },
       {
@@ -408,6 +410,18 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         label: "Asset Disposal",
         icon: "ph-trash",
         path: "/disposal",
+      },
+      {
+        key: "hrm_field_monitoring",
+        label: "Field Monitoring & SOS",
+        icon: "ph-map-pin-line",
+        path: "/hr/field/monitoring",
+      },
+      {
+        key: "hrm_field_sales_ops",
+        label: "Field Tasks & Targets",
+        icon: "ph-clipboard-text",
+        path: "/hr/field/sales-ops",
       },
     ],
   },

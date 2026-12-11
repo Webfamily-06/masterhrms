@@ -9315,3 +9315,292 @@ model TenantWishesSetting {
   @@index([enabled])
   @@map("tenant_wishes_settings")
 }
+
+// ─── Open Core HR & Business Suite Parity Models (Phases 4 & 5) ──────────────
+
+model AttendanceBreak {
+  id              String    @id @default(uuid()) @db.VarChar(36)
+  tenantId        String    @map("tenant_id") @db.VarChar(36)
+  attendanceId    String?   @map("attendance_id") @db.VarChar(36)
+  employeeId      String    @map("employee_id") @db.VarChar(36)
+  breakType       String    @default("lunch") @map("break_type") @db.VarChar(32)
+  startTime       DateTime  @default(now()) @map("start_time")
+  endTime         DateTime? @map("end_time")
+  durationMinutes Int       @default(0) @map("duration_minutes")
+  isPaid          Boolean   @default(false) @map("is_paid")
+  notes           String?   @db.Text
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId, employeeId, startTime])
+  @@index([attendanceId])
+  @@map("attendance_breaks")
+}
+
+model GeofenceGroup {
+  id                  String   @id @default(uuid()) @db.VarChar(36)
+  tenantId            String   @map("tenant_id") @db.VarChar(36)
+  name                String   @db.VarChar(160)
+  code                String?  @db.VarChar(40)
+  description         String?  @db.Text
+  latitude            Float
+  longitude           Float
+  radiusMeters        Int      @default(150) @map("radius_meters")
+  maxAccuracyMeters   Int      @default(100) @map("max_accuracy_meters")
+  maxLocationAgeSec   Int      @default(60) @map("max_location_age_sec")
+  blockMockLocations  Boolean  @default(true) @map("block_mock_locations")
+  isActive            Boolean  @default(true) @map("is_active")
+  assignedEmployeeIds Json?    @map("assigned_employee_ids")
+  createdBy           String?  @map("created_by") @db.VarChar(36)
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId, isActive])
+  @@map("geofence_groups")
+}
+
+model AttendanceIpGroup {
+  id                  String   @id @default(uuid()) @db.VarChar(36)
+  tenantId            String   @map("tenant_id") @db.VarChar(36)
+  name                String   @db.VarChar(160)
+  description         String?  @db.Text
+  ipRangesJson        Json     @map("ip_ranges_json")
+  isActive            Boolean  @default(true) @map("is_active")
+  assignedEmployeeIds Json?    @map("assigned_employee_ids")
+  createdBy           String?  @map("created_by") @db.VarChar(36)
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId, isActive])
+  @@map("attendance_ip_groups")
+}
+
+model QrCodeGroup {
+  id                 String   @id @default(uuid()) @db.VarChar(36)
+  tenantId           String   @map("tenant_id") @db.VarChar(36)
+  name               String   @db.VarChar(160)
+  code               String   @db.VarChar(80)
+  mode               String   @default("static") @db.VarChar(20) // static | dynamic
+  rotationIntervalSec Int     @default(60) @map("rotation_interval_sec")
+  secretSeed         String   @map("secret_seed") @db.VarChar(128)
+  locationName       String?  @map("location_name") @db.VarChar(180)
+  isActive           Boolean  @default(true) @map("is_active")
+  createdBy          String?  @map("created_by") @db.VarChar(36)
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, code])
+  @@index([tenantId, mode, isActive])
+  @@map("qr_code_groups")
+}
+
+model WorkSite {
+  id                  String   @id @default(uuid()) @db.VarChar(36)
+  tenantId            String   @map("tenant_id") @db.VarChar(36)
+  name                String   @db.VarChar(180)
+  code                String?  @db.VarChar(40)
+  clientName          String?  @map("client_name") @db.VarChar(180)
+  address             String?  @db.Text
+  latitude            Float?
+  longitude           Float?
+  radiusMeters        Int      @default(200) @map("radius_meters")
+  geofenceGroupId     String?  @map("geofence_group_id") @db.VarChar(36)
+  qrCodeGroupId       String?  @map("qr_code_group_id") @db.VarChar(36)
+  siteManagerId       String?  @map("site_manager_id") @db.VarChar(36)
+  assignedEmployeeIds Json?    @map("assigned_employee_ids")
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId, isActive])
+  @@map("work_sites")
+}
+
+model EmployeeDeviceBinding {
+  id           String    @id @default(uuid()) @db.VarChar(36)
+  tenantId     String    @map("tenant_id") @db.VarChar(36)
+  employeeId   String    @map("employee_id") @db.VarChar(36)
+  deviceUid    String    @map("device_uid") @db.VarChar(180)
+  deviceName   String?   @map("device_name") @db.VarChar(140)
+  platform     String    @default("android") @db.VarChar(32)
+  osVersion    String?   @map("os_version") @db.VarChar(48)
+  appVersion   String?   @map("app_version") @db.VarChar(32)
+  status       String    @default("active") @db.VarChar(24) // active | revoked
+  lastSeenAt   DateTime? @map("last_seen_at")
+  batteryLevel Int?      @map("battery_level")
+  isGpsOn      Boolean   @default(true) @map("is_gps_on")
+  isWifiOn     Boolean   @default(true) @map("is_wifi_on")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@unique([tenantId, employeeId, deviceUid])
+  @@index([tenantId, status])
+  @@map("employee_device_bindings")
+}
+
+model FieldTelemetryLog {
+  id            String   @id @default(uuid()) @db.VarChar(36)
+  tenantId      String   @map("tenant_id") @db.VarChar(36)
+  employeeId    String   @map("employee_id") @db.VarChar(36)
+  latitude      Float
+  longitude     Float
+  accuracyM     Float?   @map("accuracy_m")
+  speedKmh      Float?   @map("speed_kmh")
+  batteryLevel  Int?     @map("battery_level")
+  isGpsOn       Boolean  @default(true) @map("is_gps_on")
+  isWifiOn      Boolean  @default(true) @map("is_wifi_on")
+  activityState String   @default("STILL") @map("activity_state") @db.VarChar(24) // STILL | WALKING | VEHICLE
+  address       String?  @db.Text
+  clientEventId String?  @map("client_event_id") @db.VarChar(80)
+  capturedAt    DateTime @default(now()) @map("captured_at")
+
+  @@index([tenantId, employeeId, capturedAt])
+  @@map("field_telemetry_logs")
+}
+
+model SosAlert {
+  id              String    @id @default(uuid()) @db.VarChar(36)
+  tenantId        String    @map("tenant_id") @db.VarChar(36)
+  employeeId      String    @map("employee_id") @db.VarChar(36)
+  latitude        Float?
+  longitude       Float?
+  address         String?   @db.Text
+  message         String?   @db.Text
+  photoUrl        String?   @map("photo_url") @db.Text
+  status          String    @default("open") @db.VarChar(24) // open | acknowledged | resolved
+  resolvedById    String?   @map("resolved_by_id") @db.VarChar(36)
+  resolutionNotes String?   @map("resolution_notes") @db.Text
+  resolvedAt      DateTime? @map("resolved_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId, status, createdAt])
+  @@map("sos_alerts")
+}
+
+model FieldTask {
+  id                 String    @id @default(uuid()) @db.VarChar(36)
+  tenantId           String    @map("tenant_id") @db.VarChar(36)
+  title              String    @db.VarChar(200)
+  description        String?   @db.Text
+  assignedEmployeeId String?   @map("assigned_employee_id") @db.VarChar(36)
+  clientName         String?   @map("client_name") @db.VarChar(180)
+  address            String?   @db.Text
+  latitude           Float?
+  longitude          Float?
+  priority           String    @default("medium") @db.VarChar(24) // low | medium | high | urgent
+  status             String    @default("new") @db.VarChar(24) // new | in_progress | completed | cancelled
+  dueDate            DateTime? @map("due_date")
+  checkInAt          DateTime? @map("check_in_at")
+  checkOutAt         DateTime? @map("check_out_at")
+  proofPhotoUrl      String?   @map("proof_photo_url") @db.Text
+  remarks            String?   @db.Text
+  createdBy          String?   @map("created_by") @db.VarChar(36)
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, assignedEmployeeId])
+  @@map("field_tasks")
+}
+
+model JourneyPlan {
+  id              String   @id @default(uuid()) @db.VarChar(36)
+  tenantId        String   @map("tenant_id") @db.VarChar(36)
+  title           String   @db.VarChar(180)
+  employeeId      String   @map("employee_id") @db.VarChar(36)
+  planDate        DateTime @map("plan_date") @db.Date
+  status          String   @default("planned") @db.VarChar(24) // planned | active | completed | cancelled
+  stopsJson       Json     @map("stops_json")
+  totalDistanceKm Float    @default(0) @map("total_distance_km")
+  notes           String?  @db.Text
+  createdBy       String?  @map("created_by") @db.VarChar(36)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId, employeeId, planDate])
+  @@map("journey_plans")
+}
+
+model FieldPaymentCollection {
+  id              String    @id @default(uuid()) @db.VarChar(36)
+  tenantId        String    @map("tenant_id") @db.VarChar(36)
+  employeeId      String    @map("employee_id") @db.VarChar(36)
+  clientName      String    @map("client_name") @db.VarChar(180)
+  amount          Float
+  currency        String    @default("INR") @db.VarChar(10)
+  paymentMode     String    @default("cash") @map("payment_mode") @db.VarChar(32) // cash | cheque | upi | bank_transfer
+  referenceNo     String?   @map("reference_no") @db.VarChar(100)
+  receiptUrl      String?   @map("receipt_url") @db.Text
+  remarks         String?   @db.Text
+  status          String    @default("pending") @db.VarChar(24) // pending | verified | rejected
+  verifiedById    String?   @map("verified_by_id") @db.VarChar(36)
+  verifiedAt      DateTime? @map("verified_at")
+  syncedJournalId String?   @map("synced_journal_id") @db.VarChar(36)
+  collectedAt     DateTime  @default(now()) @map("collected_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId, status, collectedAt])
+  @@index([tenantId, employeeId])
+  @@map("field_payment_collections")
+}
+
+model SalesTarget {
+  id            String   @id @default(uuid()) @db.VarChar(36)
+  tenantId      String   @map("tenant_id") @db.VarChar(36)
+  employeeId    String?  @map("employee_id") @db.VarChar(36)
+  departmentId  String?  @map("department_id") @db.VarChar(36)
+  periodType    String   @default("monthly") @map("period_type") @db.VarChar(24) // monthly | quarterly | yearly
+  periodLabel   String   @map("period_label") @db.VarChar(40)
+  targetType    String   @default("revenue") @map("target_type") @db.VarChar(32) // revenue | orders | visits | collections
+  targetValue   Float    @map("target_value")
+  achievedValue Float    @default(0) @map("achieved_value")
+  status        String   @default("active") @db.VarChar(24) // active | achieved | missed | closed
+  notes         String?  @db.Text
+  createdBy     String?  @map("created_by") @db.VarChar(36)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId, periodLabel, status])
+  @@map("sales_targets")
+}
+
+model DisciplinaryAppeal {
+  id                    String    @id @default(uuid()) @db.VarChar(36)
+  tenantId              String    @map("tenant_id") @db.VarChar(36)
+  warningId             String    @map("warning_id") @db.VarChar(36)
+  employeeId            String    @map("employee_id") @db.VarChar(36)
+  reason                String    @db.Text
+  supportingEvidenceUrl String?   @map("supporting_evidence_url") @db.Text
+  status                String    @default("submitted") @db.VarChar(24) // submitted | under_review | upheld | modified | overturned
+  reviewerId            String?   @map("reviewer_id") @db.VarChar(36)
+  decisionNotes         String?   @map("decision_notes") @db.Text
+  reviewedAt            DateTime? @map("reviewed_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId, status, createdAt])
+  @@index([warningId])
+  @@map("disciplinary_appeals")
+}
+
+model AccountingPostingLog {
+  id              String    @id @default(uuid()) @db.VarChar(36)
+  tenantId        String    @map("tenant_id") @db.VarChar(36)
+  sourceType      String    @map("source_type") @db.VarChar(40) // sales_order | purchase_order | invoice | payroll | field_collection
+  sourceId        String    @map("source_id") @db.VarChar(36)
+  sourceReference String?   @map("source_reference") @db.VarChar(120)
+  amount          Float     @default(0)
+  journalEntryId  String?   @map("journal_entry_id") @db.VarChar(36)
+  status          String    @default("pending") @db.VarChar(24) // pending | synced | failed | reverted
+  errorMessage    String?   @map("error_message") @db.Text
+  retryCount      Int       @default(0) @map("retry_count")
+  lastAttemptAt   DateTime  @default(now()) @map("last_attempt_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@unique([tenantId, sourceType, sourceId])
+  @@index([tenantId, status, createdAt])
+  @@map("accounting_posting_logs")
+}
