@@ -8,6 +8,8 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
+import { OpenCoreHeroBanner, OpenCoreQuickActionRow } from '@/components/ui/opencore-page-kit';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { PayrollSkeleton } from '@/components/ui/skeletons';
@@ -180,8 +182,72 @@ export function EssPayrollPanel() {
     return Array.isArray(raw.revisionHistory) ? (raw.revisionHistory as Record<string, unknown>[]) : [];
   }, [salaryQuery.data]);
 
+  const latestNet = asNum(latestPayslip?.netPay ?? latestPayslip?.netSalary, 0);
+  const latestGross = asNum(latestPayslip?.grossPay ?? latestPayslip?.grossSalary ?? latestPayslip?.gross, 0);
+  const latestDeductions = Math.max(0, latestGross - latestNet);
+
   return (
     <View style={styles.stack}>
+      <OpenCoreHeroBanner
+        asset="salary"
+        title="Payroll & Salary"
+        subtitle={asStr(latestPayslip?.monthLabel || latestPayslip?.period, 'Current Month Overview')}
+        badgeLabel={String(new Date().getFullYear())}
+        tone="violet"
+        highlightLabel="Latest Net Pay"
+        highlightValue={salaryVisible ? formatCurrency(latestNet) : '₹ ••,•••.••'}
+        highlightSub={latestPayslip ? 'Confidential · Tap eye icon to toggle mask' : 'Awaiting finalized payroll'}
+        masked={!salaryVisible}
+        onToggleMask={() => setSalaryVisible((v) => !v)}
+        stats={[
+          { label: 'Gross', value: salaryVisible ? formatCurrency(latestGross) : '₹ ••••' },
+          { label: 'Deductions', value: salaryVisible ? formatCurrency(latestDeductions) : '₹ ••••' },
+          { label: 'Payslips', value: String(payslips.length) },
+        ]}
+      />
+
+      <OpenCoreQuickActionRow
+        actions={[
+          ...(latestPayslip?.id
+            ? [
+                {
+                  key: 'dl',
+                  label: downloadingKey === String(latestPayslip.id) ? 'Saving...' : 'PDF Slip',
+                  asset: 'file_pdf' as const,
+                  bg: theme.bgBrandSoft,
+                  onPress: () =>
+                    void handleDownloadPdf(
+                      String(latestPayslip.id),
+                      hrmsApi.getPayslipPdfPath(String(latestPayslip.id)),
+                      `Payslip-${asStr(latestPayslip.period || latestPayslip.monthLabel, 'Latest')}.pdf`
+                    ),
+                },
+              ]
+            : []),
+          {
+            key: 'ewa',
+            label: 'EWA',
+            asset: 'money',
+            bg: theme.bgVioletSoft,
+            onPress: () => router.push('/ess/ewa'),
+          },
+          {
+            key: 'expenses',
+            label: 'Claims',
+            asset: 'expense',
+            bg: theme.bgWarningSoft,
+            onPress: () => router.push('/ess/expenses'),
+          },
+          {
+            key: 'benefits',
+            label: 'Benefits',
+            asset: 'shield',
+            bg: theme.bgSuccessSoft,
+            onPress: () => router.push('/ess/benefits'),
+          },
+        ]}
+      />
+
       <SegmentedControl
         scrollable
         value={tab}
@@ -333,9 +399,13 @@ export function EssPayrollPanel() {
                     title={label}
                     subtitle={`Gross: ${salaryVisible ? formatCurrency(gross) : '₹ ••,•••'} · Net: ${salaryVisible ? formatCurrency(net) : '₹ ••,•••'}`}
                     leading={
-                      <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
-                        <AppSymbol name="creditcard" size={18} color={theme.brandPrimary} weight="medium" />
-                      </View>
+                      <OpenCoreAssetIcon
+                        name="file_pdf"
+                        size={22}
+                        containerSize={38}
+                        backgroundColor={theme.bgBrandSoft}
+                        radius={Radius.sm}
+                      />
                     }
                     trailing={
                       <View style={styles.trailingRow}>
@@ -750,6 +820,19 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
 
   return (
     <View style={styles.stack}>
+      <OpenCoreHeroBanner
+        asset={tab === 'loans' ? 'receive_cash' : 'expense'}
+        title={tab === 'loans' ? 'Loans & Advances' : 'Reimbursements & Claims'}
+        subtitle="Track receipts, mileage claims & loan EMI schedules"
+        badgeLabel={`${reimbursements.length + loans.length} ITEMS`}
+        tone={tab === 'loans' ? 'info' : 'brand'}
+        stats={[
+          { label: 'Claims', value: String(reimbursements.length) },
+          { label: 'Active Loans', value: String(loanStats.active) },
+          { label: 'Outstanding', value: formatCurrency(loanStats.outstanding) },
+        ]}
+      />
+
       <SegmentedControl
         value={tab}
         onChange={setTab}
@@ -775,9 +858,13 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
                 title={asStr(item.title, 'Expense Claim')}
                 subtitle={`${formatShortDate(item.expenseDate || item.createdAt)} · ${formatCurrency(asNum(item.amount, 0))}${item.merchant ? ` · ${asStr(item.merchant)}` : ''}`}
                 leading={
-                  <View style={[styles.iconTile, { backgroundColor: theme.bgWarningSoft }]}>
-                    <AppSymbol name="receipt" size={18} color={theme.warning} weight="medium" />
-                  </View>
+                  <OpenCoreAssetIcon
+                    name="expense"
+                    size={22}
+                    containerSize={38}
+                    backgroundColor={theme.bgWarningSoft}
+                    radius={Radius.sm}
+                  />
                 }
                 trailing={<AppBadge label={asStr(item.status, 'PENDING').toUpperCase()} tone={statusTone(item.status)} />}
                 isLast={idx === reimbursements.length - 1}

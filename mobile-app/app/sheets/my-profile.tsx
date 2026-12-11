@@ -12,6 +12,7 @@ import { AppBadge } from '@/components/ui/badge';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
+import { OpenCoreHeroBanner } from '@/components/ui/opencore-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ProfileSkeleton } from '@/components/ui/skeletons';
 import { ErrorState } from '@/components/ui/state-view';
@@ -187,6 +188,18 @@ export default function MyProfileSheet() {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
       >
+        <OpenCoreHeroBanner
+          asset={tab === 'bank' ? 'receive_cash' : 'profile'}
+          title={tab === 'bank' ? 'Bank & Statutory Info' : 'My Employee Profile'}
+          subtitle={
+            tab === 'bank'
+              ? 'Masked payout account & HR-verified bank changes'
+              : 'Update photo, phone, address & emergency contacts'
+          }
+          badgeLabel={user?.employeeCode || 'ACTIVE'}
+          tone={tab === 'bank' ? 'info' : 'brand'}
+        />
+
         <SegmentedControl
           value={tab}
           onChange={(next) => {

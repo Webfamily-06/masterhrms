@@ -26,6 +26,8 @@ import {
 } from '@/components/ui/liquid-glass';
 import { AnimatedCounter, LiquidScrollView, StaggerReveal } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
+import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
+import { OpenCoreHeroBanner, OpenCoreQuickActionRow } from '@/components/ui/opencore-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ApprovalCardSkeleton, PayrollSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
@@ -208,66 +210,64 @@ export default function PayrollAndRequestsTabScreen() {
         {/* ── MY REQUESTS ── */}
         {scope === 'mine' ? (
           <>
-            <LiquidGlassContainer spacing={12} style={styles.summaryPair}>
-              <StaggerReveal index={0} style={styles.flex}>
-                <LiquidGlassSurface variant="card" glassEffectStyle="regular" isInteractive style={styles.summaryTile}>
-                  <View style={styles.summaryTopRow}>
-                    <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                      Pending
-                    </AppText>
-                    <View style={[styles.summaryIconBadge, { backgroundColor: theme.bgWarningSoft }]}>
-                      <AppSymbol name="clock" size={14} color={theme.warning} weight="semibold" />
-                    </View>
-                  </View>
-                  <AnimatedCounter value={leaveCounts.pending} variant="h2" color={theme.textPrimary} />
-                  <AppText variant="micro" color={theme.textMuted}>
-                    Awaiting decision
-                  </AppText>
-                </LiquidGlassSurface>
-              </StaggerReveal>
-              <StaggerReveal index={1} style={styles.flex}>
-                <LiquidGlassSurface variant="card" glassEffectStyle="regular" isInteractive style={styles.summaryTile}>
-                  <View style={styles.summaryTopRow}>
-                    <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                      Approved
-                    </AppText>
-                    <View style={[styles.summaryIconBadge, { backgroundColor: theme.bgSuccessSoft }]}>
-                      <AppSymbol name="checkmark.circle" size={14} color={theme.success} weight="semibold" />
-                    </View>
-                  </View>
-                  <AnimatedCounter value={leaveCounts.approved} variant="h2" color={theme.textPrimary} />
-                  <AppText variant="micro" color={theme.textMuted}>
-                    {`${leaveCounts.total} total requests`}
-                  </AppText>
-                </LiquidGlassSurface>
-              </StaggerReveal>
-            </LiquidGlassContainer>
+            <OpenCoreHeroBanner
+              asset="leave"
+              title="Leaves & Requests"
+              subtitle="Track applications, approvals & self-service forms"
+              badgeLabel={String(new Date().getFullYear())}
+              tone="brand"
+              stats={[
+                { label: 'Pending', value: String(leaveCounts.pending) },
+                { label: 'Approved', value: String(leaveCounts.approved) },
+                { label: 'Total', value: String(leaveCounts.total) },
+              ]}
+            />
 
-            <View style={styles.quickActionRow}>
-              <AppButton
-                label="Apply Leave"
-                variant="primary"
-                onPress={() => router.push('/sheets/apply-leave' as never)}
-                style={styles.flex}
-              />
-              <AppButton
-                label="Submit Claim"
-                variant="outline"
-                onPress={() => router.push('/sheets/submit-claim' as never)}
-                style={styles.flex}
-              />
-            </View>
+            <OpenCoreQuickActionRow
+              actions={[
+                {
+                  key: 'leave',
+                  label: 'Apply Leave',
+                  asset: 'leave',
+                  bg: theme.bgSuccessSoft,
+                  onPress: () => router.push('/sheets/apply-leave' as never),
+                },
+                {
+                  key: 'claim',
+                  label: 'Expense',
+                  asset: 'expense',
+                  bg: theme.bgWarningSoft,
+                  onPress: () => router.push('/sheets/submit-claim' as never),
+                },
+                {
+                  key: 'reg',
+                  label: 'Regularize',
+                  asset: 'clipboard',
+                  bg: theme.bgInfoSoft,
+                  onPress: () => router.push('/sheets/submit-regularization' as never),
+                },
+                {
+                  key: 'loan',
+                  label: 'Loans',
+                  asset: 'receive_cash',
+                  bg: theme.bgVioletSoft,
+                  onPress: () => router.push('/ess/expenses?tab=loans' as never),
+                },
+              ]}
+            />
 
             <GroupedSection header="Quick Request Forms" disableViewToggle>
               <GroupedRow
                 title="Attendance Regularization / WFH"
                 subtitle="Fix missed check-ins or request WFH"
+                leading={<OpenCoreAssetIcon name="clipboard" size={20} containerSize={36} backgroundColor={theme.bgWarningSoft} radius={Radius.sm} />}
                 onPress={() => router.push('/sheets/submit-regularization' as never)}
                 showChevron
               />
               <GroupedRow
                 title="Profile / Bank Change Request"
                 subtitle="Submit verified personal detail updates"
+                leading={<OpenCoreAssetIcon name="profile" size={20} containerSize={36} backgroundColor={theme.bgInfoSoft} radius={Radius.sm} />}
                 onPress={() => router.push('/sheets/profile-change-request' as never)}
                 showChevron
                 isLast
@@ -366,17 +366,58 @@ export default function PayrollAndRequestsTabScreen() {
             />
           ) : (
             <>
-              <TalentoBalanceHeroCard
-                label="Latest Net Pay"
-                amountText={latestPayslipAmount}
-                hidden={balanceHidden}
-                onToggleHidden={() => setBalanceHidden((v) => !v)}
+              <OpenCoreHeroBanner
+                asset="salary"
+                title="Payroll & Payslips"
+                subtitle="Confidential salary statements & tax forms"
+                badgeLabel={String(new Date().getFullYear())}
+                tone="violet"
+                highlightLabel="Latest Net Pay"
+                highlightValue={balanceHidden ? '₹ ••,•••' : latestPayslipAmount}
+                highlightSub="Tap eye icon to toggle privacy mask"
+                masked={balanceHidden}
+                onToggleMask={() => setBalanceHidden((v) => !v)}
+                stats={[
+                  { label: 'Payslips', value: String((payslipsQuery.data || []).length) },
+                  { label: 'Latest', value: asStr((payslipsQuery.data || [])[0]?.monthLabel || (payslipsQuery.data || [])[0]?.period, '—') },
+                  { label: 'Status', value: asStr((payslipsQuery.data || [])[0]?.status, 'READY').toUpperCase() },
+                ]}
+              />
+
+              <OpenCoreQuickActionRow
                 actions={[
+                  {
+                    key: 'payroll',
+                    label: 'Tax & CTC',
+                    asset: 'salary',
+                    bg: theme.bgInfoSoft,
+                    onPress: () => router.push('/ess/payroll'),
+                  },
+                  {
+                    key: 'claims',
+                    label: 'Expenses',
+                    asset: 'expense',
+                    bg: theme.bgWarningSoft,
+                    onPress: () => router.push('/ess/expenses'),
+                  },
+                  {
+                    key: 'loans',
+                    label: 'Loans',
+                    asset: 'receive_cash',
+                    bg: theme.bgSuccessSoft,
+                    onPress: () => router.push('/ess/expenses?tab=loans' as never),
+                  },
                   ...(ewaEnabled
-                    ? [{ key: 'ewa', label: 'EWA', symbol: 'wallet' as const, onPress: () => router.push('/ess/ewa') }]
+                    ? [
+                        {
+                          key: 'ewa',
+                          label: 'EWA',
+                          asset: 'money' as const,
+                          bg: theme.bgVioletSoft,
+                          onPress: () => router.push('/ess/ewa'),
+                        },
+                      ]
                     : []),
-                  { key: 'payslips', label: 'Tax & CTC', symbol: 'creditcard', onPress: () => router.push('/ess/payroll') },
-                  { key: 'expenses', label: 'Claims', symbol: 'receipt', onPress: () => router.push('/ess/expenses') },
                 ]}
               />
 
@@ -393,6 +434,7 @@ export default function PayrollAndRequestsTabScreen() {
                     return (
                       <GroupedRow
                         key={asStr(slip.id) || String(idx)}
+                        leading={<OpenCoreAssetIcon name="file_pdf" size={22} containerSize={38} backgroundColor={theme.bgBrandSoft} radius={Radius.sm} />}
                         title={asStr(slip.monthLabel || slip.period || slip.title, 'Monthly Payslip')}
                         subtitle={formatShortDate(slip.payDate || slip.createdAt)}
                         trailing={

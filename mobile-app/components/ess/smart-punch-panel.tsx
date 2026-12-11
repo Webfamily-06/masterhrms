@@ -12,12 +12,14 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { DateTileBadge } from '@/components/ui/date-tile-badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
+import { OpenCoreHeroBanner } from '@/components/ui/opencore-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { EmptyState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
-import { Radius } from '@/theme/tokens';
+import { CallSurfaceTokens, Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 interface CapturedLocation {
@@ -437,6 +439,23 @@ export function SmartPunchPanel() {
 
   return (
     <View style={styles.stack}>
+      <OpenCoreHeroBanner
+        asset={section === 'visits' ? 'visit' : 'camera'}
+        title={section === 'visits' ? 'Field Visits & Routes' : 'Smart Selfie Attendance'}
+        subtitle={
+          section === 'visits'
+            ? 'GPS-tagged client check-ins & distance tracking'
+            : 'Live selfie verification + high-accuracy GPS punch'
+        }
+        badgeLabel={activeFieldVisit ? 'ON SITE' : selfieDataUrl ? 'VERIFIED' : 'READY'}
+        tone={section === 'visits' ? 'info' : 'brand'}
+        stats={[
+          { label: 'Face ID', value: hasFaceEnrolled ? 'Enrolled' : 'Standard' },
+          { label: 'GPS Fix', value: coords ? `${coords.accuracyMeters ?? 15}m` : 'Pending' },
+          { label: 'Visits', value: String(fieldVisits.length) },
+        ]}
+      />
+
       <SegmentedControl
         value={section}
         onChange={setSection}
@@ -618,7 +637,7 @@ export function SmartPunchPanel() {
         ) : null}
 
         {Platform.OS === 'web' && webCamOpen ? (
-          <View style={[styles.previewBox, { borderColor: theme.border, backgroundColor: '#0E0F13' }]}>
+          <View style={[styles.previewBox, { borderColor: theme.border, backgroundColor: CallSurfaceTokens.stageBg }]}>
             <video
               ref={videoRef}
               autoPlay

@@ -1,17 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Platform, Pressable, Share, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
 import { WorkspaceModeSwitcher } from '@/components/navigation/workspace-mode-switcher';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
-import { AppCard } from '@/components/ui/app-card';
-import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
-import { LiquidScrollView, SpringPressable } from '@/components/ui/motion-primitives';
+import { LiquidScrollView, SpringPressable, StaggerReveal } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
+import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
+import { BrandGradientCard, OpenCoreQuickActionRow } from '@/components/ui/opencore-page-kit';
+import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   type BiometricCapability,
@@ -22,7 +24,7 @@ import { hrmsApi } from '@/services/hrms-api';
 import { setSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { useAppStore } from '@/store/app-store';
 import { useSheetStore } from '@/store/sheet-store';
-import { Radius, ThemeMode } from '@/theme/tokens';
+import { BrandColors, CallSurfaceTokens, Radius, ThemeMode } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { canAccessHrModule } from '@/utils/permissions';
@@ -149,11 +151,26 @@ export default function ProfileSettingsTabScreen() {
     router.push('/sheets/confirm-action' as Href);
   };
 
-  const renderIcon = (symbol: AppSymbolName, bg: typeof theme.bgBrandSoft, fg: typeof theme.brandPrimary) => (
-    <View style={[styles.rowIcon, { backgroundColor: bg }]}>
-      <AppSymbol name={symbol} size={17} color={fg} weight="semibold" />
-    </View>
+  const renderAssetIcon = (asset: OpenCoreAssetKey, bg: typeof theme.bgBrandSoft) => (
+    <OpenCoreAssetIcon name={asset} size={20} containerSize={36} backgroundColor={bg} radius={Radius.sm} />
   );
+
+  const handleShareApp = async () => {
+    impactLight();
+    try {
+      await Share.share({
+        title: 'Master HRMS Mobile App',
+        message: `Access ${tenant.name || 'Master HRMS'} workspace on mobile for attendance, payslips, leave & team chat.`,
+      });
+    } catch {
+      // ignore cancelled share
+    }
+  };
+
+  const isDark = theme.mode === 'dark';
+  const heroGradient: readonly [string, string] = isDark
+    ? [BrandColors.indigoSoftDark, BrandColors.violetSoftDark]
+    : [BrandColors.indigo, BrandColors.indigoPressed];
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
@@ -175,156 +192,169 @@ export default function ProfileSettingsTabScreen() {
         showsVerticalScrollIndicator={false}
       >
         <OfflineBanner />
-        {/* 1. Reference Editorial Profile & 2-Column Info Grid Card */}
-        <AppCard padding={16} style={styles.idCard}>
-          <View style={styles.idTop}>
-            <Pressable
-              accessibilityLabel="Edit My Profile and Photo"
-              onPress={() => router.push('/sheets/my-profile' as never)}
-            >
-              <TalentoAvatar
-                name={fullName}
-                avatarUrl={user?.avatarUrl ?? extractAvatarUrl(user)}
-                size={58}
-              />
-            </Pressable>
-            <View style={styles.flex}>
-              <AppText variant="h3" color={theme.textPrimary}>
-                {fullName}
-              </AppText>
-              <AppText variant="caption" color={theme.textSecondary}>
-                {user?.designation || 'Employee'}
-                {user?.department ? ` · ${user.department}` : ''}
-              </AppText>
+        {/* 1. Cloned Open Core Branded Profile Identity Hero */}
+        <StaggerReveal index={0}>
+          <BrandGradientCard
+            colors={heroGradient}
+            style={[
+              styles.profileHero,
+              isDark ? { borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border } : null,
+            ]}
+          >
+            <View style={styles.idTop}>
               <Pressable
-                onPress={() => {
-                  impactLight();
-                  setEditingPresence((v) => !v);
-                }}
-                style={styles.presencePill}
+                accessibilityLabel="Edit My Profile and Photo"
+                onPress={() => router.push('/sheets/my-profile' as never)}
+                style={styles.heroAvatarRing}
               >
-                <View style={[styles.presenceDot, { backgroundColor: PRESENCE_META[presenceStatus].dot }]} />
-                <AppText variant="micro" color={theme.textPrimary} numberOfLines={1}>
-                  {PRESENCE_META[presenceStatus].label}
-                  {presenceNote.trim() ? ` · ${presenceNote.trim()}` : ' · Set status'}
-                </AppText>
+                <TalentoAvatar
+                  name={fullName}
+                  avatarUrl={user?.avatarUrl ?? extractAvatarUrl(user)}
+                  size={60}
+                />
               </Pressable>
+              <View style={styles.flex}>
+                <AppText variant="h3" color={CallSurfaceTokens.onDark} numberOfLines={1}>
+                  {fullName}
+                </AppText>
+                <AppText variant="caption" color={CallSurfaceTokens.onDarkMuted} numberOfLines={1}>
+                  {user?.designation || 'Employee'}
+                  {user?.department ? ` · ${user.department}` : ''}
+                </AppText>
+                <Pressable
+                  onPress={() => {
+                    impactLight();
+                    setEditingPresence((v) => !v);
+                  }}
+                  style={styles.heroPresencePill}
+                >
+                  <View style={[styles.presenceDot, { backgroundColor: PRESENCE_META[presenceStatus].dot }]} />
+                  <AppText variant="micro" color={CallSurfaceTokens.onDark} numberOfLines={1}>
+                    {PRESENCE_META[presenceStatus].label}
+                    {presenceNote.trim() ? ` · ${presenceNote.trim()}` : ' · Set status'}
+                  </AppText>
+                </Pressable>
+              </View>
+              <SpringPressable
+                accessibilityLabel="Show Employee QR Badge"
+                onPress={() => router.push('/sheets/qr-badge')}
+                pressScale={0.92}
+                style={styles.heroQrBtn}
+              >
+                <AppSymbol name="qrcode" size={20} color={CallSurfaceTokens.onDark} weight="semibold" />
+              </SpringPressable>
             </View>
-            <SpringPressable
-              accessibilityLabel="Show Employee QR Badge"
-              onPress={() => router.push('/sheets/qr-badge')}
-              pressScale={0.92}
-              style={[styles.qrBtn, { backgroundColor: theme.bgBrandSoft }]}
-            >
-              <AppSymbol name="qrcode" size={20} color={theme.brandPrimary} weight="semibold" />
-            </SpringPressable>
-          </View>
 
-          {editingPresence ? (
-            <View style={[styles.presenceEditor, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-              <View style={styles.presenceChipRow}>
-                {(Object.keys(PRESENCE_META) as Array<keyof typeof PRESENCE_META>).map((k) => {
-                  const active = presenceStatus === k;
-                  return (
-                    <Pressable
-                      key={k}
-                      onPress={() => {
-                        impactLight();
-                        setPresenceStatus(k);
-                      }}
-                      style={[
-                        styles.presenceChip,
-                        {
-                          backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
-                          borderColor: active ? theme.brandPrimary : theme.border,
-                        },
-                      ]}
-                    >
-                      <View
+            {editingPresence ? (
+              <View style={[styles.presenceEditor, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+                <View style={styles.presenceChipRow}>
+                  {(Object.keys(PRESENCE_META) as Array<keyof typeof PRESENCE_META>).map((k) => {
+                    const active = presenceStatus === k;
+                    return (
+                      <Pressable
+                        key={k}
+                        onPress={() => {
+                          impactLight();
+                          setPresenceStatus(k);
+                        }}
                         style={[
-                          styles.presenceDot,
-                          { backgroundColor: active ? theme.textOnBrand : PRESENCE_META[k].dot },
+                          styles.presenceChip,
+                          {
+                            backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                            borderColor: active ? theme.brandPrimary : theme.border,
+                          },
                         ]}
-                      />
-                      <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
-                        {PRESENCE_META[k].label}
-                      </AppText>
-                    </Pressable>
-                  );
-                })}
+                      >
+                        <View
+                          style={[
+                            styles.presenceDot,
+                            { backgroundColor: active ? theme.textOnBrand : PRESENCE_META[k].dot },
+                          ]}
+                        />
+                        <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                          {PRESENCE_META[k].label}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <TextInput
+                  value={presenceNote}
+                  onChangeText={setPresenceNote}
+                  placeholder="Optional status message (e.g. Back at 3 PM)"
+                  placeholderTextColor={theme.textMuted}
+                  autoComplete="off"
+                  textContentType="none"
+                  autoCapitalize="sentences"
+                  returnKeyType="done"
+                  onSubmitEditing={() => setEditingPresence(false)}
+                  style={[styles.presenceInput, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                />
               </View>
-              <TextInput
-                value={presenceNote}
-                onChangeText={setPresenceNote}
-                placeholder="Optional status message (e.g. Back at 3 PM)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                autoCapitalize="sentences"
-                returnKeyType="done"
-                onSubmitEditing={() => setEditingPresence(false)}
-                style={[styles.presenceInput, { backgroundColor: theme.bgSurface, borderColor: theme.border, color: theme.textPrimary }]}
-              />
-            </View>
-          ) : null}
+            ) : null}
 
-          <View style={[styles.infoDivider, { backgroundColor: theme.borderSubtle }]} />
-
-          <View style={styles.infoGrid}>
-            <View style={styles.infoCell}>
-              <View style={[styles.infoIconBox, { backgroundColor: theme.bgInfoSoft }]}>
-                <AppSymbol name="building" size={14} color={theme.accentInfo} weight="semibold" />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="micro" color={theme.textMuted}>
-                  Department
-                </AppText>
-                <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
-                  {user?.department || 'General'}
-                </AppText>
-              </View>
-            </View>
-            <View style={styles.infoCell}>
-              <View style={[styles.infoIconBox, { backgroundColor: theme.bgVioletSoft }]}>
-                <AppSymbol name="person.check" size={14} color={theme.accentViolet} weight="semibold" />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="micro" color={theme.textMuted}>
+            <View style={styles.heroStatRow}>
+              <View style={styles.heroStatTile}>
+                <AppText variant="micro" color={CallSurfaceTokens.onDarkMuted} numberOfLines={1}>
                   Employee ID
                 </AppText>
-                <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
+                <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark} numberOfLines={1}>
                   {user?.employeeCode || 'Assigned'}
                 </AppText>
               </View>
-            </View>
-            <View style={styles.infoCell}>
-              <View style={[styles.infoIconBox, { backgroundColor: theme.bgSuccessSoft }]}>
-                <AppSymbol name="envelope" size={14} color={theme.success} weight="semibold" />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="micro" color={theme.textMuted}>
-                  Work Email
+              <View style={styles.heroStatTile}>
+                <AppText variant="micro" color={CallSurfaceTokens.onDarkMuted} numberOfLines={1}>
+                  Department
                 </AppText>
-                <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
-                  {user?.email || '—'}
+                <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark} numberOfLines={1}>
+                  {user?.department || 'General'}
                 </AppText>
               </View>
-            </View>
-            <View style={styles.infoCell}>
-              <View style={[styles.infoIconBox, { backgroundColor: theme.bgWarningSoft }]}>
-                <AppSymbol name="briefcase" size={14} color={theme.warning} weight="semibold" />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="micro" color={theme.textMuted}>
+              <View style={styles.heroStatTile}>
+                <AppText variant="micro" color={CallSurfaceTokens.onDarkMuted} numberOfLines={1}>
                   Workspace
                 </AppText>
-                <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
+                <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark} numberOfLines={1}>
                   {tenant.name}
                 </AppText>
               </View>
             </View>
-          </View>
-        </AppCard>
+          </BrandGradientCard>
+        </StaggerReveal>
+
+        {/* Quick Account Shortcuts (Cloned Open Core 3D Action Strip) */}
+        <OpenCoreQuickActionRow
+          actions={[
+            {
+              key: 'profile',
+              label: 'My Profile',
+              asset: 'team',
+              bg: theme.bgBrandSoft,
+              onPress: () => router.push('/sheets/my-profile' as never),
+            },
+            {
+              key: 'id',
+              label: 'Digital ID',
+              asset: 'profile',
+              bg: theme.bgInfoSoft,
+              onPress: () => router.push('/sheets/qr-badge'),
+            },
+            {
+              key: 'offline',
+              label: 'Sync Queue',
+              asset: 'location_routes',
+              bg: theme.bgSuccessSoft,
+              onPress: () => router.push('/offline'),
+            },
+            {
+              key: 'password',
+              label: 'Password',
+              asset: 'mobile_security_lock',
+              bg: theme.bgVioletSoft,
+              onPress: () => router.push('/sheets/change-password' as never),
+            },
+          ]}
+        />
 
         {/* Workspace Mode Switcher for authorized dual-mode HR/Admin users */}
         <WorkspaceModeSwitcher />
@@ -338,14 +368,13 @@ export default function ProfileSettingsTabScreen() {
           pressScale={0.97}
           style={[styles.workspaceBanner, { backgroundColor: theme.brandPrimary }]}
         >
-          <View style={[styles.bannerIcon, { backgroundColor: theme.bgSurface }]}>
-            <AppSymbol
-              name={canAccessHr ? 'building' : 'person.check'}
-              size={20}
-              color={theme.brandPrimary}
-              weight="semibold"
-            />
-          </View>
+          <OpenCoreAssetIcon
+            name={canAccessHr ? 'business_building' : 'clipboard'}
+            size={22}
+            containerSize={40}
+            backgroundColor={theme.bgSurface}
+            radius={Radius.md}
+          />
           <View style={styles.flex}>
             <AppText variant="bodySemiBold" color={theme.textOnBrand}>
               {canAccessHr ? 'HR Command Hub' : 'Profile Change Requests'}
@@ -365,14 +394,14 @@ export default function ProfileSettingsTabScreen() {
             <GroupedRow
               title="Company Profile"
               subtitle={tenant.name || 'Organization details'}
-              leading={renderIcon('building', theme.bgBrandSoft, theme.brandPrimary)}
+              leading={renderAssetIcon('business_building', theme.bgBrandSoft)}
               onPress={() => router.push('/talento/company-profile' as never)}
               showChevron
             />
             <GroupedRow
               title="Work Patterns & Shifts"
               subtitle="Configured shift schedules"
-              leading={renderIcon('clock', theme.bgInfoSoft, theme.accentInfo)}
+              leading={renderAssetIcon('time', theme.bgInfoSoft)}
               onPress={() => router.push('/talento/work-patterns' as never)}
               showChevron
             />
@@ -381,14 +410,14 @@ export default function ProfileSettingsTabScreen() {
                 <GroupedRow
                   title="Salary Components"
                   subtitle="Configured earnings & formulas"
-                  leading={renderIcon('banknote', theme.bgWarningSoft, theme.warning)}
+                  leading={renderAssetIcon('salary', theme.bgWarningSoft)}
                   onPress={() => router.push('/talento/salary-rates' as never)}
                   showChevron
                 />
                 <GroupedRow
                   title="Statutory & Tax Components"
                   subtitle="EPF, PT & deduction rules"
-                  leading={renderIcon('receipt', theme.bgVioletSoft, theme.accentViolet)}
+                  leading={renderAssetIcon('expense', theme.bgVioletSoft)}
                   onPress={() => router.push('/talento/tax-rates' as never)}
                   showChevron
                 />
@@ -397,14 +426,14 @@ export default function ProfileSettingsTabScreen() {
             <GroupedRow
               title="HR Documents"
               subtitle="HR vault, contracts & letters"
-              leading={renderIcon('folder.lock', theme.bgBrandSoft, theme.brandPrimary)}
+              leading={renderAssetIcon('file_doc', theme.bgBrandSoft)}
               onPress={() => router.push('/hr/documents' as never)}
               showChevron
             />
             <GroupedRow
               title="Workspace Administrators"
               subtitle="HR & Admin role directory"
-              leading={renderIcon('person.check', theme.bgInfoSoft, theme.accentInfo)}
+              leading={renderAssetIcon('team', theme.bgInfoSoft)}
               onPress={() => router.push('/talento/manage-admins' as never)}
               showChevron
               isLast
@@ -415,28 +444,28 @@ export default function ProfileSettingsTabScreen() {
             <GroupedRow
               title="My Profile, Contacts & Bank"
               subtitle="Update photo, phone, emergency contact & bank details"
-              leading={renderIcon('person.text.rectangle', theme.bgVioletSoft, theme.accentViolet)}
+              leading={renderAssetIcon('profile', theme.bgVioletSoft)}
               onPress={() => router.push('/sheets/my-profile' as never)}
               showChevron
             />
             <GroupedRow
               title="Work Patterns & Shifts"
               subtitle="View assigned shift timings & policies"
-              leading={renderIcon('clock', theme.bgInfoSoft, theme.accentInfo)}
+              leading={renderAssetIcon('time', theme.bgInfoSoft)}
               onPress={() => router.push('/talento/work-patterns' as never)}
               showChevron
             />
             <GroupedRow
               title="My Documents & Contracts"
               subtitle="Employment vault & policy acknowledgements"
-              leading={renderIcon('folder.lock', theme.bgBrandSoft, theme.brandPrimary)}
+              leading={renderAssetIcon('file_doc', theme.bgBrandSoft)}
               onPress={() => router.push('/ess/documents' as never)}
               showChevron
             />
             <GroupedRow
               title="Profile Change Requests"
               subtitle="Submit verified phone, address & bank updates"
-              leading={renderIcon('person.check', theme.bgSuccessSoft, theme.success)}
+              leading={renderAssetIcon('clipboard', theme.bgSuccessSoft)}
               onPress={() => router.push('/ess/profile-requests' as never)}
               showChevron
               isLast
@@ -444,12 +473,12 @@ export default function ProfileSettingsTabScreen() {
           </GroupedSection>
         )}
 
-        {/* 4. Talento App Preferences & Security (Screens 107–117) */}
+        {/* 4. App Preferences & Security (Cloned Open Core Settings Flow) */}
         <GroupedSection header="App & Security" disableViewToggle>
           <GroupedRow
             title="Notification Settings"
             subtitle="Attendance, leave, payroll & broadcast alerts"
-            leading={renderIcon('bell', theme.bgWarningSoft, theme.warning)}
+            leading={renderAssetIcon('notification', theme.bgWarningSoft)}
             onPress={() => router.push('/talento/notification-prefs' as never)}
             showChevron
           />
@@ -459,10 +488,9 @@ export default function ProfileSettingsTabScreen() {
               bioNotice?.text ||
               (bioCap ? `${bioCap.label} on resume & login` : 'Face ID / Touch ID on resume')
             }
-            leading={renderIcon(
-              bioCap?.hasFaceId ? 'faceid' : 'touchid',
-              bioNotice?.tone === 'error' ? theme.bgDangerSoft : theme.bgInfoSoft,
-              bioNotice?.tone === 'error' ? theme.danger : theme.accentInfo
+            leading={renderAssetIcon(
+              'shield',
+              bioNotice?.tone === 'error' ? theme.bgDangerSoft : theme.bgInfoSoft
             )}
             trailing={
               <Switch
@@ -477,7 +505,7 @@ export default function ProfileSettingsTabScreen() {
             <GroupedRow
               title={`Lock Now with ${bioCap?.label || (Platform.OS === 'ios' ? 'Face ID' : 'Biometrics')}`}
               subtitle="Lock workspace immediately & test biometric unlock"
-              leading={renderIcon('lock', theme.bgBrandSoft, theme.brandPrimary)}
+              leading={renderAssetIcon('mobile_security_lock', theme.bgBrandSoft)}
               onPress={handleLockWorkspaceNow}
               showChevron
             />
@@ -485,24 +513,24 @@ export default function ProfileSettingsTabScreen() {
           <GroupedRow
             title="Change Password"
             subtitle="Update account password with email OTP verification"
-            leading={renderIcon('key', theme.bgVioletSoft, theme.accentViolet)}
+            leading={renderAssetIcon('mobile_security_lock', theme.bgVioletSoft)}
             onPress={() => router.push('/sheets/change-password' as never)}
             showChevron
           />
           <GroupedRow
-            title="Offline Punch Buffer"
-            subtitle="Queued offline check-ins & sync"
-            leading={renderIcon('icloud.slash', theme.bgSuccessSoft, theme.success)}
+            title="Offline Sync Dashboard"
+            subtitle="Queued offline check-ins & local punch buffer"
+            leading={renderAssetIcon('location_routes', theme.bgSuccessSoft)}
             onPress={() => router.push('/offline')}
             showChevron
           />
           <GroupedRow isLast>
             <View style={styles.themeHeader}>
-              {renderIcon(theme.mode === 'dark' ? 'moon' : 'sun', theme.bgBrandSoft, theme.brandPrimary)}
+              {renderAssetIcon(theme.mode === 'dark' ? 'moon' : 'sun', theme.bgBrandSoft)}
               <View style={styles.flex}>
                 <AppText variant="bodySemiBold">App Appearance</AppText>
                 <AppText variant="caption" color={theme.textSecondary}>
-                  Switch between Talento Light, Dark & System
+                  Switch between Light, Dark & System theme
                 </AppText>
               </View>
             </View>
@@ -531,26 +559,33 @@ export default function ProfileSettingsTabScreen() {
           </GroupedRow>
         </GroupedSection>
 
-        {/* 5. Talento Help & Support (Screens 118–123) */}
+        {/* 5. Support, Share & Legal */}
         <GroupedSection header="Support & Legal" disableViewToggle>
           <GroupedRow
             title="Device Permissions"
             subtitle="Camera, location, microphone, photos & notifications"
-            leading={renderIcon('shield.checkmark', theme.bgInfoSoft, theme.accentInfo)}
+            leading={renderAssetIcon('shield', theme.bgInfoSoft)}
             onPress={() => router.push('/permissions' as never)}
+            showChevron
+          />
+          <GroupedRow
+            title="Share Master HRMS"
+            subtitle="Invite colleagues to download the mobile app"
+            leading={renderAssetIcon('share', theme.bgSuccessSoft)}
+            onPress={() => void handleShareApp()}
             showChevron
           />
           <GroupedRow
             title="Report a Bug"
             subtitle="Submit an issue with safe diagnostics"
-            leading={renderIcon('exclamationmark.triangle', theme.bgWarningSoft, theme.warning)}
+            leading={renderAssetIcon('info', theme.bgWarningSoft)}
             onPress={() => router.push('/sheets/bug-report' as never)}
             showChevron
           />
           <GroupedRow
             title="Help & Support · FAQ"
             subtitle="Answers, contact support, privacy & terms"
-            leading={renderIcon('lifepreserver', theme.bgBrandSoft, theme.brandPrimary)}
+            leading={renderAssetIcon('terms', theme.bgBrandSoft)}
             onPress={() => router.push('/talento/help-support' as never)}
             showChevron
             isLast
@@ -583,6 +618,55 @@ const styles = StyleSheet.create({
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
     gap: 14,
+  },
+  profileHero: {
+    borderRadius: Radius.xl,
+    borderCurve: 'continuous',
+    padding: 16,
+    gap: 14,
+  },
+  heroAvatarRing: {
+    padding: 3,
+    borderRadius: Radius.full,
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.45)',
+  },
+  heroPresencePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    alignSelf: 'flex-start',
+  },
+  heroQrBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroStatRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  heroStatTile: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    gap: 2,
   },
   idTop: {
     flexDirection: 'row',

@@ -32,7 +32,9 @@ import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
+import { OpenCoreHeroBanner, type OpenCoreHeroTone } from '@/components/ui/opencore-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
 import { EmployeeRowSkeleton, PayrollSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -42,24 +44,27 @@ import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessEssModule, type EssMobileModuleKey } from '@/utils/permissions';
 
-const MODULE_META: Record<string, { title: string; subtitle: string }> = {
-  'smart-punch': { title: 'Smart Selfie & Field Punch', subtitle: 'GPS Verification · Field Visit' },
-  timesheet: { title: 'Timesheet & Regularization', subtitle: 'Logs · Regularize · WFH · Shift' },
-  leave: { title: 'Leave Management', subtitle: 'Balances · Apply · Team Calendar · Comp-Off' },
-  payroll: { title: 'Payroll, Salary & Tax', subtitle: 'Payslips · CTC · Tax · Form 16' },
-  ewa: { title: 'Earned Wage Access (EWA)', subtitle: 'Accrued Salary & Drawdown Requests' },
-  expenses: { title: 'Reimbursements & Loans', subtitle: 'Expense Claims & Salary Advances' },
-  benefits: { title: 'Benefits & ESOPs', subtitle: 'Insurance Plans & Equity Grants' },
-  performance: { title: 'Performance & OKRs', subtitle: 'Goals · Appraisals · Cycles' },
-  training: { title: 'Training & LMS', subtitle: 'Courses · Sessions · Certificates' },
-  documents: { title: 'Documents, Letters & Policies', subtitle: 'Vault · NOC · Contracts · Policies' },
-  assets: { title: 'My Assets & Requests', subtitle: 'Assigned Equipment & IT Requests' },
-  people: { title: 'People, News & Kudos', subtitle: 'Directory · Announcements · Holidays · Kudos' },
-  support: { title: 'Helpdesk & POSH Safe Space', subtitle: 'IT/HR Tickets & Confidential ICC' },
-  lifecycle: { title: 'Career & Lifecycle', subtitle: 'Awards · Trips · Warnings · Separation' },
-  recruitment: { title: 'Internal Careers & Onboarding', subtitle: 'Jobs · Interviews · Onboarding' },
-  'profile-requests': { title: 'Profile Change Requests', subtitle: 'Update Personal & Bank Info' },
-  notifications: { title: 'Notifications Center', subtitle: 'Workspace Alerts & Updates' },
+const MODULE_META: Record<
+  string,
+  { title: string; subtitle: string; asset: OpenCoreAssetKey; tone?: OpenCoreHeroTone; hasOwnHero?: boolean }
+> = {
+  'smart-punch': { title: 'Smart Selfie & Field Punch', subtitle: 'GPS Verification · Field Visit', asset: 'camera', hasOwnHero: true },
+  timesheet: { title: 'Timesheet & Regularization', subtitle: 'Logs · Regularize · WFH · Shift', asset: 'history', hasOwnHero: true },
+  leave: { title: 'Leave Management', subtitle: 'Balances · Apply · Team Calendar · Comp-Off', asset: 'leave', hasOwnHero: true },
+  payroll: { title: 'Payroll, Salary & Tax', subtitle: 'Payslips · CTC · Tax · Form 16', asset: 'salary', hasOwnHero: true },
+  ewa: { title: 'Earned Wage Access (EWA)', subtitle: 'Accrued Salary & Drawdown Requests', asset: 'money', tone: 'violet' },
+  expenses: { title: 'Reimbursements & Loans', subtitle: 'Expense Claims & Salary Advances', asset: 'expense', hasOwnHero: true },
+  benefits: { title: 'Benefits & ESOPs', subtitle: 'Insurance Plans & Equity Grants', asset: 'shield', tone: 'info' },
+  performance: { title: 'Performance & OKRs', subtitle: 'Goals · Appraisals · Cycles', asset: 'chart', tone: 'brand' },
+  training: { title: 'Training & LMS', subtitle: 'Courses · Sessions · Certificates', asset: 'translate', tone: 'info' },
+  documents: { title: 'Documents, Letters & Policies', subtitle: 'Vault · NOC · Contracts · Policies', asset: 'file_doc', tone: 'brand' },
+  assets: { title: 'My Assets & Requests', subtitle: 'Assigned Equipment & IT Repairs', asset: 'boxes', tone: 'info' },
+  people: { title: 'People, Notices & Holidays', subtitle: 'Directory · Announcements · Holidays · Kudos', asset: 'team', tone: 'violet' },
+  support: { title: 'Helpdesk & POSH Safe Space', subtitle: 'IT/HR Tickets & Confidential ICC', asset: 'info', tone: 'brand' },
+  lifecycle: { title: 'Career & Lifecycle', subtitle: 'Awards · Trips · Warnings · Separation', asset: 'mobile_security_lock', tone: 'violet' },
+  recruitment: { title: 'Internal Careers & Onboarding', subtitle: 'Jobs · Interviews · Onboarding', asset: 'business_building', tone: 'info' },
+  'profile-requests': { title: 'Profile Change Requests', subtitle: 'Update Personal & Bank Info', asset: 'clipboard', tone: 'brand' },
+  notifications: { title: 'Notifications Center', subtitle: 'Workspace Alerts & Updates', asset: 'notification', hasOwnHero: true },
 };
 
 export default function EssModuleScreen() {
@@ -68,7 +73,11 @@ export default function EssModuleScreen() {
   const { module, tab } = useLocalSearchParams<{ module: string; tab?: string }>();
   const key = String(module || 'leave');
   const initialTab = tab ? String(tab) : undefined;
-  const meta = MODULE_META[key] || { title: 'Employee Service', subtitle: 'Master HRMS ESS' };
+  const meta = MODULE_META[key] || {
+    title: 'Employee Service',
+    subtitle: 'Master HRMS ESS',
+    asset: 'clipboard' as OpenCoreAssetKey,
+  };
 
   const user = useAppStore((s) => s.user);
   const moduleEntitled = canAccessEssModule(user, key as EssMobileModuleKey);
@@ -146,6 +155,15 @@ export default function EssModuleScreen() {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
       >
+        {!meta.hasOwnHero ? (
+          <OpenCoreHeroBanner
+            asset={meta.asset}
+            title={meta.title}
+            subtitle={meta.subtitle}
+            badgeLabel="ESS"
+            tone={meta.tone ?? 'brand'}
+          />
+        ) : null}
         {key === 'timesheet' ? <EssTimesheetPanel /> : null}
         {key === 'leave' ? <EssLeavePanel /> : null}
         {key === 'payroll' ? <EssPayrollPanel /> : null}

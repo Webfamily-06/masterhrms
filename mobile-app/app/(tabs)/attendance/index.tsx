@@ -15,7 +15,10 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { LiquidScrollView } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
+import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
+import { OpenCoreHeroBanner, OpenCoreQuickActionRow } from '@/components/ui/opencore-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
 import { AttendanceLogSkeleton } from '@/components/ui/skeletons';
 import { SlideToPunch } from '@/components/ui/slide-to-punch';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
@@ -31,11 +34,12 @@ const PUNCH_MODES: readonly {
   key: 'office_gps' | 'selfie_smart' | 'field_visit' | 'wfh';
   label: string;
   symbol: AppSymbolName;
+  asset: OpenCoreAssetKey;
 }[] = [
-  { key: 'office_gps', label: 'Office GPS', symbol: 'mappin.and.ellipse' },
-  { key: 'selfie_smart', label: 'Selfie AI', symbol: 'camera' },
-  { key: 'field_visit', label: 'Field Visit', symbol: 'safari' },
-  { key: 'wfh', label: 'WFH', symbol: 'house' },
+  { key: 'office_gps', label: 'Office GPS', symbol: 'mappin.and.ellipse', asset: 'map_marker' },
+  { key: 'selfie_smart', label: 'Selfie AI', symbol: 'camera', asset: 'camera' },
+  { key: 'field_visit', label: 'Field Visit', symbol: 'safari', asset: 'visit' },
+  { key: 'wfh', label: 'WFH', symbol: 'house', asset: 'business_building' },
 ];
 
 export default function AttendanceTabScreen() {
@@ -188,6 +192,54 @@ export default function AttendanceTabScreen() {
         showsVerticalScrollIndicator={false}
       >
         <OfflineBanner />
+        {/* Cloned Open Core Attendance Hero Banner */}
+        <OpenCoreHeroBanner
+          asset={shiftState.checkedIn ? 'time' : 'map_marker'}
+          title={shiftState.checkedIn ? 'On Duty · Shift Active' : 'Attendance Check-In'}
+          subtitle={gpsStatus}
+          badgeLabel={shiftState.checkedIn ? 'LIVE' : 'READY'}
+          tone={shiftState.checkedIn ? 'success' : 'brand'}
+          stats={[
+            { label: 'Mode', value: PUNCH_MODES.find((p) => p.key === mode)?.label || 'Office GPS' },
+            { label: 'Break', value: onBreak ? `Active (${breakMinutes}m)` : `${breakMinutes}m` },
+            { label: 'Logs', value: String(records.length) },
+          ]}
+        />
+
+        {/* Cloned Open Core Attendance Quick Actions */}
+        <OpenCoreQuickActionRow
+          actions={[
+            {
+              key: 'selfie',
+              label: 'Selfie AI',
+              asset: 'camera',
+              bg: theme.bgBrandSoft,
+              onPress: () => router.push('/ess/smart-punch'),
+            },
+            {
+              key: 'history',
+              label: 'History',
+              asset: 'history',
+              bg: theme.bgInfoSoft,
+              onPress: () => router.push('/ess/timesheet'),
+            },
+            {
+              key: 'regularize',
+              label: 'Regularize',
+              asset: 'clipboard',
+              bg: theme.bgWarningSoft,
+              onPress: () => router.push('/sheets/submit-regularization' as never),
+            },
+            {
+              key: 'offline',
+              label: 'Sync Queue',
+              asset: 'location_routes',
+              bg: theme.bgVioletSoft,
+              onPress: () => router.push('/offline'),
+            },
+          ]}
+        />
+
         {/* Shift Progress Card */}
         <AppCard padding={16} style={styles.heroCard}>
           <View style={styles.heroRow}>
@@ -207,10 +259,10 @@ export default function AttendanceTabScreen() {
                 tone={shiftState.checkedIn ? 'success' : 'warning'}
               />
               <AppText variant="h3" style={styles.mt4}>
-                {shiftState.checkedIn ? 'On Duty Now' : 'Ready to Clock In'}
+                {shiftState.checkedIn ? 'Slide to Clock Out' : 'Slide to Clock In'}
               </AppText>
               <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>
-                {gpsStatus}
+                {coords ? `GPS Verified (${coords.lat}, ${coords.lng})` : 'Tap Refresh GPS to lock location'}
               </AppText>
             </View>
           </View>
@@ -230,12 +282,7 @@ export default function AttendanceTabScreen() {
                     },
                   ]}
                 >
-                  <AppSymbol
-                    name={m.symbol}
-                    size={15}
-                    color={active ? theme.brandPrimary : theme.textSecondary}
-                    weight="semibold"
-                  />
+                  <OpenCoreAssetIcon name={m.asset} size={17} />
                   <AppText
                     variant="micro"
                     color={active ? theme.brandPrimary : theme.textSecondary}
@@ -282,12 +329,14 @@ export default function AttendanceTabScreen() {
           <GroupedRow
             title="Submit Regularization / WFH"
             subtitle="Correct missed punches or request work-from-home"
+            leading={<OpenCoreAssetIcon name="clipboard" size={20} containerSize={36} backgroundColor={theme.bgWarningSoft} radius={Radius.sm} />}
             onPress={() => router.push('/sheets/submit-regularization' as never)}
             showChevron
           />
           <GroupedRow
             title="Timesheets, Shifts & Policies"
             subtitle="Log project hours and inspect assigned shifts"
+            leading={<OpenCoreAssetIcon name="history" size={20} containerSize={36} backgroundColor={theme.bgInfoSoft} radius={Radius.sm} />}
             onPress={() => router.push('/ess/timesheet')}
             showChevron
             isLast

@@ -7,6 +7,7 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { OpenCoreHeroBanner } from '@/components/ui/opencore-page-kit';
 import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
@@ -201,6 +202,19 @@ export function EssTimesheetPanel() {
 
   return (
     <View style={styles.stack}>
+      <OpenCoreHeroBanner
+        asset="history"
+        title="Attendance & Timesheets"
+        subtitle={`${monthLabel} · Daily logs, WFH & regularization`}
+        badgeLabel={`${monthSummary.present} PRESENT`}
+        tone="info"
+        stats={[
+          { label: 'Present', value: String(monthSummary.present) },
+          { label: 'Total Hours', value: `${monthSummary.totalHours.toFixed(1)}h` },
+          { label: 'Late Days', value: String(monthSummary.late) },
+        ]}
+      />
+
       <SegmentedControl
         scrollable
         value={tab}
@@ -824,8 +838,42 @@ export function EssLeavePanel() {
     ? asNum(dryRunQuery.data.workingDays ?? dryRunQuery.data.days ?? dryRunQuery.data.totalDays, 0)
     : null;
 
+  const totalLeaveAvailable = useMemo(
+    () =>
+      leaveBalances.reduce(
+        (sum, item) => sum + asNum(item.available ?? item.remaining ?? item.balance, 0),
+        0
+      ),
+    [leaveBalances]
+  );
+  const totalLeaveUsed = useMemo(
+    () => leaveBalances.reduce((sum, item) => sum + asNum(item.used ?? item.taken, 0), 0),
+    [leaveBalances]
+  );
+  const pendingLeaveCount = useMemo(
+    () =>
+      (leavesQuery.data || []).filter((l) => asStr(l.status).toUpperCase().includes('PEND')).length,
+    [leavesQuery.data]
+  );
+
   return (
     <View style={styles.stack}>
+      <OpenCoreHeroBanner
+        asset="leave"
+        title="Leave Balance & Plans"
+        subtitle="Apply leaves, half-day requests & comp-off credits"
+        badgeLabel={String(new Date().getFullYear())}
+        tone="brand"
+        highlightLabel="Total Available Balance"
+        highlightValue={`${totalLeaveAvailable} Days`}
+        highlightSub={`${leaveBalances.length} active leave type(s) allocated`}
+        stats={[
+          { label: 'Used', value: `${totalLeaveUsed}d` },
+          { label: 'Pending', value: String(pendingLeaveCount) },
+          { label: 'Requests', value: String((leavesQuery.data || []).length) },
+        ]}
+      />
+
       <SegmentedControl
         scrollable
         value={tab}
