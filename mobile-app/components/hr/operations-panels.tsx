@@ -1191,10 +1191,34 @@ export function HrPayrollPanel() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'runs' | 'claims' | 'loans' | 'ewa'>('runs');
 
-  const runsQuery = useQuery({ queryKey: ['hr-payroll-runs'], queryFn: () => hrmsApi.getHrPayrollRuns(), enabled: tab === 'runs' });
-  const claimsQuery = useQuery({ queryKey: ['hr-reimbursements'], queryFn: () => hrmsApi.getHrReimbursements(), enabled: tab === 'claims' });
-  const loansQuery = useQuery({ queryKey: ['hr-loans'], queryFn: () => hrmsApi.getHrLoans(), enabled: tab === 'loans' });
-  const ewaQuery = useQuery({ queryKey: ['hr-ewa'], queryFn: () => hrmsApi.getHrEwaOverview(), enabled: tab === 'ewa' });
+  const runsQuery = useQuery({
+    queryKey: ['hr-payroll-runs'],
+    queryFn: () => hrmsApi.getHrPayrollRuns(),
+    enabled: tab === 'runs',
+    staleTime: 0,
+    gcTime: 60_000,
+  });
+  const claimsQuery = useQuery({
+    queryKey: ['hr-reimbursements'],
+    queryFn: () => hrmsApi.getHrReimbursements(),
+    enabled: tab === 'claims',
+    staleTime: 0,
+    gcTime: 60_000,
+  });
+  const loansQuery = useQuery({
+    queryKey: ['hr-loans'],
+    queryFn: () => hrmsApi.getHrLoans(),
+    enabled: tab === 'loans',
+    staleTime: 0,
+    gcTime: 60_000,
+  });
+  const ewaQuery = useQuery({
+    queryKey: ['hr-ewa'],
+    queryFn: () => hrmsApi.getHrEwaOverview(),
+    enabled: tab === 'ewa',
+    staleTime: 0,
+    gcTime: 60_000,
+  });
 
   const claimMut = useMutation({
     mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' }) => hrmsApi.actionHrReimbursement(id, status),

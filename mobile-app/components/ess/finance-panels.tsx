@@ -39,6 +39,7 @@ export function EssPayrollPanel() {
     queryFn: () => hrmsApi.getPayslips(),
     enabled: tab === 'payslips',
     staleTime: 0,
+    gcTime: 60_000,
   });
 
   const salaryQuery = useQuery({
@@ -46,18 +47,23 @@ export function EssPayrollPanel() {
     queryFn: () => hrmsApi.getMySalaryStructure(),
     enabled: tab === 'salary',
     staleTime: 0,
+    gcTime: 60_000,
   });
 
   const taxQuery = useQuery({
     queryKey: ['ess-tax-declaration'],
     queryFn: () => hrmsApi.getMyTaxDeclaration(),
     enabled: tab === 'tax',
+    staleTime: 0,
+    gcTime: 60_000,
   });
 
   const formsQuery = useQuery({
     queryKey: ['ess-statutory-forms'],
     queryFn: () => hrmsApi.getMyStatutoryForms(),
     enabled: tab === 'forms',
+    staleTime: 0,
+    gcTime: 60_000,
   });
 
   const taxMutation = useMutation({

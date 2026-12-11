@@ -18,11 +18,16 @@ import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi, type MobileSupportTicket } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { canAccessSuperAppModule } from '@/utils/permissions';
 
 export default function TicketDetailScreen() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
+  const moduleAllowed = canAccessSuperAppModule(user, 'tickets', mobileBootstrap);
   const { id, code } = useLocalSearchParams<{ id?: string; code?: string }>();
   const ticketId = String(id || '');
 
@@ -35,7 +40,7 @@ export default function TicketDetailScreen() {
       const tickets = await hrmsApi.getMobileTickets();
       return tickets.find((t) => t.id === ticketId) ?? null;
     },
-    enabled: Boolean(ticketId),
+    enabled: moduleAllowed && Boolean(ticketId),
   });
 
   const replyMutation = useMutation({
@@ -61,6 +66,21 @@ export default function TicketDetailScreen() {
 
   const detail = detailQuery.data;
   const comments = detail?.comments || [];
+
+  if (!moduleAllowed) {
+    return (
+      <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: code || 'Ticket Thread' }} />
+        <View style={styles.content}>
+          <EmptyState
+            illustration="permissions"
+            title="Module Not Enabled"
+            message="Support Tickets is not enabled for your workspace or account role."
+          />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>

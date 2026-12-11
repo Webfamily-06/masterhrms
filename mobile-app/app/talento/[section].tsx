@@ -99,18 +99,26 @@ export default function TalentoSectionScreen() {
     queryKey: ['hr-payroll-runs'],
     queryFn: () => hrmsApi.getHrPayrollRuns(),
     enabled: key === 'payroll-history' && canAccessPayroll,
+    staleTime: 0,
+    gcTime: 60_000,
   });
 
   const payslipsQuery = useQuery({
     queryKey: ['ess-payslips'],
     queryFn: () => hrmsApi.getPayslips(),
-    enabled: key === 'payroll-history' || (key === 'payroll-detail' && !canAccessPayroll),
+    enabled:
+      !isRestrictedHrSection &&
+      (key === 'payroll-history' || (key === 'payroll-detail' && !canAccessPayroll)),
+    staleTime: 0,
+    gcTime: 60_000,
   });
 
   const hrPayslipsQuery = useQuery({
     queryKey: ['hr-payroll-payslips', params.employeeId || 'all'],
     queryFn: () => hrmsApi.getHrPayslips(params.employeeId ? { employeeId: String(params.employeeId) } : undefined),
     enabled: key === 'payroll-detail' && canAccessPayroll,
+    staleTime: 0,
+    gcTime: 60_000,
   });
 
   const companyProfileQuery = useQuery({

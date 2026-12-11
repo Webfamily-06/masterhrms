@@ -642,7 +642,13 @@ export function EssSupportPanel() {
   const [poshErr, setPoshErr] = useState<string | null>(null);
 
   const ticketsQuery = useQuery({ queryKey: ['ess-tickets'], queryFn: () => hrmsApi.getTickets(), enabled: tab === 'helpdesk' });
-  const poshQuery = useQuery({ queryKey: ['ess-posh-cases'], queryFn: () => hrmsApi.getMyPoshCases(), enabled: tab === 'posh' });
+  const poshQuery = useQuery({
+    queryKey: ['ess-posh-cases'],
+    queryFn: () => hrmsApi.getMyPoshCases(),
+    enabled: tab === 'posh',
+    staleTime: 0,
+    gcTime: 60_000,
+  });
 
   const ticketMutation = useMutation({
     mutationFn: () => hrmsApi.createTicket(subject.trim(), desc.trim() || subject.trim()),

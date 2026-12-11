@@ -83,8 +83,9 @@ export function isHrUser(user?: UserSession | null): boolean {
       return true;
     }
   }
-  const desig = normalizeRole(user.designation || '');
-  return desig.includes('hrmanager') || desig.includes('hradmin') || desig.includes('humanresources');
+  // Never infer HR privilege from free-text job titles (designation);
+  // HR authorization must come strictly from canonical roles, workspaceRole, or non-Employee RBAC permissions.
+  return false;
 }
 
 /**

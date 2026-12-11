@@ -30,7 +30,9 @@ import {
   type MobileProjectSummary,
   type MobileProjectTask,
 } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { DarkTheme, LightTheme, Radius, Shadows, type ThemePalette } from '@/theme/tokens';
+import { canAccessSuperAppModule } from '@/utils/permissions';
 
 // ── Hoisted formatters (vercel-react-native-skills: js-hoist-intl) ──
 const dueDateFormatter = new Intl.DateTimeFormat('en-US', {
@@ -460,6 +462,9 @@ export default function ProjectsWorkspaceScreen() {
   const tStyles = THEME_STYLES[theme.mode];
   const router = useRouter();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
+  const moduleAllowed = canAccessSuperAppModule(user, 'projects', mobileBootstrap);
 
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -486,6 +491,7 @@ export default function ProjectsWorkspaceScreen() {
   } = useQuery<MobileProjectSummary[]>({
     queryKey: ['mobile-projects'],
     queryFn: () => hrmsApi.getMobileProjects(),
+    enabled: moduleAllowed,
   });
 
   const effectiveProjectId = useMemo(() => {
@@ -510,7 +516,7 @@ export default function ProjectsWorkspaceScreen() {
   } = useQuery<MobileProjectDetail>({
     queryKey: ['mobile-project-detail', effectiveProjectId],
     queryFn: () => hrmsApi.getMobileProjectDetail(effectiveProjectId!),
-    enabled: Boolean(effectiveProjectId),
+    enabled: moduleAllowed && Boolean(effectiveProjectId),
   });
 
   const normalizedTasks = useMemo<NormalizedTask[]>(() => {
@@ -982,6 +988,21 @@ export default function ProjectsWorkspaceScreen() {
     projectsError,
     statusFilter,
   ]);
+
+  if (!moduleAllowed) {
+    return (
+      <View style={[styles.safe, tStyles.safe]}>
+        <Stack.Screen options={{ title: 'Projects Workspace' }} />
+        <View style={{ padding: 16 }}>
+          <EmptyState
+            illustration="permissions"
+            title="Module Not Enabled"
+            message="Projects & Sprints is not enabled for your workspace or account role."
+          />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.safe, tStyles.safe]}>

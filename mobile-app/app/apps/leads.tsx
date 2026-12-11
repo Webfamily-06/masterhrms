@@ -29,8 +29,10 @@ import {
   hrmsApi,
   type MobileCrmLead,
 } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius, type ThemePalette } from '@/theme/tokens';
 import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
+import { canAccessSuperAppModule } from '@/utils/permissions';
 
 type CanonicalLeadStage = 'new' | 'qualified' | 'proposal' | 'won' | 'lost';
 type StageFilterKey = 'all' | CanonicalLeadStage;
@@ -417,6 +419,9 @@ export default function CrmLeadsScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
+  const moduleAllowed = canAccessSuperAppModule(user, 'leads', mobileBootstrap);
   const themeStyles = useMemo(() => createThemeStyles(theme), [theme]);
 
   const [stageFilter, setStageFilter] = useState<StageFilterKey>('all');
@@ -447,6 +452,7 @@ export default function CrmLeadsScreen() {
   } = useQuery<MobileCrmLead[]>({
     queryKey: ['mobile-leads'],
     queryFn: () => hrmsApi.getMobileLeads(),
+    enabled: moduleAllowed,
   });
 
   const stats = useMemo(() => {
@@ -698,6 +704,21 @@ export default function CrmLeadsScreen() {
     () => ({ advancingLeadId, mode: theme.mode }),
     [advancingLeadId, theme.mode]
   );
+
+  if (!moduleAllowed) {
+    return (
+      <View style={[styles.safe, themeStyles.canvas]}>
+        <Stack.Screen options={{ title: 'CRM Leads Pipeline' }} />
+        <View style={styles.controlsContainer}>
+          <EmptyState
+            illustration="permissions"
+            title="Module Not Enabled"
+            message="CRM & Leads is not enabled for your workspace or account role."
+          />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.safe, themeStyles.canvas]}>

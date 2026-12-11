@@ -10,6 +10,7 @@ export type CanonicalCoreModuleKey =
   | 'support';
 
 export type HrMobileModuleKey =
+  | 'approvals'
   | 'employees'
   | 'attendance'
   | 'leave'
@@ -145,6 +146,16 @@ export function isAddonEnabled(
 }
 
 const HR_MODULE_PERMS: Record<HrMobileModuleKey, { perms: string[]; addon?: string }> = {
+  approvals: {
+    perms: [
+      'hrm.approvals',
+      'hrm.leave.approve',
+      'hrm.attendance.approve',
+      'hrm.payroll.approve',
+      'hrm.manage',
+      'hr.manage',
+    ],
+  },
   employees: { perms: ['hrm.employees', 'hr.employees', 'hrm.manage', 'hrm.view'] },
   attendance: { perms: ['hrm.attendance', 'hr.attendance', 'hrm.manage'] },
   leave: { perms: ['hrm.leave', 'hr.leave', 'hrm.manage'] },

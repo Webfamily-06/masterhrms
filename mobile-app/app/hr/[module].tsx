@@ -52,8 +52,7 @@ export default function HrModuleScreen() {
   const title = HR_TITLES[key] || 'HR Management';
 
   const moduleAllowed =
-    isHrUser(user) &&
-    (key === 'approvals' || canAccessHrModule(user, key as HrMobileModuleKey));
+    isHrUser(user) && canAccessHrModule(user, key as HrMobileModuleKey);
 
   if (!moduleAllowed) {
     return (

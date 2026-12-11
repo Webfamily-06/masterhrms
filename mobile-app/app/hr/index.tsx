@@ -185,9 +185,7 @@ export default function HrCommandHubScreen() {
     return sections
       .map((sec) => ({
         ...sec,
-        rows: sec.rows.filter(
-          (row) => row.key === 'approvals' || canAccessHrModule(user, row.key as HrMobileModuleKey)
-        ),
+        rows: sec.rows.filter((row) => canAccessHrModule(user, row.key as HrMobileModuleKey)),
       }))
       .filter((sec) => sec.rows.length > 0);
   }, [sections, user]);

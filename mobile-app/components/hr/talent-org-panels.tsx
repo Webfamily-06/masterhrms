@@ -644,7 +644,12 @@ export function HrOrganizationPanel() {
 
 export function HrCompliancePanel() {
   const theme = useAppTheme();
-  const poshQuery = useQuery({ queryKey: ['hr-posh-overview'], queryFn: () => hrmsApi.getHrPoshOverview() });
+  const poshQuery = useQuery({
+    queryKey: ['hr-posh-overview'],
+    queryFn: () => hrmsApi.getHrPoshOverview(),
+    staleTime: 0,
+    gcTime: 60_000,
+  });
 
   if (poshQuery.isLoading) return <LoadingState message="Loading POSH & compliance overview..." />;
   const raw = poshQuery.data || {};

@@ -7,15 +7,20 @@ import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { EmptyState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
+import { isHrUser } from '@/utils/roles';
 
 export default function HrAnnouncementSheet() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const allowed = isHrUser(user);
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -44,7 +49,22 @@ export default function HrAnnouncementSheet() {
     },
   });
 
-  const canSubmit = Boolean(title.trim() && content.trim() && !mutation.isPending);
+  const canSubmit = Boolean(allowed && title.trim() && content.trim() && !mutation.isPending);
+
+  if (!allowed) {
+    return (
+      <View style={[styles.safe, { backgroundColor: Platform.OS === 'ios' ? 'transparent' : theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: 'Broadcast Announcement' }} />
+        <View style={styles.scroll}>
+          <EmptyState
+            illustration="permissions"
+            title="HR Access Required"
+            message="Only HR Managers and Workspace Administrators can broadcast company announcements."
+          />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.safe, { backgroundColor: Platform.OS === 'ios' ? 'transparent' : theme.bgCanvas }]}>

@@ -80,6 +80,7 @@ export default function EssModuleScreen() {
     queryFn: () => hrmsApi.getMyEwa(),
     enabled: key === 'ewa' && moduleEntitled,
     staleTime: 0,
+    gcTime: 60_000,
   });
 
   const notificationsQuery = useQuery({

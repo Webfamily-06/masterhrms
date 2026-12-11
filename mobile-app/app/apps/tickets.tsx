@@ -28,7 +28,9 @@ import {
   type MobileSupportTicket,
   type MobileTicketComment,
 } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius, type ThemePalette } from '@/theme/tokens';
+import { canAccessSuperAppModule } from '@/utils/permissions';
 
 type TicketStatusFilter = 'all' | 'open' | 'in_progress' | 'resolved';
 type TicketPriority = 'low' | 'medium' | 'high' | 'urgent';
@@ -335,6 +337,9 @@ export default function SupportTicketsScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
+  const moduleAllowed = canAccessSuperAppModule(user, 'tickets', mobileBootstrap);
   const themeStyles = useMemo(() => createThemeStyles(theme), [theme]);
 
   const [statusFilter, setStatusFilter] = useState<TicketStatusFilter>('all');
@@ -366,6 +371,7 @@ export default function SupportTicketsScreen() {
   } = useQuery<MobileSupportTicket[]>({
     queryKey: ['mobile-tickets'],
     queryFn: () => hrmsApi.getMobileTickets(),
+    enabled: moduleAllowed,
   });
 
   const stats = useMemo(() => {
@@ -544,6 +550,21 @@ export default function SupportTicketsScreen() {
 
   const listExtraData = useMemo(() => theme.mode, [theme.mode]);
   const activeSla = activeTicket ? computeSlaInfo(activeTicket) : null;
+
+  if (!moduleAllowed) {
+    return (
+      <View style={[styles.safe, themeStyles.canvas]}>
+        <Stack.Screen options={{ title: 'Support Tickets' }} />
+        <View style={styles.controlsContainer}>
+          <EmptyState
+            illustration="permissions"
+            title="Module Not Enabled"
+            message="Support Tickets is not enabled for your workspace or account role."
+          />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.safe, themeStyles.canvas]}>

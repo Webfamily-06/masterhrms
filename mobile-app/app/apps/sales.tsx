@@ -27,7 +27,9 @@ import {
   type CreateMobileSalePayload,
   type MobileSaleRecord,
 } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { DarkTheme, LightTheme, Radius, Shadows, type ThemePalette } from '@/theme/tokens';
+import { canAccessSuperAppModule } from '@/utils/permissions';
 
 // ── Hoisted Intl formatters (vercel-react-native-skills: js-hoist-intl) ──
 const currencyFormatter = new Intl.NumberFormat('en-IN', {
@@ -413,6 +415,9 @@ export default function FieldSalesScreen() {
   const tStyles = THEME_STYLES[theme.mode];
   const router = useRouter();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
+  const moduleAllowed = canAccessSuperAppModule(user, 'sales', mobileBootstrap);
 
   const [statusFilter, setStatusFilter] = useState<PaymentStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -443,6 +448,7 @@ export default function FieldSalesScreen() {
       hrmsApi.getMobileSales({
         paymentStatus: statusFilter === 'all' ? undefined : statusFilter,
       }),
+    enabled: moduleAllowed,
   });
 
   const normalizedSales = useMemo<NormalizedSale[]>(() => {
@@ -740,6 +746,21 @@ export default function FieldSalesScreen() {
       />
     );
   }, [error, handleOpenModal, handleRefresh, isError, isLoading, searchQuery, statusFilter]);
+
+  if (!moduleAllowed) {
+    return (
+      <View style={[styles.safe, tStyles.safe]}>
+        <Stack.Screen options={{ title: 'Field Sales & Orders' }} />
+        <View style={{ padding: 16 }}>
+          <EmptyState
+            illustration="permissions"
+            title="Module Not Enabled"
+            message="Field Sales & Commerce is not enabled for your workspace or account role."
+          />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.safe, tStyles.safe]}>
