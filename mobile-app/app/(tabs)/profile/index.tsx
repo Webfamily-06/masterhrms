@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
 import { WorkspaceModeSwitcher } from '@/components/navigation/workspace-mode-switcher';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
@@ -49,6 +49,17 @@ export default function ProfileSettingsTabScreen() {
   const [bioCap, setBioCap] = useState<BiometricCapability | null>(null);
   const [bioBusy, setBioBusy] = useState(false);
   const [bioNotice, setBioNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [presenceStatus, setPresenceStatus] = useState<'available' | 'busy' | 'dnd' | 'break' | 'ooo'>('available');
+  const [presenceNote, setPresenceNote] = useState('');
+  const [editingPresence, setEditingPresence] = useState(false);
+
+  const PRESENCE_META = {
+    available: { label: 'Available', dot: theme.success },
+    busy: { label: 'Busy', dot: theme.warning },
+    dnd: { label: 'Do Not Disturb', dot: theme.danger },
+    break: { label: 'On a Break', dot: theme.accentInfo },
+    ooo: { label: 'Out of Office', dot: theme.accentViolet },
+  } as const;
 
   useEffect(() => {
     void getBiometricCapabilities().then(setBioCap);
@@ -167,11 +178,16 @@ export default function ProfileSettingsTabScreen() {
         {/* 1. Reference Editorial Profile & 2-Column Info Grid Card */}
         <AppCard padding={16} style={styles.idCard}>
           <View style={styles.idTop}>
-            <TalentoAvatar
-              name={fullName}
-              avatarUrl={user?.avatarUrl ?? extractAvatarUrl(user)}
-              size={58}
-            />
+            <Pressable
+              accessibilityLabel="Edit My Profile and Photo"
+              onPress={() => router.push('/sheets/my-profile' as never)}
+            >
+              <TalentoAvatar
+                name={fullName}
+                avatarUrl={user?.avatarUrl ?? extractAvatarUrl(user)}
+                size={58}
+              />
+            </Pressable>
             <View style={styles.flex}>
               <AppText variant="h3" color={theme.textPrimary}>
                 {fullName}
@@ -180,10 +196,19 @@ export default function ProfileSettingsTabScreen() {
                 {user?.designation || 'Employee'}
                 {user?.department ? ` · ${user.department}` : ''}
               </AppText>
-              <AppText variant="micro" color={theme.textMuted} selectable>
-                {user?.employeeCode ? `${user.employeeCode} · ` : ''}
-                {tenant.name}
-              </AppText>
+              <Pressable
+                onPress={() => {
+                  impactLight();
+                  setEditingPresence((v) => !v);
+                }}
+                style={styles.presencePill}
+              >
+                <View style={[styles.presenceDot, { backgroundColor: PRESENCE_META[presenceStatus].dot }]} />
+                <AppText variant="micro" color={theme.textPrimary} numberOfLines={1}>
+                  {PRESENCE_META[presenceStatus].label}
+                  {presenceNote.trim() ? ` · ${presenceNote.trim()}` : ' · Set status'}
+                </AppText>
+              </Pressable>
             </View>
             <SpringPressable
               accessibilityLabel="Show Employee QR Badge"
@@ -194,6 +219,54 @@ export default function ProfileSettingsTabScreen() {
               <AppSymbol name="qrcode" size={20} color={theme.brandPrimary} weight="semibold" />
             </SpringPressable>
           </View>
+
+          {editingPresence ? (
+            <View style={[styles.presenceEditor, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+              <View style={styles.presenceChipRow}>
+                {(Object.keys(PRESENCE_META) as Array<keyof typeof PRESENCE_META>).map((k) => {
+                  const active = presenceStatus === k;
+                  return (
+                    <Pressable
+                      key={k}
+                      onPress={() => {
+                        impactLight();
+                        setPresenceStatus(k);
+                      }}
+                      style={[
+                        styles.presenceChip,
+                        {
+                          backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
+                          borderColor: active ? theme.brandPrimary : theme.border,
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.presenceDot,
+                          { backgroundColor: active ? theme.textOnBrand : PRESENCE_META[k].dot },
+                        ]}
+                      />
+                      <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                        {PRESENCE_META[k].label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <TextInput
+                value={presenceNote}
+                onChangeText={setPresenceNote}
+                placeholder="Optional status message (e.g. Back at 3 PM)"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                autoCapitalize="sentences"
+                returnKeyType="done"
+                onSubmitEditing={() => setEditingPresence(false)}
+                style={[styles.presenceInput, { backgroundColor: theme.bgSurface, borderColor: theme.border, color: theme.textPrimary }]}
+              />
+            </View>
+          ) : null}
 
           <View style={[styles.infoDivider, { backgroundColor: theme.borderSubtle }]} />
 
@@ -339,6 +412,13 @@ export default function ProfileSettingsTabScreen() {
           </GroupedSection>
         ) : (
           <GroupedSection header="My Employment & Records" disableViewToggle>
+            <GroupedRow
+              title="My Profile, Contacts & Bank"
+              subtitle="Update photo, phone, emergency contact & bank details"
+              leading={renderIcon('person.text.rectangle', theme.bgVioletSoft, theme.accentViolet)}
+              onPress={() => router.push('/sheets/my-profile' as never)}
+              showChevron
+            />
             <GroupedRow
               title="Work Patterns & Shifts"
               subtitle="View assigned shift timings & policies"
@@ -583,5 +663,45 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
+  },
+  presencePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  presenceDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  presenceEditor: {
+    padding: 12,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  presenceChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  presenceChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  presenceInput: {
+    height: 40,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    fontSize: 14,
   },
 });

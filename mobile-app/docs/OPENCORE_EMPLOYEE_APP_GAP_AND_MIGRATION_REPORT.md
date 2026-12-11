@@ -102,3 +102,18 @@ Per `AGENTS.md` Mobile Rule #2, MasterHRMS strictly uses **`expo-symbols` (`<App
 - **Residual Unknowns Recorded**:
   - Open Core optional add-ons for *Field Sales Orders / Payment Collections / Dynamic Form Builder*: MasterHRMS already separates Field Sales & CRM Leads into dedicated Super-App modules (`app/apps/sales.tsx`, `app/apps/leads.tsx`) rather than mixing them into core Employee ESS. Keep separated unless user requests merging.
 
+---
+
+## 6. Wave 2 — Open Core HR 2.0 (`llms-full.txt` 98-Section Manual) Self-Service Parity Upgrades
+
+| Upgrade | Open Core HR 2.0 Spec Reference | Implemented In | Backend Endpoint |
+|---|---|---|---|
+| **My Profile, Photo Upload & Bank Details Sheet** | `# Your profile` (Work details, instant contact/private/emergency edit, tap avatar upload, masked Bank account & HR-verified update) | `mobile-app/app/sheets/my-profile.tsx`, `mobile-app/app/(tabs)/profile/index.tsx`, `mobile-app/app/_layout.tsx` | `GET /api/v1/me/profile`, `PUT /api/v1/me/profile`, `POST /api/v1/me/profile/change-requests` |
+| **Live Presence Status Picker** | `# Your profile → Your status` (`Available`, `Busy`, `Do Not Disturb`, `On a Break`, `Out of Office` + custom status message) | `mobile-app/app/(tabs)/profile/index.tsx` | Local interactive presence bar |
+| **Monthly Attendance Summary & Month Switcher** | `# Your attendance → Your monthly attendance summary` (`‹ Prev` / `Next ›`, Present, Total Hrs, Avg/Day, Late) | `mobile-app/components/ess/workforce-panels.tsx` | `GET /api/v1/me/attendance/records?month=&year=` |
+| **Withdraw Pending Regularization** | `# Your attendance → Fixing your attendance` | `mobile-app/components/ess/workforce-panels.tsx` | `POST /api/v1/me/regularizations/:id/withdraw` |
+| **Leave Balance Used/Entitled Progress Bars** | `# Leave → Balance for a leave type` | `mobile-app/components/ess/workforce-panels.tsx` | `GET /api/v1/me/leave-balance` |
+| **Expense Mileage Calculator** | `# Your expenses → Claim mileage` (`km × rate/km` auto-calculating reimbursement amount) | `mobile-app/components/ess/finance-panels.tsx` | `POST /api/v1/me/payroll/reimbursements` |
+| **Award Certificate PDF Download** | `# Your profile → Reading your employment letters` / Awards | `mobile-app/components/ess/growth-panels.tsx` | `GET /api/v1/me/awards/:id/certificate/download` |
+
+

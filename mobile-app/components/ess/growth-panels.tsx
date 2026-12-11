@@ -14,6 +14,7 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
+import { downloadAuthenticatedPdf } from '@/utils/file-download';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
@@ -478,20 +479,46 @@ export function EssLifecyclePanel() {
           <>
             {(awardsQuery.data || []).length > 0 ? (
               <GroupedSection header="Awards & Recognition">
-                {(awardsQuery.data || []).map((aw, idx) => (
-                  <GroupedRow
-                    key={asStr(aw.id) || String(idx)}
-                    title={asStr(aw.title || aw.awardName, 'Employee Award')}
-                    subtitle={formatShortDate(aw.awardDate || aw.createdAt)}
-                    leading={
-                      <View style={[styles.iconTile, { backgroundColor: theme.bgSuccessSoft }]}>
-                        <AppSymbol name="trophy" size={18} color={theme.success} weight="medium" />
-                      </View>
-                    }
-                    trailing={<AppBadge label="AWARD" tone="success" />}
-                    isLast={idx === (awardsQuery.data || []).length - 1}
-                  />
-                ))}
+                {(awardsQuery.data || []).map((aw, idx) => {
+                  const awId = asStr(aw.id);
+                  const awTitle = asStr(aw.title || aw.awardName, 'Employee Award');
+                  return (
+                    <GroupedRow
+                      key={awId || String(idx)}
+                      title={awTitle}
+                      subtitle={formatShortDate(aw.awardDate || aw.createdAt)}
+                      leading={
+                        <View style={[styles.iconTile, { backgroundColor: theme.bgSuccessSoft }]}>
+                          <AppSymbol name="trophy" size={18} color={theme.success} weight="medium" />
+                        </View>
+                      }
+                      trailing={
+                        <View style={styles.trailingRow}>
+                          <AppBadge label="AWARD" tone="success" />
+                          {awId ? (
+                            <Pressable
+                              accessibilityLabel={`Download ${awTitle} certificate PDF`}
+                              onPress={async () => {
+                                const res = await downloadAuthenticatedPdf(
+                                  hrmsApi.getAwardCertificatePdfPath(awId),
+                                  `Award-${awTitle.replace(/\s+/g, '-')}.pdf`
+                                );
+                                if (res.ok) void notifySuccess();
+                                else void notifyError();
+                              }}
+                              style={[styles.miniBtn, { backgroundColor: theme.bgInfoSoft }]}
+                            >
+                              <AppText variant="micro" color={theme.accentInfo}>
+                                PDF
+                              </AppText>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      }
+                      isLast={idx === (awardsQuery.data || []).length - 1}
+                    />
+                  );
+                })}
               </GroupedSection>
             ) : null}
             {(promosQuery.data || []).length > 0 ? (

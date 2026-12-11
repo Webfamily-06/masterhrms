@@ -514,6 +514,19 @@ export default function RootLayout() {
               }}
             />
             <Stack.Screen
+              name="sheets/my-profile"
+              options={{
+                title: 'My Profile & Bank',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.8, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
               name="sheets/date-picker"
               options={{
                 title: 'Select Date',

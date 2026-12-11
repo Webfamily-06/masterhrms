@@ -645,6 +645,9 @@ export function EssExpensesPanel() {
 
   // Claim fields
   const [claimCategory, setClaimCategory] = useState<(typeof EXPENSE_CATEGORIES)[number]>('Travel');
+  const [mileageMode, setMileageMode] = useState(false);
+  const [mileageKm, setMileageKm] = useState('');
+  const [mileageRate, setMileageRate] = useState('12');
   const [title, setTitle] = useState('');
   const [merchant, setMerchant] = useState('');
   const [amount, setAmount] = useState('');
@@ -915,6 +918,73 @@ export function EssExpensesPanel() {
                   );
                 })}
               </ScrollView>
+              <View style={styles.rowBetween}>
+                <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                  Distance / Mileage Calculator
+                </AppText>
+                <Pressable
+                  onPress={() => {
+                    impactLight();
+                    setMileageMode((m) => !m);
+                  }}
+                  style={[styles.dlPill, { backgroundColor: mileageMode ? theme.brandPrimary : theme.bgInfoSoft }]}
+                >
+                  <AppSymbol
+                    name="safari"
+                    size={13}
+                    color={mileageMode ? theme.textOnBrand : theme.accentInfo}
+                    weight="semibold"
+                  />
+                  <AppText variant="micro" color={mileageMode ? theme.textOnBrand : theme.accentInfo}>
+                    {mileageMode ? 'Hide Mileage' : 'Add Mileage'}
+                  </AppText>
+                </Pressable>
+              </View>
+              {mileageMode ? (
+                <View style={[styles.emiCard, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+                  <View style={styles.rowGap}>
+                    <TextInput
+                      value={mileageKm}
+                      onChangeText={(val) => {
+                        setMileageKm(val);
+                        const km = Number(val) || 0;
+                        const rate = Number(mileageRate) || 0;
+                        if (km > 0 && rate > 0) {
+                          setAmount(String(Math.round(km * rate * 100) / 100));
+                          if (!title.trim()) setTitle(`Travel Mileage (${km} km)`);
+                        }
+                      }}
+                      placeholder="Distance (km)"
+                      placeholderTextColor={theme.textMuted}
+                      autoComplete="off"
+                      textContentType="none"
+                      keyboardType="decimal-pad"
+                      style={[styles.input, styles.flex, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+                    />
+                    <TextInput
+                      value={mileageRate}
+                      onChangeText={(val) => {
+                        setMileageRate(val);
+                        const km = Number(mileageKm) || 0;
+                        const rate = Number(val) || 0;
+                        if (km > 0 && rate > 0) {
+                          setAmount(String(Math.round(km * rate * 100) / 100));
+                        }
+                      }}
+                      placeholder="Rate/km"
+                      placeholderTextColor={theme.textMuted}
+                      autoComplete="off"
+                      textContentType="none"
+                      keyboardType="decimal-pad"
+                      style={[styles.input, { width: 96, backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+                    />
+                  </View>
+                  <AppText variant="micro" color={theme.textSecondary} tabular>
+                    Calculated: {(Number(mileageKm) || 0)} km × {formatCurrency(Number(mileageRate) || 0)}/km ={' '}
+                    {formatCurrency((Number(mileageKm) || 0) * (Number(mileageRate) || 0))}
+                  </AppText>
+                </View>
+              ) : null}
               <TextInput
                 value={title}
                 onChangeText={setTitle}

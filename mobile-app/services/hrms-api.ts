@@ -703,8 +703,16 @@ export const hrmsApi = {
     return unwrapData<Record<string, unknown>>(res, {});
   },
 
-  async getAttendanceRecords() {
-    const res = await apiRequest<unknown>('/api/v1/me/attendance/records');
+  async getAttendanceRecords(params?: { month?: number; year?: number }) {
+    const qs = buildQueryString(
+      params
+        ? {
+            month: params.month !== undefined ? String(params.month) : undefined,
+            year: params.year !== undefined ? String(params.year) : undefined,
+          }
+        : undefined
+    );
+    const res = await apiRequest<unknown>(`/api/v1/me/attendance/records${qs}`);
     return asArray<Record<string, unknown>>(res, ['records', 'items']);
   },
 
@@ -1868,6 +1876,38 @@ export const hrmsApi = {
         reason: taggedReason,
       },
     });
+  },
+
+  async withdrawMyRegularization(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/regularizations/${encodeURIComponent(id)}/withdraw`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getMyProfile() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/profile');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async updateMyProfile(payload: {
+    phone?: string;
+    gender?: string;
+    address?: string;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+    emergencyContactRelation?: string;
+    avatarUrl?: string;
+  }) {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/profile', {
+      method: 'PUT',
+      body: payload,
+    });
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  getAwardCertificatePdfPath(awardId: string) {
+    return `/api/v1/me/awards/${encodeURIComponent(awardId)}/certificate/download`;
   },
 
   async getMyAttendanceRequests() {

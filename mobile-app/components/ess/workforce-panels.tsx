@@ -34,6 +34,9 @@ export function EssTimesheetPanel() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'logs' | 'timesheets' | 'regularizations' | 'requests' | 'policies'>('logs');
   const [logStatusFilter, setLogStatusFilter] = useState<'ALL' | 'PRESENT' | 'LATE' | 'HALF_DAY' | 'ON_LEAVE'>('ALL');
+  const nowDate = new Date();
+  const [logMonth, setLogMonth] = useState(nowDate.getMonth() + 1);
+  const [logYear, setLogYear] = useState(nowDate.getFullYear());
 
   // Timesheet entry form
   const [tsDate, setTsDate] = useState(todayIsoDate);
@@ -57,10 +60,37 @@ export function EssTimesheetPanel() {
   const [reqError, setReqError] = useState<string | null>(null);
 
   const logsQuery = useQuery({
-    queryKey: ['ess-timesheet'],
-    queryFn: () => hrmsApi.getAttendanceRecords(),
+    queryKey: ['ess-timesheet', logYear, logMonth],
+    queryFn: () => hrmsApi.getAttendanceRecords({ month: logMonth, year: logYear }),
     enabled: tab === 'logs',
   });
+
+  const shiftMonth = (delta: number) => {
+    impactLight();
+    const d = new Date(logYear, logMonth - 1 + delta, 1);
+    setLogYear(d.getFullYear());
+    setLogMonth(d.getMonth() + 1);
+  };
+
+  const monthLabel = useMemo(() => {
+    const d = new Date(logYear, logMonth - 1, 1);
+    return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  }, [logYear, logMonth]);
+
+  const monthSummary = useMemo(() => {
+    const list = logsQuery.data || [];
+    let present = 0;
+    let late = 0;
+    let totalHours = 0;
+    for (const r of list) {
+      const st = asStr(r.status).toUpperCase();
+      if (st === 'PRESENT' || st === 'LATE' || st === 'HALF_DAY') present += 1;
+      if (st === 'LATE') late += 1;
+      totalHours += asNum(r.hours ?? r.workHours, 0);
+    }
+    const avg = present > 0 ? totalHours / present : 0;
+    return { present, late, totalHours, avg };
+  }, [logsQuery.data]);
 
   const timesheetsQuery = useQuery({
     queryKey: ['ess-my-timesheets'],
@@ -138,6 +168,15 @@ export function EssTimesheetPanel() {
     },
   });
 
+  const withdrawRegMutation = useMutation({
+    mutationFn: (id: string) => hrmsApi.withdrawMyRegularization(id),
+    onSuccess: async () => {
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-regularizations'] });
+    },
+    onError: () => void notifyError(),
+  });
+
   const createReqMutation = useMutation({
     mutationFn: () =>
       hrmsApi.createMyAttendanceRequest({
@@ -182,6 +221,36 @@ export function EssTimesheetPanel() {
           <ErrorState message="Unable to load attendance records." onRetry={() => void logsQuery.refetch()} />
         ) : (
           <>
+            <AppCard padding={14} style={styles.formCard}>
+              <View style={styles.monthBar}>
+                <Pressable onPress={() => shiftMonth(-1)} style={[styles.monthNavBtn, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+                  <AppSymbol name="arrow.left" size={15} color={theme.textPrimary} weight="semibold" />
+                </Pressable>
+                <AppText variant="cardTitle">{monthLabel}</AppText>
+                <Pressable onPress={() => shiftMonth(1)} style={[styles.monthNavBtn, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+                  <AppSymbol name="chevron.right" size={15} color={theme.textPrimary} weight="semibold" />
+                </Pressable>
+              </View>
+              <View style={styles.monthStatsGrid}>
+                <View style={styles.monthStatCell}>
+                  <AppText variant="h3" color={theme.success} tabular>{monthSummary.present}</AppText>
+                  <AppText variant="micro" color={theme.textSecondary}>Present</AppText>
+                </View>
+                <View style={styles.monthStatCell}>
+                  <AppText variant="h3" color={theme.brandPrimary} tabular>{monthSummary.totalHours.toFixed(1)}h</AppText>
+                  <AppText variant="micro" color={theme.textSecondary}>Total Hrs</AppText>
+                </View>
+                <View style={styles.monthStatCell}>
+                  <AppText variant="h3" color={theme.accentInfo} tabular>{monthSummary.avg.toFixed(1)}h</AppText>
+                  <AppText variant="micro" color={theme.textSecondary}>Avg/Day</AppText>
+                </View>
+                <View style={styles.monthStatCell}>
+                  <AppText variant="h3" color={theme.warning} tabular>{monthSummary.late}</AppText>
+                  <AppText variant="micro" color={theme.textSecondary}>Late</AppText>
+                </View>
+              </View>
+            </AppCard>
+
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
               {(
                 [
@@ -411,13 +480,28 @@ export function EssTimesheetPanel() {
           ) : (
             <GroupedSection header="My Regularization History">
               {(regQuery.data || []).map((item, idx) => {
+                const regId = asStr(item.id);
                 const st = asStr(item.status, 'PENDING').toUpperCase();
                 return (
                   <GroupedRow
-                    key={asStr(item.id) || String(idx)}
+                    key={regId || String(idx)}
                     title={formatShortDate(item.attendanceDate || item.date)}
                     subtitle={asStr(item.reason, 'Attendance adjustment')}
-                    trailing={<AppBadge label={st} tone={statusTone(st)} />}
+                    trailing={
+                      <View style={styles.trailingRow}>
+                        <AppBadge label={st} tone={statusTone(st)} />
+                        {st === 'PENDING' && regId ? (
+                          <Pressable
+                            onPress={() => withdrawRegMutation.mutate(regId)}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}
+                          >
+                            <AppText variant="micro" color={theme.danger}>
+                              Withdraw
+                            </AppText>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    }
                     isLast={idx === (regQuery.data || []).length - 1}
                   />
                 );
@@ -767,6 +851,9 @@ export function EssLeavePanel() {
               {leaveBalances.map((item, idx) => {
                 const lbl = asStr(item.name) || asStr(item.leaveTypeName) || asStr(item.code, 'Leave');
                 const avail = asNum(item.available ?? item.remaining ?? item.balance, 0);
+                const used = asNum(item.used ?? item.taken, 0);
+                const total = Math.max(avail + used, asNum(item.total ?? item.entitled ?? item.quota, avail));
+                const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
                 const accent = idx % 3 === 0 ? theme.brandPrimary : idx % 3 === 1 ? theme.accentInfo : theme.success;
                 return (
                   <AppCard key={asStr(item.id) || String(idx)} padding={14} style={styles.stat3}>
@@ -776,6 +863,12 @@ export function EssLeavePanel() {
                     <AppText variant="captionSemiBold" color={theme.textSecondary} numberOfLines={1}>
                       {lbl}
                     </AppText>
+                    <AppText variant="micro" color={theme.textMuted} tabular>
+                      Used {used} / {total}
+                    </AppText>
+                    <View style={[styles.progressTrack, { backgroundColor: theme.borderSubtle }]}>
+                      <View style={[styles.progressFill, { width: `${pct}%`, backgroundColor: accent }]} />
+                    </View>
                   </AppCard>
                 );
               })}
@@ -1238,5 +1331,40 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
+  },
+  monthBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  monthNavBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthStatsGrid: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  monthStatCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  progressTrack: {
+    width: '100%',
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginTop: 2,
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 2,
   },
 });
