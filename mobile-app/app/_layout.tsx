@@ -579,6 +579,19 @@ export default function RootLayout() {
               }}
             />
             <Stack.Screen
+              name="sheets/bug-report"
+              options={{
+                title: 'Report a Bug',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: false,
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.78, 0.95],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 30,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
               name="modal"
               options={{
                 title: 'Workspace Info',

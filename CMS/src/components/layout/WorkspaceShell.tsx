@@ -66,6 +66,7 @@ import { CoreModuleLockedView } from "@/components/core-module-guard";
 import { type ResolvedCoreModuleState } from "@/lib/core-modules";
 import { useNavigationResolver } from "@/lib/navigation-resolver";
 import { PlatformBroadcastBanner } from "@/components/layout/PlatformBroadcastBanner";
+import { CommonFlowHost } from "@/common-flows/CommonFlowHost";
 
 const CRM_ROUTE_PREFIXES = [
   "/crm",
@@ -1475,6 +1476,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       {/* Main Page Wrapper */}
       <div className={cn("page-wrapper flex flex-col justify-between bg-background", isChatRoute && "chat-page-wrapper")}>
         <main id="main-content" tabIndex={-1} className={cn("content min-w-0 flex-1 bg-background outline-none", isChatRoute && "chat-page-content")}>
+          {!isChatRoute && <CommonFlowHost />}
           {!isChatRoute && <PlatformBroadcastBanner />}
           {isSuperAdmin && !profile?.tenant_id && !isPlatformOrShared ? (
             <AccessDenied

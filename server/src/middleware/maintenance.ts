@@ -169,6 +169,8 @@ export async function maintenanceMiddleware(req: Request, res: Response, next: N
       url.startsWith("/api/v1/public/app-config") ||
       url.startsWith("/api/public/app-config") ||
       url.startsWith("/api/app-config") ||
+      url.startsWith("/api/v1/public/version-policy") ||
+      url.startsWith("/api/public/version-policy") ||
       url.startsWith("/api/cms/pages/system-platform-settings") ||
       url.startsWith("/api/cms/pages/footer") ||
       url.startsWith("/api/auth/login") ||

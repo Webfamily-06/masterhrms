@@ -447,6 +447,20 @@ export default function ProfileSettingsTabScreen() {
         {/* 5. Talento Help & Support (Screens 118–123) */}
         <GroupedSection header="Support & Legal" disableViewToggle>
           <GroupedRow
+            title="Device Permissions"
+            subtitle="Camera, location, microphone, photos & notifications"
+            leading={renderIcon('shield.checkmark', theme.bgInfoSoft, theme.accentInfo)}
+            onPress={() => router.push('/permissions' as never)}
+            showChevron
+          />
+          <GroupedRow
+            title="Report a Bug"
+            subtitle="Submit an issue with safe diagnostics"
+            leading={renderIcon('exclamationmark.triangle', theme.bgWarningSoft, theme.warning)}
+            onPress={() => router.push('/sheets/bug-report' as never)}
+            showChevron
+          />
+          <GroupedRow
             title="Help & Support · FAQ"
             subtitle="Answers, contact support, privacy & terms"
             leading={renderIcon('lifepreserver', theme.bgBrandSoft, theme.brandPrimary)}

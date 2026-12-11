@@ -9,6 +9,7 @@ import { verifyToken } from "../lib/jwt";
 import { prisma, rawPrisma } from "../prisma";
 import { getPlatformMaintenanceConfig, evaluateMaintenanceStatus } from "../middleware/maintenance";
 import { PusherService } from "../services/pusher.service";
+import { VersionPolicyService } from "../services/common-flows/version-policy.service";
 
 export const appConfigRouter = Router();
 
@@ -81,8 +82,11 @@ appConfigRouter.get("/app-config", async (req: WorkspaceHostRequest, res: Respon
       isTenantHost: isTenantHost || Boolean(resolvedTenantId),
     });
 
-    // Resolve branding, maintenance, user preferences, and public realtime/push client configs concurrently
-    const [resolved, maintConfig, userGroupResult, pusherConfigResult, firebaseGroupResult] = await Promise.all([
+    // Resolve branding, maintenance, user preferences, version policy, and public realtime/push client configs concurrently
+    const requestedPlatform = String(req.query.platform || req.headers["x-client-platform"] || "web").toLowerCase();
+    const versionPlatform =
+      requestedPlatform === "android" || requestedPlatform === "ios" ? requestedPlatform : "web";
+    const [resolved, maintConfig, userGroupResult, pusherConfigResult, firebaseGroupResult, versionPolicy] = await Promise.all([
       resolveBranding({
         scope: resolution.scope,
         tenantId: resolution.scope === "TENANT" ? resolution.tenantId : null,
@@ -93,6 +97,7 @@ appConfigRouter.get("/app-config", async (req: WorkspaceHostRequest, res: Respon
         : Promise.resolve(null),
       PusherService.getConfig().catch(() => null),
       SettingsService.getGroup("PLATFORM", null, "firebase").catch(() => null),
+      VersionPolicyService.getPolicyForPlatform(versionPlatform).catch(() => null),
     ]);
 
     const isCmsOrAuth = resolution.context === "CMS" || resolution.context === "TENANT_LOGIN";
@@ -248,8 +253,14 @@ appConfigRouter.get("/app-config", async (req: WorkspaceHostRequest, res: Respon
       firebase: publicFirebase,
       maintenance: {
         active: maintEvaluation.isActive,
+        scheduled: maintEvaluation.isScheduled,
+        status: maintEvaluation.status,
         message: maintConfig.maintenanceNoticeMessage || null,
+        startTime: maintConfig.maintenanceStartTime || null,
+        endTime: maintConfig.maintenanceEndTime || null,
+        supportEmail: maintConfig.supportEmail || resolved.supportEmail,
       },
+      versionPolicy,
       isWhiteLabeled: resolution.scope === "TENANT",
       version: Math.max(resolved.version, userGroupResult?.version || 1),
       timestamp: new Date().toISOString(),

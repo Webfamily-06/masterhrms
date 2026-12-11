@@ -64,12 +64,24 @@ export type SystemStatusMode =
   | 'subscription'
   | 'maintenance'
   | 'super_admin_blocked'
-  | 'force_update';
+  | 'force_update'
+  | 'minimum_version_block'
+  | 'version_deprecated'
+  | 'store_unavailable'
+  | 'config_failure'
+  | 'tenant_invalid'
+  | 'role_missing'
+  | 'access_denied'
+  | 'rate_limited'
+  | 'permission_denied';
 
 export interface SystemStatusState {
   mode: SystemStatusMode;
   message?: string;
   code?: string;
+  storeUrl?: string;
+  latestVersion?: string;
+  releaseNotes?: string[];
 }
 
 export interface MfaPendingState {

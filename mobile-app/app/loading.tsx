@@ -13,7 +13,8 @@ import { ApiError } from '@/services/api';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
-import { isHrUser, isSuperAdminRoles } from '@/utils/roles';
+import { isHrUser } from '@/utils/roles';
+import { runCommonBootstrap } from '@/common-flows/bootstrap/bootstrap-orchestrator';
 
 export default function LoadingSyncScreen() {
   const theme = useAppTheme();
@@ -21,8 +22,7 @@ export default function LoadingSyncScreen() {
   const isOnline = useAppStore((s) => s.isOnline);
   const token = useAppStore((s) => s.token);
   const tenant = useAppStore((s) => s.tenant);
-  const mergeAuthMe = useAppStore((s) => s.mergeAuthMe);
-  const setMobileBootstrap = useAppStore((s) => s.setMobileBootstrap);
+  const setSystemStatus = useAppStore((s) => s.setSystemStatus);
   const signOut = useAppStore((s) => s.signOut);
 
   const [step, setStep] = useState(1);
@@ -30,57 +30,40 @@ export default function LoadingSyncScreen() {
 
   const syncWorkspace = async () => {
     setErrorMsg(null);
-    if (!isOnline) {
+    setStep(1);
+
+    const outcome = await runCommonBootstrap();
+    if (outcome.status === 'offline') {
       router.replace('/offline');
       return;
     }
-    if (!token) {
+    if (outcome.status === 'unauthenticated') {
       router.replace('/auth/login');
       return;
     }
+    if (outcome.status === 'blocked') {
+      setSystemStatus({
+        mode: outcome.mode as any,
+        message: outcome.message,
+        storeUrl: outcome.version?.policy?.storeUrl,
+        latestVersion: outcome.version?.policy?.latestVersion,
+        releaseNotes: outcome.version?.policy?.releaseNotes,
+      });
+      router.replace(`/system-status?mode=${encodeURIComponent(outcome.mode)}` as Href);
+      return;
+    }
+    if (outcome.status === 'error') {
+      if (outcome.mode === 'tenant_invalid') {
+        setSystemStatus({ mode: 'tenant_invalid', message: outcome.message });
+        router.replace('/system-status?mode=tenant_invalid' as Href);
+        return;
+      }
+      setErrorMsg(outcome.message);
+      return;
+    }
 
-    setStep(1);
+    setStep(2);
     try {
-      // Hydrate authoritative RBAC, permissions, coreModules, and activeAddons from /api/v1/auth/me
-      const [meResult, bootstrapResult] = await Promise.allSettled([
-        hrmsApi.getAuthMe(),
-        hrmsApi.getMobileBootstrap(),
-      ]);
-
-      if (meResult.status === 'fulfilled') {
-        const me = meResult.value;
-        if (isSuperAdminRoles(me.roles)) {
-          await signOut();
-          router.replace('/system-status?mode=super_admin_blocked' as Href);
-          return;
-        }
-        await mergeAuthMe(me);
-      } else if (meResult.reason instanceof ApiError) {
-        const err = meResult.reason;
-        if (err.code === 'SUPER_ADMIN_MOBILE_ACCESS_DENIED') {
-          await signOut();
-          router.replace('/system-status?mode=super_admin_blocked' as Href);
-          return;
-        }
-        if (err.status === 401) {
-          setErrorMsg('Your session expired. Please sign in again.');
-          return;
-        }
-        if (err.status === 402) {
-          router.replace('/system-status?mode=subscription' as Href);
-          return;
-        }
-        if (err.status === 503) {
-          router.replace('/system-status?mode=maintenance' as Href);
-          return;
-        }
-      }
-
-      if (bootstrapResult.status === 'fulfilled') {
-        await setMobileBootstrap(bootstrapResult.value);
-      }
-
-      setStep(2);
       const latestUser = useAppStore.getState().user;
       if (isHrUser(latestUser)) {
         await hrmsApi.getHrDashboard().catch(() => {});
@@ -89,9 +72,20 @@ export default function LoadingSyncScreen() {
       }
 
       setStep(3);
+      if (outcome.version.decision === 'version_deprecated') {
+        setSystemStatus({
+          mode: 'version_deprecated',
+          message: outcome.version.message,
+          storeUrl: outcome.version.policy?.storeUrl,
+          latestVersion: outcome.version.policy?.latestVersion,
+          releaseNotes: outcome.version.policy?.releaseNotes,
+        });
+        router.replace('/system-status?mode=version_deprecated' as Href);
+        return;
+      }
       setTimeout(() => {
         router.replace('/(tabs)/home');
-      }, 180);
+      }, 160);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
         setErrorMsg('Your session expired. Please sign in again.');
