@@ -880,9 +880,9 @@ export function EssLeavePanel() {
         onChange={setTab}
         options={[
           { key: 'apply', label: 'Apply' },
-          { key: 'history', label: 'My Leaves' },
-          { key: 'calendar', label: 'Team Calendar' },
-          { key: 'compoff', label: 'Comp-Off & Rules' },
+          { key: 'history', label: 'Leaves' },
+          { key: 'calendar', label: 'Calendar' },
+          { key: 'compoff', label: 'Comp-Off' },
         ]}
       />
 

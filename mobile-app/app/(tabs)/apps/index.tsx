@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { type ColorValue, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { type ColorValue, Platform, Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
 import { AppCard } from '@/components/ui/app-card';
@@ -51,6 +51,8 @@ interface HubTileItem {
 
 export default function AppsHubScreen() {
   const theme = useAppTheme();
+  const { width } = useWindowDimensions();
+  const isCompact = width < 390;
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [layoutMode, setLayoutMode] = useState<'grid' | 'list'>('grid');
@@ -100,7 +102,7 @@ export default function AppsHubScreen() {
       { key: 'chat', label: 'Chat', route: '/apps/chat', asset: 'chat', bg: theme.bgInfoSoft },
       { key: 'calendar', label: 'Calendar', route: '/apps/calendar', asset: 'calendar', bg: theme.bgBrandSoft },
       { key: 'task', label: 'Task', route: '/apps/tasks', asset: 'checklist', bg: theme.bgVioletSoft },
-      { key: 'reminder', label: 'Reminder', route: '/apps/reminders', asset: 'notification', bg: theme.bgWarningSoft },
+      { key: 'reminder', label: 'Alerts', route: '/apps/reminders', asset: 'notification', bg: theme.bgWarningSoft },
       { key: 'todo', label: 'To-Do', route: '/apps/todo', asset: 'clipboard', bg: theme.bgSuccessSoft },
     ],
     [theme]
@@ -460,12 +462,17 @@ export default function AppsHubScreen() {
               >
                 <OpenCoreAssetIcon
                   name={asset}
-                  size={28}
-                  containerSize={52}
+                  size={isCompact ? 24 : 28}
+                  containerSize={isCompact ? 44 : 52}
                   backgroundColor={bg}
                   radius={Radius.lg}
                 />
-                <AppText variant="captionSemiBold" numberOfLines={1}>
+                <AppText
+                  variant={isCompact ? 'micro' : 'captionSemiBold'}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
                   {label}
                 </AppText>
               </SpringPressable>

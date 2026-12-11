@@ -145,7 +145,13 @@ export function AppButton({
       ) : (
         <>
           {icon}
-          <AppText variant="bodySemiBold" color={palette.fg}>
+          <AppText
+            variant="bodySemiBold"
+            color={palette.fg}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.84}
+          >
             {label}
           </AppText>
         </>
@@ -171,14 +177,14 @@ export function AppButton({
 
 const styles = StyleSheet.create({
   button: {
-    minHeight: 50,
+    minHeight: 46,
     borderRadius: Radius.md + 2,
     borderCurve: 'continuous',
-    paddingHorizontal: 18,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 7,
     overflow: 'hidden',
   },
   sheenOverlay: {

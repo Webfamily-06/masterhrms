@@ -217,9 +217,9 @@ export default function ProfileSettingsTabScreen() {
                 <AppText variant="h3" color={CallSurfaceTokens.onDark} numberOfLines={1}>
                   {fullName}
                 </AppText>
-                <AppText variant="caption" color={CallSurfaceTokens.onDarkMuted} numberOfLines={1}>
+                <AppText variant="caption" color={CallSurfaceTokens.onDarkMuted} numberOfLines={2}>
                   {user?.designation || 'Employee'}
-                  {user?.department ? ` · ${user.department}` : ''}
+                  {tenant.name ? ` · ${tenant.name}` : ''}
                 </AppText>
                 <Pressable
                   onPress={() => {
@@ -310,14 +310,6 @@ export default function ProfileSettingsTabScreen() {
                   {user?.department || 'General'}
                 </AppText>
               </View>
-              <View style={styles.heroStatTile}>
-                <AppText variant="micro" color={CallSurfaceTokens.onDarkMuted} numberOfLines={1}>
-                  Workspace
-                </AppText>
-                <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark} numberOfLines={1}>
-                  {tenant.name}
-                </AppText>
-              </View>
             </View>
           </BrandGradientCard>
         </StaggerReveal>
@@ -327,7 +319,7 @@ export default function ProfileSettingsTabScreen() {
           actions={[
             {
               key: 'profile',
-              label: 'My Profile',
+              label: 'Profile',
               asset: 'team',
               bg: theme.bgBrandSoft,
               onPress: () => router.push('/sheets/my-profile' as never),
@@ -341,7 +333,7 @@ export default function ProfileSettingsTabScreen() {
             },
             {
               key: 'offline',
-              label: 'Sync Queue',
+              label: 'Sync',
               asset: 'location_routes',
               bg: theme.bgSuccessSoft,
               onPress: () => router.push('/offline'),

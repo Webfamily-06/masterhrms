@@ -713,19 +713,19 @@ export function SmartPunchPanel() {
             <View style={styles.rowGap}>
               <AppButton
                 testID="smart-punch-capture-selfie-btn"
-                label={cameraBusy ? 'Opening...' : 'Capture Selfie'}
+                label={cameraBusy ? 'Opening...' : 'Take Selfie'}
                 variant="primary"
                 loading={cameraBusy}
                 onPress={() => void handleStartCamera()}
-                icon={<AppSymbol name="camera" size={15} color={theme.textOnBrand} weight="semibold" />}
+                icon={<AppSymbol name="camera" size={14} color={theme.textOnBrand} weight="semibold" />}
                 style={styles.flex}
               />
               <AppButton
                 testID="smart-punch-upload-photo-btn"
-                label="Upload Photo"
+                label="Gallery"
                 variant="outline"
                 onPress={() => void handlePickPhoto()}
-                icon={<AppSymbol name="photo" size={15} color={theme.textPrimary} weight="medium" />}
+                icon={<AppSymbol name="photo" size={14} color={theme.textPrimary} weight="medium" />}
                 style={styles.flex}
               />
             </View>

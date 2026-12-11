@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Platform, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
@@ -17,6 +17,8 @@ import { extractAvatarUrl } from '@/utils/media-url';
 
 export default function QrBadgeSheet() {
   const theme = useAppTheme();
+  const { width, height } = useWindowDimensions();
+  const isCompact = width < 390 || height < 800;
   const router = useRouter();
   const user = useAppStore((s) => s.user);
   const tenant = useAppStore((s) => s.tenant);
@@ -139,11 +141,11 @@ export default function QrBadgeSheet() {
               {!showBack ? (
                 <View style={styles.frontBody}>
                   <View style={[styles.avatarRing, { borderColor: theme.brandPrimary }]}>
-                    <TalentoAvatar name={fullName} avatarUrl={avatarUrl} size={92} />
+                    <TalentoAvatar name={fullName} avatarUrl={avatarUrl} size={isCompact ? 68 : 80} />
                   </View>
 
                   <View style={styles.identityBlock}>
-                    <AppText variant="h2" color={theme.textPrimary} style={styles.center}>
+                    <AppText variant={isCompact ? 'h3' : 'h2'} color={theme.textPrimary} style={styles.center}>
                       {fullName}
                     </AppText>
                     <AppText variant="captionSemiBold" color={theme.brandPrimary} style={styles.center}>
@@ -159,14 +161,7 @@ export default function QrBadgeSheet() {
                   {/* Compact Verified Details */}
                   <View style={styles.detailStack}>
                     <View style={[styles.detailTile, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                      <OpenCoreAssetIcon name="profile" size={18} containerSize={32} backgroundColor={theme.bgInfoSoft} radius={Radius.sm} />
-                      <View style={styles.flex}>
-                        <AppText variant="micro" color={theme.textMuted}>EMPLOYEE ID</AppText>
-                        <AppText variant="captionSemiBold" color={theme.textPrimary} selectable>{empCode}</AppText>
-                      </View>
-                    </View>
-                    <View style={[styles.detailTile, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                      <OpenCoreAssetIcon name="info" size={18} containerSize={32} backgroundColor={theme.bgVioletSoft} radius={Radius.sm} />
+                      <OpenCoreAssetIcon name="info" size={16} containerSize={28} backgroundColor={theme.bgVioletSoft} radius={Radius.sm} />
                       <View style={styles.flex}>
                         <AppText variant="micro" color={theme.textMuted}>WORK EMAIL</AppText>
                         <AppText variant="captionSemiBold" color={theme.textPrimary} selectable numberOfLines={1}>{email}</AppText>
@@ -178,10 +173,11 @@ export default function QrBadgeSheet() {
                   <View
                     style={[
                       styles.qrBox,
+                      isCompact ? styles.qrBoxCompact : null,
                       { backgroundColor: theme.bgCanvas, borderColor: theme.border },
                     ]}
                   >
-                    <AppSymbol name="qrcode" size={118} color={theme.textPrimary} weight="regular" />
+                    <AppSymbol name="qrcode" size={isCompact ? 96 : 112} color={theme.textPrimary} weight="regular" />
                   </View>
                   <AppText variant="micro" color={theme.textMuted} style={styles.center}>
                     Scan at office kiosk or security desk to verify employment
@@ -269,18 +265,18 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   flex: { flex: 1, minWidth: 0 },
   content: {
-    padding: 16,
-    paddingBottom: 32,
-    gap: 14,
+    padding: 14,
+    paddingBottom: 28,
+    gap: 12,
   },
   outerCard: {
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
-    padding: 16,
-    gap: 16,
+    padding: 13,
+    gap: 12,
   },
   brandHeader: {
-    gap: 6,
+    gap: 4,
   },
   brandRow: {
     flexDirection: 'row',
@@ -300,42 +296,42 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-    padding: 18,
+    padding: 14,
   },
   frontBody: {
     alignItems: 'center',
-    gap: 12,
+    gap: 9,
   },
   avatarRing: {
-    padding: 4,
+    padding: 3,
     borderRadius: Radius.full,
-    borderWidth: 3,
+    borderWidth: 2.5,
   },
   identityBlock: {
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
   },
   deptPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 4,
     borderRadius: Radius.full,
     marginTop: 2,
   },
   detailStack: {
     width: '100%',
-    gap: 8,
+    gap: 7,
   },
   detailTile: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    padding: 10,
+    gap: 9,
+    padding: 9,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
   backBody: {
-    gap: 10,
+    gap: 9,
   },
   disclaimer: {
     marginTop: 4,
@@ -345,14 +341,18 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   qrBox: {
-    width: 162,
-    height: 162,
+    width: 142,
+    height: 142,
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
+    marginTop: 2,
+  },
+  qrBoxCompact: {
+    width: 124,
+    height: 124,
   },
   actionRow: {
     flexDirection: 'row',

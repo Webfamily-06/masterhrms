@@ -227,7 +227,7 @@ export default function PayrollAndRequestsTabScreen() {
               actions={[
                 {
                   key: 'leave',
-                  label: 'Apply Leave',
+                  label: 'Leave',
                   asset: 'leave',
                   bg: theme.bgSuccessSoft,
                   onPress: () => router.push('/sheets/apply-leave' as never),

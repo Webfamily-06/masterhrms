@@ -129,7 +129,7 @@ export function OpenCoreGreetingSyncCard({
         {birthday ? (
           <View style={[styles.birthdayStrip, { backgroundColor: theme.bgVioletSoft }]}>
             <OpenCoreAssetIcon name="team" size={18} />
-            <AppText variant="captionSemiBold" color={theme.accentViolet} style={styles.flex} numberOfLines={1}>
+            <AppText variant="captionSemiBold" color={theme.accentViolet} style={styles.flex} numberOfLines={2}>
               {birthday.isToday
                 ? `Wish ${birthday.fullName} a Happy Birthday today!`
                 : `${birthday.fullName}'s birthday is in ${birthday.daysAhead ?? 1} day(s)`}

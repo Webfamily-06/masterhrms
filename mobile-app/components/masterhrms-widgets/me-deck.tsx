@@ -61,7 +61,11 @@ export function NativeMeMasterHrmsDeck() {
     return null;
   }
 
-  const pairCount = (showActivityRings ? 1 : 0) + (showTeamWhosOut ? 1 : 0);
+  const pairPayrollWithRings = showActivityRings && !showTeamWhosOut && showNextPayroll;
+  const pairCount =
+    (showActivityRings ? 1 : 0) +
+    (showTeamWhosOut ? 1 : 0) +
+    (pairPayrollWithRings ? 1 : 0);
   const topCardWidth = pairCount === 2 ? halfWidth : fullWidth;
 
   return (
@@ -81,10 +85,15 @@ export function NativeMeMasterHrmsDeck() {
           {showTeamWhosOut ? (
             <NativeWhosOutWidget data={data.teamWhosOut} title="Team Out" index={1} cardWidth={topCardWidth} />
           ) : null}
+          {pairPayrollWithRings ? (
+            <NativeNextPayrollWidget data={data.nextPayroll} index={1} cardWidth={topCardWidth} />
+          ) : null}
         </View>
       ) : null}
 
-      {showNextPayroll ? <NativeNextPayrollWidget data={data.nextPayroll} index={2} /> : null}
+      {showNextPayroll && !pairPayrollWithRings ? (
+        <NativeNextPayrollWidget data={data.nextPayroll} index={2} cardWidth={fullWidth} />
+      ) : null}
 
       {showMyTrack ? (
         <NativeOnboardingWidget data={data.myTrack} titleSuffix="work track" index={3} />

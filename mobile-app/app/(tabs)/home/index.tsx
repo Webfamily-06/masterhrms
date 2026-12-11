@@ -516,7 +516,7 @@ export default function HomeTabScreen() {
                     numberOfLines={1}
                     style={styles.punchTitleText}
                   >
-                    {isCheckedIn ? 'On Duty · Clocked In' : 'Not Clocked In Yet'}
+                    {isCheckedIn ? 'On Duty' : 'Not Clocked In'}
                   </AppText>
                   <AppBadge
                     label={isCheckedIn ? 'LIVE' : 'IDLE'}

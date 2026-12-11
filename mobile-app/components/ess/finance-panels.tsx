@@ -295,56 +295,6 @@ export function EssPayrollPanel() {
           />
         ) : (
           <>
-            <AppCard padding={18} style={styles.formCard}>
-              <View style={styles.rowBetween}>
-                <AppText variant="micro" color={theme.textSecondary}>
-                  {(asStr(latestPayslip?.monthLabel) || asStr(latestPayslip?.period, 'LATEST PAYSLIP')).toUpperCase()}
-                </AppText>
-                <Pressable onPress={() => setSalaryVisible((v) => !v)} hitSlop={10}>
-                  <AppSymbol
-                    name={salaryVisible ? 'eye.slash' : 'eye'}
-                    size={18}
-                    color={theme.textSecondary}
-                    weight="medium"
-                  />
-                </Pressable>
-              </View>
-              <AppText variant="display" color={theme.textPrimary} tabular>
-                {salaryVisible
-                  ? formatCurrency(asNum(latestPayslip?.netPay ?? latestPayslip?.netSalary, 0))
-                  : '₹ ••,•••.••'}
-              </AppText>
-              <View style={styles.rowGap}>
-                {latestPayslip?.id ? (
-                  <AppButton
-                    label={downloadingKey === String(latestPayslip.id) ? 'Downloading...' : 'Download PDF'}
-                    variant="primary"
-                    loading={downloadingKey === String(latestPayslip.id)}
-                    onPress={() =>
-                      void handleDownloadPdf(
-                        String(latestPayslip.id),
-                        hrmsApi.getPayslipPdfPath(String(latestPayslip.id)),
-                        `Payslip-${asStr(latestPayslip.period || latestPayslip.monthLabel, 'Latest')}.pdf`
-                      )
-                    }
-                    style={styles.flex}
-                    icon={<AppSymbol name="arrow.down.circle" size={16} color={theme.textOnBrand} weight="semibold" />}
-                  />
-                ) : null}
-                <AppButton
-                  label="EWA"
-                  variant="info"
-                  onPress={() => router.push('/ess/ewa')}
-                  icon={<AppSymbol name="wallet" size={16} color={theme.textOnBrand} weight="semibold" />}
-                />
-                <AppButton
-                  label="Benefits"
-                  variant="outline"
-                  onPress={() => router.push('/ess/benefits')}
-                />
-              </View>
-            </AppCard>
-
             {latestPayslip?.id ? (
               <AppCard padding={14} style={styles.formCard}>
                 <AppText variant="cardTitle">Ask Payroll</AppText>

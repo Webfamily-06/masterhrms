@@ -1,5 +1,5 @@
 import React, { type ReactNode, useId } from 'react';
-import { type ColorValue, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import { type ColorValue, Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -86,6 +86,8 @@ export function OpenCoreHeroBanner({
   children,
 }: OpenCoreHeroBannerProps) {
   const theme = useAppTheme();
+  const { width } = useWindowDimensions();
+  const isCompact = width < 390;
   const isDark = theme.mode === 'dark';
 
   const gradientColors: readonly [string, string] = (() => {
@@ -129,23 +131,28 @@ export function OpenCoreHeroBanner({
         colors={gradientColors}
         style={[
           styles.heroGradient,
+          isCompact ? styles.heroGradientCompact : null,
           isDark ? { borderColor: theme.border, borderWidth: StyleSheet.hairlineWidth } : null,
         ]}
       >
-        <View style={styles.heroHeader}>
+        <View style={[styles.heroHeader, isCompact ? styles.heroHeaderCompact : null]}>
           <OpenCoreAssetIcon
             name={asset}
-            size={28}
-            containerSize={46}
+            size={isCompact ? 24 : 28}
+            containerSize={isCompact ? 40 : 46}
             backgroundColor={isDark ? accentBadgeBg : CallSurfaceTokens.onDark}
             radius={Radius.md}
           />
           <View style={styles.flex}>
-            <AppText variant="h3" color={CallSurfaceTokens.onDark} numberOfLines={1}>
+            <AppText
+              variant={isCompact ? 'cardTitle' : 'h3'}
+              color={CallSurfaceTokens.onDark}
+              numberOfLines={2}
+            >
               {title}
             </AppText>
             {subtitle ? (
-              <AppText variant="caption" color={CallSurfaceTokens.onDarkMuted} numberOfLines={2}>
+              <AppText variant="micro" color={CallSurfaceTokens.onDarkMuted} numberOfLines={2}>
                 {subtitle}
               </AppText>
             ) : null}
@@ -154,7 +161,7 @@ export function OpenCoreHeroBanner({
             rightSlot
           ) : badgeLabel ? (
             <View style={styles.heroPill}>
-              <AppText variant="micro" color={CallSurfaceTokens.onDark}>
+              <AppText variant="micro" color={CallSurfaceTokens.onDark} numberOfLines={1}>
                 {badgeLabel}
               </AppText>
             </View>
@@ -162,16 +169,23 @@ export function OpenCoreHeroBanner({
         </View>
 
         {highlightLabel && highlightValue !== undefined ? (
-          <View style={styles.highlightBox}>
+          <View style={[styles.highlightBox, isCompact ? styles.highlightBoxCompact : null]}>
             <View style={styles.flex}>
               <AppText variant="micro" color={CallSurfaceTokens.onDarkMuted}>
                 {highlightLabel.toUpperCase()}
               </AppText>
-              <AppText variant="h1" color={CallSurfaceTokens.onDark} tabular numberOfLines={1}>
+              <AppText
+                variant={isCompact ? 'h2' : 'h1'}
+                color={CallSurfaceTokens.onDark}
+                tabular
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
                 {highlightValue}
               </AppText>
               {highlightSub ? (
-                <AppText variant="micro" color={CallSurfaceTokens.onDarkMuted} numberOfLines={1}>
+                <AppText variant="micro" color={CallSurfaceTokens.onDarkMuted} numberOfLines={2}>
                   {highlightSub}
                 </AppText>
               ) : null}
@@ -200,13 +214,20 @@ export function OpenCoreHeroBanner({
         {children}
 
         {stats && stats.length > 0 ? (
-          <View style={styles.statsRow}>
+          <View style={[styles.statsRow, isCompact ? styles.statsRowCompact : null]}>
             {stats.map((st) => (
-              <View key={st.label} style={styles.statBox}>
+              <View key={st.label} style={[styles.statBox, isCompact ? styles.statBoxCompact : null]}>
                 <AppText variant="micro" color={CallSurfaceTokens.onDarkMuted} numberOfLines={1}>
                   {st.label}
                 </AppText>
-                <AppText variant="bodySemiBold" color={CallSurfaceTokens.onDark} tabular numberOfLines={1}>
+                <AppText
+                  variant={isCompact ? 'captionSemiBold' : 'bodySemiBold'}
+                  color={CallSurfaceTokens.onDark}
+                  tabular
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
                   {st.value}
                 </AppText>
               </View>
@@ -231,8 +252,11 @@ export interface OpenCoreQuickAction {
  */
 export function OpenCoreQuickActionRow({ actions }: { actions: OpenCoreQuickAction[] }) {
   const theme = useAppTheme();
+  const { width } = useWindowDimensions();
+  const isCompact = width < 390;
+
   return (
-    <View style={styles.quickRow}>
+    <View style={[styles.quickRow, isCompact ? styles.quickRowCompact : null]}>
       {actions.map((act, idx) => (
         <StaggerReveal key={act.key} index={idx + 1} style={styles.flex}>
           <SpringPressable
@@ -243,12 +267,16 @@ export function OpenCoreQuickActionRow({ actions }: { actions: OpenCoreQuickActi
               act.onPress();
             }}
             pressScale={0.94}
-            style={[styles.quickTile, getLiquidGlassStyle(theme, 'card')]}
+            style={[
+              styles.quickTile,
+              isCompact ? styles.quickTileCompact : null,
+              getLiquidGlassStyle(theme, 'card'),
+            ]}
           >
             <OpenCoreAssetIcon
               name={act.asset}
-              size={22}
-              containerSize={38}
+              size={isCompact ? 20 : 22}
+              containerSize={isCompact ? 34 : 38}
               backgroundColor={act.bg ?? theme.bgBrandSoft}
               radius={Radius.md}
             />
@@ -257,8 +285,8 @@ export function OpenCoreQuickActionRow({ actions }: { actions: OpenCoreQuickActi
               color={theme.textPrimary}
               numberOfLines={1}
               adjustsFontSizeToFit
-              minimumFontScale={0.82}
-              style={styles.centerText}
+              minimumFontScale={0.75}
+              style={[styles.centerText, isCompact ? styles.compactLabel : null]}
             >
               {act.label}
             </AppText>
@@ -277,17 +305,24 @@ const styles = StyleSheet.create({
   heroGradient: {
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
-    padding: 16,
-    gap: 14,
+    padding: 15,
+    gap: 12,
+  },
+  heroGradientCompact: {
+    padding: 13,
+    gap: 10,
   },
   heroHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 11,
+  },
+  heroHeaderCompact: {
+    gap: 9,
   },
   heroPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: Radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.18)',
     borderWidth: StyleSheet.hairlineWidth,
@@ -298,29 +333,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 14,
+    padding: 12,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255, 255, 255, 0.24)',
   },
+  highlightBoxCompact: {
+    padding: 10,
+  },
   eyeBtn: {
-    width: 36,
-    height: 36,
+    width: 34,
+    height: 34,
     borderRadius: Radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.18)',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   statsRow: {
     flexDirection: 'row',
     gap: 8,
   },
+  statsRowCompact: {
+    gap: 6,
+  },
   statBox: {
     flex: 1,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
+    minWidth: 0,
+    paddingVertical: 8,
+    paddingHorizontal: 9,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.13)',
@@ -328,19 +371,35 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.2)',
     gap: 2,
   },
+  statBoxCompact: {
+    paddingVertical: 7,
+    paddingHorizontal: 7,
+  },
   quickRow: {
     flexDirection: 'row',
     gap: 8,
   },
+  quickRowCompact: {
+    gap: 6,
+  },
   quickTile: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 11,
+    paddingVertical: 10,
     paddingHorizontal: 6,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-    gap: 7,
+    gap: 6,
+    minWidth: 0,
+  },
+  quickTileCompact: {
+    paddingVertical: 9,
+    paddingHorizontal: 3,
+    gap: 5,
+  },
+  compactLabel: {
+    fontSize: 10.5,
   },
   centerText: {
     textAlign: 'center',
