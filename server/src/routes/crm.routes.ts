@@ -11,6 +11,14 @@ import { OutboxService } from "../services/outbox.service";
 import { autoPostSaleToLedger } from "../services/ledger-posting.service";
 import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service";
 import { EcosystemDispatchService } from "../services/ecosystem/ecosystem-dispatch.service";
+import {
+  normalizeLineItems,
+  packProposalItems,
+  unpackProposalRecord,
+  generateNextProposalNumber,
+  dispatchProposalEmail,
+  type NormalizedSalesProposal,
+} from "../services/sales-proposal.service";
 
 export const crmRouter = Router();
 
@@ -727,41 +735,224 @@ crmRouter.delete("/deals/:id", requireAuth, resolveTenantContext, async (req: Au
 // CRM PROPOSALS & QUOTATIONS
 // ==========================================
 
-// GET /api/crm/proposals or /api/crm/quotations - List proposals / quotations
+// GET /api/crm/proposals/lookups - Live customers, warehouses, products & tax rates for proposal builder
+crmRouter.get(["/proposals/lookups", "/quotations/lookups"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    let [customers, contacts, warehouses, products, taxRates, tenant] = await Promise.all([
+      prisma.customer.findMany({
+        where: { tenantId },
+        orderBy: { name: "asc" },
+        select: { id: true, name: true, email: true, phone: true, gstin: true, city: true },
+      }),
+      prisma.crmContact.findMany({
+        where: { tenantId },
+        orderBy: { name: "asc" },
+        select: { id: true, name: true, email: true, phone: true, company: true, city: true },
+      }),
+      prisma.warehouse.findMany({
+        where: { tenantId },
+        orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+        select: { id: true, name: true, location: true, city: true, isDefault: true },
+      }),
+      prisma.product.findMany({
+        where: { tenantId, isActive: true },
+        orderBy: { name: "asc" },
+        include: { taxRate: true },
+      }),
+      prisma.taxRate.findMany({
+        where: { tenantId },
+        orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+        select: { id: true, name: true, rate: true, isDefault: true },
+      }),
+      prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { id: true, name: true, logoUrl: true },
+      }),
+    ]);
+
+    if (warehouses.length === 0) {
+      const defaultWh = await prisma.warehouse.create({
+        data: {
+          tenantId,
+          name: "Main Fulfillment Center",
+          location: "Primary Operations Hub",
+          isDefault: true,
+        },
+        select: { id: true, name: true, location: true, city: true, isDefault: true },
+      });
+      warehouses = [defaultWh];
+    }
+
+    const seenKeys = new Set<string>();
+    const mergedCustomers: Array<{
+      id: string;
+      name: string;
+      email: string;
+      phone: string;
+      gstin: string;
+      source: "customer" | "contact";
+    }> = [];
+
+    for (const c of customers) {
+      const key = (c.email || c.name).trim().toLowerCase();
+      seenKeys.add(key);
+      mergedCustomers.push({
+        id: c.id,
+        name: c.name,
+        email: c.email || "",
+        phone: c.phone || "",
+        gstin: c.gstin || "",
+        source: "customer",
+      });
+    }
+    for (const ct of contacts) {
+      const key = (ct.email || ct.name).trim().toLowerCase();
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      mergedCustomers.push({
+        id: ct.id,
+        name: ct.name,
+        email: ct.email || "",
+        phone: ct.phone || "",
+        gstin: "",
+        source: "contact",
+      });
+    }
+
+    return res.json({
+      customers: mergedCustomers,
+      warehouses,
+      products: products.map((p) => ({
+        id: p.id,
+        name: p.name,
+        sku: p.sku,
+        shortDescription: p.shortDescription || "",
+        description: p.description || "",
+        salePrice: Number(p.salePrice || 0),
+        image: p.image || null,
+        taxRateId: p.taxRateId || null,
+        taxRate: p.taxRate ? Number(p.taxRate.rate || 0) : 0,
+        taxName: p.taxRate ? p.taxRate.name : "",
+      })),
+      taxRates: taxRates.map((t) => ({
+        id: t.id,
+        name: t.name,
+        rate: Number(t.rate || 0),
+        isDefault: t.isDefault,
+      })),
+      organization: {
+        name: tenant?.name || "Master HRMS",
+        logoUrl: tenant?.logoUrl || null,
+      },
+    });
+  } catch (err: any) {
+    console.error("Proposals lookups GET error:", err);
+    return res.status(500).json({ error: err.message || "Failed to load proposal lookup data" });
+  }
+});
+
+// GET /api/crm/proposals or /api/crm/quotations - List proposals / quotations with search, filter, sort & pagination
 crmRouter.get(["/proposals", "/quotations"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
-    const pagination = parsePaginationParams(req, "createdAt", 20);
 
-    const [total, proposals] = await Promise.all([
-      prisma.crmProposal.count({ where: { tenantId } }),
-      prisma.crmProposal.findMany({
-        where: { tenantId },
-        orderBy: { createdAt: "desc" },
-        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
-      }),
-    ]);
+    const pagination = parsePaginationParams(req, "createdAt", 10);
+    const search = String(req.query.search || "").trim().toLowerCase();
+    const statusFilter = String(req.query.status || "").trim().toLowerCase();
+    const customerFilter = String(req.query.customer || req.query.customerId || "").trim().toLowerCase();
+    const dateFrom = String(req.query.dateFrom || "").trim();
+    const dateTo = String(req.query.dateTo || "").trim();
+    const sortBy = String(req.query.sortBy || "createdAt").trim();
+    const sortDir = String(req.query.sortDir || "desc").trim().toLowerCase() === "asc" ? "asc" : "desc";
 
-    const formatted = proposals.map((p) => ({
-      id: p.id,
-      proposalNo: p.proposalNo,
-      title: p.title,
-      client: p.clientName,
-      clientName: p.clientName,
-      clientEmail: p.clientEmail || "",
-      clientGstin: p.clientGstin || "",
-      amount: Number(p.amount),
-      status: p.status,
-      date: p.validUntil ? p.validUntil.toISOString() : p.createdAt.toISOString(),
-      created_at: p.createdAt.toISOString(),
-      items: p.items || [],
-      terms: p.terms || "",
-      notes: p.notes || "",
-    }));
+    const where: any = { tenantId };
+    if (statusFilter && statusFilter !== "all") {
+      where.status = statusFilter;
+    }
+
+    const rawProposals = await prisma.crmProposal.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+    });
+
+    let formatted: NormalizedSalesProposal[] = rawProposals.map((p) => unpackProposalRecord(p));
+
+    if (search) {
+      formatted = formatted.filter(
+        (p) =>
+          p.proposalNo.toLowerCase().includes(search) ||
+          p.title.toLowerCase().includes(search) ||
+          p.clientName.toLowerCase().includes(search) ||
+          p.clientEmail.toLowerCase().includes(search) ||
+          p.warehouseName.toLowerCase().includes(search)
+      );
+    }
+
+    if (customerFilter && customerFilter !== "all") {
+      formatted = formatted.filter(
+        (p) =>
+          (p.customerId && p.customerId.toLowerCase() === customerFilter) ||
+          p.clientName.toLowerCase() === customerFilter ||
+          p.clientEmail.toLowerCase() === customerFilter
+      );
+    }
+
+    if (dateFrom) {
+      formatted = formatted.filter((p) => p.proposalDate >= dateFrom);
+    }
+    if (dateTo) {
+      formatted = formatted.filter((p) => p.proposalDate <= dateTo);
+    }
+
+    formatted.sort((a, b) => {
+      let cmp = 0;
+      switch (sortBy) {
+        case "proposalNo":
+          cmp = a.proposalNo.localeCompare(b.proposalNo);
+          break;
+        case "clientName":
+        case "customer":
+          cmp = a.clientName.localeCompare(b.clientName);
+          break;
+        case "proposalDate":
+          cmp = a.proposalDate.localeCompare(b.proposalDate);
+          break;
+        case "dueDate":
+          cmp = (a.dueDate || "").localeCompare(b.dueDate || "");
+          break;
+        case "subtotal":
+          cmp = a.subtotal - b.subtotal;
+          break;
+        case "taxTotal":
+        case "tax":
+          cmp = a.taxTotal - b.taxTotal;
+          break;
+        case "totalAmount":
+        case "amount":
+          cmp = a.totalAmount - b.totalAmount;
+          break;
+        case "balance":
+          cmp = a.balance - b.balance;
+          break;
+        case "status":
+          cmp = a.status.localeCompare(b.status);
+          break;
+        default:
+          cmp = a.createdAt.localeCompare(b.createdAt);
+          break;
+      }
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+
+    const total = formatted.length;
 
     if (pagination.isPaginated) {
-      return res.json(formatPaginatedResponse(formatted, total, pagination));
+      const sliced = formatted.slice(pagination.skip, pagination.skip + pagination.limit);
+      return res.json(formatPaginatedResponse(sliced, total, pagination));
     }
 
     res.setHeader("X-Total-Count", String(total));
@@ -772,70 +963,141 @@ crmRouter.get(["/proposals", "/quotations"], requireAuth, resolveTenantContext, 
   }
 });
 
+// GET /api/crm/proposals/:id or /api/crm/quotations/:id - Single proposal detail
+crmRouter.get(["/proposals/:id", "/quotations/:id"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id } = req.params;
+
+    const proposal = await prisma.crmProposal.findFirst({
+      where: { id, tenantId },
+      include: {
+        tenant: { select: { name: true, logoUrl: true } },
+      },
+    });
+
+    if (!proposal) {
+      return res.status(404).json({ error: "Sales proposal not found" });
+    }
+
+    return res.json({
+      success: true,
+      proposal: unpackProposalRecord(proposal),
+      organization: {
+        name: proposal.tenant?.name || "Master HRMS",
+        logoUrl: proposal.tenant?.logoUrl || null,
+      },
+    });
+  } catch (err: any) {
+    console.error("Proposal detail GET error:", err);
+    return res.status(500).json({ error: err.message || "Failed to load sales proposal" });
+  }
+});
+
 // POST /api/crm/proposals or /api/crm/quotations - Create proposal / quotation
 crmRouter.post(["/proposals", "/quotations"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
-    const body = req.body;
+    const body = req.body || {};
 
-    const count = await prisma.crmProposal.count({ where: { tenantId } });
-    const proposalNo = `PROP-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    const clientName = String(body.clientName || body.client || "").trim();
+    if (!clientName) {
+      return res.status(400).json({ error: "Customer name is required" });
+    }
+
+    const proposalDate =
+      typeof body.proposalDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.proposalDate.trim())
+        ? body.proposalDate.trim()
+        : new Date().toISOString().slice(0, 10);
+
+    const dueDateStr =
+      typeof body.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate.trim())
+        ? body.dueDate.trim()
+        : typeof body.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim())
+          ? body.date.trim()
+          : null;
+
+    const hasItems = Array.isArray(body.items) && body.items.length > 0;
+    const computed = hasItems
+      ? normalizeLineItems(body.items)
+      : {
+          lines: [],
+          subtotal: Number(body.subtotal ?? body.amount ?? 0),
+          discountTotal: Number(body.discountTotal ?? 0),
+          taxTotal: Number(body.taxTotal ?? 0),
+          totalAmount: Number(body.totalAmount ?? body.amount ?? 0),
+        };
+
+    const proposalNo =
+      typeof body.proposalNo === "string" && body.proposalNo.trim()
+        ? body.proposalNo.trim()
+        : await generateNextProposalNumber(tenantId, proposalDate);
+
+    const allowedStatuses = new Set(["draft", "sent", "accepted", "rejected", "converted"]);
+    const initialStatus = allowedStatuses.has(String(body.status || "").toLowerCase())
+      ? String(body.status).toLowerCase()
+      : "draft";
+
+    const packedItems = packProposalItems(computed.lines, {
+      proposalDate,
+      dueDate: dueDateStr,
+      customerId: body.customerId || null,
+      customerAvatar: body.customerAvatar || null,
+      warehouseId: body.warehouseId || null,
+      warehouseName: body.warehouseName || "Main Fulfillment Center",
+      subtotal: computed.subtotal,
+      discountTotal: computed.discountTotal,
+      taxTotal: computed.taxTotal,
+      totalAmount: computed.totalAmount,
+      balance: computed.totalAmount,
+      sentAt: null,
+      sentToEmail: null,
+    });
 
     const created = await prisma.crmProposal.create({
       data: {
         tenantId,
         proposalNo,
-        title: body.title || `Quotation for ${body.client || "Client"}`,
-        clientName: body.client || body.clientName || "Valued Client",
-        clientEmail: body.clientEmail || null,
-        clientGstin: body.clientGstin || null,
-        amount: Number(body.amount || 0),
-        status: body.status || "sent",
-        validUntil: body.date ? new Date(body.date) : null,
-        items: body.items || null,
-        terms: body.terms || "Standard 30 days quotation validity",
-        notes: body.notes || null,
+        title: String(body.title || `Sales Proposal for ${clientName}`).trim(),
+        clientName,
+        clientEmail: body.clientEmail ? String(body.clientEmail).trim() : null,
+        clientGstin: body.clientGstin ? String(body.clientGstin).trim() : null,
+        amount: computed.totalAmount,
+        status: initialStatus,
+        validUntil: dueDateStr ? new Date(`${dueDateStr}T00:00:00.000Z`) : null,
+        items: packedItems as any,
+        terms: body.terms !== undefined ? String(body.terms).trim() : "Net 30",
+        notes: body.notes !== undefined ? String(body.notes).trim() : null,
       },
     });
 
+    const formatted = unpackProposalRecord(created);
+
     broadcastToTenant(tenantId, "proposal:created", {
-      id: created.id,
-      proposalNo: created.proposalNo,
-      title: created.title,
-      client: created.clientName,
-      amount: Number(created.amount),
-      status: created.status,
+      id: formatted.id,
+      proposalNo: formatted.proposalNo,
+      title: formatted.title,
+      client: formatted.clientName,
+      amount: formatted.totalAmount,
+      status: formatted.status,
     });
 
-    return res.status(201).json({
-      id: created.id,
-      proposalNo: created.proposalNo,
-      title: created.title,
-      client: created.clientName,
-      clientName: created.clientName,
-      clientEmail: created.clientEmail || "",
-      clientGstin: created.clientGstin || "",
-      amount: Number(created.amount),
-      status: created.status,
-      date: created.createdAt.toISOString(),
-      created_at: created.createdAt.toISOString(),
-      terms: created.terms || "",
-      notes: created.notes || "",
-    });
+    return res.status(201).json(formatted);
   } catch (err: any) {
     console.error("Proposals POST error:", err);
     return res.status(500).json({ error: err.message || "Failed to create proposal" });
   }
 });
 
-// PATCH /api/crm/proposals/:id or /api/crm/quotations/:id - Update proposal status and fields
-crmRouter.patch(["/proposals/:id", "/quotations/:id"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+// PUT / PATCH /api/crm/proposals/:id or /api/crm/quotations/:id - Update proposal details, line items, or status
+const handleUpdateProposal = async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
     const { id } = req.params;
-    const body = req.body;
+    const body = req.body || {};
 
     const existing = await prisma.crmProposal.findFirst({
       where: { id, tenantId },
@@ -844,50 +1106,261 @@ crmRouter.patch(["/proposals/:id", "/quotations/:id"], requireAuth, resolveTenan
       return res.status(404).json({ error: "Proposal not found" });
     }
 
+    const prev = unpackProposalRecord(existing);
+    const nextClientName =
+      body.clientName !== undefined
+        ? String(body.clientName).trim()
+        : body.client !== undefined
+          ? String(body.client).trim()
+          : prev.clientName;
+
+    const nextProposalDate =
+      typeof body.proposalDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.proposalDate.trim())
+        ? body.proposalDate.trim()
+        : prev.proposalDate;
+
+    const nextDueDate =
+      body.dueDate !== undefined
+        ? (typeof body.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate.trim()) ? body.dueDate.trim() : null)
+        : body.validUntil !== undefined
+          ? (body.validUntil ? new Date(body.validUntil).toISOString().slice(0, 10) : null)
+          : body.date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.date).trim())
+            ? String(body.date).trim()
+            : prev.dueDate;
+
+    let lines = prev.items;
+    let subtotal = prev.subtotal;
+    let discountTotal = prev.discountTotal;
+    let taxTotal = prev.taxTotal;
+    let totalAmount = prev.totalAmount;
+
+    if (Array.isArray(body.items)) {
+      const computed = normalizeLineItems(body.items);
+      lines = computed.lines;
+      subtotal = computed.subtotal;
+      discountTotal = computed.discountTotal;
+      taxTotal = computed.taxTotal;
+      totalAmount = computed.totalAmount;
+    } else if (body.amount !== undefined) {
+      totalAmount = Number(body.amount);
+      subtotal = body.subtotal !== undefined ? Number(body.subtotal) : totalAmount;
+      discountTotal = body.discountTotal !== undefined ? Number(body.discountTotal) : prev.discountTotal;
+      taxTotal = body.taxTotal !== undefined ? Number(body.taxTotal) : prev.taxTotal;
+    }
+
+    const nextStatus = body.status !== undefined ? String(body.status).toLowerCase() : prev.status;
+    const nextBalance = nextStatus === "converted" ? 0 : totalAmount;
+
+    const packedItems = packProposalItems(lines, {
+      proposalDate: nextProposalDate,
+      dueDate: nextDueDate,
+      customerId: body.customerId !== undefined ? body.customerId : prev.customerId,
+      customerAvatar: body.customerAvatar !== undefined ? body.customerAvatar : prev.customerAvatar,
+      warehouseId: body.warehouseId !== undefined ? body.warehouseId : prev.warehouseId,
+      warehouseName: body.warehouseName !== undefined ? body.warehouseName : prev.warehouseName,
+      subtotal,
+      discountTotal,
+      taxTotal,
+      totalAmount,
+      balance: nextBalance,
+      sentAt: prev.sentAt,
+      sentToEmail: prev.sentToEmail,
+      convertedInvoiceNo: prev.convertedInvoiceNo,
+      convertedSaleId: prev.convertedSaleId,
+    });
+
     const updated = await prisma.crmProposal.update({
       where: { id: existing.id },
       data: {
-        title: body.title !== undefined ? body.title : existing.title,
-        clientName: body.clientName !== undefined ? body.clientName : (body.client !== undefined ? body.client : existing.clientName),
-        clientEmail: body.clientEmail !== undefined ? body.clientEmail : existing.clientEmail,
-        clientGstin: body.clientGstin !== undefined ? body.clientGstin : existing.clientGstin,
-        amount: body.amount !== undefined ? Number(body.amount) : existing.amount,
-        status: body.status !== undefined ? body.status : existing.status,
-        validUntil: body.date ? new Date(body.date) : (body.validUntil ? new Date(body.validUntil) : existing.validUntil),
-        terms: body.terms !== undefined ? body.terms : existing.terms,
-        notes: body.notes !== undefined ? body.notes : existing.notes,
-        items: body.items !== undefined ? body.items : existing.items,
+        title: body.title !== undefined ? String(body.title).trim() : existing.title,
+        clientName: nextClientName || existing.clientName,
+        clientEmail: body.clientEmail !== undefined ? (String(body.clientEmail).trim() || null) : existing.clientEmail,
+        clientGstin: body.clientGstin !== undefined ? (String(body.clientGstin).trim() || null) : existing.clientGstin,
+        amount: totalAmount,
+        status: nextStatus,
+        validUntil: nextDueDate ? new Date(`${nextDueDate}T00:00:00.000Z`) : null,
+        terms: body.terms !== undefined ? String(body.terms).trim() : existing.terms,
+        notes: body.notes !== undefined ? String(body.notes).trim() : existing.notes,
+        items: packedItems as any,
       },
     });
 
+    const formatted = unpackProposalRecord(updated);
+
     broadcastToTenant(tenantId, "proposal:updated", {
-      id: updated.id,
-      proposalNo: updated.proposalNo,
-      status: updated.status,
-      title: updated.title,
+      id: formatted.id,
+      proposalNo: formatted.proposalNo,
+      status: formatted.status,
+      title: formatted.title,
     });
 
     return res.json({
       success: true,
-      proposal: {
-        id: updated.id,
-        proposalNo: updated.proposalNo,
-        title: updated.title,
-        client: updated.clientName,
-        clientName: updated.clientName,
-        clientEmail: updated.clientEmail || "",
-        clientGstin: updated.clientGstin || "",
-        amount: Number(updated.amount),
-        status: updated.status,
-        date: updated.validUntil ? updated.validUntil.toISOString() : updated.createdAt.toISOString(),
-        created_at: updated.createdAt.toISOString(),
-        terms: updated.terms || "",
-        notes: updated.notes || "",
-      },
+      proposal: formatted,
     });
   } catch (err: any) {
-    console.error("Proposals PATCH error:", err);
+    console.error("Proposals UPDATE error:", err);
     return res.status(500).json({ error: err.message || "Failed to update proposal" });
+  }
+};
+
+crmRouter.patch(["/proposals/:id", "/quotations/:id"], requireAuth, resolveTenantContext, handleUpdateProposal);
+crmRouter.put(["/proposals/:id", "/quotations/:id"], requireAuth, resolveTenantContext, handleUpdateProposal);
+
+// POST /api/crm/proposals/:id/send - Email proposal directly to customer email & mark as Sent
+crmRouter.post(["/proposals/:id/send", "/quotations/:id/send"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id } = req.params;
+    const { email, subject, message, currencySymbol } = req.body || {};
+
+    const existing = await prisma.crmProposal.findFirst({
+      where: { id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Proposal not found" });
+    }
+
+    const prev = unpackProposalRecord(existing);
+    const recipientEmail = String(email || prev.clientEmail || "").trim();
+
+    if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      return res.status(400).json({
+        error: "A valid customer email address is required to send this proposal.",
+      });
+    }
+
+    const originHeader =
+      (typeof req.headers.origin === "string" && req.headers.origin) ||
+      (typeof req.body?.originUrl === "string" && req.body.originUrl) ||
+      undefined;
+
+    const mailResult = await dispatchProposalEmail({
+      tenantId,
+      proposal: { ...prev, clientEmail: recipientEmail },
+      recipientEmail,
+      originUrl: originHeader,
+      customSubject: typeof subject === "string" ? subject : undefined,
+      customMessage: typeof message === "string" ? message : undefined,
+      currencySymbol: typeof currencySymbol === "string" ? currencySymbol : "$",
+    });
+
+    if (!mailResult.success) {
+      return res.status(502).json({
+        success: false,
+        emailSent: false,
+        error: mailResult.error || "Failed to deliver proposal email via SMTP. Check email configuration.",
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextStatus = prev.status === "draft" ? "sent" : prev.status;
+
+    const packedItems = packProposalItems(prev.items, {
+      proposalDate: prev.proposalDate,
+      dueDate: prev.dueDate,
+      customerId: prev.customerId,
+      customerAvatar: prev.customerAvatar,
+      warehouseId: prev.warehouseId,
+      warehouseName: prev.warehouseName,
+      subtotal: prev.subtotal,
+      discountTotal: prev.discountTotal,
+      taxTotal: prev.taxTotal,
+      totalAmount: prev.totalAmount,
+      balance: prev.balance,
+      sentAt: nowIso,
+      sentToEmail: recipientEmail,
+      convertedInvoiceNo: prev.convertedInvoiceNo,
+      convertedSaleId: prev.convertedSaleId,
+    });
+
+    const updated = await prisma.crmProposal.update({
+      where: { id: existing.id },
+      data: {
+        clientEmail: recipientEmail,
+        status: nextStatus,
+        items: packedItems as any,
+      },
+    });
+
+    const formatted = unpackProposalRecord(updated);
+
+    broadcastToTenant(tenantId, "proposal:sent", {
+      id: formatted.id,
+      proposalNo: formatted.proposalNo,
+      sentTo: recipientEmail,
+      status: formatted.status,
+    });
+
+    return res.json({
+      success: true,
+      emailSent: true,
+      sentTo: recipientEmail,
+      messageId: mailResult.messageId || null,
+      portalUrl: mailResult.portalUrl,
+      message: `Proposal ${formatted.proposalNo} sent to ${recipientEmail}`,
+      proposal: formatted,
+    });
+  } catch (err: any) {
+    console.error("Proposal Send Email error:", err);
+    return res.status(500).json({ error: err.message || "Failed to send proposal email" });
+  }
+});
+
+// POST /api/crm/proposals/:id/accept - Accept proposal
+crmRouter.post(["/proposals/:id/accept", "/quotations/:id/accept"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id } = req.params;
+
+    const existing = await prisma.crmProposal.findFirst({ where: { id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Proposal not found" });
+
+    const updated = await prisma.crmProposal.update({
+      where: { id: existing.id },
+      data: { status: "accepted" },
+    });
+
+    const formatted = unpackProposalRecord(updated);
+    broadcastToTenant(tenantId, "proposal:updated", {
+      id: formatted.id,
+      proposalNo: formatted.proposalNo,
+      status: "accepted",
+    });
+
+    return res.json({ success: true, message: `Proposal ${formatted.proposalNo} accepted`, proposal: formatted });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to accept proposal" });
+  }
+});
+
+// POST /api/crm/proposals/:id/reject - Reject proposal
+crmRouter.post(["/proposals/:id/reject", "/quotations/:id/reject"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id } = req.params;
+
+    const existing = await prisma.crmProposal.findFirst({ where: { id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Proposal not found" });
+
+    const updated = await prisma.crmProposal.update({
+      where: { id: existing.id },
+      data: { status: "rejected" },
+    });
+
+    const formatted = unpackProposalRecord(updated);
+    broadcastToTenant(tenantId, "proposal:updated", {
+      id: formatted.id,
+      proposalNo: formatted.proposalNo,
+      status: "rejected",
+    });
+
+    return res.json({ success: true, message: `Proposal ${formatted.proposalNo} rejected`, proposal: formatted });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to reject proposal" });
   }
 });
 
@@ -906,6 +1379,7 @@ crmRouter.post(["/proposals/:id/convert", "/quotations/:id/convert"], requireAut
       return res.status(404).json({ error: "Proposal not found" });
     }
 
+    const unpacked = unpackProposalRecord(proposal);
     const count = await prisma.sale.count({ where: { tenantId } });
     const invoiceNo = `INV-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
 
@@ -918,22 +1392,40 @@ crmRouter.post(["/proposals/:id/convert", "/quotations/:id/convert"], requireAut
           type: "invoice",
           customerName: proposal.clientName,
           customerGstin: proposal.clientGstin || "",
-          subtotal: proposal.amount,
+          subtotal: unpacked.subtotal,
           cgst: 0,
           sgst: 0,
           igst: 0,
-          totalTax: 0,
-          total: proposal.amount,
+          totalTax: unpacked.taxTotal,
+          total: unpacked.totalAmount,
           paidAmount: 0,
           paymentStatus: "unpaid",
           notes: `Converted from Proposal ${proposal.proposalNo}: ${proposal.title}`,
         },
       });
 
+      const packedItems = packProposalItems(unpacked.items, {
+        proposalDate: unpacked.proposalDate,
+        dueDate: unpacked.dueDate,
+        customerId: unpacked.customerId,
+        customerAvatar: unpacked.customerAvatar,
+        warehouseId: unpacked.warehouseId,
+        warehouseName: unpacked.warehouseName,
+        subtotal: unpacked.subtotal,
+        discountTotal: unpacked.discountTotal,
+        taxTotal: unpacked.taxTotal,
+        totalAmount: unpacked.totalAmount,
+        balance: 0,
+        sentAt: unpacked.sentAt,
+        sentToEmail: unpacked.sentToEmail,
+        convertedInvoiceNo: invoiceNo,
+        convertedSaleId: sale.id,
+      });
+
       // 2. Mark proposal as converted
       await tx.crmProposal.update({
         where: { id: proposal.id },
-        data: { status: "converted" },
+        data: { status: "converted", items: packedItems as any },
       });
 
       return sale;
@@ -1168,29 +1660,28 @@ crmRouter.get(["/proposals/public/:id", "/quotations/public/:id"], async (req, r
       return res.status(404).json({ error: "Quotation proposal not found or link has expired." });
     }
 
+    const unpacked = unpackProposalRecord(proposal);
+
     return res.json({
       success: true,
       proposal: {
-        id: proposal.id,
-        proposalNo: proposal.proposalNo,
-        title: proposal.title,
-        clientName: proposal.clientName,
-        clientEmail: proposal.clientEmail || "",
-        clientGstin: proposal.clientGstin || "",
-        amount: Number(proposal.amount),
-        status: proposal.status,
-        validUntil: proposal.validUntil ? proposal.validUntil.toISOString() : null,
-        createdAt: proposal.createdAt.toISOString(),
-        items: proposal.items || [
-          {
-            description: proposal.title,
-            qty: 1,
-            rate: Number(proposal.amount),
-            amount: Number(proposal.amount),
-          },
-        ],
+        ...unpacked,
+        items:
+          unpacked.items.length > 0
+            ? unpacked.items
+            : [
+                {
+                  description: proposal.title,
+                  name: proposal.title,
+                  qty: 1,
+                  quantity: 1,
+                  rate: Number(proposal.amount),
+                  unitPrice: Number(proposal.amount),
+                  amount: Number(proposal.amount),
+                  lineTotal: Number(proposal.amount),
+                },
+              ],
         terms: proposal.terms || "Quotation valid for 30 days. Standard payment terms: Net 15 days upon milestone completion.",
-        notes: proposal.notes || "",
         organization: {
           name: proposal.tenant?.name || "Corporate Enterprise",
           logoUrl: proposal.tenant?.logoUrl || null,
