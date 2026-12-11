@@ -403,6 +403,13 @@ export default function ProfileSettingsTabScreen() {
             />
           ) : null}
           <GroupedRow
+            title="Change Password"
+            subtitle="Update account password with email OTP verification"
+            leading={renderIcon('key', theme.bgVioletSoft, theme.accentViolet)}
+            onPress={() => router.push('/sheets/change-password' as never)}
+            showChevron
+          />
+          <GroupedRow
             title="Offline Punch Buffer"
             subtitle="Queued offline check-ins & sync"
             leading={renderIcon('icloud.slash', theme.bgSuccessSoft, theme.success)}

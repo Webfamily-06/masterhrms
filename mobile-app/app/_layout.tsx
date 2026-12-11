@@ -501,6 +501,19 @@ export default function RootLayout() {
               }}
             />
             <Stack.Screen
+              name="sheets/change-password"
+              options={{
+                title: 'Change Password',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.74, 0.96],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
               name="sheets/date-picker"
               options={{
                 title: 'Select Date',

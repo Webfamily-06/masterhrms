@@ -182,22 +182,7 @@ export default function EssModuleScreen() {
                     {[0.25, 0.5, 0.75].map((pct) => {
                       const amt = Math.max(100, Math.floor((ewaInfo.eligibleAmount * pct) / 100) * 100);
                       const active = ewaInput === String(amt);
-                      if (!moduleEntitled) {
-    return (
-      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-        <Stack.Screen options={{ title: meta.title }} />
-        <View style={styles.scroll}>
-          <EmptyState
-            illustration="permissions"
-            title="Add-On Not Enabled"
-            message="This optional Master HRMS add-on is not currently enabled for your organization."
-          />
-        </View>
-      </View>
-    );
-  }
-
-  return (
+                      return (
                         <Pressable
                           key={pct}
                           onPress={() => setEwaInput(String(amt))}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { todayIsoDate } from '@/components/ess/helpers';
@@ -14,7 +14,14 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
-import { notifyError, notifySuccess } from '@/utils/haptics';
+import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+
+const REG_TYPES = [
+  { key: 'missed_check_in', label: 'Missed Check-In' },
+  { key: 'missed_check_out', label: 'Missed Check-Out' },
+  { key: 'missed_both', label: 'Missed Both' },
+  { key: 'time_correction', label: 'Time Correction' },
+] as const;
 
 export default function SubmitRegularizationSheet() {
   const theme = useAppTheme();
@@ -22,6 +29,7 @@ export default function SubmitRegularizationSheet() {
   const queryClient = useQueryClient();
 
   const [kind, setKind] = useState<'regularize' | 'WFH' | 'OVERTIME'>('regularize');
+  const [regType, setRegType] = useState<(typeof REG_TYPES)[number]['key']>('missed_check_in');
   const [date, setDate] = useState(todayIsoDate());
   const [proposedIn, setProposedIn] = useState('09:30');
   const [proposedOut, setProposedOut] = useState('18:30');
@@ -34,8 +42,9 @@ export default function SubmitRegularizationSheet() {
       if (kind === 'regularize') {
         return hrmsApi.createMyRegularization({
           attendanceDate: date.trim(),
-          proposedIn: proposedIn.trim() || undefined,
-          proposedOut: proposedOut.trim() || undefined,
+          regularizationType: regType,
+          proposedIn: regType === 'missed_check_out' ? undefined : proposedIn.trim() || undefined,
+          proposedOut: regType === 'missed_check_in' ? undefined : proposedOut.trim() || undefined,
           reason: reason.trim(),
         });
       }
@@ -52,6 +61,7 @@ export default function SubmitRegularizationSheet() {
       void notifySuccess();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['ess-regularizations'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-attendance-requests'] }),
         queryClient.invalidateQueries({ queryKey: ['ess-att-requests'] }),
         queryClient.invalidateQueries({ queryKey: ['me-attendance-records'] }),
       ]);
@@ -104,7 +114,42 @@ export default function SubmitRegularizationSheet() {
           ]}
         />
 
-        <GroupedSection header="Request Details">
+        {kind === 'regularize' ? (
+          <GroupedSection header="Regularization Type" disableViewToggle>
+            <GroupedRow isLast>
+              <View style={styles.chipWrap}>
+                {REG_TYPES.map((rt) => {
+                  const active = regType === rt.key;
+                  return (
+                    <Pressable
+                      key={rt.key}
+                      onPress={() => {
+                        impactLight();
+                        setRegType(rt.key);
+                      }}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                          borderColor: active ? theme.brandPrimary : theme.border,
+                        },
+                      ]}
+                    >
+                      <AppText
+                        variant="captionSemiBold"
+                        color={active ? theme.textOnBrand : theme.textPrimary}
+                      >
+                        {rt.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </GroupedRow>
+          </GroupedSection>
+        ) : null}
+
+        <GroupedSection header="Request Details" disableViewToggle>
           <GroupedRow>
             <DatePickerField
               testID="reg-date-picker"
@@ -114,25 +159,26 @@ export default function SubmitRegularizationSheet() {
             />
           </GroupedRow>
 
-          {kind === 'regularize' ? (
-            <>
-              <GroupedRow>
-                <TimePickerField
-                  testID="reg-in-time-picker"
-                  label="Corrected Check-In Time"
-                  value={proposedIn}
-                  onChange={setProposedIn}
-                />
-              </GroupedRow>
-              <GroupedRow>
-                <TimePickerField
-                  testID="reg-out-time-picker"
-                  label="Corrected Check-Out Time"
-                  value={proposedOut}
-                  onChange={setProposedOut}
-                />
-              </GroupedRow>
-            </>
+          {kind === 'regularize' && regType !== 'missed_check_out' ? (
+            <GroupedRow>
+              <TimePickerField
+                testID="reg-in-time-picker"
+                label="Corrected Check-In Time"
+                value={proposedIn}
+                onChange={setProposedIn}
+              />
+            </GroupedRow>
+          ) : null}
+
+          {kind === 'regularize' && regType !== 'missed_check_in' ? (
+            <GroupedRow>
+              <TimePickerField
+                testID="reg-out-time-picker"
+                label="Corrected Check-Out Time"
+                value={proposedOut}
+                onChange={setProposedOut}
+              />
+            </GroupedRow>
           ) : null}
 
           {kind === 'OVERTIME' ? (
@@ -143,6 +189,8 @@ export default function SubmitRegularizationSheet() {
                 onChangeText={setHours}
                 placeholder="2"
                 placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
                 keyboardType="decimal-pad"
                 autoCapitalize="none"
                 returnKeyType="next"
@@ -158,6 +206,8 @@ export default function SubmitRegularizationSheet() {
               onChangeText={setReason}
               placeholder="Explain missed punch, WFH, or overtime task"
               placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="done"
               multiline
@@ -186,8 +236,14 @@ export default function SubmitRegularizationSheet() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
   scroll: { padding: 16, paddingBottom: 32, gap: 14 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   input: {
     height: 44,
     borderRadius: Radius.md,
@@ -195,6 +251,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 15,
+    marginTop: 4,
   },
   textarea: {
     minHeight: 84,
@@ -205,5 +262,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 15,
     textAlignVertical: 'top',
+    marginTop: 4,
   },
 });

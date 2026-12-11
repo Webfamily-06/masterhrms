@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { asStr, statusTone } from '@/components/ess/helpers';
+import { asNum, asStr, statusTone } from '@/components/ess/helpers';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
@@ -40,9 +40,17 @@ export function SmartPunchPanel() {
   const shiftState = useAppStore((s) => s.shiftState);
   const setShiftState = useAppStore((s) => s.setShiftState);
 
+  const [section, setSection] = useState<'punch' | 'visits'>('punch');
   const [punchType, setPunchType] = useState<'check_in' | 'check_out'>(
     shiftState.checkedIn ? 'check_out' : 'check_in'
   );
+  // Field Visit fields
+  const [clientName, setClientName] = useState('');
+  const [siteAddress, setSiteAddress] = useState('');
+  const [visitPurpose, setVisitPurpose] = useState('');
+  const [visitOutcome, setVisitOutcome] = useState('');
+  const [visitError, setVisitError] = useState<string | null>(null);
+  const [visitSuccess, setVisitSuccess] = useState<string | null>(null);
   const [coords, setCoords] = useState<CapturedLocation | null>(null);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -373,13 +381,197 @@ export function SmartPunchPanel() {
     smartPunchMutation.mutate(captureMode);
   };
 
+  const fieldVisitCheckInMutation = useMutation({
+    mutationFn: () =>
+      hrmsApi.fieldVisitCheckIn({
+        clientName: clientName.trim(),
+        siteAddress: siteAddress.trim() || coords?.address || undefined,
+        purpose: visitPurpose.trim() || undefined,
+        latitude: coords?.lat ?? null,
+        longitude: coords?.lng ?? null,
+        selfiePhotoUrl: selfieDataUrl ?? null,
+      }),
+    onSuccess: async () => {
+      setClientName('');
+      setSiteAddress('');
+      setVisitPurpose('');
+      setVisitError(null);
+      setVisitSuccess('Field visit check-in logged with live GPS coordinates.');
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-smart-attendance-status'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setVisitError(err instanceof Error ? err.message : 'Unable to start field visit.');
+    },
+  });
+
+  const fieldVisitCheckOutMutation = useMutation({
+    mutationFn: (visitId: string) =>
+      hrmsApi.fieldVisitCheckOut(visitId, {
+        latitude: coords?.lat ?? null,
+        longitude: coords?.lng ?? null,
+        outcomeNotes: visitOutcome.trim() || undefined,
+      }),
+    onSuccess: async () => {
+      setVisitOutcome('');
+      setVisitError(null);
+      setVisitSuccess('Field visit completed and distance travelled recorded.');
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-smart-attendance-status'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setVisitError(err instanceof Error ? err.message : 'Unable to complete field visit.');
+    },
+  });
+
   const recentPunches = Array.isArray(statusQuery.data?.recentPunches)
     ? (statusQuery.data?.recentPunches as Record<string, unknown>[])
     : [];
+  const fieldVisits = Array.isArray(statusQuery.data?.fieldVisits)
+    ? (statusQuery.data?.fieldVisits as Record<string, unknown>[])
+    : [];
+  const activeFieldVisit = fieldVisits.find((v) => asStr(v.status).toLowerCase() === 'checked_in') || null;
   const hasFaceEnrolled = Boolean(statusQuery.data?.faceProfile);
 
   return (
     <View style={styles.stack}>
+      <SegmentedControl
+        value={section}
+        onChange={setSection}
+        options={[
+          { key: 'punch', label: 'Smart Punch' },
+          { key: 'visits', label: 'Field Visits', count: fieldVisits.length },
+        ]}
+      />
+
+      {section === 'visits' ? (
+        <>
+          {activeFieldVisit ? (
+            <AppCard padding={16} style={styles.card}>
+              <View style={styles.cardHeader}>
+                <View style={[styles.iconTile, { backgroundColor: theme.bgSuccessSoft }]}>
+                  <AppSymbol name="mappin.and.ellipse" size={18} color={theme.success} weight="semibold" />
+                </View>
+                <View style={styles.flex}>
+                  <AppText variant="cardTitle">{asStr(activeFieldVisit.clientName, 'Active Client Visit')}</AppText>
+                  <AppText variant="caption" color={theme.textSecondary}>
+                    {asStr(activeFieldVisit.siteAddress, 'Checked in with live GPS')}
+                  </AppText>
+                </View>
+                <AppBadge label="ON SITE" tone="success" />
+              </View>
+              <TextInput
+                value={visitOutcome}
+                onChangeText={setVisitOutcome}
+                placeholder="Visit outcome / summary notes (optional)..."
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                autoCapitalize="sentences"
+                returnKeyType="done"
+                multiline
+                style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              {visitError ? <AppText variant="caption" color={theme.danger}>{visitError}</AppText> : null}
+              {visitSuccess ? <AppText variant="captionSemiBold" color={theme.success}>{visitSuccess}</AppText> : null}
+              <AppButton
+                label={fieldVisitCheckOutMutation.isPending ? 'Checking Out...' : 'Complete Field Visit & Log Distance'}
+                variant="danger"
+                loading={fieldVisitCheckOutMutation.isPending}
+                onPress={() => fieldVisitCheckOutMutation.mutate(asStr(activeFieldVisit.id))}
+              />
+            </AppCard>
+          ) : (
+            <AppCard padding={16} style={styles.card}>
+              <AppText variant="cardTitle">Log Client / Site Field Visit</AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                {coords
+                  ? `GPS Ready: ${coords.address || `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`}`
+                  : 'Tap Refresh GPS to tag your current site coordinates'}
+              </AppText>
+              <TextInput
+                value={clientName}
+                onChangeText={setClientName}
+                placeholder="Client or site name *"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="organizationName"
+                autoCapitalize="words"
+                returnKeyType="next"
+                style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              <TextInput
+                value={siteAddress}
+                onChangeText={setSiteAddress}
+                placeholder="Site address / landmark (optional)"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="fullStreetAddress"
+                autoCapitalize="sentences"
+                returnKeyType="next"
+                style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              <TextInput
+                value={visitPurpose}
+                onChangeText={setVisitPurpose}
+                placeholder="Purpose of visit (e.g. Onboarding, Audit, Demo)"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                autoCapitalize="sentences"
+                returnKeyType="done"
+                style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              {visitError ? <AppText variant="caption" color={theme.danger}>{visitError}</AppText> : null}
+              {visitSuccess ? <AppText variant="captionSemiBold" color={theme.success}>{visitSuccess}</AppText> : null}
+              <View style={styles.rowGap}>
+                <AppButton
+                  label={gpsBusy ? 'Locating...' : 'Refresh GPS'}
+                  variant="outline"
+                  loading={gpsBusy}
+                  onPress={() => void handleAcquireGps()}
+                />
+                <AppButton
+                  label={fieldVisitCheckInMutation.isPending ? 'Checking In...' : 'Check In to Visit'}
+                  variant="primary"
+                  loading={fieldVisitCheckInMutation.isPending}
+                  disabled={!clientName.trim()}
+                  onPress={() => fieldVisitCheckInMutation.mutate()}
+                  style={styles.flex}
+                />
+              </View>
+            </AppCard>
+          )}
+
+          {fieldVisits.length > 0 ? (
+            <GroupedSection header={`Field Visit Timeline (${fieldVisits.length})`}>
+              {fieldVisits.map((v, idx, arr) => {
+                const st = asStr(v.status, 'checked_in').toUpperCase();
+                const dist = asNum(v.distanceKm, 0);
+                return (
+                  <GroupedRow
+                    key={asStr(v.id) || String(idx)}
+                    leading={<DateTileBadge date={asStr(v.checkInAt).slice(0, 10)} size={42} />}
+                    title={asStr(v.clientName, 'Client Visit')}
+                    subtitle={[asStr(v.purpose || v.siteAddress, 'Field visit'), dist > 0 ? `${dist.toFixed(1)} km` : null].filter(Boolean).join(' · ')}
+                    trailing={<AppBadge label={st.replace('_', ' ')} tone={statusTone(st)} />}
+                    isLast={idx === arr.length - 1}
+                  />
+                );
+              })}
+            </GroupedSection>
+          ) : (
+            <EmptyState
+              illustration="appointments"
+              title="No Field Visits Logged"
+              message="Check in at a client or branch location above to track visits and travel distance."
+            />
+          )}
+        </>
+      ) : (
+      <>
       <SegmentedControl
         value={punchType}
         onChange={(next) => {
@@ -669,6 +861,8 @@ export function SmartPunchPanel() {
           message="Capture your selfie and GPS location above to log your first verified punch."
         />
       ) : null}
+      </>
+      )}
     </View>
   );
 }
@@ -762,5 +956,23 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
+  },
+  input: {
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 15,
+  },
+  textArea: {
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    minHeight: 74,
+    textAlignVertical: 'top',
+    fontSize: 15,
   },
 });

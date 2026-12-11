@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
@@ -21,10 +21,21 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
+import { pickProofAttachment } from '@/utils/attachment-picker';
 import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
-import { notifyError, notifySuccess } from '@/utils/haptics';
+import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
-import { asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
+import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
+
+const LETTER_PRESETS = [
+  'NOC Letter',
+  'Employment Verification',
+  'Salary Certificate',
+  'Address Proof',
+  'Experience Letter',
+] as const;
+
+const ASSET_URGENCIES = ['low', 'normal', 'high', 'urgent'] as const;
 
 export function EssDocumentsPanel() {
   const theme = useAppTheme();
@@ -35,11 +46,48 @@ export function EssDocumentsPanel() {
   const [letterErr, setLetterErr] = useState<string | null>(null);
   const [policyInput, setPolicyInput] = useState('');
   const [policyAnswer, setPolicyAnswer] = useState<string | null>(null);
+  const [renewStatus, setRenewStatus] = useState<string | null>(null);
 
   const docsQuery = useQuery({ queryKey: ['ess-documents'], queryFn: () => hrmsApi.getDocuments(), enabled: tab === 'vault' });
+  const complianceQuery = useQuery({
+    queryKey: ['ess-doc-compliance'],
+    queryFn: () => hrmsApi.getMyDocumentCompliance(),
+    enabled: tab === 'vault',
+  });
   const reqsQuery = useQuery({ queryKey: ['ess-doc-requests'], queryFn: () => hrmsApi.getMyDocumentRequests(), enabled: tab === 'requests' });
   const contractsQuery = useQuery({ queryKey: ['ess-contracts'], queryFn: () => hrmsApi.getMyContracts(), enabled: tab === 'contracts' });
   const acksQuery = useQuery({ queryKey: ['ess-doc-acks'], queryFn: () => hrmsApi.getMyDocumentAcknowledgements(), enabled: tab === 'policies' });
+
+  const renewMutation = useMutation({
+    mutationFn: async (docId: string) => {
+      const picked = await pickProofAttachment('library');
+      if (!picked) return null;
+      return hrmsApi.renewMyDocument(docId, {
+        fileName: picked.name,
+        fileUrl: picked.dataUrl,
+        notes: 'Submitted renewal from MasterHRMS mobile app',
+      });
+    },
+    onSuccess: async (res) => {
+      if (!res) return;
+      void notifySuccess();
+      setRenewStatus('Document renewal uploaded and sent to HR for verification.');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ess-documents'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-doc-compliance'] }),
+      ]);
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setRenewStatus(err instanceof Error ? err.message : 'Unable to upload renewal.');
+    },
+  });
+
+  const policyStats = useMemo(() => {
+    const list = acksQuery.data || [];
+    const acked = list.filter((a) => Boolean(a.acknowledgedAt || asStr(a.status).toLowerCase() === 'acknowledged')).length;
+    return { total: list.length, acknowledged: acked, pending: Math.max(0, list.length - acked) };
+  }, [acksQuery.data]);
 
   const createReqMutation = useMutation({
     mutationFn: () => hrmsApi.createMyDocumentRequest({ title: letterTitle.trim(), notes: letterNotes.trim() }),
@@ -82,25 +130,72 @@ export function EssDocumentsPanel() {
       {tab === 'vault' ? (
         docsQuery.isLoading ? (
           <EmployeeRowSkeleton count={4} />
-        ) : (docsQuery.data || []).length === 0 ? (
-          <EmptyState title="No Documents Shared" message="Employment letters and policies will appear here." />
         ) : (
-          <GroupedSection header="My Documents">
-            {(docsQuery.data || []).map((doc, idx) => (
-              <GroupedRow
-                key={asStr(doc.id) || String(idx)}
-                title={asStr(doc.title || doc.name || doc.fileName, 'Document')}
-                subtitle={asStr(doc.category || doc.documentType, 'HR Document')}
-                leading={
-                  <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
-                    <AppSymbol name="doc" size={18} color={theme.brandPrimary} weight="medium" />
-                  </View>
-                }
-                trailing={<AppBadge label={asStr(doc.status, 'VERIFIED').toUpperCase()} tone={statusTone(doc.status)} />}
-                isLast={idx === (docsQuery.data || []).length - 1}
-              />
-            ))}
-          </GroupedSection>
+          <>
+            {complianceQuery.data && (complianceQuery.data.totalRequired !== undefined || complianceQuery.data.complianceScore !== undefined) ? (
+              <AppCard padding={14} style={styles.formCard}>
+                <View style={styles.rowBetween}>
+                  <AppText variant="cardTitle">Document Compliance</AppText>
+                  <AppBadge
+                    label={`${asNum(complianceQuery.data.complianceScore ?? complianceQuery.data.completionPercentage, 100)}%`}
+                    tone={asNum(complianceQuery.data.complianceScore ?? complianceQuery.data.completionPercentage, 100) >= 80 ? 'success' : 'warning'}
+                  />
+                </View>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  Verified: {asNum(complianceQuery.data.verifiedCount ?? complianceQuery.data.completedCount, 0)} · Missing/Expiring:{' '}
+                  {asNum(complianceQuery.data.missingCount ?? complianceQuery.data.expiredCount, 0)}
+                </AppText>
+              </AppCard>
+            ) : null}
+
+            {renewStatus ? (
+              <AppText variant="captionSemiBold" color={theme.accentInfo}>
+                {renewStatus}
+              </AppText>
+            ) : null}
+
+            {(docsQuery.data || []).length === 0 ? (
+              <EmptyState title="No Documents Shared" message="Employment letters and policies will appear here." />
+            ) : (
+              <GroupedSection header="My Documents">
+                {(docsQuery.data || []).map((doc, idx) => {
+                  const docId = asStr(doc.id);
+                  const expiry = doc.expiryDate ? formatShortDate(doc.expiryDate) : null;
+                  const isOwnDoc = Boolean(doc.employeeId);
+                  const st = asStr(doc.status, 'VERIFIED').toUpperCase();
+                  return (
+                    <GroupedRow
+                      key={docId || String(idx)}
+                      title={asStr(doc.title || doc.name || doc.fileName, 'Document')}
+                      subtitle={[asStr(doc.category || doc.documentType, 'HR Document'), expiry ? `Exp ${expiry}` : null].filter(Boolean).join(' · ')}
+                      leading={
+                        <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
+                          <AppSymbol name="doc" size={18} color={theme.brandPrimary} weight="medium" />
+                        </View>
+                      }
+                      trailing={
+                        <View style={styles.trailingRow}>
+                          <AppBadge label={st} tone={statusTone(st)} />
+                          {isOwnDoc && docId ? (
+                            <Pressable
+                              disabled={renewMutation.isPending}
+                              onPress={() => renewMutation.mutate(docId)}
+                              style={[styles.miniBtn, { backgroundColor: theme.bgInfoSoft }]}
+                            >
+                              <AppText variant="micro" color={theme.accentInfo}>
+                                Renew
+                              </AppText>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      }
+                      isLast={idx === (docsQuery.data || []).length - 1}
+                    />
+                  );
+                })}
+              </GroupedSection>
+            )}
+          </>
         )
       ) : null}
 
@@ -108,6 +203,31 @@ export function EssDocumentsPanel() {
         <>
           <AppCard padding={16} style={styles.formCard}>
             <AppText variant="cardTitle">Request HR Letter (NOC / Experience / Address Proof)</AppText>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {LETTER_PRESETS.map((preset) => {
+                const active = letterTitle === preset;
+                return (
+                  <Pressable
+                    key={preset}
+                    onPress={() => {
+                      impactLight();
+                      setLetterTitle(preset);
+                    }}
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                      {preset}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
             <TextInput
               value={letterTitle}
               onChangeText={setLetterTitle}
@@ -209,6 +329,23 @@ export function EssDocumentsPanel() {
             />
             {policyAnswer ? <AppText variant="body" color={theme.textPrimary}>{policyAnswer}</AppText> : null}
           </AppCard>
+          {policyStats.total > 0 ? (
+            <View style={styles.statGrid3}>
+              <AppCard padding={12} style={styles.statCard}>
+                <AppText variant="h3" color={theme.textPrimary} tabular>{policyStats.total}</AppText>
+                <AppText variant="micro" color={theme.textSecondary}>Total</AppText>
+              </AppCard>
+              <AppCard padding={12} style={styles.statCard}>
+                <AppText variant="h3" color={theme.warning} tabular>{policyStats.pending}</AppText>
+                <AppText variant="micro" color={theme.textSecondary}>Pending</AppText>
+              </AppCard>
+              <AppCard padding={12} style={styles.statCard}>
+                <AppText variant="h3" color={theme.success} tabular>{policyStats.acknowledged}</AppText>
+                <AppText variant="micro" color={theme.textSecondary}>Signed</AppText>
+              </AppCard>
+            </View>
+          ) : null}
+
           {(acksQuery.data || []).length > 0 ? (
             <GroupedSection header="Policy Acknowledgements">
               {(acksQuery.data || []).map((a, idx) => {
@@ -249,12 +386,26 @@ export function EssAssetsPanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'assigned' | 'requests'>('assigned');
+  const [requestMode, setRequestMode] = useState<'new' | 'repair'>('new');
   const [assetType, setAssetType] = useState('');
+  const [urgency, setUrgency] = useState<(typeof ASSET_URGENCIES)[number]>('normal');
   const [reason, setReason] = useState('');
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const assetsQuery = useQuery({ queryKey: ['ess-assets'], queryFn: () => hrmsApi.getAssets(), enabled: tab === 'assigned' });
   const reqsQuery = useQuery({ queryKey: ['ess-asset-requests'], queryFn: () => hrmsApi.getMyAssetRequests(), enabled: tab === 'requests' });
+  const assetTypesQuery = useQuery({
+    queryKey: ['ess-asset-types'],
+    queryFn: () => hrmsApi.getMyAssetTypes(),
+    enabled: tab === 'requests',
+  });
+
+  const categorySuggestions = useMemo(() => {
+    const names = (assetTypesQuery.data || [])
+      .map((c) => asStr(c.name || c.title))
+      .filter(Boolean);
+    return names.length > 0 ? names : ['Laptop', 'External Monitor', 'Keyboard & Mouse', 'Headset', 'Mobile Device'];
+  }, [assetTypesQuery.data]);
 
   const ackMutation = useMutation({
     mutationFn: (id: string) => hrmsApi.acknowledgeMyAsset(id),
@@ -266,10 +417,23 @@ export function EssAssetsPanel() {
   });
 
   const reqMutation = useMutation({
-    mutationFn: () => hrmsApi.createMyAssetRequest({ assetType: assetType.trim(), reason: reason.trim() }),
+    mutationFn: () =>
+      hrmsApi.createMyAssetRequest({
+        assetType: assetType.trim(),
+        title:
+          requestMode === 'repair'
+            ? `Issue / Repair: ${assetType.trim()}`
+            : assetType.trim(),
+        reason:
+          requestMode === 'repair'
+            ? `[REPORT ISSUE / REPAIR] ${reason.trim()}`
+            : reason.trim(),
+        urgency,
+      }),
     onSuccess: async () => {
       setAssetType('');
       setReason('');
+      setUrgency('normal');
       setErrMsg(null);
       void notifySuccess();
       await queryClient.invalidateQueries({ queryKey: ['ess-asset-requests'] });
@@ -287,7 +451,7 @@ export function EssAssetsPanel() {
         onChange={setTab}
         options={[
           { key: 'assigned', label: 'Assigned Assets' },
-          { key: 'requests', label: 'Requests' },
+          { key: 'requests', label: 'Requests & Repairs' },
         ]}
       />
 
@@ -300,31 +464,49 @@ export function EssAssetsPanel() {
           <GroupedSection header="Assigned Equipment">
             {(assetsQuery.data || []).map((asset, idx) => {
               const id = asStr(asset.assignmentId || asset.id);
-              const name = asStr(asset.name || asset.assetName || (asset.asset as Record<string, unknown> | undefined)?.name, 'Hardware Asset');
-              const tag = asStr(asset.assetTag || asset.serialNumber, 'Assigned');
+              const nested = asset.asset as Record<string, unknown> | undefined;
+              const name = asStr(asset.name || asset.assetName || nested?.name, 'Hardware Asset');
+              const tag = asStr(asset.assetTag || nested?.assetTag || asset.serialNumber || nested?.serialNumber, 'Assigned');
+              const serial = asStr(asset.serialNumber || nested?.serialNumber);
+              const cond = asStr(asset.condition || nested?.condition);
               const acked = Boolean(asset.acknowledgedAt);
               return (
                 <GroupedRow
                   key={id || String(idx)}
                   title={name}
-                  subtitle={`Tag: ${tag}`}
+                  subtitle={[`Tag: ${tag}`, serial && serial !== tag ? `SN: ${serial}` : null, cond ? cond.toUpperCase() : null].filter(Boolean).join(' · ')}
                   leading={
                     <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
                       <AppSymbol name="laptop" size={18} color={theme.accentInfo} weight="medium" />
                     </View>
                   }
                   trailing={
-                    acked ? (
-                      <AppBadge label="ASSIGNED" tone="success" />
-                    ) : id ? (
-                      <Pressable onPress={() => ackMutation.mutate(id)} style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}>
-                        <AppText variant="micro" color={theme.brandPrimary}>
-                          Ack
+                    <View style={styles.trailingRow}>
+                      <Pressable
+                        onPress={() => {
+                          impactLight();
+                          setRequestMode('repair');
+                          setAssetType(`${name} (${tag})`);
+                          setTab('requests');
+                        }}
+                        style={[styles.miniBtn, { backgroundColor: theme.bgWarningSoft }]}
+                      >
+                        <AppText variant="micro" color={theme.warning}>
+                          Issue
                         </AppText>
                       </Pressable>
-                    ) : (
-                      <AppBadge label="ASSIGNED" tone="info" />
-                    )
+                      {acked ? (
+                        <AppBadge label="SIGNED" tone="success" />
+                      ) : id ? (
+                        <Pressable onPress={() => ackMutation.mutate(id)} style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}>
+                          <AppText variant="micro" color={theme.brandPrimary}>
+                            Ack
+                          </AppText>
+                        </Pressable>
+                      ) : (
+                        <AppBadge label="ASSIGNED" tone="info" />
+                      )}
+                    </View>
                   }
                   isLast={idx === (assetsQuery.data || []).length - 1}
                 />
@@ -335,11 +517,46 @@ export function EssAssetsPanel() {
       ) : (
         <>
           <AppCard padding={16} style={styles.formCard}>
-            <AppText variant="cardTitle">Request Equipment or Repair</AppText>
+            <AppText variant="cardTitle">
+              {requestMode === 'repair' ? 'Report Asset Damage or Repair' : 'Request New Equipment'}
+            </AppText>
+            <SegmentedControl
+              value={requestMode}
+              onChange={setRequestMode}
+              options={[
+                { key: 'new', label: 'New Equipment' },
+                { key: 'repair', label: 'Report Issue / Repair' },
+              ]}
+            />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {categorySuggestions.map((cat) => {
+                const active = assetType === cat;
+                return (
+                  <Pressable
+                    key={cat}
+                    onPress={() => {
+                      impactLight();
+                      setAssetType(cat);
+                    }}
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                      {cat}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
             <TextInput
               value={assetType}
               onChangeText={setAssetType}
-              placeholder="Equipment (e.g. External Monitor, Keyboard)"
+              placeholder={requestMode === 'repair' ? 'Asset name & tag (e.g. MacBook Pro · AST-104)' : 'Equipment (e.g. External Monitor, Keyboard)'}
               placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
@@ -347,10 +564,35 @@ export function EssAssetsPanel() {
               returnKeyType="next"
               style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
+            <View style={styles.chipWrap}>
+              {ASSET_URGENCIES.map((u) => {
+                const active = urgency === u;
+                return (
+                  <Pressable
+                    key={u}
+                    onPress={() => {
+                      impactLight();
+                      setUrgency(u);
+                    }}
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                      {u.toUpperCase()}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
             <TextInput
               value={reason}
               onChangeText={setReason}
-              placeholder="Business justification or issue details..."
+              placeholder={requestMode === 'repair' ? 'Describe the hardware issue, damage, or error...' : 'Business justification or specs needed...'}
               placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
@@ -361,8 +603,14 @@ export function EssAssetsPanel() {
             />
             {errMsg ? <AppText variant="caption" color={theme.danger}>{errMsg}</AppText> : null}
             <AppButton
-              label={reqMutation.isPending ? 'Submitting...' : 'Submit Asset Request'}
-              variant="primary"
+              label={
+                reqMutation.isPending
+                  ? 'Submitting...'
+                  : requestMode === 'repair'
+                    ? 'Submit Repair / Issue Report'
+                    : 'Submit Asset Request'
+              }
+              variant={requestMode === 'repair' ? 'danger' : 'primary'}
               loading={reqMutation.isPending}
               disabled={!assetType.trim() || !reason.trim()}
               onPress={() => reqMutation.mutate()}
@@ -373,7 +621,7 @@ export function EssAssetsPanel() {
               {(reqsQuery.data || []).map((r, idx) => (
                 <GroupedRow
                   key={asStr(r.id) || String(idx)}
-                  title={asStr(r.assetType || r.title, 'Asset Request')}
+                  title={asStr(r.title || r.assetType, 'Asset Request')}
                   subtitle={asStr(r.reason, formatShortDate(r.createdAt))}
                   trailing={<AppBadge label={asStr(r.status, 'PENDING').toUpperCase()} tone={statusTone(r.status)} />}
                   isLast={idx === (reqsQuery.data || []).length - 1}
@@ -975,4 +1223,20 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
   },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  chipRow: { gap: 8, paddingVertical: 2 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chipBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  statGrid3: { flexDirection: 'row', gap: 10 },
+  statCard: { flex: 1, alignItems: 'center', gap: 3 },
 });

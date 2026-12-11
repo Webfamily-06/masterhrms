@@ -303,7 +303,7 @@ export function EssTrainingPanel() {
 export function EssLifecyclePanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'awards' | 'trips' | 'resignation' | 'warnings' | 'complaints'>('awards');
+  const [tab, setTab] = useState<'awards' | 'trips' | 'warnings' | 'transfers' | 'resignation' | 'complaints'>('awards');
 
   // Trip form
   const [tripPurpose, setTripPurpose] = useState('');
@@ -311,6 +311,15 @@ export function EssLifecyclePanel() {
   const [tripStart, setTripStart] = useState(todayIsoDate);
   const [tripEnd, setTripEnd] = useState(todayIsoDate);
   const [tripErr, setTripErr] = useState<string | null>(null);
+
+  // Warning appeal / response form
+  const [appealingWarningId, setAppealingWarningId] = useState<string | null>(null);
+  const [appealText, setAppealText] = useState('');
+  const [appealErr, setAppealErr] = useState<string | null>(null);
+
+  // Transfer request form
+  const [transferReason, setTransferReason] = useState('');
+  const [transferErr, setTransferErr] = useState<string | null>(null);
 
   // Resignation form
   const [resignReason, setResignReason] = useState('');
@@ -326,7 +335,10 @@ export function EssLifecyclePanel() {
   const promosQuery = useQuery({ queryKey: ['ess-promos'], queryFn: () => hrmsApi.getMyPromotions(), enabled: tab === 'awards' });
   const tripsQuery = useQuery({ queryKey: ['ess-trips'], queryFn: () => hrmsApi.getMyTrips(), enabled: tab === 'trips' });
   const resignQuery = useQuery({ queryKey: ['ess-resignation'], queryFn: () => hrmsApi.getMyResignation(), enabled: tab === 'resignation' });
+  const exitQuery = useQuery({ queryKey: ['ess-exit-clearance'], queryFn: () => hrmsApi.getMyExitClearance(), enabled: tab === 'resignation' });
   const warningsQuery = useQuery({ queryKey: ['ess-warnings'], queryFn: () => hrmsApi.getMyWarnings(), enabled: tab === 'warnings' });
+  const transfersQuery = useQuery({ queryKey: ['ess-transfers'], queryFn: () => hrmsApi.getMyTransfers(), enabled: tab === 'transfers' });
+  const probationQuery = useQuery({ queryKey: ['ess-probation'], queryFn: () => hrmsApi.getMyProbation(), enabled: tab === 'transfers' });
   const complaintsQuery = useQuery({ queryKey: ['ess-complaints'], queryFn: () => hrmsApi.getMyComplaints(), enabled: tab === 'complaints' });
 
   const createTripMutation = useMutation({
@@ -377,6 +389,51 @@ export function EssLifecyclePanel() {
     onError: () => void notifyError(),
   });
 
+  const appealWarningMutation = useMutation({
+    mutationFn: ({ id, response }: { id: string; response: string }) =>
+      hrmsApi.submitWarningResponse(id, response),
+    onSuccess: async () => {
+      setAppealingWarningId(null);
+      setAppealText('');
+      setAppealErr(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-warnings'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setAppealErr(err instanceof Error ? err.message : 'Unable to submit appeal response.');
+    },
+  });
+
+  const withdrawResignMutation = useMutation({
+    mutationFn: (id: string) => hrmsApi.withdrawMyResignation(id),
+    onSuccess: async () => {
+      void notifySuccess();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ess-resignation'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-exit-clearance'] }),
+      ]);
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setResignErr(err instanceof Error ? err.message : 'Unable to withdraw resignation.');
+    },
+  });
+
+  const requestTransferMutation = useMutation({
+    mutationFn: () => hrmsApi.requestMyTransfer({ reason: transferReason.trim() }),
+    onSuccess: async () => {
+      setTransferReason('');
+      setTransferErr(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-transfers'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setTransferErr(err instanceof Error ? err.message : 'Unable to submit transfer request.');
+    },
+  });
+
   const createComplaintMutation = useMutation({
     mutationFn: () =>
       hrmsApi.createMyComplaint({
@@ -406,7 +463,8 @@ export function EssLifecyclePanel() {
           { key: 'awards', label: 'Awards & Growth' },
           { key: 'trips', label: 'Business Trips' },
           { key: 'warnings', label: 'Warnings' },
-          { key: 'resignation', label: 'Resignation' },
+          { key: 'transfers', label: 'Probation & Moves' },
+          { key: 'resignation', label: 'Exit & Resign' },
           { key: 'complaints', label: 'Grievances' },
         ]}
       />
@@ -528,35 +586,146 @@ export function EssLifecyclePanel() {
         ) : (warningsQuery.data || []).length === 0 ? (
           <EmptyState title="Clean Standing" message="You have no active warning notices on file." />
         ) : (
-          <GroupedSection header="Formal Notices">
+          <GroupedSection header="Disciplinary Warnings & Appeals">
             {(warningsQuery.data || []).map((w, idx) => {
               const id = asStr(w.id);
               const st = asStr(w.status, 'ISSUED').toUpperCase();
+              const wtObj = w.warningType as Record<string, unknown> | undefined;
+              const typeLabel = asStr(wtObj?.name || w.severity, 'Notice');
+              const existingResponse = asStr(w.employeeResponse || w.response);
+              const isAppealing = appealingWarningId === id;
               return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={asStr(w.subject || w.title, 'Notice')}
-                  subtitle={formatShortDate(w.issuedDate || w.createdAt)}
-                  trailing={
-                    <View style={styles.trailingRow}>
-                      <AppBadge label={st} tone={statusTone(st)} />
-                      {id && !st.includes('ACKNOWLED') ? (
-                        <Pressable
-                          onPress={() => ackWarningMutation.mutate(id)}
-                          style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}
-                        >
-                          <AppText variant="micro" color={theme.brandPrimary}>
-                            Ack
-                          </AppText>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  }
-                  isLast={idx === (warningsQuery.data || []).length - 1}
-                />
+                <React.Fragment key={id || String(idx)}>
+                  <GroupedRow
+                    title={asStr(w.subject || w.title, 'Notice')}
+                    subtitle={`${typeLabel} · ${formatShortDate(w.warningDate || w.issuedDate || w.createdAt)}${w.description ? ` · ${asStr(w.description)}` : ''}`}
+                    trailing={
+                      <View style={styles.trailingRow}>
+                        <AppBadge label={st} tone={statusTone(st)} />
+                        {id && !st.includes('ACKNOWLED') ? (
+                          <Pressable
+                            onPress={() => ackWarningMutation.mutate(id)}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}
+                          >
+                            <AppText variant="micro" color={theme.brandPrimary}>
+                              Ack
+                            </AppText>
+                          </Pressable>
+                        ) : null}
+                        {id ? (
+                          <Pressable
+                            onPress={() => {
+                              setAppealErr(null);
+                              setAppealingWarningId(isAppealing ? null : id);
+                              setAppealText(existingResponse);
+                            }}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgWarningSoft }]}
+                          >
+                            <AppText variant="micro" color={theme.warning}>
+                              {existingResponse ? 'View Appeal' : 'Appeal'}
+                            </AppText>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    }
+                    isLast={!isAppealing && idx === (warningsQuery.data || []).length - 1}
+                  />
+                  {isAppealing && id ? (
+                    <GroupedRow isLast={idx === (warningsQuery.data || []).length - 1}>
+                      <View style={styles.formCard}>
+                        <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                          Formal Employee Response / Appeal Statement
+                        </AppText>
+                        <TextInput
+                          value={appealText}
+                          onChangeText={setAppealText}
+                          placeholder="State your appeal reason and supporting facts for HR review..."
+                          placeholderTextColor={theme.textMuted}
+                          autoComplete="off"
+                          textContentType="none"
+                          autoCapitalize="sentences"
+                          returnKeyType="done"
+                          multiline
+                          style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                        />
+                        {appealErr ? <AppText variant="caption" color={theme.danger}>{appealErr}</AppText> : null}
+                        <AppButton
+                          label={appealWarningMutation.isPending ? 'Submitting...' : 'Submit Written Appeal'}
+                          variant="primary"
+                          loading={appealWarningMutation.isPending}
+                          disabled={!appealText.trim()}
+                          onPress={() => appealWarningMutation.mutate({ id, response: appealText })}
+                        />
+                      </View>
+                    </GroupedRow>
+                  ) : null}
+                </React.Fragment>
               );
             })}
           </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'transfers' ? (
+        transfersQuery.isLoading || probationQuery.isLoading ? (
+          <ApprovalCardSkeleton count={3} />
+        ) : (
+          <>
+            {probationQuery.data && (probationQuery.data.id || probationQuery.data.status) ? (
+              <AppCard padding={16} style={styles.formCard}>
+                <View style={styles.rowBetween}>
+                  <AppText variant="cardTitle">Probation Status</AppText>
+                  <AppBadge
+                    label={asStr(probationQuery.data.classification || probationQuery.data.status, 'ACTIVE').toUpperCase()}
+                    tone={statusTone(probationQuery.data.status)}
+                  />
+                </View>
+                <AppText variant="body" color={theme.textSecondary}>
+                  Ends: {formatShortDate(probationQuery.data.endDate)} · {asNum(probationQuery.data.daysRemaining, 0)} days remaining
+                </AppText>
+              </AppCard>
+            ) : null}
+
+            <AppCard padding={16} style={styles.formCard}>
+              <AppText variant="cardTitle">Request Branch / Department Transfer</AppText>
+              <TextInput
+                value={transferReason}
+                onChangeText={setTransferReason}
+                placeholder="Preferred branch/department and reason for transfer..."
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                autoCapitalize="sentences"
+                returnKeyType="done"
+                multiline
+                style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              {transferErr ? <AppText variant="caption" color={theme.danger}>{transferErr}</AppText> : null}
+              <AppButton
+                label={requestTransferMutation.isPending ? 'Submitting...' : 'Submit Transfer Request'}
+                variant="primary"
+                loading={requestTransferMutation.isPending}
+                disabled={!transferReason.trim()}
+                onPress={() => requestTransferMutation.mutate()}
+              />
+            </AppCard>
+
+            {(transfersQuery.data || []).length > 0 ? (
+              <GroupedSection header="My Transfer History">
+                {(transfersQuery.data || []).map((tr, idx) => (
+                  <GroupedRow
+                    key={asStr(tr.id) || String(idx)}
+                    title={`${asStr(tr.fromDeptName, 'Current')} → ${asStr(tr.toDeptName, 'Requested')}`}
+                    subtitle={`${formatShortDate(tr.effectiveDate)} · ${asStr(tr.reason, 'Transfer')}`}
+                    trailing={<AppBadge label={asStr(tr.status, 'PENDING').toUpperCase()} tone={statusTone(tr.status)} />}
+                    isLast={idx === (transfersQuery.data || []).length - 1}
+                  />
+                ))}
+              </GroupedSection>
+            ) : (
+              <EmptyState title="No Transfer Requests" message="Your internal transfers and relocation requests will appear here." />
+            )}
+          </>
         )
       ) : null}
 
@@ -564,18 +733,42 @@ export function EssLifecyclePanel() {
         resignQuery.isLoading ? (
           <ApprovalCardSkeleton count={2} />
         ) : resignQuery.data && (resignQuery.data.id || resignQuery.data.status) ? (
-          <AppCard padding={16} style={styles.formCard}>
-            <View style={styles.rowBetween}>
-              <AppText variant="cardTitle">Resignation Request</AppText>
-              <AppBadge label={asStr(resignQuery.data.status, 'SUBMITTED').toUpperCase()} tone={statusTone(resignQuery.data.status)} />
-            </View>
-            <AppText variant="body" color={theme.textSecondary}>
-              Last Working Date: {formatShortDate(resignQuery.data.lastWorkingDate)}
-            </AppText>
-            <AppText variant="caption" color={theme.textSecondary}>
-              {asStr(resignQuery.data.reason, 'Submitted to HR')}
-            </AppText>
-          </AppCard>
+          <>
+            <AppCard padding={16} style={styles.formCard}>
+              <View style={styles.rowBetween}>
+                <AppText variant="cardTitle">Resignation Request</AppText>
+                <AppBadge label={asStr(resignQuery.data.status, 'SUBMITTED').toUpperCase()} tone={statusTone(resignQuery.data.status)} />
+              </View>
+              <AppText variant="body" color={theme.textSecondary}>
+                Last Working Date: {formatShortDate(resignQuery.data.lastWorkingDate || resignQuery.data.lastWorkingDay)}
+              </AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                {asStr(resignQuery.data.reason, 'Submitted to HR')}
+              </AppText>
+              {resignErr ? <AppText variant="caption" color={theme.danger}>{resignErr}</AppText> : null}
+              {resignQuery.data.id && !['withdrawn', 'completed', 'rejected'].includes(asStr(resignQuery.data.status).toLowerCase()) ? (
+                <AppButton
+                  label={withdrawResignMutation.isPending ? 'Withdrawing...' : 'Withdraw Resignation'}
+                  variant="outline"
+                  loading={withdrawResignMutation.isPending}
+                  onPress={() => withdrawResignMutation.mutate(asStr(resignQuery.data?.id))}
+                />
+              ) : null}
+            </AppCard>
+            {Array.isArray(exitQuery.data?.clearanceTasks) && (exitQuery.data?.clearanceTasks as Record<string, unknown>[]).length > 0 ? (
+              <GroupedSection header="Exit Clearance Checklist">
+                {(exitQuery.data?.clearanceTasks as Record<string, unknown>[]).map((ct, idx, arr) => (
+                  <GroupedRow
+                    key={asStr(ct.id) || String(idx)}
+                    title={asStr(ct.title || ct.item || ct.department, 'Clearance Step')}
+                    subtitle={ct.signOffBy ? `Signed off by ${asStr(ct.signOffBy)}` : 'Pending sign-off'}
+                    trailing={<AppBadge label={asStr(ct.status, 'PENDING').toUpperCase()} tone={statusTone(ct.status)} />}
+                    isLast={idx === arr.length - 1}
+                  />
+                ))}
+              </GroupedSection>
+            ) : null}
+          </>
         ) : (
           <AppCard padding={16} style={styles.formCard}>
             <AppText variant="cardTitle">Submit Resignation</AppText>
@@ -770,17 +963,28 @@ export function EssRecruitmentPanel() {
         ) : onboardingTasks.length === 0 ? (
           <EmptyState title="Onboarding Complete" message="You have no pending onboarding checklist items." />
         ) : (
-          <GroupedSection header="Onboarding Checklist">
-            {onboardingTasks.map((t, idx) => (
-              <GroupedRow
-                key={asStr(t.id) || String(idx)}
-                title={asStr(t.title || t.name, 'Checklist Item')}
-                subtitle={asStr(t.category || t.description, 'Onboarding')}
-                trailing={<AppBadge label={asStr(t.status, 'PENDING').toUpperCase()} tone={statusTone(t.status)} />}
-                isLast={idx === onboardingTasks.length - 1}
-              />
-            ))}
-          </GroupedSection>
+          <>
+            <AppCard padding={14} style={styles.formCard}>
+              <View style={styles.rowBetween}>
+                <AppText variant="cardTitle">Onboarding Progress</AppText>
+                <AppBadge
+                  label={`${onboardingTasks.filter((t) => ['completed', 'done'].includes(asStr(t.status).toLowerCase())).length} / ${onboardingTasks.length}`}
+                  tone="info"
+                />
+              </View>
+            </AppCard>
+            <GroupedSection header="Onboarding Checklist">
+              {onboardingTasks.map((t, idx) => (
+                <GroupedRow
+                  key={asStr(t.id) || String(idx)}
+                  title={asStr(t.title || t.name, 'Checklist Item')}
+                  subtitle={[asStr(t.category || t.description, 'Onboarding'), t.dueDate ? `Due ${formatShortDate(t.dueDate)}` : null].filter(Boolean).join(' · ')}
+                  trailing={<AppBadge label={asStr(t.status, 'PENDING').toUpperCase()} tone={statusTone(t.status)} />}
+                  isLast={idx === onboardingTasks.length - 1}
+                />
+              ))}
+            </GroupedSection>
+          </>
         )
       ) : null}
 

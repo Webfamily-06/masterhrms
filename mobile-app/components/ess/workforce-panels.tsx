@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
@@ -18,15 +18,31 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
-import { notifyError, notifySuccess } from '@/utils/haptics';
+import { pickProofAttachment, type PickedProofAttachment } from '@/utils/attachment-picker';
+import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
+
+const REGULARIZATION_TYPES = [
+  { key: 'missed_check_in', label: 'Missed In' },
+  { key: 'missed_check_out', label: 'Missed Out' },
+  { key: 'missed_both', label: 'Missed Both' },
+  { key: 'time_correction', label: 'Time Fix' },
+] as const;
 
 export function EssTimesheetPanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'logs' | 'regularizations' | 'requests' | 'policies'>('logs');
+  const [tab, setTab] = useState<'logs' | 'timesheets' | 'regularizations' | 'requests' | 'policies'>('logs');
+  const [logStatusFilter, setLogStatusFilter] = useState<'ALL' | 'PRESENT' | 'LATE' | 'HALF_DAY' | 'ON_LEAVE'>('ALL');
+
+  // Timesheet entry form
+  const [tsDate, setTsDate] = useState(todayIsoDate);
+  const [tsHours, setTsHours] = useState('8');
+  const [tsNotes, setTsNotes] = useState('');
+  const [tsError, setTsError] = useState<string | null>(null);
 
   // Regularization form
+  const [regType, setRegType] = useState<(typeof REGULARIZATION_TYPES)[number]['key']>('missed_check_in');
   const [regDate, setRegDate] = useState(todayIsoDate);
   const [regIn, setRegIn] = useState('09:30');
   const [regOut, setRegOut] = useState('18:30');
@@ -44,6 +60,12 @@ export function EssTimesheetPanel() {
     queryKey: ['ess-timesheet'],
     queryFn: () => hrmsApi.getAttendanceRecords(),
     enabled: tab === 'logs',
+  });
+
+  const timesheetsQuery = useQuery({
+    queryKey: ['ess-my-timesheets'],
+    queryFn: () => hrmsApi.getMyTimesheets(),
+    enabled: tab === 'timesheets',
   });
 
   const regQuery = useQuery({
@@ -70,12 +92,38 @@ export function EssTimesheetPanel() {
     enabled: tab === 'policies',
   });
 
+  const filteredLogs = useMemo(() => {
+    const all = logsQuery.data || [];
+    if (logStatusFilter === 'ALL') return all;
+    return all.filter((r) => asStr(r.status, 'PRESENT').toUpperCase() === logStatusFilter);
+  }, [logsQuery.data, logStatusFilter]);
+
+  const submitTimesheetMutation = useMutation({
+    mutationFn: () =>
+      hrmsApi.submitMyTimesheet({
+        workDate: tsDate.trim(),
+        hours: Number(tsHours) || 0,
+        notes: tsNotes.trim(),
+      }),
+    onSuccess: async () => {
+      setTsNotes('');
+      setTsError(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-my-timesheets'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setTsError(err instanceof Error ? err.message : 'Unable to log timesheet entry.');
+    },
+  });
+
   const createRegMutation = useMutation({
     mutationFn: () =>
       hrmsApi.createMyRegularization({
         attendanceDate: regDate.trim(),
-        proposedIn: regIn.trim() || undefined,
-        proposedOut: regOut.trim() || undefined,
+        regularizationType: regType,
+        proposedIn: regType === 'missed_check_out' ? undefined : regIn.trim() || undefined,
+        proposedOut: regType === 'missed_check_in' ? undefined : regOut.trim() || undefined,
         reason: regReason.trim(),
       }),
     onSuccess: async () => {
@@ -120,6 +168,7 @@ export function EssTimesheetPanel() {
         onChange={setTab}
         options={[
           { key: 'logs', label: 'Daily Logs' },
+          { key: 'timesheets', label: 'Timesheet' },
           { key: 'regularizations', label: 'Regularize' },
           { key: 'requests', label: 'WFH & OT' },
           { key: 'policies', label: 'Shift & Policy' },
@@ -131,41 +180,203 @@ export function EssTimesheetPanel() {
           <AttendanceLogSkeleton count={5} />
         ) : logsQuery.isError ? (
           <ErrorState message="Unable to load attendance records." onRetry={() => void logsQuery.refetch()} />
-        ) : (logsQuery.data || []).length === 0 ? (
-          <EmptyState title="No Attendance Records" message="Clock in from Attendance to record your first log." />
         ) : (
-          <GroupedSection header="Recent Attendance Logs">
-            {(logsQuery.data || []).map((rec, idx) => {
-              const dt = formatShortDate(rec.date || rec.attendanceDate, 'Log');
-              const st = asStr(rec.status, 'PRESENT').toUpperCase();
-              const hrs = rec.workHours ? `${asNum(rec.workHours).toFixed(1)}h` : asStr(rec.checkInTime || rec.checkIn, 'Recorded');
-              return (
-                <GroupedRow
-                  key={asStr(rec.id) || String(idx)}
-                  title={dt}
-                  subtitle={hrs}
-                  leading={
-                    <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
-                      <AppSymbol name="clock" size={18} color={theme.accentInfo} weight="medium" />
-                    </View>
-                  }
-                  trailing={<AppBadge label={st} tone={statusTone(st)} />}
-                  isLast={idx === (logsQuery.data || []).length - 1}
-                />
-              );
-            })}
-          </GroupedSection>
+          <>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {(
+                [
+                  { key: 'ALL', label: `All (${(logsQuery.data || []).length})` },
+                  { key: 'PRESENT', label: 'Present' },
+                  { key: 'LATE', label: 'Late' },
+                  { key: 'HALF_DAY', label: 'Half Day' },
+                  { key: 'ON_LEAVE', label: 'On Leave' },
+                ] as const
+              ).map((f) => {
+                const active = logStatusFilter === f.key;
+                return (
+                  <Pressable
+                    key={f.key}
+                    onPress={() => {
+                      impactLight();
+                      setLogStatusFilter(f.key);
+                    }}
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                      {f.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {filteredLogs.length === 0 ? (
+              <EmptyState
+                illustration="shifts"
+                title="No Attendance Records"
+                message={
+                  logStatusFilter === 'ALL'
+                    ? 'Clock in from Attendance to record your first log.'
+                    : `No records matched status "${logStatusFilter.replace('_', ' ')}".`
+                }
+              />
+            ) : (
+              <GroupedSection header={`Attendance Logs (${filteredLogs.length})`}>
+                {filteredLogs.map((rec, idx) => {
+                  const dt = formatShortDate(rec.date || rec.attendanceDate, 'Log');
+                  const st = asStr(rec.status, 'PRESENT').toUpperCase();
+                  const hoursVal = asNum(rec.hours ?? rec.workHours, 0);
+                  const inTime = rec.checkIn ? String(rec.checkIn).slice(11, 16) : '';
+                  const outTime = rec.checkOut ? String(rec.checkOut).slice(11, 16) : '';
+                  const detail = [
+                    inTime ? `In ${inTime}` : null,
+                    outTime ? `Out ${outTime}` : null,
+                    hoursVal > 0 ? `${hoursVal.toFixed(1)}h` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Recorded';
+                  return (
+                    <GroupedRow
+                      key={asStr(rec.id) || String(idx)}
+                      title={dt}
+                      subtitle={detail}
+                      leading={
+                        <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
+                          <AppSymbol name="clock" size={18} color={theme.accentInfo} weight="medium" />
+                        </View>
+                      }
+                      trailing={<AppBadge label={st} tone={statusTone(st)} />}
+                      isLast={idx === filteredLogs.length - 1}
+                    />
+                  );
+                })}
+              </GroupedSection>
+            )}
+          </>
         )
+      ) : null}
+
+      {tab === 'timesheets' ? (
+        <>
+          <AppCard padding={16} style={styles.formCard}>
+            <AppText variant="cardTitle">Log Daily Work Hours</AppText>
+            <View style={styles.rowGap}>
+              <DatePickerField label="Work Date" value={tsDate} onChange={setTsDate} style={styles.flex} />
+              <TextInput
+                value={tsHours}
+                onChangeText={setTsHours}
+                placeholder="Hours"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                keyboardType="decimal-pad"
+                autoCapitalize="none"
+                returnKeyType="next"
+                style={[styles.input, { width: 88, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+            </View>
+            <TextInput
+              value={tsNotes}
+              onChangeText={setTsNotes}
+              placeholder="Tasks completed or project work summary..."
+              placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="sentences"
+              returnKeyType="done"
+              multiline
+              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            {tsError ? (
+              <AppText variant="caption" color={theme.danger}>
+                {tsError}
+              </AppText>
+            ) : null}
+            <AppButton
+              label={submitTimesheetMutation.isPending ? 'Logging...' : 'Submit Timesheet Entry'}
+              variant="primary"
+              loading={submitTimesheetMutation.isPending}
+              disabled={!tsDate.trim() || !(Number(tsHours) > 0)}
+              onPress={() => submitTimesheetMutation.mutate()}
+            />
+          </AppCard>
+
+          {timesheetsQuery.isLoading ? (
+            <AttendanceLogSkeleton count={3} />
+          ) : (timesheetsQuery.data || []).length === 0 ? (
+            <EmptyState
+              illustration="hours-logged"
+              title="No Timesheets Logged"
+              message="Log your daily billable or project hours above."
+            />
+          ) : (
+            <GroupedSection header="My Timesheet Entries">
+              {(timesheetsQuery.data || []).map((entry, idx) => {
+                const st = asStr(entry.status, 'PENDING').toUpperCase();
+                const projName = asStr((entry.project as Record<string, unknown> | undefined)?.name);
+                return (
+                  <GroupedRow
+                    key={asStr(entry.id) || String(idx)}
+                    title={`${formatShortDate(entry.date)} · ${asNum(entry.hours, 0).toFixed(1)} hrs`}
+                    subtitle={[projName, asStr(entry.description, 'Work hours logged')].filter(Boolean).join(' · ')}
+                    leading={
+                      <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
+                        <AppSymbol name="timer" size={18} color={theme.brandPrimary} weight="medium" />
+                      </View>
+                    }
+                    trailing={<AppBadge label={st} tone={statusTone(st)} />}
+                    isLast={idx === (timesheetsQuery.data || []).length - 1}
+                  />
+                );
+              })}
+            </GroupedSection>
+          )}
+        </>
       ) : null}
 
       {tab === 'regularizations' ? (
         <>
           <AppCard padding={16} style={styles.formCard}>
             <AppText variant="cardTitle">Request Attendance Regularization</AppText>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {REGULARIZATION_TYPES.map((rt) => {
+                const active = regType === rt.key;
+                return (
+                  <Pressable
+                    key={rt.key}
+                    onPress={() => {
+                      impactLight();
+                      setRegType(rt.key);
+                    }}
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                      {rt.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
             <DatePickerField label="Attendance Date" value={regDate} onChange={setRegDate} />
             <View style={styles.rowGap}>
-              <TimePickerField label="Check-In" value={regIn} onChange={setRegIn} style={styles.flex} />
-              <TimePickerField label="Check-Out" value={regOut} onChange={setRegOut} style={styles.flex} />
+              {regType !== 'missed_check_out' ? (
+                <TimePickerField label="Check-In" value={regIn} onChange={setRegIn} style={styles.flex} />
+              ) : null}
+              {regType !== 'missed_check_in' ? (
+                <TimePickerField label="Check-Out" value={regOut} onChange={setRegOut} style={styles.flex} />
+              ) : null}
             </View>
             <TextInput
               value={regReason}
@@ -284,7 +495,7 @@ export function EssTimesheetPanel() {
                 return (
                   <GroupedRow
                     key={asStr(item.id) || String(idx)}
-                    title={`${cat} · ${formatShortDate(item.date || item.fromDate || item.startDate)}`}
+                    title={`${cat} · ${formatShortDate(item.date || item.overtimeDate || item.fromDate || item.startDate)}`}
                     subtitle={asStr(item.reason, 'Attendance request')}
                     trailing={<AppBadge label={st} tone={statusTone(st)} />}
                     isLast={idx === (reqQuery.data || []).length - 1}
@@ -342,8 +553,22 @@ export function EssLeavePanel() {
   const [selectedLeaveTypeId, setSelectedLeaveTypeId] = useState('');
   const [startDate, setStartDate] = useState(todayIsoDate);
   const [endDate, setEndDate] = useState(todayIsoDate);
+  const [halfDay, setHalfDay] = useState(false);
+  const [halfDaySession, setHalfDaySession] = useState<'first_half' | 'second_half'>('first_half');
   const [leaveReason, setLeaveReason] = useState('');
+  const [travellingAbroad, setTravellingAbroad] = useState(false);
+  const [abroadLocation, setAbroadLocation] = useState('');
+  const [emergencyContact, setEmergencyContact] = useState('');
+  const [emergencyPhone, setEmergencyPhone] = useState('');
+  const [proof, setProof] = useState<PickedProofAttachment | null>(null);
   const [leaveError, setLeaveError] = useState<string | null>(null);
+
+  // Comp-Off Request state
+  const [compWorkDate, setCompWorkDate] = useState(todayIsoDate);
+  const [compWorkType, setCompWorkType] = useState<'WEEKEND' | 'HOLIDAY' | 'OVERTIME'>('WEEKEND');
+  const [compHours, setCompHours] = useState('8');
+  const [compReason, setCompReason] = useState('');
+  const [compErr, setCompErr] = useState<string | null>(null);
 
   const leaveBalanceQuery = useQuery({
     queryKey: ['ess-leave-balance'],
@@ -407,16 +632,48 @@ export function EssLeavePanel() {
     }
   }, [selectedLeaveTypeId, leaveTypes]);
 
+  const effectiveEndDate = halfDay ? startDate : endDate || startDate;
+
+  const dryRunQuery = useQuery({
+    queryKey: ['ess-leave-dry-run-panel', selectedLeaveTypeId, startDate, effectiveEndDate, halfDay, halfDaySession],
+    queryFn: () =>
+      hrmsApi.dryRunLeaveApplication({
+        leaveTypeId: selectedLeaveTypeId,
+        startDate,
+        endDate: effectiveEndDate,
+        halfDay,
+        halfDaySession: halfDay ? halfDaySession : undefined,
+      }),
+    enabled: tab === 'apply' && Boolean(selectedLeaveTypeId && startDate && effectiveEndDate),
+    retry: false,
+    staleTime: 10_000,
+  });
+
   const applyLeaveMutation = useMutation({
-    mutationFn: () =>
-      hrmsApi.applyLeave({
+    mutationFn: () => {
+      const parts = [leaveReason.trim()];
+      if (travellingAbroad && abroadLocation.trim()) parts.push(`Travel Abroad: ${abroadLocation.trim()}`);
+      if (emergencyContact.trim() || emergencyPhone.trim()) {
+        parts.push(`Emergency Contact: ${[emergencyContact.trim(), emergencyPhone.trim()].filter(Boolean).join(' · ')}`);
+      }
+      return hrmsApi.applyLeave({
         leaveTypeId: selectedLeaveTypeId,
         startDate: startDate.trim(),
-        endDate: endDate.trim(),
-        reason: leaveReason.trim(),
-      }),
+        endDate: effectiveEndDate.trim(),
+        halfDay,
+        halfDaySession: halfDay ? halfDaySession : undefined,
+        reason: parts.filter(Boolean).join(' | '),
+        attachmentUrl: proof?.dataUrl,
+      });
+    },
     onSuccess: async () => {
       setLeaveReason('');
+      setAbroadLocation('');
+      setEmergencyContact('');
+      setEmergencyPhone('');
+      setProof(null);
+      setHalfDay(false);
+      setTravellingAbroad(false);
       setLeaveError(null);
       void notifySuccess();
       setTab('history');
@@ -445,11 +702,43 @@ export function EssLeavePanel() {
     },
   });
 
+  const computedCompOffDays = useMemo(() => {
+    const hrs = Number(compHours) || 0;
+    if (hrs >= 8) return 1;
+    if (hrs >= 4) return 0.5;
+    return 0;
+  }, [compHours]);
+
+  const requestCompOffMutation = useMutation({
+    mutationFn: () =>
+      hrmsApi.requestMyCompOff({
+        workedOnDate: compWorkDate.trim(),
+        workType: compWorkType,
+        actualHoursWorked: Number(compHours) || 8,
+        requestedDays: computedCompOffDays || 0.5,
+        reason: compReason.trim(),
+      }),
+    onSuccess: async () => {
+      setCompReason('');
+      setCompErr(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-leave-compoff'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setCompErr(err instanceof Error ? err.message : 'Unable to submit Comp-Off request.');
+    },
+  });
+
   const compOffRequests = useMemo(() => {
     const raw = compOffQuery.data || {};
     const list = (raw.requests || raw.compOffs || raw.encashments || []) as Record<string, unknown>[];
     return Array.isArray(list) ? list : [];
   }, [compOffQuery.data]);
+
+  const previewDays = dryRunQuery.data
+    ? asNum(dryRunQuery.data.workingDays ?? dryRunQuery.data.days ?? dryRunQuery.data.totalDays, 0)
+    : null;
 
   return (
     <View style={styles.stack}>
@@ -521,24 +810,66 @@ export function EssLeavePanel() {
                 })}
               </ScrollView>
             ) : null}
+
+            <View style={styles.switchRow}>
+              <View style={styles.flex}>
+                <AppText variant="bodySemiBold">Half-Day Leave</AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  First half or second half of a single day
+                </AppText>
+              </View>
+              <Switch
+                value={halfDay}
+                onValueChange={(next) => {
+                  impactLight();
+                  setHalfDay(next);
+                  if (next) setEndDate(startDate);
+                }}
+                trackColor={{ false: theme.border, true: theme.brandPrimary }}
+              />
+            </View>
+
+            {halfDay ? (
+              <SegmentedControl
+                value={halfDaySession}
+                onChange={setHalfDaySession}
+                options={[
+                  { key: 'first_half', label: 'First Half (AM)' },
+                  { key: 'second_half', label: 'Second Half (PM)' },
+                ]}
+              />
+            ) : null}
+
             <View style={styles.rowGap}>
               <DatePickerField
-                label="Start Date"
+                label={halfDay ? 'Leave Date' : 'Start Date'}
                 value={startDate}
                 onChange={(iso) => {
                   setStartDate(iso);
-                  if (!endDate || endDate < iso) setEndDate(iso);
+                  if (halfDay || !endDate || endDate < iso) setEndDate(iso);
                 }}
                 style={styles.flex}
               />
-              <DatePickerField
-                label="End Date"
-                value={endDate}
-                minDate={startDate}
-                onChange={setEndDate}
-                style={styles.flex}
-              />
+              {!halfDay ? (
+                <DatePickerField
+                  label="End Date"
+                  value={endDate}
+                  minDate={startDate}
+                  onChange={setEndDate}
+                  style={styles.flex}
+                />
+              ) : null}
             </View>
+
+            {previewDays !== null ? (
+              <View style={[styles.infoPill, { backgroundColor: theme.bgInfoSoft }]}>
+                <AppSymbol name="calendar" size={14} color={theme.accentInfo} weight="semibold" />
+                <AppText variant="captionSemiBold" color={theme.accentInfo}>
+                  Estimated Duration: {previewDays} {previewDays === 1 ? 'working day' : 'working days'}
+                </AppText>
+              </View>
+            ) : null}
+
             <TextInput
               value={leaveReason}
               onChangeText={setLeaveReason}
@@ -547,10 +878,97 @@ export function EssLeavePanel() {
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
-              returnKeyType="done"
+              returnKeyType="next"
               multiline
               style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
+
+            <View style={styles.switchRow}>
+              <View style={styles.flex}>
+                <AppText variant="captionSemiBold">Supporting Proof</AppText>
+                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                  {proof ? proof.name : 'Optional medical note or document'}
+                </AppText>
+              </View>
+              <View style={styles.trailingRow}>
+                <Pressable
+                  onPress={async () => {
+                    try {
+                      const picked = await pickProofAttachment('library');
+                      if (picked) setProof(picked);
+                    } catch (e: unknown) {
+                      setLeaveError(e instanceof Error ? e.message : 'Could not pick file.');
+                    }
+                  }}
+                  style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}
+                >
+                  <AppText variant="micro" color={theme.brandPrimary}>
+                    {proof ? 'Change' : 'Attach Proof'}
+                  </AppText>
+                </Pressable>
+                {proof ? (
+                  <Pressable onPress={() => setProof(null)} style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}>
+                    <AppText variant="micro" color={theme.danger}>
+                      Clear
+                    </AppText>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+
+            <View style={styles.switchRow}>
+              <View style={styles.flex}>
+                <AppText variant="captionSemiBold">Travelling Abroad</AppText>
+                <AppText variant="micro" color={theme.textSecondary}>
+                  Optional destination & emergency contact
+                </AppText>
+              </View>
+              <Switch
+                value={travellingAbroad}
+                onValueChange={setTravellingAbroad}
+                trackColor={{ false: theme.border, true: theme.brandPrimary }}
+              />
+            </View>
+
+            {travellingAbroad ? (
+              <TextInput
+                value={abroadLocation}
+                onChangeText={setAbroadLocation}
+                placeholder="Destination country / city"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="addressCity"
+                autoCapitalize="words"
+                returnKeyType="next"
+                style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+            ) : null}
+
+            <View style={styles.rowGap}>
+              <TextInput
+                value={emergencyContact}
+                onChangeText={setEmergencyContact}
+                placeholder="Emergency contact (optional)"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="name"
+                textContentType="name"
+                autoCapitalize="words"
+                returnKeyType="next"
+                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              <TextInput
+                value={emergencyPhone}
+                onChangeText={setEmergencyPhone}
+                placeholder="Phone"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="tel"
+                textContentType="telephoneNumber"
+                keyboardType="phone-pad"
+                returnKeyType="done"
+                style={[styles.input, { width: 120, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+            </View>
+
             {leaveError ? (
               <AppText variant="caption" color={theme.danger}>
                 {leaveError}
@@ -579,11 +997,12 @@ export function EssLeavePanel() {
               const st = asStr(lv.status, 'PENDING').toUpperCase();
               const isPending = st === 'PENDING';
               const range = `${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)}`;
+              const halfLabel = lv.halfDay ? ' · Half-Day' : '';
               return (
                 <GroupedRow
                   key={id || String(idx)}
                   title={asStr((lv.leaveType as Record<string, unknown> | undefined)?.name) || asStr(lv.leaveTypeName, 'Leave')}
-                  subtitle={`${range} · ${asStr(lv.reason, 'Personal')}`}
+                  subtitle={`${range}${halfLabel} · ${asStr(lv.reason, 'Personal')}`}
                   trailing={
                     <View style={styles.trailingRow}>
                       <AppBadge label={st} tone={statusTone(st)} />
@@ -639,10 +1058,15 @@ export function EssLeavePanel() {
               <View style={styles.rowGap}>
                 <View style={styles.flex}>
                   <AppText variant="h2" color={theme.brandPrimary} tabular>
-                    {asNum((compOffQuery.data?.summary as Record<string, unknown> | undefined)?.compOffBalance ?? compOffQuery.data?.compOffBalance, 0)}
+                    {asNum(
+                      (compOffQuery.data?.compOffBalance as Record<string, unknown> | undefined)?.availableDays ??
+                        (compOffQuery.data?.summary as Record<string, unknown> | undefined)?.compOffBalance ??
+                        compOffQuery.data?.compOffBalance,
+                      0
+                    )}
                   </AppText>
                   <AppText variant="caption" color={theme.textSecondary}>
-                    Comp-Off Days
+                    Comp-Off Days Available
                   </AppText>
                 </View>
                 <View style={styles.flex}>
@@ -655,6 +1079,81 @@ export function EssLeavePanel() {
                 </View>
               </View>
             </AppCard>
+
+            <AppCard padding={16} style={styles.formCard}>
+              <AppText variant="cardTitle">Request Compensatory Off</AppText>
+              <SegmentedControl
+                value={compWorkType}
+                onChange={setCompWorkType}
+                options={[
+                  { key: 'WEEKEND', label: 'Weekend' },
+                  { key: 'HOLIDAY', label: 'Holiday' },
+                  { key: 'OVERTIME', label: 'Overtime' },
+                ]}
+              />
+              <View style={styles.rowGap}>
+                <DatePickerField label="Date Worked" value={compWorkDate} onChange={setCompWorkDate} style={styles.flex} />
+                <TextInput
+                  value={compHours}
+                  onChangeText={setCompHours}
+                  placeholder="Hours (4–24)"
+                  placeholderTextColor={theme.textMuted}
+                  autoComplete="off"
+                  textContentType="none"
+                  keyboardType="decimal-pad"
+                  autoCapitalize="none"
+                  returnKeyType="next"
+                  style={[styles.input, { width: 100, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                />
+              </View>
+              <View style={[styles.infoPill, { backgroundColor: theme.bgBrandSoft }]}>
+                <AppSymbol name="clock" size={14} color={theme.brandPrimary} weight="semibold" />
+                <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                  Auto-Calculated Credit: {computedCompOffDays} {computedCompOffDays === 1 ? 'Full Day' : 'Half Day'} (4h = 0.5d, 8h+ = 1d)
+                </AppText>
+              </View>
+              <TextInput
+                value={compReason}
+                onChangeText={setCompReason}
+                placeholder="Reason for extra hours worked..."
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                autoCapitalize="sentences"
+                returnKeyType="done"
+                multiline
+                style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              {compErr ? (
+                <AppText variant="caption" color={theme.danger}>
+                  {compErr}
+                </AppText>
+              ) : null}
+              <AppButton
+                label={requestCompOffMutation.isPending ? 'Submitting...' : 'Submit Comp-Off Request'}
+                variant="primary"
+                loading={requestCompOffMutation.isPending}
+                disabled={computedCompOffDays <= 0 || !compReason.trim()}
+                onPress={() => requestCompOffMutation.mutate()}
+              />
+            </AppCard>
+
+            {compOffRequests.length > 0 ? (
+              <GroupedSection header="Comp-Off & Encashment History">
+                {compOffRequests.map((req, idx) => {
+                  const st = asStr(req.status, 'PENDING').toUpperCase();
+                  return (
+                    <GroupedRow
+                      key={asStr(req.id) || String(idx)}
+                      title={`${asStr(req.requestType || req.type || 'COMP_OFF').replace(/_/g, ' ')} · ${asNum(req.requestedDays ?? req.days, 0)}d`}
+                      subtitle={`${formatShortDate(req.workedOnDate || req.createdAt)} · ${asStr(req.reason, 'Comp-off credit')}`}
+                      trailing={<AppBadge label={st} tone={statusTone(st)} />}
+                      isLast={idx === compOffRequests.length - 1}
+                    />
+                  );
+                })}
+              </GroupedSection>
+            ) : null}
 
             {(policiesQuery.data || []).length > 0 ? (
               <GroupedSection header="Company Leave Policies">
@@ -683,6 +1182,21 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   formCard: { gap: 12 },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  infoPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+  },
   trailingRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   iconTile: {
     width: 34,

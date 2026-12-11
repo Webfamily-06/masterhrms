@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
@@ -15,8 +15,27 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
-import { notifyError, notifySuccess } from '@/utils/haptics';
+import { pickProofAttachment, type PickedProofAttachment } from '@/utils/attachment-picker';
+import { downloadAuthenticatedPdf } from '@/utils/file-download';
+import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, formatCurrency, formatShortDate, statusTone, todayIsoDate } from './helpers';
+
+const EXPENSE_CATEGORIES = ['Travel', 'Meals', 'Accommodation', 'Client Meeting', 'Office Supplies', 'Other'] as const;
+
+const LOAN_TYPES = [
+  { key: 'salary_advance', label: 'Salary Advance' },
+  { key: 'personal_loan', label: 'Personal Loan' },
+  { key: 'medical_loan', label: 'Medical Loan' },
+  { key: 'emergency_loan', label: 'Emergency' },
+  { key: 'festival_advance', label: 'Festival' },
+  { key: 'education_loan', label: 'Education' },
+] as const;
+
+function defaultNextMonthYm(): string {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
+}
 
 export function EssPayrollPanel() {
   const theme = useAppTheme();
@@ -26,13 +45,21 @@ export function EssPayrollPanel() {
   const [salaryVisible, setSalaryVisible] = useState(false);
   const [askPayrollInput, setAskPayrollInput] = useState('');
   const [askPayrollStatus, setAskPayrollStatus] = useState<string | null>(null);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [downloadMsg, setDownloadMsg] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
-  // Tax form
+  // Tax form (all server-supported fields)
   const [taxRegime, setTaxRegime] = useState<'new' | 'old'>('new');
   const [sec80C, setSec80C] = useState('0');
   const [sec80D, setSec80D] = useState('0');
+  const [sec80G, setSec80G] = useState('0');
+  const [homeLoanInterest, setHomeLoanInterest] = useState('0');
+  const [otherIncome, setOtherIncome] = useState('0');
   const [hraRent, setHraRent] = useState('0');
+  const [landlordName, setLandlordName] = useState('');
+  const [landlordPan, setLandlordPan] = useState('');
   const [taxError, setTaxError] = useState<string | null>(null);
+  const [taxSavedNote, setTaxSavedNote] = useState<string | null>(null);
 
   const payslipsQuery = useQuery({
     queryKey: ['ess-payslips'],
@@ -66,33 +93,91 @@ export function EssPayrollPanel() {
     gcTime: 60_000,
   });
 
+  const existingDeclaration = useMemo(() => {
+    const raw = taxQuery.data || {};
+    return ((raw.declaration as Record<string, unknown> | undefined) || raw) as Record<string, unknown>;
+  }, [taxQuery.data]);
+
+  useEffect(() => {
+    if (!taxQuery.data) return;
+    const d = existingDeclaration;
+    if (d.taxRegime === 'old' || d.taxRegime === 'new') setTaxRegime(d.taxRegime);
+    if (d.section80C !== undefined) setSec80C(String(asNum(d.section80C, 0)));
+    if (d.section80D !== undefined) setSec80D(String(asNum(d.section80D, 0)));
+    if (d.section80G !== undefined) setSec80G(String(asNum(d.section80G, 0)));
+    if (d.homeLoanInterest !== undefined) setHomeLoanInterest(String(asNum(d.homeLoanInterest, 0)));
+    if (d.otherIncome !== undefined) setOtherIncome(String(asNum(d.otherIncome, 0)));
+    if (d.houseRentPaid !== undefined) setHraRent(String(asNum(d.houseRentPaid, 0)));
+    if (typeof d.landlordName === 'string') setLandlordName(d.landlordName);
+    if (typeof d.landlordPan === 'string') setLandlordPan(d.landlordPan);
+  }, [taxQuery.data, existingDeclaration]);
+
   const taxMutation = useMutation({
     mutationFn: () =>
       hrmsApi.submitMyTaxDeclaration({
-        financialYear: `${new Date().getFullYear()}-${String((new Date().getFullYear() + 1) % 100).padStart(2, '0')}`,
+        financialYear:
+          asStr(taxQuery.data?.financialYear) ||
+          `${new Date().getFullYear()}-${String((new Date().getFullYear() + 1) % 100).padStart(2, '0')}`,
         taxRegime,
         section80C: Number(sec80C) || 0,
         section80D: Number(sec80D) || 0,
+        section80G: Number(sec80G) || 0,
+        homeLoanInterest: Number(homeLoanInterest) || 0,
+        otherIncome: Number(otherIncome) || 0,
         houseRentPaid: Number(hraRent) || 0,
+        landlordName: landlordName.trim() || undefined,
+        landlordPan: landlordPan.trim().toUpperCase() || undefined,
       }),
     onSuccess: async () => {
       setTaxError(null);
+      setTaxSavedNote('Tax declaration saved and submitted to Payroll.');
       void notifySuccess();
       await queryClient.invalidateQueries({ queryKey: ['ess-tax-declaration'] });
     },
     onError: (err: unknown) => {
       void notifyError();
+      setTaxSavedNote(null);
       setTaxError(err instanceof Error ? err.message : 'Unable to save tax declaration.');
     },
   });
 
+  const handleDownloadPdf = async (keyId: string, apiPath: string, fileName: string) => {
+    setDownloadingKey(keyId);
+    setDownloadMsg(null);
+    impactLight();
+    const res = await downloadAuthenticatedPdf(apiPath, fileName);
+    setDownloadingKey(null);
+    if (res.ok) {
+      void notifySuccess();
+      setDownloadMsg({ tone: 'success', text: `Downloaded ${res.fileName}` });
+    } else {
+      void notifyError();
+      setDownloadMsg({ tone: 'error', text: res.error || 'Unable to download PDF.' });
+    }
+  };
+
   const payslips = useMemo(() => (Array.isArray(payslipsQuery.data) ? payslipsQuery.data : []), [payslipsQuery.data]);
   const latestPayslip = payslips[0] || null;
 
-  const salaryComponents = useMemo(() => {
+  const currentSalary = useMemo(() => {
     const raw = salaryQuery.data || {};
-    const list = (raw.components || raw.earnings || raw.breakdown || []) as Record<string, unknown>[];
+    return ((raw.currentSalary as Record<string, unknown> | undefined) || raw) as Record<string, unknown>;
+  }, [salaryQuery.data]);
+
+  const salaryComponents = useMemo(() => {
+    const list = (
+      currentSalary.items ||
+      currentSalary.components ||
+      currentSalary.earnings ||
+      currentSalary.breakdown ||
+      []
+    ) as Record<string, unknown>[];
     return Array.isArray(list) ? list : [];
+  }, [currentSalary]);
+
+  const revisionHistory = useMemo(() => {
+    const raw = salaryQuery.data || {};
+    return Array.isArray(raw.revisionHistory) ? (raw.revisionHistory as Record<string, unknown>[]) : [];
   }, [salaryQuery.data]);
 
   return (
@@ -109,6 +194,28 @@ export function EssPayrollPanel() {
         ]}
       />
 
+      {downloadMsg ? (
+        <View
+          style={[
+            styles.noticeBanner,
+            { backgroundColor: downloadMsg.tone === 'success' ? theme.bgSuccessSoft : theme.bgDangerSoft },
+          ]}
+        >
+          <AppSymbol
+            name={downloadMsg.tone === 'success' ? 'checkmark.circle' : 'exclamationmark.circle'}
+            size={15}
+            color={downloadMsg.tone === 'success' ? theme.success : theme.danger}
+          />
+          <AppText
+            variant="captionSemiBold"
+            color={downloadMsg.tone === 'success' ? theme.success : theme.danger}
+            style={styles.flex}
+          >
+            {downloadMsg.text}
+          </AppText>
+        </View>
+      ) : null}
+
       {tab === 'payslips' ? (
         payslipsQuery.isLoading ? (
           <PayrollSkeleton />
@@ -116,6 +223,7 @@ export function EssPayrollPanel() {
           <ErrorState message="Unable to load payslips." onRetry={() => void payslipsQuery.refetch()} />
         ) : payslips.length === 0 ? (
           <EmptyState
+            illustration="receipts"
             title="No Payslips Published"
             message="Your generated monthly payslips will appear here once processed by Payroll."
           />
@@ -141,18 +249,32 @@ export function EssPayrollPanel() {
                   : '₹ ••,•••.••'}
               </AppText>
               <View style={styles.rowGap}>
+                {latestPayslip?.id ? (
+                  <AppButton
+                    label={downloadingKey === String(latestPayslip.id) ? 'Downloading...' : 'Download PDF'}
+                    variant="primary"
+                    loading={downloadingKey === String(latestPayslip.id)}
+                    onPress={() =>
+                      void handleDownloadPdf(
+                        String(latestPayslip.id),
+                        hrmsApi.getPayslipPdfPath(String(latestPayslip.id)),
+                        `Payslip-${asStr(latestPayslip.period || latestPayslip.monthLabel, 'Latest')}.pdf`
+                      )
+                    }
+                    style={styles.flex}
+                    icon={<AppSymbol name="arrow.down.circle" size={16} color={theme.textOnBrand} weight="semibold" />}
+                  />
+                ) : null}
                 <AppButton
-                  label="Earned Wage (EWA)"
+                  label="EWA"
                   variant="info"
                   onPress={() => router.push('/ess/ewa')}
-                  style={styles.flex}
                   icon={<AppSymbol name="wallet" size={16} color={theme.textOnBrand} weight="semibold" />}
                 />
                 <AppButton
                   label="Benefits"
                   variant="outline"
                   onPress={() => router.push('/ess/benefits')}
-                  style={styles.flex}
                 />
               </View>
             </AppCard>
@@ -197,16 +319,17 @@ export function EssPayrollPanel() {
 
             <GroupedSection header="Monthly Payslips">
               {payslips.map((ps, idx) => {
+                const psId = asStr(ps.id);
                 const net = asNum(ps.netPay ?? ps.netSalary, 0);
                 const gross = asNum(ps.grossPay ?? ps.grossSalary ?? ps.gross, 0);
                 const label =
                   asStr(ps.monthLabel) ||
                   asStr(ps.period) ||
                   (ps.periodMonth && ps.periodYear ? `${ps.periodMonth}/${ps.periodYear}` : asStr(ps.month, 'Payslip'));
-                const status = asStr(ps.status, 'ISSUED').toUpperCase();
+                const status = asStr(ps.displayStatus || ps.status, 'ISSUED').toUpperCase();
                 return (
                   <GroupedRow
-                    key={asStr(ps.id) || String(idx)}
+                    key={psId || String(idx)}
                     title={label}
                     subtitle={`Gross: ${salaryVisible ? formatCurrency(gross) : '₹ ••,•••'} · Net: ${salaryVisible ? formatCurrency(net) : '₹ ••,•••'}`}
                     leading={
@@ -214,7 +337,27 @@ export function EssPayrollPanel() {
                         <AppSymbol name="creditcard" size={18} color={theme.brandPrimary} weight="medium" />
                       </View>
                     }
-                    trailing={<AppBadge label={status} tone={statusTone(status)} />}
+                    trailing={
+                      <View style={styles.trailingRow}>
+                        <AppBadge label={status} tone={statusTone(status)} />
+                        {psId ? (
+                          <Pressable
+                            accessibilityLabel={`Download ${label} PDF`}
+                            disabled={downloadingKey === psId}
+                            onPress={() =>
+                              void handleDownloadPdf(
+                                psId,
+                                hrmsApi.getPayslipPdfPath(psId),
+                                `Payslip-${label.replace(/\s+/g, '-')}.pdf`
+                              )
+                            }
+                            style={[styles.dlBtn, { backgroundColor: theme.bgInfoSoft }]}
+                          >
+                            <AppSymbol name="arrow.down.circle" size={16} color={theme.accentInfo} weight="semibold" />
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    }
                     isLast={idx === payslips.length - 1}
                   />
                 );
@@ -240,34 +383,59 @@ export function EssPayrollPanel() {
               </View>
               <AppText variant="h1" color={theme.brandPrimary} tabular>
                 {salaryVisible
-                  ? formatCurrency(asNum(salaryQuery.data?.ctcAnnual ?? salaryQuery.data?.annualCtc ?? salaryQuery.data?.ctc, 0))
+                  ? formatCurrency(asNum(currentSalary.ctcAnnual ?? currentSalary.annualCtc ?? currentSalary.ctc, 0))
                   : '₹ ••,••,•••'}
               </AppText>
               <AppText variant="caption" color={theme.textSecondary}>
-                Tax Regime: {asStr(salaryQuery.data?.taxRegime, 'New').toUpperCase()} · Basic:{' '}
-                {salaryVisible ? formatCurrency(asNum(salaryQuery.data?.basicSalary, 0)) : '₹ ••,•••'}
+                Monthly CTC: {salaryVisible ? formatCurrency(asNum(currentSalary.ctcMonthly, 0)) : '₹ ••,•••'} · Tax Regime:{' '}
+                {asStr(currentSalary.taxRegime, 'New').toUpperCase()}
               </AppText>
+              {currentSalary.effectiveFrom ? (
+                <AppText variant="micro" color={theme.textMuted}>
+                  Effective from {formatShortDate(currentSalary.effectiveFrom)}
+                </AppText>
+              ) : null}
             </AppCard>
 
             {salaryComponents.length > 0 ? (
               <GroupedSection header="Salary Breakdown">
-                {salaryComponents.map((comp, idx) => (
-                  <GroupedRow
-                    key={asStr(comp.id) || String(idx)}
-                    title={asStr(comp.name || comp.componentName, 'Component')}
-                    subtitle={asStr(comp.type || comp.category, 'Earning')}
-                    trailing={
-                      <AppText variant="bodySemiBold" tabular>
-                        {salaryVisible ? formatCurrency(asNum(comp.amount ?? comp.monthlyAmount, 0)) : '₹ ••,•••'}
-                      </AppText>
-                    }
-                    isLast={idx === salaryComponents.length - 1}
-                  />
-                ))}
+                {salaryComponents.map((comp, idx) => {
+                  const nested = comp.component as Record<string, unknown> | undefined;
+                  const title = asStr(nested?.name || comp.name || comp.componentName, 'Component');
+                  const cat = asStr(nested?.type || comp.type || comp.category, 'Earning').toUpperCase();
+                  const amt = asNum(comp.monthlyAmount ?? comp.amount, 0);
+                  return (
+                    <GroupedRow
+                      key={asStr(comp.id) || String(idx)}
+                      title={title}
+                      subtitle={cat}
+                      trailing={
+                        <AppText variant="bodySemiBold" tabular>
+                          {salaryVisible ? formatCurrency(amt) : '₹ ••,•••'}
+                        </AppText>
+                      }
+                      isLast={idx === salaryComponents.length - 1}
+                    />
+                  );
+                })}
               </GroupedSection>
             ) : (
               <EmptyState title="Salary Components" message="Detailed component splits will appear once assigned by HR." />
             )}
+
+            {revisionHistory.length > 1 ? (
+              <GroupedSection header="Salary Revision History">
+                {revisionHistory.map((rev, idx) => (
+                  <GroupedRow
+                    key={asStr(rev.id) || String(idx)}
+                    title={salaryVisible ? formatCurrency(asNum(rev.ctcAnnual, 0)) : '₹ ••,••,•••'}
+                    subtitle={`Effective ${formatShortDate(rev.effectiveFrom)}${rev.remarks ? ` · ${asStr(rev.remarks)}` : ''}`}
+                    trailing={<AppBadge label={rev.isCurrent ? 'CURRENT' : 'PAST'} tone={rev.isCurrent ? 'success' : 'neutral'} />}
+                    isLast={idx === revisionHistory.length - 1}
+                  />
+                ))}
+              </GroupedSection>
+            ) : null}
           </>
         )
       ) : null}
@@ -279,8 +447,14 @@ export function EssPayrollPanel() {
           <AppCard padding={16} style={styles.formCard}>
             <View style={styles.rowBetween}>
               <AppText variant="cardTitle">Investment & Tax Declaration</AppText>
-              <AppBadge label={asStr(taxQuery.data?.status, 'DRAFT').toUpperCase()} tone={statusTone(taxQuery.data?.status)} />
+              <AppBadge
+                label={asStr(existingDeclaration.status, 'DRAFT').toUpperCase()}
+                tone={statusTone(existingDeclaration.status)}
+              />
             </View>
+            <AppText variant="caption" color={theme.textSecondary}>
+              FY {asStr(taxQuery.data?.financialYear, `${new Date().getFullYear()}-${String((new Date().getFullYear() + 1) % 100).padStart(2, '0')}`)}
+            </AppText>
             <SegmentedControl
               value={taxRegime}
               onChange={setTaxRegime}
@@ -289,45 +463,118 @@ export function EssPayrollPanel() {
                 { key: 'old', label: 'Old Regime' },
               ]}
             />
-            <TextInput
-              value={sec80C}
-              onChangeText={setSec80C}
-              placeholder="Section 80C (PF, ELSS, LIC) in INR"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
-              keyboardType="numeric"
-              autoCapitalize="none"
-              returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-            />
-            <TextInput
-              value={sec80D}
-              onChangeText={setSec80D}
-              placeholder="Section 80D (Health Insurance) in INR"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
-              keyboardType="numeric"
-              autoCapitalize="none"
-              returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-            />
-            <TextInput
-              value={hraRent}
-              onChangeText={setHraRent}
-              placeholder="Annual House Rent Paid (HRA) in INR"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
-              keyboardType="numeric"
-              autoCapitalize="none"
-              returnKeyType="done"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-            />
+            <View style={styles.rowGap}>
+              <TextInput
+                value={sec80C}
+                onChangeText={setSec80C}
+                placeholder="Sec 80C (PF/ELSS)"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                keyboardType="numeric"
+                autoCapitalize="none"
+                returnKeyType="next"
+                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              <TextInput
+                value={sec80D}
+                onChangeText={setSec80D}
+                placeholder="Sec 80D (Health)"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                keyboardType="numeric"
+                autoCapitalize="none"
+                returnKeyType="next"
+                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+            </View>
+            <View style={styles.rowGap}>
+              <TextInput
+                value={sec80G}
+                onChangeText={setSec80G}
+                placeholder="Sec 80G (Donations)"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                keyboardType="numeric"
+                autoCapitalize="none"
+                returnKeyType="next"
+                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              <TextInput
+                value={homeLoanInterest}
+                onChangeText={setHomeLoanInterest}
+                placeholder="Home Loan Interest"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                keyboardType="numeric"
+                autoCapitalize="none"
+                returnKeyType="next"
+                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+            </View>
+            <View style={styles.rowGap}>
+              <TextInput
+                value={hraRent}
+                onChangeText={setHraRent}
+                placeholder="Annual House Rent (HRA)"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                keyboardType="numeric"
+                autoCapitalize="none"
+                returnKeyType="next"
+                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+              <TextInput
+                value={otherIncome}
+                onChangeText={setOtherIncome}
+                placeholder="Other Income"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                keyboardType="numeric"
+                autoCapitalize="none"
+                returnKeyType="next"
+                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+            </View>
+            {Number(hraRent) > 0 ? (
+              <View style={styles.rowGap}>
+                <TextInput
+                  value={landlordName}
+                  onChangeText={setLandlordName}
+                  placeholder="Landlord Name"
+                  placeholderTextColor={theme.textMuted}
+                  autoComplete="name"
+                  textContentType="name"
+                  autoCapitalize="words"
+                  returnKeyType="next"
+                  style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                />
+                <TextInput
+                  value={landlordPan}
+                  onChangeText={setLandlordPan}
+                  placeholder="Landlord PAN"
+                  placeholderTextColor={theme.textMuted}
+                  autoComplete="off"
+                  textContentType="none"
+                  autoCapitalize="characters"
+                  returnKeyType="done"
+                  style={[styles.input, { width: 130, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                />
+              </View>
+            ) : null}
             {taxError ? (
               <AppText variant="caption" color={theme.danger}>
                 {taxError}
+              </AppText>
+            ) : null}
+            {taxSavedNote ? (
+              <AppText variant="captionSemiBold" color={theme.success}>
+                {taxSavedNote}
               </AppText>
             ) : null}
             <AppButton
@@ -347,20 +594,41 @@ export function EssPayrollPanel() {
           <EmptyState title="No Statutory Forms Yet" message="Form 16 and annual tax certificates will appear here once published." />
         ) : (
           <GroupedSection header="Statutory Forms & Certificates">
-            {(formsQuery.data || []).map((fm, idx) => (
-              <GroupedRow
-                key={asStr(fm.code || fm.id) || String(idx)}
-                title={asStr(fm.title || fm.name, 'Form 16')}
-                subtitle={asStr(fm.financialYear || fm.period, 'Statutory Certificate')}
-                leading={
-                  <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
-                    <AppSymbol name="doc" size={18} color={theme.accentInfo} weight="medium" />
-                  </View>
-                }
-                trailing={<AppBadge label={asStr(fm.status, 'AVAILABLE').toUpperCase()} tone="success" />}
-                isLast={idx === (formsQuery.data || []).length - 1}
-              />
-            ))}
+            {(formsQuery.data || []).map((fm, idx) => {
+              const code = asStr(fm.code || fm.id, 'FORM_16');
+              const title = asStr(fm.title || fm.name, 'Form 16');
+              return (
+                <GroupedRow
+                  key={code || String(idx)}
+                  title={title}
+                  subtitle={asStr(fm.year || fm.financialYear || fm.period, 'Prefilled Statutory Certificate')}
+                  leading={
+                    <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
+                      <AppSymbol name="doc" size={18} color={theme.accentInfo} weight="medium" />
+                    </View>
+                  }
+                  trailing={
+                    <Pressable
+                      disabled={downloadingKey === code}
+                      onPress={() =>
+                        void handleDownloadPdf(
+                          code,
+                          hrmsApi.getStatutoryFormPdfPath(code),
+                          `${code}.pdf`
+                        )
+                      }
+                      style={[styles.dlPill, { backgroundColor: theme.bgBrandSoft }]}
+                    >
+                      <AppSymbol name="arrow.down.circle" size={14} color={theme.brandPrimary} weight="semibold" />
+                      <AppText variant="micro" color={theme.brandPrimary}>
+                        {downloadingKey === code ? '...' : 'PDF'}
+                      </AppText>
+                    </Pressable>
+                  }
+                  isLast={idx === (formsQuery.data || []).length - 1}
+                />
+              );
+            })}
           </GroupedSection>
         )
       ) : null}
@@ -373,17 +641,22 @@ export function EssExpensesPanel() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'claims' | 'loans' | 'submit'>('claims');
   const [submitKind, setSubmitKind] = useState<'reimbursement' | 'loan'>('reimbursement');
+  const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
 
   // Claim fields
+  const [claimCategory, setClaimCategory] = useState<(typeof EXPENSE_CATEGORIES)[number]>('Travel');
   const [title, setTitle] = useState('');
   const [merchant, setMerchant] = useState('');
   const [amount, setAmount] = useState('');
   const [expenseDate, setExpenseDate] = useState(todayIsoDate);
   const [desc, setDesc] = useState('');
+  const [receipt, setReceipt] = useState<PickedProofAttachment | null>(null);
 
   // Loan fields
+  const [loanType, setLoanType] = useState<(typeof LOAN_TYPES)[number]['key']>('salary_advance');
   const [loanPrincipal, setLoanPrincipal] = useState('');
   const [loanTenure, setLoanTenure] = useState('12');
+  const [deductionStartMonth, setDeductionStartMonth] = useState(defaultNextMonthYm);
   const [loanReason, setLoanReason] = useState('');
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
@@ -393,7 +666,8 @@ export function EssExpensesPanel() {
   });
 
   const reimbursements = useMemo(() => {
-    const list = dataQuery.data?.reimbursements;
+    const raw = dataQuery.data;
+    const list = raw?.claims ?? raw?.reimbursements;
     return Array.isArray(list) ? (list as Record<string, unknown>[]) : [];
   }, [dataQuery.data]);
 
@@ -402,20 +676,39 @@ export function EssExpensesPanel() {
     return Array.isArray(list) ? (list as Record<string, unknown>[]) : [];
   }, [dataQuery.data]);
 
+  const loanStats = useMemo(() => {
+    const active = loans.filter((l) => ['active', 'approved', 'disbursed'].includes(asStr(l.status).toLowerCase())).length;
+    const borrowed = loans.reduce((s, l) => s + asNum(l.principal ?? l.amount, 0), 0);
+    const outstanding = loans.reduce((s, l) => s + asNum(l.outstandingBalance ?? l.outstandingAmount, 0), 0);
+    return { active, borrowed, outstanding };
+  }, [loans]);
+
+  const estimatedEmi = useMemo(() => {
+    const p = Number(loanPrincipal) || 0;
+    const n = Math.max(1, Number(loanTenure) || 12);
+    if (p <= 0) return 0;
+    return Math.round((p / n) * 100) / 100;
+  }, [loanPrincipal, loanTenure]);
+
   const submitClaimMutation = useMutation({
     mutationFn: () =>
       hrmsApi.submitMyReimbursement({
         title: title.trim(),
+        category: claimCategory,
         merchant: merchant.trim() || undefined,
         amount: Number(amount),
         expenseDate: expenseDate.trim(),
-        description: desc.trim() || undefined,
+        description: [claimCategory, desc.trim(), receipt ? `Receipt: ${receipt.name}` : null]
+          .filter(Boolean)
+          .join(' · '),
+        receiptUrl: receipt?.dataUrl,
       }),
     onSuccess: async () => {
       setTitle('');
       setMerchant('');
       setAmount('');
       setDesc('');
+      setReceipt(null);
       setErrMsg(null);
       void notifySuccess();
       setTab('claims');
@@ -430,9 +723,10 @@ export function EssExpensesPanel() {
   const submitLoanMutation = useMutation({
     mutationFn: () =>
       hrmsApi.requestMyLoan({
-        loanType: 'Salary Advance',
+        loanType,
         principal: Number(loanPrincipal),
-        tenureMonths: Math.max(1, Number(loanTenure) || 12),
+        tenureMonths: Math.max(1, Math.min(60, Number(loanTenure) || 12)),
+        deductionStartMonth: deductionStartMonth.trim() || defaultNextMonthYm(),
         reason: loanReason.trim(),
       }),
     onSuccess: async () => {
@@ -467,14 +761,14 @@ export function EssExpensesPanel() {
         ) : dataQuery.isError ? (
           <ErrorState message="Unable to load reimbursements." onRetry={() => void dataQuery.refetch()} />
         ) : reimbursements.length === 0 ? (
-          <EmptyState title="No Expense Claims" message="Tap New Request to submit a reimbursement claim." />
+          <EmptyState illustration="expenses" title="No Expense Claims" message="Tap New Request to submit a reimbursement claim." />
         ) : (
           <GroupedSection header="Expense Reimbursements">
             {reimbursements.map((item, idx) => (
               <GroupedRow
                 key={asStr(item.id) || String(idx)}
                 title={asStr(item.title, 'Expense Claim')}
-                subtitle={`${formatShortDate(item.expenseDate || item.createdAt)} · ${formatCurrency(asNum(item.amount, 0))}`}
+                subtitle={`${formatShortDate(item.expenseDate || item.createdAt)} · ${formatCurrency(asNum(item.amount, 0))}${item.merchant ? ` · ${asStr(item.merchant)}` : ''}`}
                 leading={
                   <View style={[styles.iconTile, { backgroundColor: theme.bgWarningSoft }]}>
                     <AppSymbol name="receipt" size={18} color={theme.warning} weight="medium" />
@@ -492,24 +786,92 @@ export function EssExpensesPanel() {
         dataQuery.isLoading ? (
           <PayrollSkeleton />
         ) : loans.length === 0 ? (
-          <EmptyState title="No Active Loans" message="Salary advances and employee loans will appear here." />
+          <EmptyState illustration="wallet" title="No Active Loans" message="Salary advances and employee loans will appear here." />
         ) : (
-          <GroupedSection header="Employee Loans & Advances">
-            {loans.map((ln, idx) => (
-              <GroupedRow
-                key={asStr(ln.id) || String(idx)}
-                title={asStr(ln.loanType, 'Salary Loan')}
-                subtitle={`${formatCurrency(asNum(ln.principal ?? ln.amount, 0))} · ${asNum(ln.tenureMonths, 12)} mos`}
-                leading={
-                  <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
-                    <AppSymbol name="banknote" size={18} color={theme.accentInfo} weight="medium" />
-                  </View>
-                }
-                trailing={<AppBadge label={asStr(ln.status, 'PENDING').toUpperCase()} tone={statusTone(ln.status)} />}
-                isLast={idx === loans.length - 1}
-              />
-            ))}
-          </GroupedSection>
+          <>
+            <View style={styles.statGrid3}>
+              <AppCard padding={12} style={styles.statCard}>
+                <AppText variant="h3" color={theme.brandPrimary} tabular>{loanStats.active}</AppText>
+                <AppText variant="micro" color={theme.textSecondary}>Active</AppText>
+              </AppCard>
+              <AppCard padding={12} style={styles.statCard}>
+                <AppText variant="captionSemiBold" color={theme.textPrimary} tabular numberOfLines={1}>
+                  {formatCurrency(loanStats.borrowed)}
+                </AppText>
+                <AppText variant="micro" color={theme.textSecondary}>Borrowed</AppText>
+              </AppCard>
+              <AppCard padding={12} style={styles.statCard}>
+                <AppText variant="captionSemiBold" color={theme.warning} tabular numberOfLines={1}>
+                  {formatCurrency(loanStats.outstanding)}
+                </AppText>
+                <AppText variant="micro" color={theme.textSecondary}>Outstanding</AppText>
+              </AppCard>
+            </View>
+
+            <GroupedSection header="Employee Loans & EMI Schedule">
+              {loans.map((ln, idx) => {
+                const loanId = asStr(ln.id) || String(idx);
+                const installments = Array.isArray(ln.installments) ? (ln.installments as Record<string, unknown>[]) : [];
+                const expanded = expandedLoanId === loanId;
+                const emi = asNum(ln.monthlyEmi, 0);
+                const out = asNum(ln.outstandingBalance, 0);
+                return (
+                  <React.Fragment key={loanId}>
+                    <GroupedRow
+                      title={asStr(ln.loanType, 'Salary Loan').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                      subtitle={`${formatCurrency(asNum(ln.principal ?? ln.amount, 0))} · ${asNum(ln.tenureMonths, 12)} mos${emi > 0 ? ` · EMI ${formatCurrency(emi)}` : ''}`}
+                      leading={
+                        <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
+                          <AppSymbol name="banknote" size={18} color={theme.accentInfo} weight="medium" />
+                        </View>
+                      }
+                      trailing={
+                        <View style={styles.trailingRow}>
+                          <AppBadge label={asStr(ln.status, 'PENDING').toUpperCase()} tone={statusTone(ln.status)} />
+                          {installments.length > 0 ? (
+                            <AppSymbol
+                              name={expanded ? 'chevron.up' : 'chevron.down'}
+                              size={14}
+                              color={theme.textMuted}
+                            />
+                          ) : null}
+                        </View>
+                      }
+                      onPress={
+                        installments.length > 0
+                          ? () => {
+                              impactLight();
+                              setExpandedLoanId(expanded ? null : loanId);
+                            }
+                          : undefined
+                      }
+                      isLast={!expanded && idx === loans.length - 1}
+                    />
+                    {expanded ? (
+                      <GroupedRow isLast={idx === loans.length - 1}>
+                        <View style={styles.scheduleWrap}>
+                          <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                            Repayment Schedule · Outstanding {formatCurrency(out)}
+                          </AppText>
+                          {installments.slice(0, 12).map((inst, iIdx) => (
+                            <View key={asStr(inst.id) || String(iIdx)} style={styles.instRow}>
+                              <AppText variant="micro" color={theme.textSecondary} tabular>
+                                #{asNum(inst.installmentNumber, iIdx + 1)} · {asStr(inst.dueMonth || formatShortDate(inst.dueDate))}
+                              </AppText>
+                              <AppText variant="captionSemiBold" tabular>
+                                {formatCurrency(asNum(inst.amount ?? inst.emiAmount, emi))}
+                              </AppText>
+                              <AppBadge label={asStr(inst.status, 'PENDING').toUpperCase()} tone={statusTone(inst.status)} />
+                            </View>
+                          ))}
+                        </View>
+                      </GroupedRow>
+                    ) : null}
+                  </React.Fragment>
+                );
+              })}
+            </GroupedSection>
+          </>
         )
       ) : null}
 
@@ -528,6 +890,31 @@ export function EssExpensesPanel() {
           />
           {submitKind === 'reimbursement' ? (
             <>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                {EXPENSE_CATEGORIES.map((cat) => {
+                  const active = claimCategory === cat;
+                  return (
+                    <Pressable
+                      key={cat}
+                      onPress={() => {
+                        impactLight();
+                        setClaimCategory(cat);
+                      }}
+                      style={[
+                        styles.chipBtn,
+                        {
+                          backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                          borderColor: active ? theme.brandPrimary : theme.border,
+                        },
+                      ]}
+                    >
+                      <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                        {cat}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
               <TextInput
                 value={title}
                 onChangeText={setTitle}
@@ -582,6 +969,37 @@ export function EssExpensesPanel() {
                 multiline
                 style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
               />
+              <View style={styles.rowBetween}>
+                <View style={styles.flex}>
+                  <AppText variant="captionSemiBold">Receipt Attachment</AppText>
+                  <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                    {receipt ? receipt.name : 'Attach photo of bill / invoice (optional)'}
+                  </AppText>
+                </View>
+                <View style={styles.trailingRow}>
+                  <Pressable
+                    onPress={async () => {
+                      try {
+                        const picked = await pickProofAttachment('library');
+                        if (picked) setReceipt(picked);
+                      } catch (e: unknown) {
+                        setErrMsg(e instanceof Error ? e.message : 'Unable to attach receipt.');
+                      }
+                    }}
+                    style={[styles.dlPill, { backgroundColor: theme.bgBrandSoft }]}
+                  >
+                    <AppSymbol name="arrow.up.doc" size={14} color={theme.brandPrimary} weight="semibold" />
+                    <AppText variant="micro" color={theme.brandPrimary}>
+                      {receipt ? 'Change' : 'Attach'}
+                    </AppText>
+                  </Pressable>
+                  {receipt ? (
+                    <Pressable onPress={() => setReceipt(null)} style={[styles.dlPill, { backgroundColor: theme.bgDangerSoft }]}>
+                      <AppSymbol name="xmark" size={13} color={theme.danger} weight="semibold" />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
               {errMsg ? <AppText variant="caption" color={theme.danger}>{errMsg}</AppText> : null}
               <AppButton
                 label={submitClaimMutation.isPending ? 'Submitting...' : 'Submit Reimbursement'}
@@ -593,6 +1011,31 @@ export function EssExpensesPanel() {
             </>
           ) : (
             <>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                {LOAN_TYPES.map((lt) => {
+                  const active = loanType === lt.key;
+                  return (
+                    <Pressable
+                      key={lt.key}
+                      onPress={() => {
+                        impactLight();
+                        setLoanType(lt.key);
+                      }}
+                      style={[
+                        styles.chipBtn,
+                        {
+                          backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                          borderColor: active ? theme.brandPrimary : theme.border,
+                        },
+                      ]}
+                    >
+                      <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                        {lt.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
               <View style={styles.rowGap}>
                 <TextInput
                   value={loanPrincipal}
@@ -616,9 +1059,50 @@ export function EssExpensesPanel() {
                   keyboardType="numeric"
                   autoCapitalize="none"
                   returnKeyType="next"
-                  style={[styles.input, { width: 96, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                  style={[styles.input, { width: 92, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
                 />
               </View>
+              <TextInput
+                value={deductionStartMonth}
+                onChangeText={setDeductionStartMonth}
+                placeholder="Deduction Start Month (YYYY-MM)"
+                placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                autoCapitalize="none"
+                returnKeyType="next"
+                style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              />
+
+              {/* Live EMI Calculator Card */}
+              {estimatedEmi > 0 ? (
+                <View style={[styles.emiCard, { backgroundColor: theme.bgInfoSoft, borderColor: theme.borderSubtle }]}>
+                  <View style={styles.rowBetween}>
+                    <View style={styles.trailingRow}>
+                      <AppSymbol name="percent" size={14} color={theme.accentInfo} weight="semibold" />
+                      <AppText variant="captionSemiBold" color={theme.accentInfo}>
+                        Live EMI Calculator (0% Employee Loan)
+                      </AppText>
+                    </View>
+                    <AppBadge label={`${Math.max(1, Number(loanTenure) || 12)} MOS`} tone="info" />
+                  </View>
+                  <View style={styles.rowBetween}>
+                    <View>
+                      <AppText variant="micro" color={theme.textSecondary}>Monthly EMI</AppText>
+                      <AppText variant="h3" color={theme.textPrimary} tabular>
+                        {formatCurrency(estimatedEmi)}
+                      </AppText>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <AppText variant="micro" color={theme.textSecondary}>Starts From</AppText>
+                      <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
+                        {deductionStartMonth || defaultNextMonthYm()}
+                      </AppText>
+                    </View>
+                  </View>
+                </View>
+              ) : null}
+
               <TextInput
                 value={loanReason}
                 onChangeText={setLoanReason}
@@ -709,8 +1193,9 @@ const styles = StyleSheet.create({
   stack: { gap: 12 },
   flex: { flex: 1 },
   formCard: { gap: 12 },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  trailingRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   iconTile: {
     width: 34,
     height: 34,
@@ -718,6 +1203,54 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  dlBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dlPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+  },
+  noticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+  },
+  chipRow: { gap: 8, paddingVertical: 2 },
+  chipBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  statGrid3: { flexDirection: 'row', gap: 10 },
+  statCard: { flex: 1, alignItems: 'center', gap: 3 },
+  emiCard: {
+    padding: 12,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  scheduleWrap: { gap: 8, width: '100%' },
+  instRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   input: {
     borderRadius: Radius.md,

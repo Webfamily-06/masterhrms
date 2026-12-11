@@ -227,6 +227,19 @@ export const APP_SYMBOLS = {
   bolt: { sf: 'bolt', sfFilled: 'bolt.fill', md: 'bolt' },
   'chart.line.downtrend': { sf: 'chart.line.downtrend.xyaxis', md: 'trending_down' },
   'arrow.uturn.backward': { sf: 'arrow.uturn.backward', md: 'undo' },
+  // Open Core HR -> Native SF / Material Symbol Additions
+  'calendar.badge.minus': { sf: 'calendar.badge.minus', md: 'event_busy' },
+  'arrow.up.doc': { sf: 'arrow.up.doc', sfFilled: 'arrow.up.doc.fill', md: 'upload_file' },
+  'cup.and.saucer': { sf: 'cup.and.saucer', sfFilled: 'cup.and.saucer.fill', md: 'free_breakfast' },
+  airplane: { sf: 'airplane', md: 'flight' },
+  globe: { sf: 'globe', md: 'language' },
+  percent: { sf: 'percent', md: 'percent' },
+  'person.text.rectangle': {
+    sf: 'person.text.rectangle',
+    sfFilled: 'person.text.rectangle.fill',
+    md: 'badge',
+  },
+  'doc.badge.ellipsis': { sf: 'doc.badge.ellipsis', md: 'assignment' },
 } as const satisfies Record<string, AppSymbolSpec>;
 
 export type AppSymbolName = keyof typeof APP_SYMBOLS;

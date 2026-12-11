@@ -673,6 +673,25 @@ export const hrmsApi = {
     });
   },
 
+  async requestChangePasswordOtp(currentPassword: string) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/change-password/request-otp', {
+      method: 'POST',
+      body: { currentPassword },
+    });
+  },
+
+  async changePassword(payload: { currentPassword: string; newPassword: string; otp: string }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: {
+        currentPassword: payload.currentPassword,
+        newPassword: payload.newPassword,
+        otp: payload.otp.trim(),
+        otpCode: payload.otp.trim(),
+      },
+    });
+  },
+
   // ── Employee Dashboard & Attendance ────────────────────────────
   async getDashboard(): Promise<DashboardPayload> {
     const res = await apiRequest<Record<string, unknown>>('/api/v1/me/dashboard');
@@ -725,6 +744,33 @@ export const hrmsApi = {
       method: 'POST',
       body: { selfiePhotoUrl },
     });
+  },
+
+  async fieldVisitCheckIn(payload: {
+    clientName: string;
+    siteAddress?: string;
+    purpose?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    selfiePhotoUrl?: string | null;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/smart-attendance/field-visits/check-in', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async fieldVisitCheckOut(
+    visitId: string,
+    payload: { latitude?: number | null; longitude?: number | null; outcomeNotes?: string }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/smart-attendance/field-visits/${encodeURIComponent(visitId)}/check-out`,
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
   },
 
   async syncOfflinePunches(punches: OfflinePunchItem[]) {
@@ -957,11 +1003,47 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['leaves', 'applications', 'items']);
   },
 
-  async applyLeave(payload: { leaveTypeId: string; startDate: string; endDate: string; reason: string }) {
-    return apiRequest<Record<string, unknown>>('/api/v1/me/leaves', {
+  async applyLeave(payload: {
+    leaveTypeId: string;
+    startDate: string;
+    endDate: string;
+    halfDay?: boolean;
+    halfDaySession?: 'first_half' | 'second_half';
+    reason: string;
+    attachmentUrl?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/leave/applications', {
       method: 'POST',
-      body: payload,
+      body: {
+        leaveTypeId: payload.leaveTypeId,
+        startDate: payload.startDate,
+        endDate: payload.halfDay ? payload.startDate : payload.endDate,
+        halfDay: Boolean(payload.halfDay),
+        halfDaySession: payload.halfDay ? payload.halfDaySession || 'first_half' : undefined,
+        reason: payload.reason,
+        attachmentUrl: payload.attachmentUrl || undefined,
+      },
     });
+  },
+
+  async dryRunLeaveApplication(payload: {
+    leaveTypeId: string;
+    startDate: string;
+    endDate: string;
+    halfDay?: boolean;
+    halfDaySession?: 'first_half' | 'second_half';
+  }) {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/leave/applications/dry-run', {
+      method: 'POST',
+      body: {
+        leaveTypeId: payload.leaveTypeId,
+        startDate: payload.startDate,
+        endDate: payload.halfDay ? payload.startDate : payload.endDate,
+        halfDay: Boolean(payload.halfDay),
+        halfDaySession: payload.halfDay ? payload.halfDaySession || 'first_half' : undefined,
+      },
+    });
+    return unwrapData<Record<string, unknown>>(res, {});
   },
 
   async getTeamApprovals(): Promise<TeamApprovalItem[]> {
@@ -1757,11 +1839,34 @@ export const hrmsApi = {
     attendanceDate: string;
     proposedIn?: string;
     proposedOut?: string;
+    regularizationType?: string;
     reason: string;
   }) {
+    const toIsoTimestamp = (dateStr: string, val?: string) => {
+      if (!val || !val.trim()) return undefined;
+      const clean = val.trim();
+      if (/^\d{4}-\d{2}-\d{2}T/.test(clean)) return clean;
+      const hm = clean.match(/^(\d{1,2}):(\d{2})/);
+      if (hm) {
+        const hh = hm[1].padStart(2, '0');
+        const mm = hm[2].padStart(2, '0');
+        return `${dateStr}T${hh}:${mm}:00`;
+      }
+      return undefined;
+    };
+    const dateOnly = payload.attendanceDate.trim().slice(0, 10);
+    const taggedReason =
+      payload.regularizationType && payload.regularizationType !== 'general'
+        ? `[${payload.regularizationType.replace(/_/g, ' ').toUpperCase()}] ${payload.reason.trim()}`
+        : payload.reason.trim();
     return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/regularizations', {
       method: 'POST',
-      body: payload,
+      body: {
+        attendanceDate: dateOnly,
+        proposedIn: toIsoTimestamp(dateOnly, payload.proposedIn),
+        proposedOut: toIsoTimestamp(dateOnly, payload.proposedOut),
+        reason: taggedReason,
+      },
     });
   },
 
@@ -1812,17 +1917,28 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['timesheets', 'items']);
   },
 
-  async submitMyTimesheet(payload: { workDate: string; hours: number; project?: string; notes?: string }) {
+  async submitMyTimesheet(payload: {
+    workDate: string;
+    hours: number;
+    project?: string;
+    projectId?: string;
+    notes?: string;
+  }) {
     return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/timesheets', {
       method: 'POST',
-      body: payload,
+      body: {
+        date: payload.workDate.trim(),
+        hours: Number(payload.hours),
+        description: payload.notes?.trim() || payload.project?.trim() || 'Logged work hours',
+        projectId: payload.projectId || undefined,
+      },
     });
   },
 
   // Leave Extended: Team Calendar, Policies, Encashment & Comp-Off, Cancel
   async getMyLeavePolicies() {
     const res = await apiRequest<unknown>('/api/v1/me/leave/policies');
-    return asArray<Record<string, unknown>>(res, ['policies', 'items']);
+    return asArray<Record<string, unknown>>(res, ['policies', 'leaveTypePolicies', 'items']);
   },
 
   async getMyTeamLeaveCalendar() {
@@ -1830,9 +1946,41 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['leaves', 'events', 'calendar', 'items']);
   },
 
-  async getMyEncashmentCompOff() {
-    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/leave/encashment-compoff/overview');
-    return unwrapData<Record<string, unknown>>(res, {});
+  async getMyEncashmentCompOff(): Promise<Record<string, unknown>> {
+    const [overview, listRes] = await Promise.all([
+      apiRequest<Record<string, unknown>>('/api/v1/me/leave/encashment-compoff/overview').catch(() => ({})),
+      apiRequest<unknown>('/api/v1/me/leave/encashment-compoff/requests').catch(() => []),
+    ]);
+    const unwrapped = unwrapData<Record<string, unknown>>(overview, {});
+    const reqList = asArray<Record<string, unknown>>(listRes, ['items', 'requests', 'history', 'records']);
+    return {
+      ...unwrapped,
+      requests: reqList.length > 0 ? reqList : ((unwrapped.requests as Record<string, unknown>[]) || []),
+    };
+  },
+
+  async requestMyCompOff(payload: {
+    workedOnDate: string;
+    workType?: 'WEEKEND' | 'HOLIDAY' | 'OVERTIME';
+    actualHoursWorked: number;
+    requestedDays: number;
+    reason: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/leave/encashment-compoff/comp-offs', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async requestMyLeaveEncashment(payload: {
+    leaveTypeId: string;
+    days: number;
+    reason: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/leave/encashment-compoff/encashments', {
+      method: 'POST',
+      body: payload,
+    });
   },
 
   async cancelMyLeaveApplication(id: string, reason?: string) {
@@ -1858,8 +2006,12 @@ export const hrmsApi = {
     taxRegime: 'old' | 'new';
     section80C?: number;
     section80D?: number;
+    section80G?: number;
     houseRentPaid?: number;
+    landlordName?: string;
+    landlordPan?: string;
     homeLoanInterest?: number;
+    otherIncome?: number;
   }) {
     return apiRequest<Record<string, unknown>>('/api/v1/me/payroll/tax/declare', {
       method: 'POST',
@@ -1878,6 +2030,8 @@ export const hrmsApi = {
     amount: number;
     expenseDate: string;
     description?: string;
+    category?: string;
+    receiptUrl?: string;
   }) {
     return apiRequest<Record<string, unknown>>('/api/v1/me/payroll/reimbursements', {
       method: 'POST',
@@ -1889,17 +2043,35 @@ export const hrmsApi = {
     loanType?: string;
     principal: number;
     tenureMonths: number;
+    deductionStartMonth?: string;
     reason: string;
   }) {
+    const now = new Date();
+    const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const defaultMonth = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}`;
     return apiRequest<Record<string, unknown>>('/api/v1/me/payroll/loans/request', {
       method: 'POST',
-      body: payload,
+      body: {
+        loanType: payload.loanType || 'salary_advance',
+        principal: Number(payload.principal),
+        tenureMonths: Math.max(1, Number(payload.tenureMonths) || 12),
+        deductionStartMonth: payload.deductionStartMonth?.trim() || defaultMonth,
+        reason: payload.reason.trim(),
+      },
     });
   },
 
   async getMyStatutoryForms() {
     const res = await apiRequest<unknown>('/api/v1/me/payroll/statutory-forms');
-    return asArray<Record<string, unknown>>(res, ['forms', 'items']);
+    return asArray<Record<string, unknown>>(res, ['availableForms', 'forms', 'items']);
+  },
+
+  getPayslipPdfPath(payslipId: string) {
+    return `/api/v1/me/payroll/payslips/${encodeURIComponent(payslipId)}/download/pdf`;
+  },
+
+  getStatutoryFormPdfPath(code: string) {
+    return `/api/v1/me/payroll/statutory-forms/${encodeURIComponent(code)}/download`;
   },
 
   async getMyBenefits() {
@@ -1963,11 +2135,31 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['acknowledgements', 'items']);
   },
 
-  async acknowledgeMyDocument(documentId: string) {
+  async acknowledgeMyDocument(documentId: string, comments?: string) {
     return apiRequest<Record<string, unknown>>(
       `/api/v1/me/documents/acknowledgements/${encodeURIComponent(documentId)}`,
-      { method: 'POST', body: {} }
+      { method: 'POST', body: comments ? { comments } : {} }
     );
+  },
+
+  async getMyDocumentCompliance() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/documents/compliance');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async renewMyDocument(
+    docId: string,
+    payload: { fileName: string; fileUrl?: string; expiryDate?: string; notes?: string }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/documents/${encodeURIComponent(docId)}/renew`,
+      { method: 'POST', body: payload }
+    );
+  },
+
+  async getMyAssetTypes() {
+    const res = await apiRequest<unknown>('/api/v1/me/assets/types');
+    return asArray<Record<string, unknown>>(res, ['types', 'categories', 'items']);
   },
 
   async getMyDocumentRequests() {
@@ -2040,6 +2232,13 @@ export const hrmsApi = {
     });
   },
 
+  async submitWarningResponse(id: string, response: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/me/lifecycle/warnings/${encodeURIComponent(id)}/response`, {
+      method: 'PUT',
+      body: { response: response.trim() },
+    });
+  },
+
   async getMyResignation() {
     const res = await apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/resignation');
     return unwrapData<Record<string, unknown>>(res, {});
@@ -2047,6 +2246,33 @@ export const hrmsApi = {
 
   async submitMyResignation(payload: { lastWorkingDate?: string; reason: string; comments?: string }) {
     return apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/resignation', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async withdrawMyResignation(id: string, reason?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/lifecycle/resignation/${encodeURIComponent(id)}/withdraw`,
+      {
+        method: 'POST',
+        body: { reason: reason?.trim() || 'Employee withdrew resignation via mobile app' },
+      }
+    );
+  },
+
+  async getMyExitClearance() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/exit');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getMyProbation() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/probation');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async requestMyTransfer(payload: { reason: string; toBranchId?: string; toDeptId?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/transfers/request', {
       method: 'POST',
       body: payload,
     });
@@ -2101,8 +2327,9 @@ export const hrmsApi = {
   },
 
   async getMyOnboarding() {
-    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/recruitment/onboarding');
-    return unwrapData<Record<string, unknown>>(res, {});
+    const res = await apiRequest<unknown>('/api/v1/me/recruitment/onboarding');
+    const tasks = asArray<Record<string, unknown>>(res, ['tasks', 'items']);
+    return { tasks };
   },
 
   async getMyAssessments() {
