@@ -298,6 +298,9 @@ export async function revokeDevicePushToken(): Promise<{ revoked: boolean }> {
 interface ParsedNotificationPayload {
   type: string;
   module: string;
+  notificationId?: string;
+  globalNotificationId?: string;
+  tenantContext?: string;
   callId?: string;
   threadId?: string;
   actionUrl?: string;
@@ -331,6 +334,9 @@ function parseNotificationData(raw: unknown): ParsedNotificationPayload {
 
   const rawType = asNonEmptyString(data.type) || asNonEmptyString(data.eventType) || '';
   const rawModule = asNonEmptyString(data.module) || '';
+  const notificationId = asNonEmptyString(data.notificationId) || asNonEmptyString(data.id);
+  const globalNotificationId = asNonEmptyString(data.globalNotificationId);
+  const tenantContext = asNonEmptyString(data.tenantContext) || asNonEmptyString(data.tenantId);
   const actionUrl = asNonEmptyString(data.actionUrl) || asNonEmptyString(data.linkTo);
 
   let callId = asNonEmptyString(data.callId) || readQueryParam(actionUrl, 'callId');
@@ -360,6 +366,9 @@ function parseNotificationData(raw: unknown): ParsedNotificationPayload {
   return {
     type: rawType,
     module: rawModule,
+    notificationId,
+    globalNotificationId,
+    tenantContext,
     callId,
     threadId,
     actionUrl,
@@ -704,8 +713,36 @@ export function subscribePushNotificationTaps(
       return;
     }
 
+    // Global / platform notification tap: fetch authenticated details from backend, validate tenant & expiry
+    const targetNotifId = parsed.globalNotificationId || parsed.notificationId;
+    if (targetNotifId) {
+      try {
+        const { hrmsApi } = await import('./hrms-api');
+        const { useBroadcastPopupStore } = await import('@/store/broadcast-popup-store');
+        const detail = await hrmsApi.getPlatformNotificationDetail(targetNotifId);
+        if (detail && detail.id) {
+          void hrmsApi.markNotificationRead(detail.id).catch(() => {});
+          if (!detail.isExpired) {
+            useBroadcastPopupStore.getState().openPopup(detail);
+            router.push('/sheets/broadcast-popup' as never);
+            return;
+          }
+          // Expired notification: land cleanly on notifications center without crashing
+          router.push('/ess/notifications' as never);
+          return;
+        }
+      } catch {
+        // Unauthorized / cross-tenant / deleted notification -> fall back safely to notification inbox
+        router.push('/ess/notifications' as never);
+        return;
+      }
+    }
+
     if (parsed.actionUrl && parsed.actionUrl.startsWith('/')) {
-      router.push(parsed.actionUrl as never);
+      const safePath = parsed.actionUrl.startsWith('/super')
+        ? '/ess/notifications'
+        : parsed.actionUrl;
+      router.push(safePath as never);
     }
   };
 
@@ -751,6 +788,16 @@ export function subscribePushNotificationTaps(
         void handleResponse(Notifications, response);
       });
       subscriptions.push(responseSub);
+
+      // Re-register automatically when OS rotates FCM/APNs push token
+      if (typeof Notifications.addPushTokenListener === 'function') {
+        const tokenSub = Notifications.addPushTokenListener(() => {
+          if (!disposed) {
+            void registerDevicePushToken({ requestPermissions: false }).catch(() => {});
+          }
+        });
+        subscriptions.push(tokenSub);
+      }
 
       const lastResponse = await Notifications.getLastNotificationResponseAsync();
       if (lastResponse && !disposed) {

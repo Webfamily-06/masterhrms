@@ -123,6 +123,8 @@ export const APP_SYMBOLS = {
   'chart.line.uptrend': { sf: 'chart.line.uptrend.xyaxis', md: 'trending_up' },
   megaphone: { sf: 'megaphone', sfFilled: 'megaphone.fill', md: 'campaign' },
   gift: { sf: 'gift', sfFilled: 'gift.fill', md: 'cake' },
+  'gift.fill': { sf: 'gift.fill', md: 'cake' },
+  wrench: { sf: 'wrench.and.screwdriver', sfFilled: 'wrench.and.screwdriver.fill', md: 'build' },
   beach: { sf: 'beach.umbrella', sfFilled: 'beach.umbrella.fill', md: 'beach_access' },
   lifepreserver: { sf: 'lifepreserver', sfFilled: 'lifepreserver.fill', md: 'support' },
 

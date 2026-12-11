@@ -15,6 +15,7 @@ import {
 } from '@/components/ess/growth-panels';
 import { asNum, asStr, formatCurrency, statusTone } from '@/components/ess/helpers';
 import { SmartPunchPanel } from '@/components/ess/smart-punch-panel';
+import { ReanimatedNotificationsCenter } from '@/components/notifications/reanimated-notifications-center';
 import { EssLeavePanel, EssTimesheetPanel } from '@/components/ess/workforce-panels';
 import {
   EssAssetsPanel,
@@ -264,87 +265,7 @@ export default function EssModuleScreen() {
 
         {key === 'smart-punch' ? <SmartPunchPanel /> : null}
 
-        {key === 'notifications' ? (
-          <View style={styles.card}>
-            <SegmentedControl
-              value={notifTab}
-              onChange={setNotifTab}
-              options={[
-                { key: 'general', label: 'General' },
-                { key: 'leave', label: 'Leave' },
-                { key: 'overtime', label: 'Overtime' },
-              ]}
-            />
-            {notificationsQuery.isLoading ? (
-              <EmployeeRowSkeleton count={5} />
-            ) : notificationsQuery.isError ? (
-              <ErrorState message="Unable to load notifications." onRetry={() => void notificationsQuery.refetch()} />
-            ) : (() => {
-              const allNotifs = notificationsQuery.data || [];
-              const filtered = allNotifs.filter((n) => {
-                const hay = `${asStr(n.category)} ${asStr(n.type)} ${asStr(n.title)} ${asStr(n.body || n.message)}`.toLowerCase();
-                if (notifTab === 'leave') return hay.includes('leave');
-                if (notifTab === 'overtime') return hay.includes('overtime') || hay.includes('ot') || hay.includes('shift');
-                return true;
-              });
-              if (filtered.length === 0) {
-                if (!moduleEntitled) {
-    return (
-      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-        <Stack.Screen options={{ title: meta.title }} />
-        <View style={styles.scroll}>
-          <EmptyState
-            illustration="permissions"
-            title="Add-On Not Enabled"
-            message="This optional Master HRMS add-on is not currently enabled for your organization."
-          />
-        </View>
-      </View>
-    );
-  }
-
-  return (
-                  <EmptyState
-                    title={`No ${notifTab === 'general' ? '' : notifTab.toUpperCase() + ' '}Notifications`}
-                    message="Workspace alerts and approvals will appear here."
-                  />
-                );
-              }
-              if (!moduleEntitled) {
-    return (
-      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-        <Stack.Screen options={{ title: meta.title }} />
-        <View style={styles.scroll}>
-          <EmptyState
-            illustration="permissions"
-            title="Add-On Not Enabled"
-            message="This optional Master HRMS add-on is not currently enabled for your organization."
-          />
-        </View>
-      </View>
-    );
-  }
-
-  return (
-                <GroupedSection header={`${notifTab.toUpperCase()} NOTIFICATIONS (${filtered.length})`}>
-                  {filtered.map((n, idx) => (
-                    <GroupedRow
-                      key={asStr(n.id) || String(idx)}
-                      title={asStr(n.title, 'Notification')}
-                      subtitle={asStr(n.body || n.message, 'Workspace update')}
-                      leading={
-                        <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
-                          <AppSymbol name="bell" size={18} color={theme.brandPrimary} weight="medium" />
-                        </View>
-                      }
-                      isLast={idx === filtered.length - 1}
-                    />
-                  ))}
-                </GroupedSection>
-              );
-            })()}
-          </View>
-        ) : null}
+        {key === 'notifications' ? <ReanimatedNotificationsCenter /> : null}
       </KeyboardAwareScrollView>
     </View>
   );

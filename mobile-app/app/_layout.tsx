@@ -22,6 +22,7 @@ import 'react-native-reanimated';
 
 import { GlobalCallOverlay } from '@/components/calling/global-call-overlay';
 import { ChatRealtimeProvider } from '@/components/chat/chat-realtime-provider';
+import { PlatformBroadcastListener } from '@/components/notifications/platform-broadcast-listener';
 import { registerSignOutCleanup, useAppStore } from '@/store/app-store';
 import { useChatStore } from '@/store/chat-store';
 import { DarkTheme, FontFamily, LightTheme } from '@/theme/tokens';
@@ -565,6 +566,19 @@ export default function RootLayout() {
               }}
             />
             <Stack.Screen
+              name="sheets/broadcast-popup"
+              options={{
+                title: 'Platform Announcement',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: false,
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.68, 0.92],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 30,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
               name="modal"
               options={{
                 title: 'Workspace Info',
@@ -577,6 +591,7 @@ export default function RootLayout() {
             />
           </Stack>
           <GlobalCallOverlay />
+          <PlatformBroadcastListener />
           </ChatRealtimeProvider>
         </ThemeProvider>
       </QueryClientProvider>

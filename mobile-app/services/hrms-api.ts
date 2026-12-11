@@ -346,6 +346,37 @@ export interface MobileTicketComment {
   createdAt?: string;
 }
 
+export interface PlatformBroadcastItem {
+  id: string;
+  recipientId?: string | null;
+  title: string;
+  shortDescription?: string | null;
+  message: string;
+  severity: 'info' | 'warning' | 'critical' | 'maintenance';
+  category?: string;
+  priority?: 'low' | 'normal' | 'high' | 'critical';
+  displayMode?: 'banner' | 'popup' | 'both';
+  imageUrl?: string | null;
+  attachmentMetadata?: { url?: string | null; fileName?: string } | null;
+  ctaLabel?: string | null;
+  ctaUrl?: string | null;
+  actionLabel?: string | null;
+  actionUrl?: string | null;
+  dismissible?: boolean;
+  requireAcknowledgement?: boolean;
+  maintenance?: {
+    lifecycleStatus?: string;
+    affectedModules?: string[];
+    expectedEndAt?: string | null;
+    supportContact?: string | null;
+    instructions?: string | null;
+  } | null;
+  startsAt?: string;
+  endsAt?: string | null;
+  updatedAt?: string;
+  acknowledgedAt?: string | null;
+}
+
 export interface MobileSupportTicket {
   id: string;
   ticketCode?: string;
@@ -1044,6 +1075,74 @@ export const hrmsApi = {
   async getNotifications() {
     const res = await apiRequest<unknown>('/api/v1/me/notifications');
     return asArray<Record<string, unknown>>(res, ['notifications', 'items']);
+  },
+
+  async markNotificationRead(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/shared/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PUT',
+    });
+  },
+
+  async markAllNotificationsRead() {
+    return apiRequest<Record<string, unknown>>('/api/v1/shared/notifications/read-all', {
+      method: 'PUT',
+    });
+  },
+
+  async getActivePlatformBroadcasts() {
+    try {
+      const res = await apiRequest<Record<string, unknown>>('/api/v1/platform/notifications/popups/active');
+      const data = unwrapData<{ popups?: PlatformBroadcastItem[]; banners?: PlatformBroadcastItem[] }>(res, {});
+      if (Array.isArray(data.popups) || Array.isArray(data.banners)) {
+        const merged = new Map<string, PlatformBroadcastItem>();
+        for (const item of [...(data.popups || []), ...(data.banners || [])]) {
+          merged.set(item.id, item);
+        }
+        return Array.from(merged.values());
+      }
+    } catch {
+      // Fallback to legacy broadcast endpoint
+    }
+    const res = await apiRequest<unknown>('/api/v1/platform/broadcasts/active');
+    return asArray<PlatformBroadcastItem>(res, ['broadcasts', 'items']);
+  },
+
+  async getActivePlatformPopups(sessionStartedAt?: string) {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/platform/notifications/popups/active', {
+      headers: sessionStartedAt ? { 'x-session-started-at': sessionStartedAt } : undefined,
+    });
+    return unwrapData<{ popups: PlatformBroadcastItem[]; banners: PlatformBroadcastItem[] }>(res, {
+      popups: [],
+      banners: [],
+    });
+  },
+
+  async getPlatformNotificationDetail(id: string) {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/platform/notifications/${encodeURIComponent(id)}`
+    );
+    return unwrapData<PlatformBroadcastItem & { isExpired?: boolean }>(res, {} as never);
+  },
+
+  async acknowledgePlatformNotification(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/platform/notifications/${encodeURIComponent(id)}/acknowledge`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async dismissPlatformNotification(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/platform/notifications/${encodeURIComponent(id)}/dismiss`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async deletePersonalNotification(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/platform/notifications/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
   },
 
   async getBreakState() {

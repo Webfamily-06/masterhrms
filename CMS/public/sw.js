@@ -252,10 +252,12 @@ self.addEventListener("push", (event) => {
   const notifId = payload.id || payload.notificationId || (payload.data?.id);
   const tag = payload.tag || (notifId ? `notif_${notifId}` : "masterhrms-alert");
 
+  const attachedImage = payload.image || payload.imageUrl || (payload.metadata && payload.metadata.imageUrl) || (payload.data && payload.data.imageUrl) || undefined;
   const standardOptions = {
     body: payload.body || payload.message || "",
     icon: payload.icon && !String(payload.icon).endsWith(".svg") ? payload.icon : "/assets/img/apple-icon.png",
     badge: "/assets/img/favicon.png",
+    ...(attachedImage ? { image: attachedImage } : {}),
     tag,
     renotify: true,
     vibrate: [200, 100, 200],
@@ -266,6 +268,7 @@ self.addEventListener("push", (event) => {
       actionUrl: targetUrl,
       url: targetUrl,
       linkTo: targetUrl,
+      ...(attachedImage ? { imageUrl: attachedImage } : {}),
       receivedAt: Date.now(),
       ...(payload.data || {}),
     },

@@ -134,6 +134,10 @@ export type RealtimeNotification = {
   timestamp: string;
   read: boolean;
   linkTo?: string | null;
+  imageUrl?: string | null;
+  category?: string | null;
+  highPriority?: boolean;
+  metadataJson?: Record<string, any> | null;
 };
 
 /**
@@ -213,7 +217,8 @@ export function showBackgroundOsNotification(
   body: string,
   tag: string,
   linkTo: string = "/chat",
-  requireInteraction: boolean = false
+  requireInteraction: boolean = false,
+  imageUrl?: string | null
 ) {
   if (
     typeof window === "undefined" ||
@@ -231,13 +236,21 @@ export function showBackgroundOsNotification(
   recentOsNotifTags.set(tag, now);
 
   try {
+    const resolvedImage =
+      imageUrl && imageUrl.trim()
+        ? imageUrl.startsWith("/uploads/")
+          ? `/api${imageUrl}`
+          : imageUrl
+        : undefined;
+
     const notifyViaWindowApi = () => {
       try {
         new Notification(title, {
           body,
-          icon: "/assets/img/logo-small.svg",
+          icon: "/assets/img/apple-icon.png",
+          ...(resolvedImage ? { image: resolvedImage } : {}),
           tag,
-        });
+        } as NotificationOptions);
       } catch {}
     };
 
@@ -249,8 +262,9 @@ export function showBackgroundOsNotification(
             return reg
               .showNotification(title, {
                 body,
-                icon: "/assets/img/logo-small.svg",
+                icon: "/assets/img/apple-icon.png",
                 badge: "/assets/img/favicon.png",
+                ...(resolvedImage ? { image: resolvedImage } : {}),
                 tag,
                 renotify: true,
                 requireInteraction,
@@ -258,6 +272,7 @@ export function showBackgroundOsNotification(
                   actionUrl: linkTo,
                   url: linkTo,
                   linkTo,
+                  ...(resolvedImage ? { imageUrl: resolvedImage } : {}),
                 },
               } as any)
               .catch(() => notifyViaWindowApi());
@@ -417,15 +432,26 @@ export function useRealtimeSocket() {
 
         const serverItems: RealtimeNotification[] = serverList
           .filter((n: any) => !n.tenantId || n.tenantId === tenantId)
-          .map((n: any) => ({
-            id: n.id,
-            title: n.title,
-            description: n.body || n.description || "",
-            type: normalizeNotificationType(n.module || n.type),
-            timestamp: n.createdAt || n.timestamp || new Date().toISOString(),
-            read: Boolean(n.readAt),
-            linkTo: n.linkTo,
-          }));
+          .map((n: any) => {
+            const meta = (n.metadataJson && typeof n.metadataJson === "object" ? n.metadataJson : null) as Record<string, any> | null;
+            return {
+              id: n.id,
+              title: n.title,
+              description: n.body || n.description || "",
+              type: normalizeNotificationType(n.module || n.type),
+              timestamp: n.createdAt || n.timestamp || new Date().toISOString(),
+              read: Boolean(n.readAt),
+              linkTo: n.linkTo,
+              imageUrl: meta?.imageUrl || null,
+              category: meta?.category || n.module || null,
+              highPriority: Boolean(
+                meta?.highPriority ||
+                  meta?.severity === "critical" ||
+                  String(n.module || "").toUpperCase() === "SECURITY"
+              ),
+              metadataJson: meta,
+            };
+          });
 
         broadcastNotifications(serverItems);
       })
@@ -565,6 +591,8 @@ export function useRealtimeSocket() {
         return;
       }
 
+      const meta = (notif.metadataJson && typeof notif.metadataJson === "object" ? notif.metadataJson : null) as Record<string, any> | null;
+      const attachedImg = meta?.imageUrl || notif.imageUrl || null;
       const newNotif: RealtimeNotification = {
         id: finalId,
         title,
@@ -573,17 +601,28 @@ export function useRealtimeSocket() {
         timestamp,
         read,
         linkTo,
+        imageUrl: attachedImg,
+        category: meta?.category || notif.module || null,
+        highPriority: Boolean(
+          meta?.highPriority ||
+            meta?.severity === "critical" ||
+            String(notif.module || "").toUpperCase() === "SECURITY"
+        ),
+        metadataJson: meta,
       };
 
       broadcastNotifications([newNotif, ...memoryNotifications]);
       qc.invalidateQueries({ queryKey: ["hr-notifications-list"] });
       qc.invalidateQueries({ queryKey: ["me-notifications-list"] });
+      if (meta?.source === "platform_broadcast" || meta?.broadcastId) {
+        qc.invalidateQueries({ queryKey: ["platform-active-broadcasts"] });
+      }
 
       toast(title, {
         description,
       });
 
-      showBackgroundOsNotification(title, description, finalId, linkTo || "/chat", false);
+      showBackgroundOsNotification(title, description, finalId, linkTo || "/me/notifications", false, attachedImg);
     }
 
     const currentUserId = user?.id || (profile as any)?.userId;

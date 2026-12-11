@@ -50,6 +50,36 @@ export async function ensureAndroidNotificationChannels(): Promise<void> {
       enableVibrate: true,
       enableLights: true,
     });
+
+    await setNotificationChannelAsync('announcements', {
+      name: 'Platform Announcements & Wishes',
+      importance: AndroidImportance.HIGH,
+      vibrationPattern: [0, 200, 150, 200],
+      lightColor: '#0D6EFD',
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      sound: 'default',
+    });
+
+    await setNotificationChannelAsync('maintenance', {
+      name: 'Maintenance Notices',
+      importance: AndroidImportance.HIGH,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#F59E0B',
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      sound: 'default',
+    });
+
+    await setNotificationChannelAsync('emergency', {
+      name: 'Critical & Emergency Alerts',
+      importance: AndroidImportance.MAX,
+      vibrationPattern: [0, 500, 250, 500],
+      lightColor: '#E11D48',
+      bypassDnd: true,
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      sound: 'default',
+      enableVibrate: true,
+      enableLights: true,
+    });
   } catch {
     // Ignore channel setup errors in restricted runtimes
   }

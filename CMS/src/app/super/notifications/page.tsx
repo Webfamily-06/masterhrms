@@ -1,1090 +1,591 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
-import { Card } from "@/components/ui/card";
-import { StatCard } from "@/components/ui/stat-card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Input } from "@/components/ui/input";
+import { EmptyState } from "@/components/system-states";
+import { toast } from "sonner";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  ChannelHealth,
+  GlobalNotificationItem,
+  NotificationTemplateItem,
+  TenantWishesItem,
+  formatCategoryLabel,
+  priorityBadgeVariant,
+  resolvePreviewImageUrl,
+  statusBadgeVariant,
+} from "@/components/super-notifications/types";
+import { CreateNotificationWizard } from "@/components/super-notifications/CreateNotificationWizard";
+import { DeliveryReportsPanel } from "@/components/super-notifications/DeliveryReportsPanel";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
-import { Loader2, Plus, RefreshCw, Save, Trash2, Pencil } from "lucide-react";
+  MaintenanceAnnouncementsPanel,
+  NotificationSettingsPanel,
+  NotificationTemplatesPanel,
+  WishesGreetingsPanel,
+} from "@/components/super-notifications/MaintenanceWishesTemplates";
 
-// ─── Types ───────────────────────────────────────────────────────────────────
+type SectionKey =
+  | "overview"
+  | "create"
+  | "all"
+  | "scheduled"
+  | "maintenance"
+  | "popups"
+  | "wishes"
+  | "reports"
+  | "templates"
+  | "settings";
 
-type BroadcastSeverity = "info" | "warning" | "critical" | "maintenance";
-type BroadcastAudienceType = "all" | "plans" | "tenants";
-type BroadcastStatus = "draft" | "scheduled" | "active" | "expired";
-
-interface PlatformBroadcast {
-  id: string;
-  title: string;
-  message: string;
-  severity: BroadcastSeverity;
-  audienceType: BroadcastAudienceType;
-  targetPlanIds?: string[];
-  targetTenantIds?: string[];
-  startsAt: string;
-  endsAt?: string | null;
-  dismissible: boolean;
-  status: BroadcastStatus;
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface PlanOption {
-  id: string;
-  name: string;
-}
-
-interface TenantOption {
-  id: string;
-  name: string;
-  slug: string;
-}
-
-export type NotificationTemplate = {
-  id: string;
-  trigger_event: string;
-  channel: "in_app" | "email" | "sms" | "push";
-  title_template: string;
-  body_template: string;
-  enabled: boolean;
-};
-
-const DEFAULT_NOTIFICATIONS: NotificationTemplate[] = [
-  {
-    id: "n-1",
-    trigger_event: "Leave Request Submitted",
-    channel: "in_app",
-    title_template: "New Leave Application",
-    body_template: "{{employee_name}} has applied for {{leave_days}} days of {{leave_type}} leave.",
-    enabled: true,
-  },
-  {
-    id: "n-2",
-    trigger_event: "Payroll Released",
-    channel: "push",
-    title_template: "Salary Processed",
-    body_template: "Your salary for {{month}} has been deposited to your bank account.",
-    enabled: true,
-  },
-  {
-    id: "n-3",
-    trigger_event: "Support Ticket Reply",
-    channel: "email",
-    title_template: "Reply to Ticket #{{ticket_id}}",
-    body_template: "Support agent replied: {{reply_snippet}}",
-    enabled: true,
-  },
+const SECTIONS: Array<{ key: SectionKey; label: string; icon: string }> = [
+  { key: "overview", label: "Overview", icon: "ph-duotone ph-squares-four" },
+  { key: "create", label: "Create Notification", icon: "ph-duotone ph-plus-circle" },
+  { key: "all", label: "All Notifications", icon: "ph-duotone ph-list-bullets" },
+  { key: "scheduled", label: "Scheduled", icon: "ph-duotone ph-clock-countdown" },
+  { key: "maintenance", label: "Maintenance", icon: "ph-duotone ph-wrench" },
+  { key: "popups", label: "Popups", icon: "ph-duotone ph-browsers" },
+  { key: "wishes", label: "Wishes & Greetings", icon: "ph-duotone ph-confetti" },
+  { key: "reports", label: "Delivery Reports", icon: "ph-duotone ph-chart-bar" },
+  { key: "templates", label: "Templates", icon: "ph-duotone ph-file-text" },
+  { key: "settings", label: "Settings", icon: "ph-duotone ph-gear-six" },
 ];
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function toDatetimeLocalValue(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(
-    d.getMinutes()
-  )}`;
-}
-
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return "No expiry";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function severityBadgeVariant(severity: BroadcastSeverity) {
-  switch (severity) {
-    case "critical":
-      return "destructive" as const;
-    case "warning":
-    case "maintenance":
-      return "warning" as const;
-    case "info":
-    default:
-      return "info" as const;
-  }
-}
-
-function statusBadgeVariant(status: BroadcastStatus) {
-  switch (status) {
-    case "active":
-      return "success" as const;
-    case "scheduled":
-      return "info" as const;
-    case "draft":
-      return "secondary" as const;
-    case "expired":
-    default:
-      return "outline" as const;
-  }
-}
-
-function previewAlertProps(severity: BroadcastSeverity) {
-  switch (severity) {
-    case "critical":
-      return {
-        variant: "ghost-danger" as const,
-        icon: <i className="ph ph-warning-octagon text-base leading-none" />,
-      };
-    case "warning":
-      return {
-        variant: "ghost-warning" as const,
-        icon: <i className="ph ph-warning text-base leading-none" />,
-      };
-    case "maintenance":
-      return {
-        variant: "border-warning" as const,
-        icon: <i className="ph ph-wrench text-base leading-none text-amber-600 dark:text-amber-400" />,
-      };
-    case "info":
-    default:
-      return {
-        variant: "ghost-info" as const,
-        icon: <i className="ph ph-info text-base leading-none" />,
-      };
-  }
-}
-
-interface BroadcastFormState {
-  title: string;
-  message: string;
-  severity: BroadcastSeverity;
-  audienceType: BroadcastAudienceType;
-  targetPlanIds: string[];
-  targetTenantIds: string[];
-  startsAt: string;
-  endsAt: string;
-  dismissible: boolean;
-  status: BroadcastStatus;
-}
-
-function createEmptyForm(): BroadcastFormState {
-  return {
-    title: "",
-    message: "",
-    severity: "info",
-    audienceType: "all",
-    targetPlanIds: [],
-    targetTenantIds: [],
-    startsAt: toDatetimeLocalValue(new Date().toISOString()),
-    endsAt: "",
-    dismissible: true,
-    status: "active",
-  };
-}
-
-// ─── Page Component ──────────────────────────────────────────────────────────
 
 export default function SuperNotificationsPage() {
   const qc = useQueryClient();
-  const [activeTab, setActiveTab] = useState<"broadcasts" | "templates">("broadcasts");
+  const [section, setSection] = React.useState<SectionKey>("overview");
+  const [search, setSearch] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState("all");
+  const [categoryFilter, setCategoryFilter] = React.useState("all");
+  const [reportNotificationId, setReportNotificationId] = React.useState<string | undefined>(undefined);
+  const [wizardTemplate, setWizardTemplate] = React.useState<NotificationTemplateItem | null>(null);
+  const [wizardInitialCategory, setWizardInitialCategory] = React.useState<string | undefined>(undefined);
 
-  // ── Broadcasts State ───────────────────────────────────────────────────────
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingBroadcast, setEditingBroadcast] = useState<PlatformBroadcast | null>(null);
-  const [form, setForm] = useState<BroadcastFormState>(createEmptyForm);
-  const [deleteTarget, setDeleteTarget] = useState<PlatformBroadcast | null>(null);
-
-  // ── Notification Templates State (local draft — NO PUT on every keystroke) ─
-  const [draftTemplates, setDraftTemplates] = useState<NotificationTemplate[]>([]);
-  const [templatesDirty, setTemplatesDirty] = useState(false);
-
-  // ── Queries ────────────────────────────────────────────────────────────────
-  const {
-    data: broadcasts = [],
-    isLoading: loadingBroadcasts,
-    isFetching: fetchingBroadcasts,
-    refetch: refetchBroadcasts,
-  } = useQuery<PlatformBroadcast[]>({
-    queryKey: ["super-broadcasts"],
+  // 1. Overview KPIs + Channel Health
+  const overviewQuery = useQuery({
+    queryKey: ["super-notif-overview"],
     queryFn: async () => {
-      const res = await api.get("/super/broadcasts");
-      const raw = res?.data || res || {};
-      if (Array.isArray(raw)) return raw;
-      if (Array.isArray(raw.broadcasts)) return raw.broadcasts;
-      return [];
+      const res = await api.get("/super/notifications/overview");
+      return (res as any)?.data || res || {};
     },
+    refetchInterval: 30_000,
   });
 
-  const { data: planOptions = [] } = useQuery<PlanOption[]>({
-    queryKey: ["super-plans-options"],
-    staleTime: 5 * 60 * 1000,
+  // 2. Notification Lists (adapts to active section)
+  const listQuery = useQuery({
+    queryKey: ["super-notif-list", section, search, statusFilter, categoryFilter],
+    enabled: ["all", "scheduled", "maintenance", "popups"].includes(section),
     queryFn: async () => {
-      try {
-        const res = await api.get("/super/plans");
-        const raw = res?.data || res || [];
-        const list = Array.isArray(raw) ? raw : Array.isArray(raw.plans) ? raw.plans : [];
-        return list.map((p: any) => ({ id: String(p.id), name: String(p.name || p.id) }));
-      } catch {
-        return [];
-      }
-    },
-  });
-
-  const { data: tenantOptions = [] } = useQuery<TenantOption[]>({
-    queryKey: ["super-tenants-options"],
-    staleTime: 5 * 60 * 1000,
-    queryFn: async () => {
-      try {
-        const res = await api.get("/super/tenants?limit=100");
-        const raw = res?.data || res || [];
-        const list = Array.isArray(raw)
-          ? raw
-          : Array.isArray(raw.tenants)
-          ? raw.tenants
-          : Array.isArray(raw.data)
-          ? raw.data
-          : [];
-        return list.map((t: any) => ({
-          id: String(t.id),
-          name: String(t.name || t.slug || t.id),
-          slug: String(t.slug || ""),
-        }));
-      } catch {
-        return [];
-      }
-    },
-  });
-
-  const {
-    data: serverTemplates,
-    isLoading: loadingTemplates,
-    refetch: refetchTemplates,
-  } = useQuery<NotificationTemplate[]>({
-    queryKey: ["realtime-notification-templates"],
-    queryFn: async () => {
-      try {
-        const res = await api.get("/cms/pages/system-notification-templates");
-        const page = res?.data || res || {};
-        if (page?.content && Array.isArray(page.content.notifications)) {
-          return page.content.notifications as NotificationTemplate[];
-        }
-        return DEFAULT_NOTIFICATIONS;
-      } catch {
-        return DEFAULT_NOTIFICATIONS;
-      }
-    },
-  });
-
-  useEffect(() => {
-    if (serverTemplates && !templatesDirty) {
-      setDraftTemplates(serverTemplates);
-    }
-  }, [serverTemplates, templatesDirty]);
-
-  // ── Broadcast Mutations ────────────────────────────────────────────────────
-  const saveBroadcastMutation = useMutation({
-    mutationFn: async (payload: { id?: string; body: Record<string, unknown> }) => {
-      if (payload.id) {
-        const res = await api.put(`/super/broadcasts/${encodeURIComponent(payload.id)}`, payload.body);
-        return res?.data || res || {};
-      }
-      const res = await api.post("/super/broadcasts", payload.body);
-      return res?.data || res || {};
-    },
-    onSuccess: (_data, vars) => {
-      toast.success(vars.id ? "Broadcast alert updated." : "Broadcast alert published.");
-      setDialogOpen(false);
-      setEditingBroadcast(null);
-      setForm(createEmptyForm());
-      qc.invalidateQueries({ queryKey: ["super-broadcasts"] });
-      qc.invalidateQueries({ queryKey: ["platform-active-broadcasts"] });
-    },
-    onError: (err: any) => {
-      toast.error(err?.message || "Failed to save broadcast alert.");
-    },
-  });
-
-  const deleteBroadcastMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await api.delete(`/super/broadcasts/${encodeURIComponent(id)}`);
-      return res?.data || res || {};
-    },
-    onSuccess: () => {
-      toast.success("Broadcast alert deleted.");
-      setDeleteTarget(null);
-      qc.invalidateQueries({ queryKey: ["super-broadcasts"] });
-      qc.invalidateQueries({ queryKey: ["platform-active-broadcasts"] });
-    },
-    onError: (err: any) => {
-      toast.error(err?.message || "Failed to delete broadcast alert.");
-    },
-  });
-
-  // ── Template Save Mutation (explicit Save button only) ─────────────────────
-  const saveTemplatesMutation = useMutation({
-    mutationFn: async (updatedList: NotificationTemplate[]) => {
-      await api.put("/cms/pages/system-notification-templates", {
-        title: "System Notification Templates",
-        meta_description: "Realtime notification triggers and push templates",
-        content: { notifications: updatedList },
-        published: true,
+      const res = await api.get("/super/notifications", {
+        params: {
+          search: search || undefined,
+          status:
+            section === "scheduled"
+              ? "scheduled"
+              : statusFilter !== "all"
+              ? statusFilter
+              : undefined,
+          category: categoryFilter !== "all" ? categoryFilter : undefined,
+          maintenanceOnly: section === "maintenance" ? "true" : undefined,
+          popupOnly: section === "popups" ? "true" : undefined,
+          limit: 50,
+        },
       });
-    },
-    onSuccess: () => {
-      toast.success("Notification templates saved.");
-      setTemplatesDirty(false);
-      qc.invalidateQueries({ queryKey: ["realtime-notification-templates"] });
-    },
-    onError: (err: any) => {
-      toast.error(err?.message || "Failed to save notification templates.");
+      return (res as any)?.data || res || { items: [], total: 0 };
     },
   });
 
-  // ── Derived Broadcast Stats & Filtered List ────────────────────────────────
-  const broadcastStats = useMemo(() => {
-    let active = 0;
-    let scheduled = 0;
-    let draft = 0;
-    let expired = 0;
-    for (const b of broadcasts) {
-      if (b.status === "active") active++;
-      else if (b.status === "scheduled") scheduled++;
-      else if (b.status === "draft") draft++;
-      else expired++;
+  // 3. Templates
+  const templatesQuery = useQuery({
+    queryKey: ["super-notif-templates"],
+    queryFn: async () => {
+      const res = await api.get("/super/notifications/templates");
+      return ((res as any)?.data?.templates || (res as any)?.templates || []) as NotificationTemplateItem[];
+    },
+    staleTime: 60_000,
+  });
+
+  // 4. Wishes settings
+  const wishesQuery = useQuery({
+    queryKey: ["super-notif-wishes-settings"],
+    enabled: section === "wishes",
+    queryFn: async () => {
+      const res = await api.get("/super/notifications/wishes/settings");
+      return ((res as any)?.data?.settings || (res as any)?.settings || []) as TenantWishesItem[];
+    },
+  });
+
+  // 5. Tenants catalog for Delivery Reports filter
+  const catalogQuery = useQuery({
+    queryKey: ["super-notif-targeting-catalog"],
+    queryFn: async () => {
+      const res = await api.get("/super/notifications/targeting-catalog");
+      return (res as any)?.data || res || { tenants: [] };
+    },
+    staleTime: 120_000,
+  });
+
+  // Lifecycle action mutations
+  const publishMut = useMutation({
+    mutationFn: async (id: string) => api.post(`/super/notifications/${id}/publish`),
+    onSuccess: () => {
+      toast.success("Notification accepted and queued for asynchronous delivery.");
+      qc.invalidateQueries({ queryKey: ["super-notif-overview"] });
+      qc.invalidateQueries({ queryKey: ["super-notif-list"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Publish failed"),
+  });
+
+  const cancelMut = useMutation({
+    mutationFn: async (id: string) => api.post(`/super/notifications/${id}/cancel`),
+    onSuccess: () => {
+      toast.success("Notification cancelled");
+      qc.invalidateQueries({ queryKey: ["super-notif-overview"] });
+      qc.invalidateQueries({ queryKey: ["super-notif-list"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Cancel failed"),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: async (id: string) => api.delete(`/super/notifications/${id}`),
+    onSuccess: () => {
+      toast.success("Notification deleted");
+      qc.invalidateQueries({ queryKey: ["super-notif-overview"] });
+      qc.invalidateQueries({ queryKey: ["super-notif-list"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Delete failed"),
+  });
+
+  const kpis = overviewQuery.data?.kpis || {};
+  const channelHealth = overviewQuery.data?.channelHealth as ChannelHealth | undefined;
+  const recentCampaigns = (overviewQuery.data?.recentCampaigns || []) as GlobalNotificationItem[];
+  const listItems = (listQuery.data?.items || []) as GlobalNotificationItem[];
+  const templates = templatesQuery.data || [];
+  const wishesSettings = wishesQuery.data || [];
+  const tenants = catalogQuery.data?.tenants || [];
+
+  const KPI_CARDS = [
+    { label: "Total Notifications", value: kpis.totalNotifications ?? 0, icon: "ph-duotone ph-bell-ringing", accent: "text-primary bg-primary/10" },
+    { label: "Published", value: kpis.publishedNotifications ?? 0, icon: "ph-duotone ph-paper-plane-tilt", accent: "text-emerald-600 bg-emerald-500/10" },
+    { label: "Scheduled", value: kpis.scheduledNotifications ?? 0, icon: "ph-duotone ph-clock-countdown", accent: "text-amber-600 bg-amber-500/10" },
+    { label: "Drafts", value: kpis.draftNotifications ?? 0, icon: "ph-duotone ph-note-pencil", accent: "text-slate-600 bg-slate-500/10" },
+    { label: "Target Tenants", value: kpis.totalTargetTenants ?? 0, icon: "ph-duotone ph-buildings", accent: "text-sky-600 bg-sky-500/10" },
+    { label: "Target Users", value: kpis.totalTargetUsers ?? 0, icon: "ph-duotone ph-users-three", accent: "text-indigo-600 bg-indigo-500/10" },
+    { label: "Successfully Delivered", value: kpis.successfullyDelivered ?? 0, icon: "ph-duotone ph-check-circle", accent: "text-emerald-600 bg-emerald-500/10" },
+    { label: "Failed Deliveries", value: kpis.failedDeliveries ?? 0, icon: "ph-duotone ph-warning-octagon", accent: "text-rose-600 bg-rose-500/10" },
+    { label: "Pending Deliveries", value: kpis.pendingDeliveries ?? 0, icon: "ph-duotone ph-hourglass-medium", accent: "text-amber-600 bg-amber-500/10" },
+    { label: "Read Notifications", value: kpis.readNotifications ?? 0, icon: "ph-duotone ph-envelope-open", accent: "text-sky-600 bg-sky-500/10" },
+    { label: "Unread Notifications", value: kpis.unreadNotifications ?? 0, icon: "ph-duotone ph-envelope", accent: "text-violet-600 bg-violet-500/10" },
+    { label: "Push Success Rate", value: `${kpis.pushDeliverySuccessRate ?? 0}%`, icon: "ph-duotone ph-device-mobile", accent: "text-primary bg-primary/10" },
+  ];
+
+  const openWizard = (opts?: { category?: string; template?: NotificationTemplateItem | null }) => {
+    setWizardTemplate(opts?.template ?? null);
+    setWizardInitialCategory(opts?.category);
+    setSection("create");
+  };
+
+  const renderCampaignTable = (items: GlobalNotificationItem[], emptyTitle: string, emptyDesc: string) => {
+    if (items.length === 0) {
+      return (
+        <EmptyState
+          illustration="alerts"
+          title={emptyTitle}
+          description={emptyDesc}
+          actionLabel="Create Notification"
+          onAction={() => openWizard()}
+        />
+      );
     }
-    return { total: broadcasts.length, active, scheduled, draft, expired };
-  }, [broadcasts]);
 
-  const filteredBroadcasts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return broadcasts.filter((b) => {
-      if (statusFilter !== "all" && b.status !== statusFilter) return false;
-      if (q && !`${b.title} ${b.message}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [broadcasts, statusFilter, searchQuery]);
-
-  const planNameById = useMemo(
-    () => new Map(planOptions.map((p) => [p.id, p.name])),
-    [planOptions]
-  );
-  const tenantNameById = useMemo(
-    () => new Map(tenantOptions.map((t) => [t.id, t.name])),
-    [tenantOptions]
-  );
-
-  // ── Broadcast Handlers ─────────────────────────────────────────────────────
-  function openCreateDialog() {
-    setEditingBroadcast(null);
-    setForm(createEmptyForm());
-    setDialogOpen(true);
-  }
-
-  function openEditDialog(b: PlatformBroadcast) {
-    setEditingBroadcast(b);
-    setForm({
-      title: b.title,
-      message: b.message,
-      severity: b.severity,
-      audienceType: b.audienceType,
-      targetPlanIds: b.targetPlanIds || [],
-      targetTenantIds: b.targetTenantIds || [],
-      startsAt: toDatetimeLocalValue(b.startsAt),
-      endsAt: toDatetimeLocalValue(b.endsAt),
-      dismissible: b.dismissible,
-      status: b.status,
-    });
-    setDialogOpen(true);
-  }
-
-  function handleSubmitBroadcast() {
-    if (!form.title.trim() || !form.message.trim()) {
-      toast.error("Please provide both a title and a message.");
-      return;
-    }
-    if (form.audienceType === "plans" && form.targetPlanIds.length === 0) {
-      toast.error("Select at least one subscription plan.");
-      return;
-    }
-    if (form.audienceType === "tenants" && form.targetTenantIds.length === 0) {
-      toast.error("Select at least one tenant workspace.");
-      return;
-    }
-
-    const startsAtIso = form.startsAt ? new Date(form.startsAt).toISOString() : new Date().toISOString();
-    const endsAtIso = form.endsAt ? new Date(form.endsAt).toISOString() : null;
-
-    if (endsAtIso && Date.parse(endsAtIso) <= Date.parse(startsAtIso)) {
-      toast.error("End time must be after start time.");
-      return;
-    }
-
-    saveBroadcastMutation.mutate({
-      id: editingBroadcast?.id,
-      body: {
-        title: form.title.trim(),
-        message: form.message.trim(),
-        severity: form.severity,
-        audienceType: form.audienceType,
-        targetPlanIds: form.audienceType === "plans" ? form.targetPlanIds : [],
-        targetTenantIds: form.audienceType === "tenants" ? form.targetTenantIds : [],
-        startsAt: startsAtIso,
-        endsAt: endsAtIso,
-        dismissible: form.dismissible,
-        status: form.status,
-      },
-    });
-  }
-
-  function toggleSelection(list: string[], id: string): string[] {
-    return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
-  }
-
-  // ── Template Local Draft Handlers ──────────────────────────────────────────
-  function handleLocalTemplateChange(
-    id: string,
-    field: "title_template" | "body_template" | "enabled",
-    val: string | boolean
-  ) {
-    setDraftTemplates((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, [field]: val } : item))
+    return (
+      <div className="overflow-x-auto border border-border/80 rounded-lg bg-card">
+        <table className="w-full text-left text-xs">
+          <thead>
+            <tr className="border-b border-border/80">
+              <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3">Notification</th>
+              <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3">Audience</th>
+              <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3">Status</th>
+              <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3">Delivery / Read / Ack</th>
+              <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3">Schedule / Expiry</th>
+              <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {items.map((item) => {
+              const img = resolvePreviewImageUrl(item.imageUrl);
+              return (
+                <tr key={item.id} className="hover:bg-muted/40 transition-colors">
+                  <td className="p-3 max-w-xs">
+                    <div className="flex items-start gap-2.5">
+                      {img && (
+                        <img
+                          src={img}
+                          alt=""
+                          className="h-10 w-14 rounded-md object-cover border border-border/60 shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-semibold text-foreground line-clamp-1">{item.title}</div>
+                        <div className="text-[11px] text-muted-foreground line-clamp-1">
+                          {item.shortDescription || item.message}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          <Badge variant={priorityBadgeVariant(item.priority)} className="text-[10px]">
+                            {item.priority}
+                          </Badge>
+                          <Badge variant="soft" className="text-[10px]">
+                            {formatCategoryLabel(item.category, item.customCategory)}
+                          </Badge>
+                          {item.displayConfigJson?.showAsPopup && (
+                            <Badge variant="purple" className="text-[10px]">Popup</Badge>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="p-3">
+                    <div className="font-medium text-foreground capitalize">
+                      {item.audienceType.replace(/_/g, " ")}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {item.targetTenantCount} tenants · {item.targetUserCount} users
+                    </div>
+                  </td>
+                  <td className="p-3">
+                    <Badge variant={statusBadgeVariant(item.status)} className="text-[10px]">
+                      {item.status}
+                    </Badge>
+                  </td>
+                  <td className="p-3 text-[11px]">
+                    <div className="text-emerald-600 font-medium">Delivered: {item.deliveredCount}</div>
+                    <div className="text-muted-foreground">
+                      Read: {item.readCount} · Ack: {item.acknowledgedCount}
+                      {item.failedCount > 0 && (
+                        <span className="text-rose-600 font-semibold ml-1">· Failed: {item.failedCount}</span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="p-3 text-[11px] text-muted-foreground">
+                    <div>
+                      {item.scheduledAt
+                        ? `Sched: ${new Date(item.scheduledAt).toLocaleString()}`
+                        : item.publishedAt
+                        ? `Sent: ${new Date(item.publishedAt).toLocaleString()}`
+                        : `Created: ${new Date(item.createdAt).toLocaleDateString()}`}
+                    </div>
+                    {item.expiresAt && <div>Exp: {new Date(item.expiresAt).toLocaleString()}</div>}
+                  </td>
+                  <td className="p-3 text-right">
+                    <div className="flex items-center justify-end gap-1.5">
+                      {(item.status === "draft" || item.status === "scheduled") && (
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          disabled={publishMut.isPending}
+                          onClick={() => publishMut.mutate(item.id)}
+                        >
+                          Publish
+                        </Button>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          setReportNotificationId(item.id);
+                          setSection("reports");
+                        }}
+                      >
+                        Report
+                      </Button>
+                      {item.status !== "cancelled" && item.status !== "expired" && item.status !== "completed" && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={cancelMut.isPending}
+                          onClick={() => cancelMut.mutate(item.id)}
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                      {(item.status === "draft" || item.status === "cancelled" || item.status === "expired") && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={deleteMut.isPending}
+                          onClick={() => deleteMut.mutate(item.id)}
+                        >
+                          <i className="ph ph-trash text-rose-600" />
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     );
-    setTemplatesDirty(true);
-  }
-
-  function handleDiscardTemplates() {
-    setDraftTemplates(serverTemplates ?? DEFAULT_NOTIFICATIONS);
-    setTemplatesDirty(false);
-  }
-
-  const previewCfg = previewAlertProps(form.severity);
+  };
 
   return (
-    <div className="w-full min-w-0 space-y-5 page-enter">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
-        title="Platform Broadcasts & Notifications"
-        description="Publish targeted platform-wide alert banners to workspaces and manage automated notification templates."
-        icon={<i className="ph-duotone ph-megaphone text-2xl" />}
-        badge={
-          <Badge variant="soft" className="text-xs">
-            {broadcastStats.active} Active
-          </Badge>
-        }
+        title="Global Notification & Communication Center"
+        description="Orchestrate tenant-safe announcements, mobile push notifications, in-app popups, maintenance lifecycles, automated wishes, and delivery telemetry."
         actions={
-          activeTab === "broadcasts" ? (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => refetchBroadcasts()}
-                disabled={fetchingBroadcasts}
-                className="gap-1.5"
-              >
-                <RefreshCw className={`size-3.5 ${fetchingBroadcasts ? "animate-spin" : ""}`} />
-                Refresh
-              </Button>
-              <Button variant="primary" size="sm" onClick={openCreateDialog} className="gap-1.5">
-                <Plus className="size-4" />
-                New Broadcast Alert
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setTemplatesDirty(false);
-                  refetchTemplates();
-                }}
-                className="gap-1.5"
-              >
-                <RefreshCw className="size-3.5" />
-                Refresh
-              </Button>
-              {templatesDirty && (
-                <Button variant="ghost" size="sm" onClick={handleDiscardTemplates}>
-                  Discard Changes
-                </Button>
-              )}
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => saveTemplatesMutation.mutate(draftTemplates)}
-                disabled={saveTemplatesMutation.isPending || !templatesDirty}
-                className="gap-1.5"
-              >
-                {saveTemplatesMutation.isPending ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Save className="size-4" />
-                )}
-                Save Templates
-              </Button>
-            </>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setSection("reports")}>
+              <i className="ph-duotone ph-chart-bar mr-1.5" />
+              Delivery Reports
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => openWizard()}>
+              <i className="ph-duotone ph-plus-circle mr-1.5" />
+              Create Notification
+            </Button>
+          </div>
         }
       />
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "broadcasts" | "templates")} className="space-y-5">
-        <TabsList>
-          <TabsTrigger value="broadcasts" className="gap-2">
-            <i className="ph ph-megaphone text-sm" />
-            Broadcast Alerts
-            <Badge variant="secondary" className="ml-1 text-[10px] px-1.5 py-0">
-              {broadcastStats.total}
-            </Badge>
-          </TabsTrigger>
-          <TabsTrigger value="templates" className="gap-2">
-            <i className="ph ph-bell-ringing text-sm" />
-            Notification Templates
-            {templatesDirty && (
-              <Badge variant="warning" className="ml-1 text-[10px] px-1.5 py-0">
-                Unsaved
-              </Badge>
-            )}
-          </TabsTrigger>
-        </TabsList>
-
-        {/* ─── TAB 1: BROADCAST ALERTS ────────────────────────────────────── */}
-        <TabsContent value="broadcasts" className="space-y-5">
-          {/* KPI Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard
-              title="Total Broadcasts"
-              value={broadcastStats.total}
-              variant="primary"
-              icon={<i className="ph ph-megaphone text-lg" />}
-            />
-            <StatCard
-              title="Active Now"
-              value={broadcastStats.active}
-              variant="success"
-              icon={<i className="ph ph-broadcast text-lg" />}
-            />
-            <StatCard
-              title="Scheduled"
-              value={broadcastStats.scheduled}
-              variant="info"
-              icon={<i className="ph ph-calendar-check text-lg" />}
-            />
-            <StatCard
-              title="Draft / Expired"
-              value={broadcastStats.draft + broadcastStats.expired}
-              variant="secondary"
-              icon={<i className="ph ph-archive text-lg" />}
-            />
-          </div>
-
-          {/* Filter Bar */}
-          <Card className="border border-border/80 rounded-xl bg-card p-4 shadow-xs">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mb-4">
-              <div className="relative flex-1 max-w-sm">
-                <i className="ph ph-magnifying-glass text-sm text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-                <Input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search broadcast title or message..."
-                  className="pl-9 h-9 text-xs"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <Select value={statusFilter} onValueChange={setStatusFilter}>
-                  <SelectTrigger className="h-9 w-[150px] text-xs">
-                    <SelectValue placeholder="Filter status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Statuses</SelectItem>
-                    <SelectItem value="active">Active</SelectItem>
-                    <SelectItem value="scheduled">Scheduled</SelectItem>
-                    <SelectItem value="draft">Draft</SelectItem>
-                    <SelectItem value="expired">Expired</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            {loadingBroadcasts ? (
-              <div className="py-16 grid place-items-center">
-                <Loader2 className="size-7 animate-spin text-primary" />
-              </div>
-            ) : filteredBroadcasts.length === 0 ? (
-              <div className="py-16 text-center space-y-2">
-                <i className="ph ph-megaphone-simple text-3xl text-muted-foreground/60 block mx-auto" />
-                <p className="text-sm font-semibold text-foreground">No broadcast alerts found</p>
-                <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                  Create a broadcast alert to display an announcement, outage notice, or maintenance banner across tenant workspaces.
-                </p>
-                <div className="pt-2">
-                  <Button variant="primary" size="sm" onClick={openCreateDialog} className="gap-1.5">
-                    <Plus className="size-4" />
-                    Create Broadcast Alert
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="overflow-x-auto border border-border/80 rounded-lg">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-border/80">
-                      <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 font-semibold">
-                        Alert
-                      </th>
-                      <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 font-semibold">
-                        Severity
-                      </th>
-                      <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 font-semibold">
-                        Audience
-                      </th>
-                      <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 font-semibold">
-                        Schedule Window
-                      </th>
-                      <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 font-semibold">
-                        Status
-                      </th>
-                      <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 font-semibold text-right">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/60 text-xs">
-                    {filteredBroadcasts.map((b) => {
-                      const audienceDetail =
-                        b.audienceType === "all"
-                          ? "All Workspaces"
-                          : b.audienceType === "plans"
-                          ? `${b.targetPlanIds?.length || 0} Plan(s): ${(b.targetPlanIds || [])
-                              .slice(0, 2)
-                              .map((id) => planNameById.get(id) || id)
-                              .join(", ")}`
-                          : `${b.targetTenantIds?.length || 0} Tenant(s): ${(b.targetTenantIds || [])
-                              .slice(0, 2)
-                              .map((id) => tenantNameById.get(id) || id)
-                              .join(", ")}`;
-
-                      return (
-                        <tr key={b.id} className="hover:bg-muted/40 transition-colors">
-                          <td className="p-3 max-w-md">
-                            <p className="font-semibold text-foreground">{b.title}</p>
-                            <p className="text-[11px] text-muted-foreground line-clamp-2 mt-0.5">
-                              {b.message}
-                            </p>
-                            <div className="flex items-center gap-2 mt-1 text-[10px] text-muted-foreground">
-                              <span>By {b.createdBy}</span>
-                              <span>·</span>
-                              <span>{b.dismissible ? "Dismissible" : "Persistent"}</span>
-                            </div>
-                          </td>
-                          <td className="p-3 whitespace-nowrap">
-                            <Badge variant={severityBadgeVariant(b.severity)} className="capitalize text-[11px]">
-                              {b.severity}
-                            </Badge>
-                          </td>
-                          <td className="p-3 max-w-[200px]">
-                            <Badge variant="outline" className="capitalize text-[10px] mb-1">
-                              {b.audienceType}
-                            </Badge>
-                            <p className="text-[11px] text-muted-foreground truncate" title={audienceDetail}>
-                              {audienceDetail}
-                            </p>
-                          </td>
-                          <td className="p-3 whitespace-nowrap text-[11px] text-muted-foreground">
-                            <div>Start: {formatDateTime(b.startsAt)}</div>
-                            <div>End: {formatDateTime(b.endsAt)}</div>
-                          </td>
-                          <td className="p-3 whitespace-nowrap">
-                            <Badge variant={statusBadgeVariant(b.status)} className="capitalize text-[11px]">
-                              {b.status}
-                            </Badge>
-                          </td>
-                          <td className="p-3 whitespace-nowrap text-right">
-                            <div className="inline-flex items-center gap-1.5">
-                              <Button
-                                variant="outline"
-                                size="xs"
-                                onClick={() => openEditDialog(b)}
-                                className="gap-1"
-                              >
-                                <Pencil className="size-3" />
-                                Edit
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => setDeleteTarget(b)}
-                                className="text-rose-600 hover:text-rose-600 hover:bg-rose-500/10"
-                                aria-label="Delete broadcast"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
-        </TabsContent>
-
-        {/* ─── TAB 2: NOTIFICATION TEMPLATES (EXPLICIT SAVE) ──────────────── */}
-        <TabsContent value="templates" className="space-y-4">
-          {templatesDirty && (
-            <Alert
-              variant="ghost-warning"
-              icon={<i className="ph ph-info text-base leading-none" />}
-              className="py-3"
+      {/* 10-Section Horizontal Navigation Bar */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-border/80">
+        {SECTIONS.map((tab) => {
+          const active = section === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setSection(tab.key)}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+                active
+                  ? "bg-primary text-white shadow-xs"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
             >
-              <AlertTitle className="text-xs font-semibold">Unsaved template changes</AlertTitle>
-              <AlertDescription className="text-xs">
-                Click &ldquo;Save Templates&rdquo; in the top right to persist your edits. Edits are held locally until saved.
-              </AlertDescription>
-            </Alert>
-          )}
+              <i className={`${tab.icon} text-sm`} />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
 
-          {loadingTemplates ? (
-            <div className="py-20 grid place-items-center">
-              <Loader2 className="size-8 animate-spin text-primary" />
-            </div>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {draftTemplates.map((n) => (
-                <Card key={n.id} className="p-5 border border-border/80 rounded-xl bg-card space-y-4 shadow-xs">
+      {/* SECTION 1: OVERVIEW (12 KPI WIDGETS + HEALTH + RECENT CAMPAIGNS) */}
+      {section === "overview" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+            {KPI_CARDS.map((card) => (
+              <Card key={card.label} className="border border-border/80 rounded-xl bg-card shadow-xs">
+                <CardContent className="p-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <Badge variant="outline" className="font-semibold text-xs">
-                      {n.trigger_event}
-                    </Badge>
-                    <Switch
-                      checked={n.enabled}
-                      onCheckedChange={(checked) => handleLocalTemplateChange(n.id, "enabled", checked)}
-                    />
+                    <span className="text-[11px] font-medium text-muted-foreground line-clamp-1">
+                      {card.label}
+                    </span>
+                    <span className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${card.accent}`}>
+                      <i className={`${card.icon} text-sm`} />
+                    </span>
                   </div>
-
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Title Template</Label>
-                    <Input
-                      value={n.title_template}
-                      onChange={(e) => handleLocalTemplateChange(n.id, "title_template", e.target.value)}
-                      className="text-xs"
-                    />
+                  <div className="text-xl font-bold text-foreground mt-2">
+                    {overviewQuery.isLoading ? "—" : card.value}
                   </div>
-
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Body Template</Label>
-                    <Textarea
-                      value={n.body_template}
-                      onChange={(e) => handleLocalTemplateChange(n.id, "body_template", e.target.value)}
-                      rows={3}
-                      className="text-xs"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-border/60 pt-3 text-xs text-muted-foreground">
-                    <span className="capitalize">Channel: {n.channel.replace("_", " ")}</span>
-                    <Badge variant={n.enabled ? "success" : "secondary"} className="text-[10px]">
-                      {n.enabled ? "Active" : "Disabled"}
-                    </Badge>
-                  </div>
-                </Card>
-              ))}
-            </div>
-          )}
-        </TabsContent>
-      </Tabs>
-
-      {/* ─── Create / Edit Broadcast Dialog ───────────────────────────────── */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {editingBroadcast ? "Edit Platform Broadcast Alert" : "Create Platform Broadcast Alert"}
-            </DialogTitle>
-            <DialogDescription>
-              Configure an alert banner delivered to matching workspaces inside the application shell.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2">
-            {/* Live Preview */}
-            {(form.title.trim() || form.message.trim()) && (
-              <div className="space-y-1.5">
-                <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Live Banner Preview
-                </Label>
-                <Alert variant={previewCfg.variant} icon={previewCfg.icon} className="py-3 px-4">
-                  <AlertTitle className="text-xs sm:text-sm font-semibold mb-0.5">
-                    {form.title || "Broadcast Title"}
-                  </AlertTitle>
-                  <AlertDescription className="text-xs opacity-90 whitespace-pre-line">
-                    {form.message || "Broadcast message preview..."}
-                  </AlertDescription>
-                </Alert>
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Title</Label>
-              <Input
-                value={form.title}
-                onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
-                placeholder="Scheduled Maintenance — Sunday 02:00 IST"
-                maxLength={160}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Message</Label>
-              <Textarea
-                value={form.message}
-                onChange={(e) => setForm((p) => ({ ...p, message: e.target.value }))}
-                placeholder="Provide clear details, impact, and expected duration for workspace users..."
-                rows={3}
-                maxLength={2000}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Severity</Label>
-                <Select
-                  value={form.severity}
-                  onValueChange={(v) => setForm((p) => ({ ...p, severity: v as BroadcastSeverity }))}
-                >
-                  <SelectTrigger className="h-9 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="info">Info</SelectItem>
-                    <SelectItem value="warning">Warning</SelectItem>
-                    <SelectItem value="critical">Critical</SelectItem>
-                    <SelectItem value="maintenance">Maintenance</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Audience</Label>
-                <Select
-                  value={form.audienceType}
-                  onValueChange={(v) =>
-                    setForm((p) => ({ ...p, audienceType: v as BroadcastAudienceType }))
-                  }
-                >
-                  <SelectTrigger className="h-9 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Workspaces</SelectItem>
-                    <SelectItem value="plans">Specific Plans</SelectItem>
-                    <SelectItem value="tenants">Specific Tenants</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Status</Label>
-                <Select
-                  value={form.status}
-                  onValueChange={(v) => setForm((p) => ({ ...p, status: v as BroadcastStatus }))}
-                >
-                  <SelectTrigger className="h-9 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="active">Active (Auto-Schedule)</SelectItem>
-                    <SelectItem value="scheduled">Scheduled</SelectItem>
-                    <SelectItem value="draft">Draft (Hidden)</SelectItem>
-                    <SelectItem value="expired">Expired</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            {/* Target Plans Picker */}
-            {form.audienceType === "plans" && (
-              <div className="space-y-2 rounded-lg border border-border/80 p-3 bg-muted/20">
-                <Label className="text-xs font-semibold">
-                  Target Subscription Plans ({form.targetPlanIds.length} selected)
-                </Label>
-                {planOptions.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No subscription plans found.</p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto">
-                    {planOptions.map((plan) => {
-                      const checked = form.targetPlanIds.includes(plan.id);
-                      return (
-                        <label
-                          key={plan.id}
-                          className="flex items-center gap-2 text-xs p-1.5 rounded hover:bg-muted/60 cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setForm((p) => ({
-                                ...p,
-                                targetPlanIds: toggleSelection(p.targetPlanIds, plan.id),
-                              }))
-                            }
-                            className="rounded border-input accent-primary"
-                          />
-                          <span className="truncate">{plan.name}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Target Tenants Picker */}
-            {form.audienceType === "tenants" && (
-              <div className="space-y-2 rounded-lg border border-border/80 p-3 bg-muted/20">
-                <Label className="text-xs font-semibold">
-                  Target Workspaces ({form.targetTenantIds.length} selected)
-                </Label>
-                {tenantOptions.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No tenant workspaces found.</p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto">
-                    {tenantOptions.map((tenant) => {
-                      const checked = form.targetTenantIds.includes(tenant.id);
-                      return (
-                        <label
-                          key={tenant.id}
-                          className="flex items-center gap-2 text-xs p-1.5 rounded hover:bg-muted/60 cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setForm((p) => ({
-                                ...p,
-                                targetTenantIds: toggleSelection(p.targetTenantIds, tenant.id),
-                              }))
-                            }
-                            className="rounded border-input accent-primary"
-                          />
-                          <span className="truncate">
-                            {tenant.name}{" "}
-                            {tenant.slug && (
-                              <span className="text-muted-foreground">({tenant.slug})</span>
-                            )}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Schedule Window */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Starts At</Label>
-                <Input
-                  type="datetime-local"
-                  value={form.startsAt}
-                  onChange={(e) => setForm((p) => ({ ...p, startsAt: e.target.value }))}
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Ends At (optional)</Label>
-                <Input
-                  type="datetime-local"
-                  value={form.endsAt}
-                  onChange={(e) => setForm((p) => ({ ...p, endsAt: e.target.value }))}
-                  className="text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between rounded-lg border border-border/80 px-3 py-2.5">
-              <div>
-                <p className="text-xs font-semibold text-foreground">Allow users to dismiss</p>
-                <p className="text-[11px] text-muted-foreground">
-                  Dismissed banners are remembered per browser in local storage.
-                </p>
-              </div>
-              <Switch
-                checked={form.dismissible}
-                onCheckedChange={(checked) => setForm((p) => ({ ...p, dismissible: checked }))}
-              />
-            </div>
+                </CardContent>
+              </Card>
+            ))}
           </div>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              onClick={handleSubmitBroadcast}
-              disabled={saveBroadcastMutation.isPending}
-              className="gap-1.5"
-            >
-              {saveBroadcastMutation.isPending && <Loader2 className="size-4 animate-spin" />}
-              {editingBroadcast ? "Save Changes" : "Publish Broadcast"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          {/* Live Channel Health Strip */}
+          {channelHealth && (
+            <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+              <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold text-foreground mr-1">Channel Health:</span>
+                  <Badge variant="success">In-App: Ready</Badge>
+                  <Badge variant={channelHealth.mobilePush.configured ? "success" : "warning"}>
+                    Mobile Push: {channelHealth.mobilePush.fcmConfigured ? "FCM v1 + Expo" : "Expo Only"}
+                  </Badge>
+                  <Badge variant={channelHealth.webPush.configured ? "success" : "secondary"}>
+                    Web Push: {channelHealth.webPush.configured ? "VAPID Ready" : "Unconfigured"}
+                  </Badge>
+                  <Badge variant={channelHealth.email.configured ? "success" : "secondary"}>
+                    Email: {channelHealth.email.configured ? "SMTP Ready" : "Disabled"}
+                  </Badge>
+                  <Badge variant={channelHealth.realtime.socketIo ? "success" : "info"}>
+                    Realtime: {channelHealth.realtime.socketIo ? "Socket.IO Live" : "Pusher / Polling"}
+                  </Badge>
+                </div>
+                <Button size="xs" variant="outline" onClick={() => setSection("settings")}>
+                  Inspect Diagnostics
+                </Button>
+              </CardContent>
+            </Card>
+          )}
 
-      {/* ─── Delete Broadcast Confirmation Dialog ─────────────────────────── */}
-      <ConfirmationDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        variant="destructive"
-        title="Delete broadcast alert?"
-        description={
-          deleteTarget
-            ? `This will permanently remove "${deleteTarget.title}" and immediately hide it from all workspaces.`
-            : ""
-        }
-        confirmLabel="Delete Broadcast"
-        isLoading={deleteBroadcastMutation.isPending}
-        onConfirm={() => {
-          if (deleteTarget) {
-            deleteBroadcastMutation.mutate(deleteTarget.id);
-          }
-        }}
-      />
+          {/* Recent Campaigns */}
+          <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-semibold">Recent Global Notifications</CardTitle>
+                  <CardDescription className="text-xs">
+                    Latest platform-wide broadcasts, popups, maintenance notices, and wishes campaigns.
+                  </CardDescription>
+                </div>
+                <Button size="xs" variant="outline" onClick={() => setSection("all")}>
+                  View All
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {renderCampaignTable(
+                recentCampaigns,
+                "No global notifications created yet",
+                "Use the 5-step Create Notification wizard to broadcast announcements, popups, maintenance windows, or festival wishes."
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* SECTION 2: CREATE NOTIFICATION 5-STEP WIZARD */}
+      {section === "create" && (
+        <CreateNotificationWizard
+          key={`${wizardTemplate?.id || "blank"}-${wizardInitialCategory || "default"}`}
+          channelHealth={channelHealth}
+          templates={templates}
+          initialTemplate={wizardTemplate}
+          initialCategory={wizardInitialCategory}
+          onSuccess={() => {
+            setWizardTemplate(null);
+            setWizardInitialCategory(undefined);
+            qc.invalidateQueries({ queryKey: ["super-notif-overview"] });
+            qc.invalidateQueries({ queryKey: ["super-notif-list"] });
+            setSection("all");
+          }}
+          onCancel={() => setSection("overview")}
+        />
+      )}
+
+      {/* SECTION 3: ALL NOTIFICATIONS */}
+      {section === "all" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search title or message..."
+              className="max-w-xs h-9 text-xs"
+            />
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            >
+              <option value="all">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="published">Published</option>
+              <option value="queued">Queued</option>
+              <option value="scheduled">Scheduled</option>
+              <option value="draft">Draft</option>
+              <option value="completed">Completed</option>
+              <option value="expired">Expired</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            >
+              <option value="all">All Categories</option>
+              <option value="general_announcement">General Announcement</option>
+              <option value="important_announcement">Important</option>
+              <option value="maintenance">Maintenance</option>
+              <option value="emergency">Emergency</option>
+              <option value="hr_announcement">HR Announcement</option>
+              <option value="employee_announcement">Employee Announcement</option>
+              <option value="birthday_wishes">Birthday Wishes</option>
+              <option value="work_anniversary">Work Anniversary</option>
+              <option value="festival_wishes">Festival Wishes</option>
+              <option value="product_updates">Product Updates</option>
+              <option value="policy_updates">Policy Updates</option>
+              <option value="security_alerts">Security Alerts</option>
+            </select>
+          </div>
+          {renderCampaignTable(
+            listItems,
+            "No notifications found",
+            "Adjust your search filters or create a new global notification."
+          )}
+        </div>
+      )}
+
+      {/* SECTION 4: SCHEDULED NOTIFICATIONS */}
+      {section === "scheduled" &&
+        renderCampaignTable(
+          listItems,
+          "No scheduled notifications",
+          "Schedule upcoming maintenance alerts, policy reminders, or festival greetings in UTC."
+        )}
+
+      {/* SECTION 5: MAINTENANCE ANNOUNCEMENTS */}
+      {section === "maintenance" && (
+        <MaintenanceAnnouncementsPanel
+          items={listItems}
+          onCreateMaintenance={() => openWizard({ category: "maintenance" })}
+        />
+      )}
+
+      {/* SECTION 6: POPUP ANNOUNCEMENTS */}
+      {section === "popups" && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-semibold text-foreground">In-App Popup Announcements</h3>
+              <p className="text-xs text-muted-foreground">
+                Popups are queued sequentially by priority with server-side dismissal and acknowledgement enforcement.
+              </p>
+            </div>
+            <Button size="sm" variant="primary" onClick={() => openWizard({ category: "important_announcement" })}>
+              <i className="ph-duotone ph-browsers mr-1.5" />
+              Create Popup Announcement
+            </Button>
+          </div>
+          {renderCampaignTable(
+            listItems,
+            "No popup announcements configured",
+            "Enable In-App Popup in Step 3 or Step 4 of the wizard to launch a rich modal announcement."
+          )}
+        </div>
+      )}
+
+      {/* SECTION 7: WISHES & GREETINGS */}
+      {section === "wishes" && (
+        <WishesGreetingsPanel
+          settings={wishesSettings}
+          onLaunchFestivalBroadcast={() => openWizard({ category: "festival_wishes" })}
+        />
+      )}
+
+      {/* SECTION 8: DELIVERY REPORTS */}
+      {section === "reports" && (
+        <DeliveryReportsPanel
+          initialNotificationId={reportNotificationId}
+          tenants={tenants}
+        />
+      )}
+
+      {/* SECTION 9: NOTIFICATION TEMPLATES */}
+      {section === "templates" && (
+        <NotificationTemplatesPanel
+          templates={templates}
+          onUseTemplate={(tpl) => openWizard({ template: tpl })}
+        />
+      )}
+
+      {/* SECTION 10: SETTINGS */}
+      {section === "settings" && <NotificationSettingsPanel channelHealth={channelHealth} />}
     </div>
   );
 }

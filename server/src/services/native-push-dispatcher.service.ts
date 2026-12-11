@@ -12,6 +12,7 @@ export interface NativePushPayload {
   linkTo?: string;
   actionUrl?: string;
   metadata?: any;
+  imageUrl?: string;
   sound?: string;
   badge?: number | string;
   channelId?: string;
@@ -257,6 +258,11 @@ export class NativePushDispatcher {
     let sent = 0;
     let failed = 0;
 
+    const resolvedImage =
+      typeof payload.imageUrl === "string" && /^https?:\/\//i.test(payload.imageUrl.trim())
+        ? payload.imageUrl.trim()
+        : undefined;
+
     // Expo push accepts arrays of messages up to 100 per request
     const messages = tokens.map((t) => ({
       to: t.token,
@@ -266,6 +272,7 @@ export class NativePushDispatcher {
       priority: "high",
       channelId: payload.channelId || "default",
       badge: payload.badge,
+      ...(resolvedImage ? { richContent: { image: resolvedImage }, mutableContent: true } : {}),
       data: {
         id: payload.id,
         notificationId: payload.id,
@@ -274,6 +281,7 @@ export class NativePushDispatcher {
         module: payload.module || "SYSTEM",
         linkTo: payload.linkTo || payload.actionUrl || "/",
         actionUrl: payload.actionUrl || payload.linkTo || "/",
+        ...(resolvedImage ? { imageUrl: resolvedImage } : {}),
         ...(payload.metadata || {}),
       },
     }));
@@ -419,6 +427,14 @@ export class NativePushDispatcher {
       }
     }
 
+    const resolvedFcmImage =
+      typeof payload.imageUrl === "string" && /^https?:\/\//i.test(payload.imageUrl.trim())
+        ? payload.imageUrl.trim()
+        : undefined;
+    if (resolvedFcmImage) {
+      stringData.imageUrl = resolvedFcmImage;
+    }
+
     const upperType = String(payload.type || payload.module || "").toUpperCase();
     const isIncomingCall = upperType === "CALL_INCOMING";
     const isCallCancelled = upperType === "CALL_CANCELLED" || upperType === "CALL_TIMEOUT";
@@ -458,6 +474,7 @@ export class NativePushDispatcher {
                     notification: {
                       title: payload.title || "MasterHRMS Alert",
                       body: payload.body || "",
+                      ...(resolvedFcmImage ? { image: resolvedFcmImage } : {}),
                     },
                     android: {
                       priority: "HIGH",
@@ -468,10 +485,25 @@ export class NativePushDispatcher {
                         channel_id: channelId,
                         notification_priority: "PRIORITY_MAX",
                         visibility: "PUBLIC",
+                        ...(resolvedFcmImage ? { image: resolvedFcmImage } : {}),
                         default_vibrate_timings: true,
                         default_light_settings: true,
                       },
                     },
+                    ...(resolvedFcmImage
+                      ? {
+                          apns: {
+                            payload: {
+                              aps: {
+                                "mutable-content": 1,
+                              },
+                            },
+                            fcm_options: {
+                              image: resolvedFcmImage,
+                            },
+                          },
+                        }
+                      : {}),
                     data: stringData,
                   },
                 };

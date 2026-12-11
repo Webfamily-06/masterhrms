@@ -182,6 +182,23 @@ export class NotificationService {
         payload.module === "HR_ANNOUNCEMENT" ||
         String(payload.module || "").includes("CALL");
 
+      const rawImage =
+        typeof payload.imageUrl === "string"
+          ? payload.imageUrl
+          : typeof payload.metadata?.imageUrl === "string"
+          ? payload.metadata.imageUrl
+          : "";
+      const publicOrigin = (
+        process.env.PUBLIC_APP_URL ||
+        process.env.NEXT_PUBLIC_APP_URL ||
+        "https://www.masterhrms.com"
+      ).replace(/\/+$/, "");
+      const resolvedImage = rawImage
+        ? /^https?:\/\//i.test(rawImage)
+          ? rawImage
+          : `${publicOrigin}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`
+        : undefined;
+
       const pushPayload = {
         type: "NOTIFICATION_NEW",
         eventType: "NOTIFICATION_NEW",
@@ -197,6 +214,7 @@ export class NotificationService {
         actionUrl: payload.actionUrl || payload.linkTo || "/",
         icon: "/assets/img/apple-icon.png",
         badge: "/assets/img/favicon.png",
+        ...(resolvedImage ? { image: resolvedImage, imageUrl: resolvedImage } : {}),
         tag: `notif_${payload.id}`,
         timestamp: payload.createdAt || new Date().toISOString(),
         metadata: payload.metadata || null,
@@ -246,6 +264,23 @@ export class NotificationService {
         return { sent: 0, failed: 0 };
       }
 
+      const rawImage =
+        typeof payload.imageUrl === "string"
+          ? payload.imageUrl
+          : typeof payload.metadata?.imageUrl === "string"
+          ? payload.metadata.imageUrl
+          : "";
+      const publicOrigin = (
+        process.env.PUBLIC_APP_URL ||
+        process.env.NEXT_PUBLIC_APP_URL ||
+        "https://www.masterhrms.com"
+      ).replace(/\/+$/, "");
+      const resolvedImage = rawImage
+        ? /^https?:\/\//i.test(rawImage)
+          ? rawImage
+          : `${publicOrigin}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`
+        : undefined;
+
       const res = await NativePushDispatcher.dispatch(tokens, {
         id: payload.id,
         tenantId,
@@ -256,6 +291,7 @@ export class NotificationService {
         linkTo: payload.linkTo || "/",
         actionUrl: payload.actionUrl || payload.linkTo || "/",
         metadata: payload.metadata || null,
+        imageUrl: resolvedImage,
         sound: "default",
         channelId: "default",
       });
@@ -306,7 +342,9 @@ export class NotificationService {
       } else if (mod === "CHAT") {
         where.module = { in: ["CHAT", "MESSAGE"] };
       } else if (mod === "SYSTEM") {
-        where.module = { in: ["SYSTEM", "GENERAL", "SECURITY"] };
+        where.module = {
+          in: ["SYSTEM", "GENERAL", "SECURITY", "PLATFORM_BROADCAST", "MAINTENANCE", "WISHES", "ANNOUNCEMENT"],
+        };
       } else {
         where.module = { equals: mod };
       }

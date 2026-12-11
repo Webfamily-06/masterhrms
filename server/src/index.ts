@@ -102,6 +102,11 @@ import { superRouter } from "./routes/super.routes";
 import { superStorageRouter } from "./routes/super-storage.routes";
 import { superInsightsRouter } from "./routes/super-insights.routes";
 import { superBroadcastsRouter, platformBroadcastsRouter } from "./routes/super-broadcasts.routes";
+import {
+  superGlobalNotificationsRouter,
+  platformGlobalNotificationsRouter,
+} from "./routes/global-notifications.routes";
+import { GlobalNotificationQueueService } from "./services/global-notifications/global-notification-queue.service";
 import { superTenantLifecycleRouter } from "./routes/super-tenant-lifecycle.routes";
 import { superApiKeysRouter } from "./routes/super-api-keys.routes";
 import { superIntegrationsRouter } from "./routes/super-integrations.routes";
@@ -692,6 +697,10 @@ app.use("/api/v1/super/broadcasts", superBroadcastsRouter);
 app.use("/api/super/broadcasts", superBroadcastsRouter);
 app.use("/api/v1/platform/broadcasts", platformBroadcastsRouter);
 app.use("/api/platform/broadcasts", platformBroadcastsRouter);
+app.use("/api/v1/super/notifications", superGlobalNotificationsRouter);
+app.use("/api/super/notifications", superGlobalNotificationsRouter);
+app.use("/api/v1/platform/notifications", platformGlobalNotificationsRouter);
+app.use("/api/platform/notifications", platformGlobalNotificationsRouter);
 app.use("/api/v1/super/lifecycle", superTenantLifecycleRouter);
 app.use("/api/super/lifecycle", superTenantLifecycleRouter);
 app.use("/api/v1/super/api-keys", superApiKeysRouter);
@@ -1104,6 +1113,46 @@ function registerPlatformScheduledJobs(): void {
       const renewalsResult = await runRenewalsAndGraceCron();
       return { trialsResult, renewalsResult };
     },
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "global_notifications.schedule_and_expiry",
+    name: "Global Notifications Scheduler & Maintenance Lifecycle",
+    category: "notifications",
+    description: "Publishes due scheduled global notifications, expires stale campaigns, and advances maintenance announcement windows.",
+    scheduleLabel: "Every 1 minute",
+    intervalMs: 60_000,
+    maxAttempts: 3,
+    backoffBaseMs: 10_000,
+    tenantScoped: false,
+    handler: async () => GlobalNotificationQueueService.processScheduledAndExpired(),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "global_notifications.retry_deliveries",
+    name: "Global Notification Delivery Retry Worker",
+    category: "notifications",
+    description: "Retries failed push/email deliveries with exponential backoff and moves exhausted attempts to dead_letter.",
+    scheduleLabel: "Every 2 minutes",
+    intervalMs: 120_000,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: false,
+    handler: async () => GlobalNotificationQueueService.processRetryQueue(),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "global_notifications.automated_wishes",
+    name: "Tenant-Scoped Automated Wishes Engine",
+    category: "notifications",
+    description: "Dispatches opt-in tenant birthday and work anniversary wishes strictly within each tenant's boundary.",
+    scheduleLabel: "Daily at 09:00 UTC",
+    dailyUtcHour: 9,
+    dailyUtcMinute: 0,
+    maxAttempts: 3,
+    backoffBaseMs: 30_000,
+    tenantScoped: false,
+    handler: async () => GlobalNotificationQueueService.processAutomatedWishes(),
   });
 
   ManagedSchedulerService.registerJob({
