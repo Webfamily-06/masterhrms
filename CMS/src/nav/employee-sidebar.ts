@@ -153,6 +153,7 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         icon: "ph-arrows-clockwise",
         children: [
           { label: "My Awards", path: "/me/awards", icon: "ph-trophy" },
+          { label: "Lifecycle Awards", path: "/me/lifecycle/awards", icon: "ph-medal" },
           { label: "My Promotions", path: "/me/lifecycle/promotions", icon: "ph-trend-up" },
           { label: "My Transfers", path: "/me/lifecycle/transfers", icon: "ph-arrows-left-right" },
           { label: "My Warnings & Notices", path: "/me/lifecycle/warnings", icon: "ph-warning" },
@@ -230,6 +231,7 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         icon: "ph-video-camera",
         children: [
           { label: "My Meetings", path: "/me/meetings", icon: "ph-video-camera" },
+          { label: "Meeting Hub", path: "/meeting-hub", icon: "ph-broadcast" },
           { label: "My Action Items", path: "/me/meetings/action-items", icon: "ph-list-checks" },
         ],
       },
@@ -257,6 +259,7 @@ export const employeeSidebar: EmployeeMenuSection[] = [
     icon: "ph-folder-open",
     children: [
       { label: "My Files", path: "/me/files", icon: "ph-folder-open" },
+      { label: "My Profile Card", path: "/me/profile", icon: "ph-identification-card" },
       { label: "My Profile & Account", path: "/me/account", icon: "ph-user-circle" },
       { label: "Device & Browser Permissions", path: "/me/permissions", icon: "ph-shield-check" },
       { label: "Report a Bug", path: "/me/report-bug", icon: "ph-bug" },
