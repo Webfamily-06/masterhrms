@@ -21,12 +21,18 @@ import {
 export const commonFlowsPublicRouter = Router();
 export const commonFlowsAuthRouter = Router();
 export const commonFlowsSuperRouter = Router();
+export const commonFlowsSuperBugReportsRouter = Router();
 
 commonFlowsAuthRouter.use(requireAuth);
 commonFlowsSuperRouter.use(
   requireAuth,
   requireSuperAdmin,
   superAuditMiddleware("common-flows-version-policy")
+);
+commonFlowsSuperBugReportsRouter.use(
+  requireAuth,
+  requireSuperAdmin,
+  superAuditMiddleware("super-bug-reports")
 );
 
 const screenshotUpload = multer({
@@ -404,5 +410,46 @@ commonFlowsAuthRouter.get("/bug-reports", async (req: AuthRequest, res: Response
     return res.json({ success: true, data: { reports } });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: "Failed to load bug reports" });
+  }
+});
+
+// ── 5. SUPER ADMIN BUG REPORT MANAGEMENT ────────────────────────────────────
+// GET /api/v1/super/bug-reports
+commonFlowsSuperBugReportsRouter.get("/", async (_req: AuthRequest, res: Response) => {
+  try {
+    const [reports, tenants] = await Promise.all([
+      BugReportService.listBugReports({ userId: "super", isSuperAdmin: true }),
+      prisma.tenant.findMany({ select: { id: true, name: true, slug: true } }),
+    ]);
+    const tenantMap = new Map(tenants.map((t) => [t.id, t.name]));
+    const enriched = reports.map((r) => ({
+      ...r,
+      tenantName: r.tenantId ? tenantMap.get(r.tenantId) || r.tenantId : "Platform",
+    }));
+    return res.json({ success: true, data: { reports: enriched } });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Failed to load platform bug reports" });
+  }
+});
+
+// PATCH /api/v1/super/bug-reports/:id
+commonFlowsSuperBugReportsRouter.patch("/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const status = String(req.body?.status || "").toLowerCase();
+    if (!["open", "triaged", "resolved", "closed"].includes(status)) {
+      return res.status(400).json({ success: false, error: "Invalid status. Use open, triaged, resolved, or closed." });
+    }
+    const updated = await BugReportService.updateBugReportStatus(
+      req.params.id,
+      {
+        status: status as "open" | "triaged" | "resolved" | "closed",
+        resolutionNotes: typeof req.body?.resolutionNotes === "string" ? req.body.resolutionNotes : undefined,
+      },
+      req.user?.email || null
+    );
+    if (!updated) return res.status(404).json({ success: false, error: "Bug report not found" });
+    return res.json({ success: true, data: { report: updated } });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Failed to update bug report" });
   }
 });

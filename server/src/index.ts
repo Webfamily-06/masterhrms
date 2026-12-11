@@ -110,6 +110,7 @@ import {
   commonFlowsPublicRouter,
   commonFlowsAuthRouter,
   commonFlowsSuperRouter,
+  commonFlowsSuperBugReportsRouter,
 } from "./routes/common-flows.routes";
 import { GlobalNotificationQueueService } from "./services/global-notifications/global-notification-queue.service";
 import { superTenantLifecycleRouter } from "./routes/super-tenant-lifecycle.routes";
@@ -712,6 +713,8 @@ app.use("/api/v1/common", commonFlowsAuthRouter);
 app.use("/api/common", commonFlowsAuthRouter);
 app.use("/api/v1/super/version-policy", commonFlowsSuperRouter);
 app.use("/api/super/version-policy", commonFlowsSuperRouter);
+app.use("/api/v1/super/bug-reports", commonFlowsSuperBugReportsRouter);
+app.use("/api/super/bug-reports", commonFlowsSuperBugReportsRouter);
 app.use("/api/v1/super/lifecycle", superTenantLifecycleRouter);
 app.use("/api/super/lifecycle", superTenantLifecycleRouter);
 app.use("/api/v1/super/api-keys", superApiKeysRouter);

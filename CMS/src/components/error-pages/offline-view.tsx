@@ -10,9 +10,10 @@ export interface OfflineViewProps {
 
 export function OfflineView({ onReconnected }: OfflineViewProps) {
   const [isChecking, setIsChecking] = useState(false);
-  const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
+  const [isOnline, setIsOnline] = useState(false);
 
   useEffect(() => {
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     function handleOnline() {
       setIsOnline(true);
       toast.success("Network connection restored!");
@@ -31,17 +32,69 @@ export function OfflineView({ onReconnected }: OfflineViewProps) {
     };
   }, [onReconnected]);
 
+  function resolvePreviousRoute(): string | null {
+    if (typeof window === "undefined") return null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const fromParam = params.get("from") || params.get("returnTo");
+      if (fromParam && fromParam.startsWith("/") && !fromParam.startsWith("//") && !fromParam.startsWith("/offline")) {
+        return fromParam;
+      }
+      const saved = window.sessionStorage.getItem("mhrms_last_online_route");
+      if (saved && saved.startsWith("/") && !saved.startsWith("//") && !saved.startsWith("/offline")) {
+        return saved;
+      }
+      if (document.referrer) {
+        const refUrl = new URL(document.referrer);
+        if (refUrl.origin === window.location.origin && !refUrl.pathname.startsWith("/offline")) {
+          return `${refUrl.pathname}${refUrl.search}${refUrl.hash}`;
+        }
+      }
+    } catch {
+      // ignore URL / storage errors
+    }
+    return null;
+  }
+
+  function returnToPreviousPage() {
+    if (onReconnected) {
+      onReconnected();
+      return;
+    }
+    const target = resolvePreviousRoute();
+    if (target) {
+      window.location.replace(target);
+      return;
+    }
+    if (window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    window.location.replace("/");
+  }
+
   async function checkConnection() {
     setIsChecking(true);
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch("/api/health", { signal: controller.signal, cache: "no-store" });
+      let ok = false;
+      try {
+        const res = await fetch("/api/health", { signal: controller.signal, cache: "no-store" });
+        ok = res.ok;
+      } catch {
+        // Fallback ping to public version policy endpoint
+        const res2 = await fetch("/api/v1/public/version-policy?platform=web", {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        ok = res2.ok;
+      }
       clearTimeout(timeoutId);
-      if (res.ok) {
+      if (ok) {
         setIsOnline(true);
-        toast.success("Server connection verified! Reloading...");
-        setTimeout(() => window.location.reload(), 600);
+        toast.success("Internet connection verified! Returning to your previous page...");
+        setTimeout(() => returnToPreviousPage(), 450);
         return;
       }
     } catch {
@@ -49,7 +102,8 @@ export function OfflineView({ onReconnected }: OfflineViewProps) {
     } finally {
       setIsChecking(false);
     }
-    toast.error("Still offline. Please check your Wi-Fi or network cable.");
+    setIsOnline(false);
+    toast.error("Still offline. Please check your Wi-Fi or network connection.");
   }
 
   return (
@@ -94,10 +148,16 @@ export function OfflineView({ onReconnected }: OfflineViewProps) {
         <div className="flex items-center gap-2">
           <Badge
             variant="outline"
-            className="px-3 py-1 font-mono text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1.5"
+            className={
+              isOnline
+                ? "px-3 py-1 font-mono text-xs font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1.5"
+                : "px-3 py-1 font-mono text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1.5"
+            }
           >
-            <span className="size-2 rounded-full bg-amber-500 animate-ping" />
-            NO INTERNET DETECTED
+            <span
+              className={`size-2 rounded-full ${isOnline ? "bg-emerald-500" : "bg-amber-500 animate-ping"}`}
+            />
+            {isOnline ? "INTERNET AVAILABLE" : "NO INTERNET DETECTED"}
           </Badge>
         </div>
       </header>

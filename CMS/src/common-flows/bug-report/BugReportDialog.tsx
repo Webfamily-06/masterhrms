@@ -46,8 +46,55 @@ export function BugReportForm({
   const [category, setCategory] = React.useState<string>("other");
   const [severity, setSeverity] = React.useState<"low" | "medium" | "high" | "critical">("medium");
   const [screenshotUrl, setScreenshotUrl] = React.useState<string | null>(null);
+  const [capturingScreen, setCapturingScreen] = React.useState(false);
   const [referenceId, setReferenceId] = React.useState<string | null>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
+
+  const resolveScreenshotPreview = (url: string | null) => {
+    if (!url) return null;
+    if (/^https?:\/\//i.test(url) || url.startsWith("data:")) return url;
+    if (url.startsWith("/uploads/")) return `/api${url}`;
+    return url;
+  };
+
+  const handleAutoCaptureScreen = async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getDisplayMedia) {
+      toast.error("Screen auto-capture is not supported in this browser. Use Attach Screenshot instead.");
+      return;
+    }
+    setCapturingScreen(true);
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: "browser" } as any,
+        audio: false,
+      });
+      const video = document.createElement("video");
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+      await new Promise((r) => setTimeout(r, 150));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth || window.innerWidth;
+      canvas.height = video.videoHeight || window.innerHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas context unavailable");
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png", 0.92));
+      if (!blob) throw new Error("Failed to encode screenshot");
+      const file = new File([blob], `screen-capture-${Date.now()}.png`, { type: "image/png" });
+      uploadMut.mutate(file);
+    } catch (err: any) {
+      if (err?.name !== "NotAllowedError") {
+        toast.error(err?.message || "Unable to capture screen. You can upload a screenshot manually.");
+      }
+    } finally {
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      setCapturingScreen(false);
+    }
+  };
 
   const diagnostics = React.useMemo(() => {
     if (typeof window === "undefined") {
@@ -191,34 +238,62 @@ export function BugReportForm({
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/30 p-3">
-        <div className="text-xs">
-          <div className="font-semibold text-foreground">Optional Screenshot (PNG/JPG/WebP, 5 MB max)</div>
-          <div className="text-[11px] text-muted-foreground">
-            {screenshotUrl ? "Screenshot attached securely." : "Attach a screenshot to help reproduce the issue faster."}
+      <div className="space-y-2.5 rounded-lg border border-border/80 bg-muted/30 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs">
+            <div className="font-semibold text-foreground">Screenshot Attachment (Upload or Auto-Capture)</div>
+            <div className="text-[11px] text-muted-foreground">
+              {screenshotUrl
+                ? "Screenshot attached securely and will be visible to Super Admin."
+                : "Upload an image or click Auto-Capture Screen (PNG/JPG/WebP, 5 MB max)."}
+            </div>
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) uploadMut.mutate(f);
+              e.target.value = "";
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              disabled={capturingScreen || uploadMut.isPending}
+              onClick={() => void handleAutoCaptureScreen()}
+            >
+              <i className="ph ph-monitor mr-1" />
+              {capturingScreen ? "Capturing..." : "Auto-Capture Screen"}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={uploadMut.isPending}
+              onClick={() => fileRef.current?.click()}
+            >
+              <i className="ph ph-image mr-1" />
+              {uploadMut.isPending ? "Uploading..." : screenshotUrl ? "Replace" : "Attach File"}
+            </Button>
+            {screenshotUrl && (
+              <Button type="button" size="xs" variant="ghost" onClick={() => setScreenshotUrl(null)}>
+                Remove
+              </Button>
+            )}
           </div>
         </div>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) uploadMut.mutate(f);
-            e.target.value = "";
-          }}
-        />
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={uploadMut.isPending}
-          onClick={() => fileRef.current?.click()}
-        >
-          <i className="ph ph-image mr-1" />
-          {uploadMut.isPending ? "Uploading..." : screenshotUrl ? "Replace" : "Attach Screenshot"}
-        </Button>
+        {resolveScreenshotPreview(screenshotUrl) && (
+          <img
+            src={resolveScreenshotPreview(screenshotUrl)!}
+            alt="Attached bug screenshot"
+            className="w-full max-h-40 object-cover rounded-lg border border-border/80 bg-background"
+          />
+        )}
       </div>
 
       <div className="rounded-lg border border-border/80 bg-muted/20 p-3 text-[11px] text-muted-foreground space-y-0.5">

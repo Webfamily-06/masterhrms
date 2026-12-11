@@ -172,4 +172,31 @@ export class BugReportService {
     if (actor.isSuperAdmin) return records;
     return records.filter((r) => r.userId === actor.userId && r.tenantId === (actor.tenantId || null));
   }
+
+  /**
+   * Super Admin triage/resolution update on any bug report.
+   */
+  public static async updateBugReportStatus(
+    id: string,
+    updates: { status: "open" | "triaged" | "resolved" | "closed"; resolutionNotes?: string | null },
+    actorEmail?: string | null
+  ): Promise<(StoredBugReport & { resolutionNotes?: string | null; updatedBy?: string | null; updatedAt?: string }) | null> {
+    const row = await prisma.setting.findFirst({
+      where: { group: "bug_reports", key: `bug_report_${id}` },
+    });
+    if (!row || !row.valueJson || typeof row.valueJson !== "object") return null;
+    const prev = row.valueJson as unknown as StoredBugReport;
+    const next = {
+      ...prev,
+      status: updates.status,
+      resolutionNotes: updates.resolutionNotes ? sanitizePlainText(updates.resolutionNotes) : (prev as any).resolutionNotes || null,
+      updatedBy: actorEmail || "super_admin",
+      updatedAt: new Date().toISOString(),
+    };
+    await prisma.setting.update({
+      where: { id: row.id },
+      data: { valueJson: next as any, updatedAt: new Date() },
+    });
+    return next;
+  }
 }

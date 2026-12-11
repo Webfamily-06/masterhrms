@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
@@ -8,6 +10,8 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { getApiBaseUrl } from '@/services/env';
+import { getSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import {
@@ -33,11 +37,62 @@ export default function BugReportSheet() {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<BugReportCategory>('other');
   const [severity, setSeverity] = useState<BugReportSeverity>('medium');
+  const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
+  const [screenshotPreviewUri, setScreenshotPreviewUri] = useState<string | null>(null);
+  const [uploadingShot, setUploadingShot] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
 
   const diagnostics = React.useMemo(() => collectSafeDiagnostics('/sheets/bug-report'), []);
+
+  const handleAttachScreenshot = async () => {
+    setErrorMsg(null);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        allowsMultipleSelection: false,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      setScreenshotPreviewUri(asset.uri);
+      setUploadingShot(true);
+
+      const token = await getSecureItem(STORAGE_KEYS.AUTH_TOKEN);
+      const base = getApiBaseUrl().replace(/\/+$/, '');
+      const fd = new FormData();
+      if (Platform.OS === 'web') {
+        const blob = await fetch(asset.uri).then((r) => r.blob());
+        fd.append('screenshot', blob, asset.fileName || `bug-${Date.now()}.png`);
+      } else {
+        fd.append('screenshot', {
+          uri: asset.uri,
+          name: asset.fileName || `bug-${Date.now()}.jpg`,
+          type: asset.mimeType || 'image/jpeg',
+        } as unknown as Blob);
+      }
+
+      const resp = await fetch(`${base}/api/v1/common/bug-reports/upload-screenshot`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: fd,
+      });
+      const json = (await resp.json().catch(() => null)) as { data?: { screenshotUrl?: string }; error?: string } | null;
+      if (!resp.ok || !json?.data?.screenshotUrl) {
+        throw new Error(json?.error || 'Screenshot upload failed');
+      }
+      setScreenshotUrl(json.data.screenshotUrl);
+      void notifySuccess();
+    } catch (err: unknown) {
+      setScreenshotPreviewUri(null);
+      setScreenshotUrl(null);
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to attach screenshot.');
+      void notifyError();
+    } finally {
+      setUploadingShot(false);
+    }
+  };
 
   const handleSubmit = async () => {
     setErrorMsg(null);
@@ -59,6 +114,7 @@ export default function BugReportSheet() {
         category,
         severity,
         affectedModule: category,
+        screenshotUrl,
         diagnostics,
       });
       setSubmittedRef(res.referenceId);
@@ -225,6 +281,50 @@ export default function BugReportSheet() {
                 />
               </View>
 
+              {/* Optional Screenshot Attachment */}
+              <AppCard padding={14} style={styles.diagCard}>
+                <View style={styles.shotHeader}>
+                  <View style={styles.diagHeader}>
+                    <AppSymbol name="photo" size={16} color={theme.brandPrimary} weight="medium" />
+                    <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                      Screenshot (Optional)
+                    </AppText>
+                  </View>
+                  <View style={styles.shotActions}>
+                    <AppButton
+                      label={uploadingShot ? 'Uploading...' : screenshotUrl ? 'Replace' : 'Attach'}
+                      variant="outline"
+                      loading={uploadingShot}
+                      onPress={() => void handleAttachScreenshot()}
+                    />
+                    {screenshotUrl ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setScreenshotUrl(null);
+                          setScreenshotPreviewUri(null);
+                        }}
+                      >
+                        <AppText variant="micro" color={theme.danger}>
+                          Remove
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+                {screenshotPreviewUri ? (
+                  <Image
+                    source={{ uri: screenshotPreviewUri }}
+                    style={[styles.shotPreview, { borderColor: theme.border }]}
+                    contentFit="cover"
+                  />
+                ) : (
+                  <AppText variant="micro" color={theme.textSecondary}>
+                    Attach a screenshot from your device so Super Admin &amp; Engineering can reproduce faster.
+                  </AppText>
+                )}
+              </AppCard>
+
               {/* Transparent Safe Diagnostic Summary (Zero PII/Tokens) */}
               <AppCard padding={14} style={styles.diagCard}>
                 <View style={styles.diagHeader}>
@@ -298,8 +398,17 @@ const styles = StyleSheet.create({
     minHeight: 108,
     fontSize: 15,
   },
-  diagCard: { gap: 6 },
+  diagCard: { gap: 8 },
   diagHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  shotHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  shotActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  shotPreview: {
+    width: '100%',
+    height: 140,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   errBox: {
     padding: 12,
     borderRadius: Radius.md,

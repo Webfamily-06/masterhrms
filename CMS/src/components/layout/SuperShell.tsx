@@ -132,9 +132,11 @@ const ALL_SUPER_SEARCH_ITEMS: SuperNavItem[] = [
   { to: '/super/email-templates', label: 'Email Templates', iconClass: 'ph-envelope', group: 'Support & Communications' },
   { to: '/super/whatsapp-templates', label: 'WhatsApp Templates', iconClass: 'ph-whatsapp-logo', group: 'Support & Communications' },
   { to: '/super/notifications', label: 'Broadcast Alerts', iconClass: 'ph-bell', group: 'Support & Communications' },
+  { to: '/super/bug-reports', label: 'Bug Reports', iconClass: 'ph-bug', group: 'Support & Communications' },
 
   // ── System Controls
   { to: '/super/settings', label: 'Platform Settings', iconClass: 'ph-gear', group: 'System Controls' },
+  { to: '/super/app-versions', label: 'App Versions & Store', iconClass: 'ph-device-mobile', group: 'System Controls' },
   { to: '/super/files/storage', label: 'Storage & R2 Buckets', iconClass: 'ph-hard-drive', group: 'System Controls' },
   {
     to: '/super/audit-logs',
@@ -275,6 +277,15 @@ function SuperSidebar({
   onSignOut: () => void;
 }) {
   const path = useRouterState({ select: (r: any) => r.location.pathname });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !path || path.startsWith('/offline')) return;
+    try {
+      window.sessionStorage.setItem('mhrms_last_online_route', `${path}${window.location.search || ''}`);
+    } catch {
+      // ignore
+    }
+  }, [path]);
   const [isHovered, setIsHovered] = useState(false);
   const [ignoreHover, setIgnoreHover] = useState(false);
   const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({});
@@ -573,6 +584,15 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
   const { data: profile, isLoading, error: profileError, refetch: reloadProfile } = useCurrentProfile(user);
   const navigate = useNavigate();
   const path = useRouterState({ select: (r: any) => r.location.pathname });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !path || path.startsWith('/offline')) return;
+    try {
+      window.sessionStorage.setItem('mhrms_last_online_route', `${path}${window.location.search || ''}`);
+    } catch {
+      // ignore
+    }
+  }, [path]);
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {

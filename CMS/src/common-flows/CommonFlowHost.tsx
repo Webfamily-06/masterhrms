@@ -1,18 +1,31 @@
 "use client";
 
 import * as React from "react";
+import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 import { VersionUpdateBanner } from "@/common-flows/version/VersionUpdateBanner";
 import { BugReportDialog } from "@/common-flows/bug-report/BugReportDialog";
 
 /**
  * Centralized Web Common Flow Host mounted once in WorkspaceLayout:
+ * - Tracks last active online route so `/offline` -> Try Reconnecting returns cleanly
  * - Version Policy & Stale Asset Update Banner (anti-refresh-loop guarded)
  * - Connection Restored feedback toast
  * - Global `hrms:open-bug-report` custom event listener for BugReportDialog
  */
 export function CommonFlowHost() {
+  const pathname = usePathname();
   const [bugOpen, setBugOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined" || !pathname || pathname.startsWith("/offline")) return;
+    try {
+      const fullPath = `${pathname}${window.location.search || ""}`;
+      window.sessionStorage.setItem("mhrms_last_online_route", fullPath);
+    } catch {
+      // ignore storage quota
+    }
+  }, [pathname]);
 
   React.useEffect(() => {
     const onOpenBug = () => setBugOpen(true);
