@@ -470,7 +470,7 @@ export async function generateThemedInvoicePdf(params: {
       const leftX = isSidebar ? 46 : 40;
       const rightEdgeX = doc.page.width - 40;
       const contentWidth = rightEdgeX - leftX;
-      const bottomLimit = doc.page.height - 58;
+      const bottomLimit = doc.page.height - 76;
       let y = 34;
 
       // ─── HEADER ───
@@ -716,20 +716,20 @@ export async function generateThemedInvoicePdf(params: {
 
       // ─── SIGNATURE ───
       if (config.showSignature) {
-        if (y + 56 > bottomLimit) {
+        if (y + 62 > bottomLimit) {
           doc.addPage();
           paintPageChrome();
           y = 48;
         }
         const sigW = (contentWidth - 40) / 2;
-        doc.strokeColor(borderCol).lineWidth(0.75).moveTo(leftX, y + 30).lineTo(leftX + sigW, y + 30).stroke();
-        doc.font("Helvetica-Bold").fontSize(8.5).fillColor(textPrimary).text(config.authorizedSignatoryLabel || "Authorized Signatory", leftX, y + 36, { width: sigW });
-        doc.font("Helvetica").fontSize(7.5).fillColor(textMuted).text(organization.name, leftX, y + 48, { width: sigW });
+        doc.strokeColor(borderCol).lineWidth(0.75).moveTo(leftX, y + 28).lineTo(leftX + sigW, y + 28).stroke();
+        doc.font("Helvetica-Bold").fontSize(8.5).fillColor(textPrimary).text(config.authorizedSignatoryLabel || "Authorized Signatory", leftX, y + 34, { width: sigW, lineBreak: false });
+        doc.font("Helvetica").fontSize(7.5).fillColor(textMuted).text(organization.name, leftX, y + 46, { width: sigW, lineBreak: false });
 
         const s2X = leftX + sigW + 40;
-        doc.strokeColor(borderCol).lineWidth(0.75).moveTo(s2X, y + 30).lineTo(s2X + sigW, y + 30).stroke();
-        doc.font("Helvetica-Bold").fontSize(8.5).fillColor(textPrimary).text("Customer Signature", s2X, y + 36, { width: sigW });
-        doc.font("Helvetica").fontSize(7.5).fillColor(textMuted).text(invoice.customerName || "Customer", s2X, y + 48, { width: sigW });
+        doc.strokeColor(borderCol).lineWidth(0.75).moveTo(s2X, y + 28).lineTo(s2X + sigW, y + 28).stroke();
+        doc.font("Helvetica-Bold").fontSize(8.5).fillColor(textPrimary).text("Customer Signature", s2X, y + 34, { width: sigW, lineBreak: false });
+        doc.font("Helvetica").fontSize(7.5).fillColor(textMuted).text(invoice.customerName || "Customer", s2X, y + 46, { width: sigW, lineBreak: false });
       }
 
       // ─── FOOTER ON EVERY PAGE (zero bottom margin to avoid blank overflow pages) ───

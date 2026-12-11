@@ -23,6 +23,7 @@ import {
 import {
   useInvoiceTemplateSettings,
   downloadInvoicePdf,
+  printInvoicePdfOnly,
 } from "@/components/invoice-templates/use-invoice-template-settings";
 import { InvoiceTemplateRenderer } from "@/components/invoice-templates/invoice-template-renderer";
 
@@ -31,6 +32,7 @@ function InvoicePrintPage() {
   const [autoPrinted, setAutoPrinted] = useState(false);
   const [previewTemplateOverride, setPreviewTemplateOverride] = useState<InvoiceTemplateId | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [printingPdf, setPrintingPdf] = useState(false);
 
   const { data: invoice, isLoading, error } = useQuery<any>({
     queryKey: ["invoice", id],
@@ -67,14 +69,31 @@ function InvoicePrintPage() {
   };
   const activeTemplateId = previewTemplateOverride || config.invoiceTemplateId;
 
+  async function handlePrintInvoiceOnly() {
+    if (!invoice) return;
+    setPrintingPdf(true);
+    try {
+      await printInvoicePdfOnly({
+        invoiceId: invoice.id || id,
+        invoiceNo: invoice.number || invoice.invoiceNo || id,
+        templateId: activeTemplateId,
+        currencyConfig: sysConfig,
+      });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to prepare invoice print PDF");
+    } finally {
+      setPrintingPdf(false);
+    }
+  }
+
   useEffect(() => {
     if (invoice && !autoPrinted) {
       const params = new URLSearchParams(window.location.search);
       if (params.get("auto") === "true") {
         setAutoPrinted(true);
         const timer = setTimeout(() => {
-          window.print();
-        }, 600);
+          handlePrintInvoiceOnly();
+        }, 400);
         return () => clearTimeout(timer);
       }
     }
@@ -177,14 +196,24 @@ function InvoicePrintPage() {
             Download PDF
           </Button>
 
-          <Button size="sm" variant="primary" onClick={() => window.print()} className="gap-1.5 text-xs font-bold">
-            <Printer className="size-3.5" /> Print
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={handlePrintInvoiceOnly}
+            disabled={printingPdf}
+            className="gap-1.5 text-xs font-bold"
+          >
+            {printingPdf ? <Loader2 className="size-3.5 animate-spin" /> : <Printer className="size-3.5" />}
+            {printingPdf ? "Preparing..." : "Print"}
           </Button>
         </div>
       </div>
 
       {/* Rendered Invoice Document */}
-      <div className="max-w-4xl mx-auto print:max-w-none">
+      <div
+        data-invoice-print-sheet="true"
+        className="max-w-4xl mx-auto print:max-w-none print:m-0 print:p-0"
+      >
         <InvoiceTemplateRenderer
           templateId={activeTemplateId}
           invoice={normalized}

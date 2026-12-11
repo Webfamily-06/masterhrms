@@ -177,8 +177,11 @@ invoicesRouter.post("/template-settings/sample-pdf", requireAuth, async (req: Au
       workspacePrimaryColor: primaryColor,
     });
 
+    const sampleFileName = `Invoice-Template-${effectiveConfig.invoiceTemplateId}.pdf`;
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="Invoice-Template-${effectiveConfig.invoiceTemplateId}.pdf"`);
+    res.setHeader("Content-Disposition", `attachment; filename="${sampleFileName}"; filename*=UTF-8''${encodeURIComponent(sampleFileName)}`);
+    res.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Length", String(pdfBuf.length));
     return res.send(pdfBuf);
   } catch (err: any) {
@@ -1467,9 +1470,16 @@ invoicesRouter.get("/:id/pdf", requireAuth, requirePermission("finance.invoices.
       workspacePrimaryColor: primaryColor,
     });
 
-    const safeName = `Invoice-${sale.invoiceNo.replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
+    const cleanNo = String(sale.invoiceNo || sale.id)
+      .replace(/\.pdf$/i, "")
+      .replace(/[^A-Za-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "document";
+    const safeName = `Invoice-${cleanNo}.pdf`;
+    const dispType = req.query.inline === "1" ? "inline" : "attachment";
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `${req.query.inline === "1" ? "inline" : "attachment"}; filename="${safeName}"`);
+    res.setHeader("Content-Disposition", `${dispType}; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+    res.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Length", String(pdfBuf.length));
     res.setHeader("Cache-Control", "no-store");
     return res.send(pdfBuf);

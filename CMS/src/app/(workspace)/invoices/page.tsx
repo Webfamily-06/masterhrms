@@ -62,7 +62,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { PageHeader } from "@/components/ui/page-header";
 import { Palette } from "lucide-react";
 import { DEFAULT_TEMPLATE_CONFIG, normalizeInvoiceRecord } from "@/components/invoice-templates/types";
-import { useInvoiceTemplateSettings, downloadInvoicePdf } from "@/components/invoice-templates/use-invoice-template-settings";
+import { useInvoiceTemplateSettings, downloadInvoicePdf, printInvoicePdfOnly } from "@/components/invoice-templates/use-invoice-template-settings";
 import { InvoiceTemplateRenderer } from "@/components/invoice-templates/invoice-template-renderer";
 // Types
 export type InvoiceLine = {
@@ -717,9 +717,25 @@ function InvoicesPage() {
                 >
                   {downloadingInvPdf ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} Download PDF
                 </Button>
+                <Button
+                  className="gap-2 font-bold"
+                  onClick={async () => {
+                    try {
+                      await printInvoicePdfOnly({
+                        invoiceId: viewingInv.id,
+                        invoiceNo: viewingInv.number || viewingInv.id,
+                        currencyConfig: sysConfig,
+                      });
+                    } catch (err: any) {
+                      toast.error(err?.message || "Failed to prepare invoice print");
+                    }
+                  }}
+                >
+                  <Printer className="size-4" /> Print Invoice
+                </Button>
                 <Link to="/invoice/$id/print" params={{ id: viewingInv.id }}>
-                  <Button className="gap-2 font-bold">
-                    <Printer className="size-4" /> Print View
+                  <Button variant="outline" className="gap-2">
+                    <Eye className="size-4" /> Full Preview
                   </Button>
                 </Link>
               </DialogFooter>

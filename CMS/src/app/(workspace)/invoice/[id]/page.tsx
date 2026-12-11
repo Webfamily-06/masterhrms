@@ -63,6 +63,7 @@ import { cn } from "@/lib/utils";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { downloadInvoicePdf, printInvoicePdfOnly } from "@/components/invoice-templates/use-invoice-template-settings";
 export type InvoiceLine = {
   id?: string;
   description: string;
@@ -362,6 +363,36 @@ function InvoiceDetailPage() {
             className="text-xs"
           >
             <ExternalLink className="size-3.5 mr-1.5 text-muted-foreground" /> B2B Link
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-xs"
+            onClick={async () => {
+              try {
+                await downloadInvoicePdf({ invoiceId: invoice.id || id, invoiceNo });
+              } catch (e: any) {
+                toast.error(e?.message || "Failed to download PDF");
+              }
+            }}
+          >
+            <Download className="size-3.5 mr-1.5 text-muted-foreground" /> Download PDF
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-xs"
+            onClick={async () => {
+              try {
+                await printInvoicePdfOnly({ invoiceId: invoice.id || id, invoiceNo });
+              } catch (e: any) {
+                toast.error(e?.message || "Failed to prepare print PDF");
+              }
+            }}
+          >
+            <Printer className="size-3.5 mr-1.5 text-muted-foreground" /> Print Invoice
           </Button>
 
           <Link to="/invoice/$id/print" params={{ id }}>

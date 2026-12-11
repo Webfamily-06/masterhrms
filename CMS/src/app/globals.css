@@ -13,3 +13,59 @@
 @import '../styles/navigation-menu';
 @import '../components/empty-states/empty.css';
 @import '../components/masterhrms-widgets/masterhrms-widgets.css';
+
+/* Strict print isolation: prevent workspace chrome and duplicated blank pages when printing */
+@media print {
+  @page {
+    size: auto;
+    margin: 8mm;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  aside,
+  header,
+  footer,
+  nav,
+  [role="banner"],
+  [role="contentinfo"],
+  [aria-label="Open Support Assistant"],
+  [data-sonner-toaster],
+  .sidebar,
+  .topbar,
+  .header,
+  .print\:hidden {
+    display: none !important;
+  }
+
+  main,
+  .page-wrapper,
+  .page-wrapper .content {
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
+  }
+
+  [data-invoice-print-sheet="true"] {
+    break-inside: avoid-page;
+    page-break-inside: avoid;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+}

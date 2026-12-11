@@ -62,17 +62,21 @@ function formatClientPdfMoney(amount: number, currencyConfig?: Partial<SystemCur
 }
 
 function triggerBlobDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
+  const finalName = filename.toLowerCase().endsWith(".pdf") ? filename : `${filename}.pdf`;
+  const typedBlob = new Blob([blob], { type: "application/pdf" });
+  const url = URL.createObjectURL(typedBlob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.setAttribute("download", finalName);
+  a.download = finalName;
+  a.rel = "noopener";
   a.style.display = "none";
   document.body.appendChild(a);
   a.click();
   setTimeout(() => {
-    document.body.removeChild(a);
+    if (a.parentNode) a.parentNode.removeChild(a);
     URL.revokeObjectURL(url);
-  }, 1500);
+  }, 60_000);
 }
 
 /**
