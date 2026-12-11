@@ -3,6 +3,12 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-n
 import { Stack, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, employeeDisplayName, formatShortDate } from '@/components/ess/helpers';
+import {
+  OpenCoreAttendanceShiftStrip,
+  OpenCoreGreetingSyncCard,
+  OpenCoreModulesQuickGrid,
+  OpenCoreMonthlyBreakdownCard,
+} from '@/components/ess/opencore-dashboard-widgets';
 import { WorkspaceModeSwitcher } from '@/components/navigation/workspace-mode-switcher';
 import { NativeFinanceMasterHrmsDeck } from '@/components/masterhrms-widgets/finance-deck';
 import { NativeHrMasterHrmsDeck } from '@/components/masterhrms-widgets/hr-deck';
@@ -480,6 +486,9 @@ export default function HomeTabScreen() {
           />
         ) : (
           <>
+            {/* Cloned Open Core Greeting & Offline Sync Status Banner */}
+            <OpenCoreGreetingSyncCard dashboard={meDashQuery.data} />
+
             {/* Quick Self-Service Punch Bar */}
             <View
               style={[
@@ -609,120 +618,33 @@ export default function HomeTabScreen() {
               ))}
             </View>
 
-            {/* 4-Tile Quick Action Strip */}
-            <View style={styles.quickStrip}>
-              {(
-                [
-                  {
-                    label: 'Apply Leave',
-                    icon: 'calendar' as AppSymbolName,
-                    bg: theme.bgSuccessSoft,
-                    fg: theme.success,
-                    onPress: () => router.push('/sheets/apply-leave' as never),
-                  },
-                  {
-                    label: 'Claims',
-                    icon: 'receipt' as AppSymbolName,
-                    bg: theme.bgWarningSoft,
-                    fg: theme.warning,
-                    onPress: () => router.push('/sheets/submit-claim' as never),
-                  },
-                  {
-                    label: 'Payslips',
-                    icon: 'creditcard' as AppSymbolName,
-                    bg: theme.bgInfoSoft,
-                    fg: theme.accentInfo,
-                    onPress: () => router.push('/ess/payroll'),
-                  },
-                  {
-                    label: 'Regularize',
-                    icon: 'clock' as AppSymbolName,
-                    bg: theme.bgVioletSoft,
-                    fg: theme.accentViolet,
-                    onPress: () => router.push('/sheets/submit-regularization' as never),
-                  },
-                ] as const
-              ).map((act, idx) => (
-                <StaggerReveal key={act.label} index={idx + 2} style={styles.flex}>
-                  <SpringPressable
-                    onPress={act.onPress}
-                    pressScale={0.94}
-                    style={[
-                      styles.quickTile,
-                      getLiquidGlassStyle(theme, 'card'),
-                    ]}
-                  >
-                    <View style={[styles.quickTileIcon, { backgroundColor: act.bg }]}>
-                      <AppSymbol name={act.icon} size={18} color={act.fg} weight="semibold" />
-                    </View>
-                    <AppText
-                      variant="micro"
-                      color={theme.textPrimary}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.82}
-                    >
-                      {act.label}
-                    </AppText>
-                  </SpringPressable>
-                </StaggerReveal>
-              ))}
-            </View>
+            {/* Cloned Open Core Weekly Shift & Attendance Strip */}
+            <OpenCoreAttendanceShiftStrip dashboard={meDashQuery.data} isCheckedIn={isCheckedIn} />
+
+            {/* Cloned Open Core 3D Employee Modules Quick Grid */}
+            <OpenCoreModulesQuickGrid />
+
+            {/* Cloned Open Core Monthly Attendance Snapshot */}
+            <OpenCoreMonthlyBreakdownCard dashboard={meDashQuery.data} />
 
             {/* Live MasterHRMS Animated Workspace Pulse Widgets */}
             <NativeMeMasterHrmsDeck />
 
-            {/* Quick ESS Actions */}
-            <GroupedSection header="Quick Self-Service" disableViewToggle>
-              <GroupedRow
-                title="Apply for Leave"
-                subtitle={`${asNum(meDashQuery.data?.leaveSummary?.available, 0)} day(s) available`}
-                leading={
-                  <View style={[styles.iconTile, { backgroundColor: theme.bgSuccessSoft }]}>
-                    <AppSymbol name="calendar" size={18} color={theme.success} weight="semibold" />
-                  </View>
-                }
-                onPress={() => router.push('/sheets/apply-leave' as never)}
-                showChevron
-              />
-              <GroupedRow
-                title="Submit Expense Claim"
-                subtitle="Upload receipt & track reimbursement"
-                leading={
-                  <View style={[styles.iconTile, { backgroundColor: theme.bgWarningSoft }]}>
-                    <AppSymbol name="receipt" size={18} color={theme.warning} weight="semibold" />
-                  </View>
-                }
-                onPress={() => router.push('/sheets/submit-claim' as never)}
-                showChevron
-              />
-              <GroupedRow
-                title="Payslips & Tax Summary"
-                subtitle="View published payslips & Form 16"
-                leading={
-                  <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
-                    <AppSymbol name="creditcard" size={18} color={theme.accentInfo} weight="semibold" />
-                  </View>
-                }
-                onPress={() => router.push('/ess/payroll')}
-                showChevron
-                isLast
-              />
-            </GroupedSection>
-
             {nextHoliday ? (
-              <GroupedSection header="Upcoming Holiday">
+              <GroupedSection header="Upcoming Holiday" disableViewToggle>
                 <GroupedRow
                   title={nextHoliday.name}
                   subtitle={formatShortDate(nextHoliday.date)}
                   leading={<DateTileBadge date={nextHoliday.date} size={42} />}
+                  onPress={() => router.push('/ess/people?tab=holidays' as never)}
+                  showChevron
                   isLast
                 />
               </GroupedSection>
             ) : null}
 
             {announcements.length > 0 ? (
-              <GroupedSection header="Company Announcements">
+              <GroupedSection header="Notice Board & Announcements" disableViewToggle>
                 {announcements.slice(0, 3).map((ann, idx, arr) => (
                   <GroupedRow
                     key={ann.id || String(idx)}
@@ -733,6 +655,8 @@ export default function HomeTabScreen() {
                         <AppSymbol name="megaphone" size={18} color={theme.accentViolet} weight="semibold" />
                       </View>
                     }
+                    onPress={() => router.push('/ess/people?tab=announcements' as never)}
+                    showChevron
                     isLast={idx === arr.length - 1}
                   />
                 ))}

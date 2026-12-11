@@ -1,14 +1,18 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ColorValue, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { type ColorValue, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
 import { AppCard } from '@/components/ui/app-card';
-import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { getLiquidGlassStyle, LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { LiquidScrollView, SpringPressable } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
+import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
+import { EmptyState } from '@/components/ui/state-view';
+import { type OpenCoreAssetKey } from '@/constants/opencore-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import {
@@ -18,6 +22,7 @@ import {
   useAppStore,
 } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { impactLight } from '@/utils/haptics';
 import {
   canAccessEssModule,
   canAccessHrModule,
@@ -34,10 +39,21 @@ const SAFE_DEFAULT_SUPERAPP_KEYS: readonly MobileSuperAppModuleKey[] = [
   'tickets',
 ];
 
+interface HubTileItem {
+  label: string;
+  subtitle: string;
+  route: string;
+  asset: OpenCoreAssetKey;
+  bg: ColorValue;
+  essKey?: EssMobileModuleKey;
+  moduleKey?: HrMobileModuleKey;
+}
+
 export default function AppsHubScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const [query, setQuery] = useState('');
+  const [layoutMode, setLayoutMode] = useState<'grid' | 'list'>('grid');
 
   const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
   const setMobileBootstrap = useAppStore((s) => s.setMobileBootstrap);
@@ -78,14 +94,14 @@ export default function AppsHubScreen() {
     return map;
   }, [effectiveBootstrap]);
 
-  // 5 Required Quick Productivity Buttons inside Footer -> Apps
+  // 5 Required Quick Productivity Buttons inside Footer -> Apps (using cloned Open Core assets)
   const quickFiveApps = useMemo(
-    (): Array<{ key: string; label: string; route: string; symbol: AppSymbolName; bg: ColorValue; fg: ColorValue }> => [
-      { key: 'chat', label: 'Chat', route: '/apps/chat', symbol: 'bubble.and.bubble', bg: theme.bgInfoSoft, fg: theme.accentInfo },
-      { key: 'calendar', label: 'Calendar', route: '/apps/calendar', symbol: 'calendar', bg: theme.bgBrandSoft, fg: theme.brandPrimary },
-      { key: 'task', label: 'Task', route: '/apps/tasks', symbol: 'checkmark.square', bg: theme.bgVioletSoft, fg: theme.accentViolet },
-      { key: 'reminder', label: 'Reminder', route: '/apps/reminders', symbol: 'bell.badge', bg: theme.bgWarningSoft, fg: theme.warning },
-      { key: 'todo', label: 'To-Do', route: '/apps/todo', symbol: 'checklist', bg: theme.bgSuccessSoft, fg: theme.success },
+    (): Array<{ key: string; label: string; route: string; asset: OpenCoreAssetKey; bg: ColorValue }> => [
+      { key: 'chat', label: 'Chat', route: '/apps/chat', asset: 'chat', bg: theme.bgInfoSoft },
+      { key: 'calendar', label: 'Calendar', route: '/apps/calendar', asset: 'calendar', bg: theme.bgBrandSoft },
+      { key: 'task', label: 'Task', route: '/apps/tasks', asset: 'checklist', bg: theme.bgVioletSoft },
+      { key: 'reminder', label: 'Reminder', route: '/apps/reminders', asset: 'notification', bg: theme.bgWarningSoft },
+      { key: 'todo', label: 'To-Do', route: '/apps/todo', asset: 'clipboard', bg: theme.bgSuccessSoft },
     ],
     [theme]
   );
@@ -97,133 +113,120 @@ export default function AppsHubScreen() {
       label: string;
       subtitle: string;
       route: string;
-      symbol: AppSymbolName;
+      asset: OpenCoreAssetKey;
       bg: ColorValue;
-      fg: ColorValue;
     }> => [
       {
         key: 'attendance',
         label: 'Attendance',
         subtitle: 'Geo-fence, selfie & offline sync',
         route: '/(tabs)/attendance',
-        symbol: 'mappin.and.ellipse',
+        asset: 'map_marker',
         bg: theme.bgBrandSoft,
-        fg: theme.brandPrimary,
       },
       {
         key: 'projects',
         label: 'Projects',
         subtitle: 'Boards, tasks & milestones',
         route: '/apps/projects',
-        symbol: 'kanban',
+        asset: 'boxes',
         bg: theme.bgVioletSoft,
-        fg: theme.accentViolet,
       },
       {
         key: 'sales',
         label: 'Field Sales',
         subtitle: 'POS billing & mobile orders',
         route: '/apps/sales',
-        symbol: 'bag',
+        asset: 'money',
         bg: theme.bgSuccessSoft,
-        fg: theme.success,
       },
       {
         key: 'leads',
         label: 'CRM Leads',
         subtitle: 'Pipeline, calls & conversions',
         route: '/apps/leads',
-        symbol: 'chart.line.uptrend',
+        asset: 'chart',
         bg: theme.bgInfoSoft,
-        fg: theme.accentInfo,
       },
       {
         key: 'tickets',
         label: 'Support Tickets',
         subtitle: 'Helpdesk queue, SLA & replies',
         route: '/apps/tickets',
-        symbol: 'lifepreserver',
+        asset: 'info',
         bg: theme.bgWarningSoft,
-        fg: theme.warning,
       },
     ],
     [theme]
   );
 
   const hrSuiteItems = useMemo(() => {
-    const all: Array<{
-      moduleKey?: HrMobileModuleKey;
-      label: string;
-      route: string;
-      symbol: AppSymbolName;
-      bg: ColorValue;
-      fg: ColorValue;
-    }> = [
-      { label: 'HR Command Hub', route: '/hr', symbol: 'building', bg: theme.bgBrandSoft, fg: theme.brandPrimary },
-      { label: 'HR Approvals', route: '/hr/approvals', symbol: 'checkmark.circle', bg: theme.bgSuccessSoft, fg: theme.success },
-      { moduleKey: 'employees', label: 'Employees', route: '/hr/employees', symbol: 'person.2', bg: theme.bgInfoSoft, fg: theme.accentInfo },
-      { moduleKey: 'attendance', label: 'HR Attendance', route: '/hr/attendance', symbol: 'clock', bg: theme.bgWarningSoft, fg: theme.warning },
-      { moduleKey: 'leave', label: 'HR Leave', route: '/hr/leave', symbol: 'calendar', bg: theme.bgSuccessSoft, fg: theme.success },
-      { moduleKey: 'payroll', label: 'HR Payroll', route: '/hr/payroll', symbol: 'creditcard', bg: theme.bgInfoSoft, fg: theme.accentInfo },
-      { moduleKey: 'recruitment', label: 'Recruitment ATS', route: '/hr/recruitment', symbol: 'briefcase', bg: theme.bgVioletSoft, fg: theme.accentViolet },
-      { moduleKey: 'performance', label: 'Performance', route: '/hr/performance', symbol: 'target', bg: theme.bgBrandSoft, fg: theme.brandPrimary },
-      { moduleKey: 'training', label: 'Training & LMS', route: '/hr/training', symbol: 'book', bg: theme.bgSuccessSoft, fg: theme.success },
-      { moduleKey: 'lifecycle', label: 'Lifecycle & Exits', route: '/hr/lifecycle', symbol: 'award', bg: theme.bgBrandSoft, fg: theme.brandPrimary },
-      { moduleKey: 'assets', label: 'HR Assets', route: '/hr/assets', symbol: 'laptop', bg: theme.bgInfoSoft, fg: theme.accentInfo },
-      { moduleKey: 'documents', label: 'HR Documents', route: '/hr/documents', symbol: 'folder.lock', bg: theme.bgWarningSoft, fg: theme.warning },
-      { moduleKey: 'organization', label: 'Broadcast News', route: '/hr/organization', symbol: 'megaphone', bg: theme.bgVioletSoft, fg: theme.accentViolet },
-      { moduleKey: 'compliance', label: 'POSH & Compliance', route: '/hr/compliance', symbol: 'shield.alert', bg: theme.bgDangerSoft, fg: theme.danger },
-      { moduleKey: 'reports', label: 'Analytics', route: '/hr/reports', symbol: 'chart.line.uptrend', bg: theme.bgSuccessSoft, fg: theme.success },
+    const all: HubTileItem[] = [
+      { label: 'HR Command Hub', subtitle: 'Overview & operations', route: '/hr', asset: 'business_building', bg: theme.bgBrandSoft },
+      { label: 'HR Approvals', subtitle: 'Leaves, claims & punches', route: '/hr/approvals', asset: 'checklist', bg: theme.bgSuccessSoft },
+      { moduleKey: 'employees', label: 'Employees', subtitle: 'Directory & profiles', route: '/hr/employees', asset: 'team', bg: theme.bgInfoSoft },
+      { moduleKey: 'attendance', label: 'HR Attendance', subtitle: 'Live shift & logs', route: '/hr/attendance', asset: 'time', bg: theme.bgWarningSoft },
+      { moduleKey: 'leave', label: 'HR Leave', subtitle: 'Balances & approvals', route: '/hr/leave', asset: 'leave', bg: theme.bgSuccessSoft },
+      { moduleKey: 'payroll', label: 'HR Payroll', subtitle: 'Runs & disbursements', route: '/hr/payroll', asset: 'salary', bg: theme.bgInfoSoft },
+      { moduleKey: 'recruitment', label: 'Recruitment ATS', subtitle: 'Jobs & candidates', route: '/hr/recruitment', asset: 'customers', bg: theme.bgVioletSoft },
+      { moduleKey: 'performance', label: 'Performance', subtitle: 'Goals & appraisals', route: '/hr/performance', asset: 'chart', bg: theme.bgBrandSoft },
+      { moduleKey: 'training', label: 'Training & LMS', subtitle: 'Courses & tracking', route: '/hr/training', asset: 'translate', bg: theme.bgSuccessSoft },
+      { moduleKey: 'lifecycle', label: 'Lifecycle & Exits', subtitle: 'Onboarding & exits', route: '/hr/lifecycle', asset: 'route_marker', bg: theme.bgBrandSoft },
+      { moduleKey: 'assets', label: 'HR Assets', subtitle: 'Inventory & issues', route: '/hr/assets', asset: 'boxes', bg: theme.bgInfoSoft },
+      { moduleKey: 'documents', label: 'HR Documents', subtitle: 'Vault & compliance', route: '/hr/documents', asset: 'file_doc', bg: theme.bgWarningSoft },
+      { moduleKey: 'organization', label: 'Broadcast News', subtitle: 'Notice board alerts', route: '/hr/organization', asset: 'signboard', bg: theme.bgVioletSoft },
+      { moduleKey: 'compliance', label: 'POSH & Compliance', subtitle: 'Policy & ICC cases', route: '/hr/compliance', asset: 'shield', bg: theme.bgDangerSoft },
+      { moduleKey: 'reports', label: 'Analytics', subtitle: 'Workforce KPIs', route: '/hr/reports', asset: 'chart', bg: theme.bgSuccessSoft },
     ];
     return all.filter((item) => !item.moduleKey || canAccessHrModule(user, item.moduleKey));
   }, [theme, user]);
 
+  // Open Core 2.0 4-Group Employee Work Hub merged cleanly with MasterHRMS live routes
   const categories = useMemo(() => {
-    const raw: Array<{
-      title: string;
-      items: Array<{
-        essKey?: EssMobileModuleKey;
-        label: string;
-        route: string;
-        symbol: AppSymbolName;
-        bg: ColorValue;
-        fg: ColorValue;
-      }>;
-    }> = [
+    const raw: Array<{ title: string; items: HubTileItem[] }> = [
       {
-        title: 'Employee · Attendance & Leave',
+        title: 'Workday & Attendance',
         items: [
-          { essKey: 'smart-punch', label: 'Smart Selfie Punch', route: '/ess/smart-punch', symbol: 'camera', bg: theme.bgBrandSoft, fg: theme.brandPrimary },
-          { essKey: 'timesheet', label: 'Timesheet & WFH', route: '/ess/timesheet', symbol: 'clock', bg: theme.bgInfoSoft, fg: theme.accentInfo },
-          { essKey: 'leave', label: 'Leave & Comp-Off', route: '/ess/leave', symbol: 'calendar', bg: theme.bgSuccessSoft, fg: theme.success },
+          { essKey: 'smart-punch', label: 'Smart Selfie & Visits', subtitle: 'GPS punch & field check-in', route: '/ess/smart-punch', asset: 'visit', bg: theme.bgBrandSoft },
+          { essKey: 'timesheet', label: 'Timesheet & History', subtitle: 'Monthly logs & WFH', route: '/ess/timesheet', asset: 'history', bg: theme.bgInfoSoft },
+          { essKey: 'leave', label: 'Leave & Comp-Off', subtitle: 'Balances & applications', route: '/ess/leave', asset: 'leave', bg: theme.bgSuccessSoft },
+          { essKey: 'timesheet', label: 'Regularization', subtitle: 'Fix missed punches', route: '/sheets/submit-regularization', asset: 'clipboard', bg: theme.bgWarningSoft },
+          { essKey: 'people', label: 'Holiday Calendar', subtitle: 'Upcoming public holidays', route: '/ess/people?tab=holidays', asset: 'sun', bg: theme.bgWarningSoft },
+          { label: 'Offline Sync Queue', subtitle: 'Buffered punches & sync', route: '/offline', asset: 'location_routes', bg: theme.bgVioletSoft },
         ],
       },
       {
-        title: 'Employee · Payroll, Tax & Benefits',
+        title: 'Pay, Tax & Expenses',
         items: [
-          { essKey: 'payroll', label: 'Payslips & Tax', route: '/ess/payroll', symbol: 'creditcard', bg: theme.bgInfoSoft, fg: theme.accentInfo },
-          { essKey: 'ewa', label: 'Earned Wage (EWA)', route: '/ess/ewa', symbol: 'wallet', bg: theme.bgVioletSoft, fg: theme.accentViolet },
-          { essKey: 'expenses', label: 'Claims & Loans', route: '/ess/expenses', symbol: 'receipt', bg: theme.bgWarningSoft, fg: theme.warning },
-          { essKey: 'benefits', label: 'Benefits & ESOPs', route: '/ess/benefits', symbol: 'shield.checkmark', bg: theme.bgSuccessSoft, fg: theme.success },
+          { essKey: 'payroll', label: 'Payslips & Form 16', subtitle: 'Salary & tax PDFs', route: '/ess/payroll', asset: 'salary', bg: theme.bgInfoSoft },
+          { essKey: 'expenses', label: 'Expense Claims', subtitle: 'Receipts & mileage', route: '/ess/expenses', asset: 'expense', bg: theme.bgWarningSoft },
+          { essKey: 'expenses', label: 'Loans & Advances', subtitle: 'EMI schedule & requests', route: '/ess/expenses?tab=loans', asset: 'receive_cash', bg: theme.bgSuccessSoft },
+          { essKey: 'ewa', label: 'Earned Wage (EWA)', subtitle: 'Accrued wage drawdown', route: '/ess/ewa', asset: 'money', bg: theme.bgVioletSoft },
+          { essKey: 'benefits', label: 'Benefits & ESOPs', subtitle: 'Insurance & equity', route: '/ess/benefits', asset: 'shield', bg: theme.bgSuccessSoft },
         ],
       },
       {
-        title: 'Employee · Growth, Careers & Lifecycle',
+        title: 'Records, ID & Growth',
         items: [
-          { essKey: 'performance', label: 'OKRs & Appraisals', route: '/ess/performance', symbol: 'target', bg: theme.bgBrandSoft, fg: theme.brandPrimary },
-          { essKey: 'training', label: 'Training & LMS', route: '/ess/training', symbol: 'book', bg: theme.bgInfoSoft, fg: theme.accentInfo },
-          { essKey: 'lifecycle', label: 'Awards & Lifecycle', route: '/ess/lifecycle', symbol: 'award', bg: theme.bgSuccessSoft, fg: theme.success },
-          { essKey: 'recruitment', label: 'Internal Careers', route: '/ess/recruitment', symbol: 'briefcase', bg: theme.bgWarningSoft, fg: theme.warning },
+          { label: 'Digital ID Card', subtitle: 'Verified QR employee pass', route: '/sheets/qr-badge', asset: 'profile', bg: theme.bgInfoSoft },
+          { label: 'My Profile & Bank', subtitle: 'Contact, photo & payout', route: '/sheets/my-profile', asset: 'team', bg: theme.bgBrandSoft },
+          { essKey: 'documents', label: 'Documents & Letters', subtitle: 'Vault, NOC & renewals', route: '/ess/documents', asset: 'file_doc', bg: theme.bgBrandSoft },
+          { essKey: 'documents', label: 'HR Policies', subtitle: 'Company handbook & ack', route: '/ess/documents?tab=policies', asset: 'terms', bg: theme.bgVioletSoft },
+          { essKey: 'assets', label: 'My Assets & Repairs', subtitle: 'Assigned gear & IT issues', route: '/ess/assets', asset: 'boxes', bg: theme.bgInfoSoft },
+          { essKey: 'lifecycle', label: 'Warnings & Lifecycle', subtitle: 'Appeals, awards & exit', route: '/ess/lifecycle', asset: 'mobile_security_lock', bg: theme.bgDangerSoft },
+          { essKey: 'performance', label: 'OKRs & Appraisals', subtitle: 'Goals & review cycles', route: '/ess/performance', asset: 'chart', bg: theme.bgBrandSoft },
+          { essKey: 'training', label: 'Training & LMS', subtitle: 'Courses & certificates', route: '/ess/training', asset: 'translate', bg: theme.bgInfoSoft },
+          { essKey: 'recruitment', label: 'Internal Careers', subtitle: 'Open roles & onboarding', route: '/ess/recruitment', asset: 'business_building', bg: theme.bgWarningSoft },
         ],
       },
       {
-        title: 'Employee · Assets, Docs & Support',
+        title: 'Connect, News & Support',
         items: [
-          { essKey: 'assets', label: 'My Assets', route: '/ess/assets', symbol: 'laptop', bg: theme.bgInfoSoft, fg: theme.accentInfo },
-          { essKey: 'documents', label: 'Docs & Policies', route: '/ess/documents', symbol: 'folder.lock', bg: theme.bgBrandSoft, fg: theme.brandPrimary },
-          { essKey: 'people', label: 'People & Kudos', route: '/ess/people', symbol: 'person.2', bg: theme.bgVioletSoft, fg: theme.accentViolet },
-          { essKey: 'support', label: 'Helpdesk & POSH', route: '/ess/support', symbol: 'lifepreserver', bg: theme.bgDangerSoft, fg: theme.danger },
-          { essKey: 'profile-requests', label: 'Profile Requests', route: '/ess/profile-requests', symbol: 'person.check', bg: theme.bgInfoSoft, fg: theme.accentInfo },
+          { essKey: 'people', label: 'Notice Board', subtitle: 'Company broadcasts', route: '/ess/people?tab=announcements', asset: 'signboard', bg: theme.bgBrandSoft },
+          { essKey: 'people', label: 'People & Kudos', subtitle: 'Directory & recognition', route: '/ess/people', asset: 'clients', bg: theme.bgVioletSoft },
+          { essKey: 'support', label: 'Helpdesk & POSH', subtitle: 'Support tickets & ICC', route: '/ess/support', asset: 'info', bg: theme.bgDangerSoft },
+          { essKey: 'profile-requests', label: 'Profile Requests', subtitle: 'HR-verified changes', route: '/ess/profile-requests', asset: 'clipboard', bg: theme.bgInfoSoft },
+          { label: 'Change Password', subtitle: '2-step OTP security', route: '/sheets/change-password', asset: 'mobile_security_lock', bg: theme.bgWarningSoft },
         ],
       },
     ];
@@ -249,15 +252,119 @@ export default function AppsHubScreen() {
     });
   }, [descriptorByKey, effectiveBootstrap, enabledSuiteKeys, enterpriseSuites, normalized, user]);
 
+  const filteredHr = useMemo(() => {
+    if (!canAccessHr) return [];
+    if (!normalized) return hrSuiteItems;
+    return hrSuiteItems.filter((it) =>
+      `${it.label} ${it.subtitle}`.toLowerCase().includes(normalized)
+    );
+  }, [canAccessHr, hrSuiteItems, normalized]);
+
+  const filteredCategories = useMemo(
+    () =>
+      categories
+        .map((cat) => ({
+          ...cat,
+          items: normalized
+            ? cat.items.filter((it) => `${it.label} ${it.subtitle}`.toLowerCase().includes(normalized))
+            : cat.items,
+        }))
+        .filter((cat) => cat.items.length > 0),
+    [categories, normalized]
+  );
+
+  const hasAnySearchMatch =
+    visibleSuites.length > 0 || filteredHr.length > 0 || filteredCategories.length > 0;
+
   const handleRefreshModules = useCallback(() => {
+    impactLight();
     void bootstrapQuery.refetch();
   }, [bootstrapQuery]);
 
+  const renderTileGroup = (title: string, items: HubTileItem[], accentTitle?: boolean) => {
+    if (layoutMode === 'list') {
+      return (
+        <GroupedSection key={title} header={title} disableViewToggle>
+          {items.map((item, idx) => (
+            <GroupedRow
+              key={`${title}-${item.label}`}
+              title={item.label}
+              subtitle={item.subtitle}
+              leading={
+                <OpenCoreAssetIcon
+                  name={item.asset}
+                  size={22}
+                  containerSize={38}
+                  backgroundColor={item.bg}
+                  radius={Radius.md}
+                />
+              }
+              onPress={() => {
+                impactLight();
+                router.push(item.route as never);
+              }}
+              showChevron
+              isLast={idx === items.length - 1}
+            />
+          ))}
+        </GroupedSection>
+      );
+    }
+
+    return (
+      <View key={title} style={styles.catSection}>
+        <AppText
+          variant="captionSemiBold"
+          color={accentTitle ? theme.brandPrimary : theme.textSecondary}
+        >
+          {title.toUpperCase()}
+        </AppText>
+        <View style={styles.pastelGrid}>
+          {items.map((item) => (
+            <SpringPressable
+              key={`${title}-${item.label}`}
+              testID={`apps-tile-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+              onPress={() => {
+                impactLight();
+                router.push(item.route as never);
+              }}
+              pressScale={0.96}
+              style={[
+                styles.pastelTile,
+                getLiquidGlassStyle(theme, 'tile'),
+                { backgroundColor: item.bg },
+              ]}
+            >
+              <View style={styles.pastelTileTop}>
+                <OpenCoreAssetIcon
+                  name={item.asset}
+                  size={24}
+                  containerSize={42}
+                  backgroundColor={theme.bgSurface}
+                  radius={12}
+                />
+                <AppSymbol name="chevron.right" size={13} color={theme.textMuted} weight="semibold" />
+              </View>
+              <View style={styles.tileCopy}>
+                <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
+                  {item.label}
+                </AppText>
+                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                  {item.subtitle}
+                </AppText>
+              </View>
+            </SpringPressable>
+          ))}
+        </View>
+      </View>
+    );
+  };
+
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <Stack.Screen options={{ title: isHrMode ? 'Modules' : 'Explore' }} />
+      <Stack.Screen options={{ title: isHrMode ? 'Modules' : 'Work Hub' }} />
       <Stack.SearchBar
-        placeholder="Search Projects, Sales, Leads, Tickets, Payslips..."
+        placeholder="Search Leaves, Loans, Payslips, Policies, Holidays..."
         onChangeText={(event) => setQuery(event.nativeEvent.text)}
         onCancelButtonPress={() => setQuery('')}
       />
@@ -271,42 +378,93 @@ export default function AppsHubScreen() {
       >
         <OfflineBanner />
         {Platform.OS === 'web' ? (
-          <View
-            style={[
-              styles.searchBar,
-              getLiquidGlassStyle(theme, 'pill'),
-            ]}
-          >
+          <View style={[styles.searchBar, getLiquidGlassStyle(theme, 'pill')]}>
             <AppSymbol name="magnifyingglass" size={18} color={theme.textMuted} weight="medium" />
             <TextInput
               value={query}
               onChangeText={setQuery}
-              placeholder="Search Projects, Sales, Leads, Tickets, Payslips..."
+              placeholder="Search Leaves, Loans, Payslips, Policies, Holidays..."
               placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="none"
+              returnKeyType="search"
               style={[styles.searchInput, { color: theme.textPrimary }]}
             />
           </View>
         ) : null}
 
-        {/* Pinned 5-Button Productivity Dock */}
+        {/* Pinned 5-Button Productivity Dock with Cloned Open Core Visuals */}
         <AppCard padding={16} elevated style={styles.dockCard}>
           <View style={styles.dockHeader}>
-            <AppText variant="cardTitle">Quick Productivity Hub (5 Apps)</AppText>
-            <AppBadge label="Daily Tools" tone="brand" />
+            <AppText variant="cardTitle">Quick Productivity Hub</AppText>
+            <View style={styles.viewToggleRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Grid view"
+                onPress={() => {
+                  impactLight();
+                  setLayoutMode('grid');
+                }}
+                style={[
+                  styles.viewToggleBtn,
+                  {
+                    backgroundColor: layoutMode === 'grid' ? theme.brandPrimary : theme.bgCanvas,
+                    borderColor: theme.border,
+                  },
+                ]}
+              >
+                <AppSymbol
+                  name="square.grid.2x2"
+                  size={14}
+                  color={layoutMode === 'grid' ? theme.textOnBrand : theme.textSecondary}
+                  weight="semibold"
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="List view"
+                onPress={() => {
+                  impactLight();
+                  setLayoutMode('list');
+                }}
+                style={[
+                  styles.viewToggleBtn,
+                  {
+                    backgroundColor: layoutMode === 'list' ? theme.brandPrimary : theme.bgCanvas,
+                    borderColor: theme.border,
+                  },
+                ]}
+              >
+                <AppSymbol
+                  name="list.bullet"
+                  size={14}
+                  color={layoutMode === 'list' ? theme.textOnBrand : theme.textSecondary}
+                  weight="semibold"
+                />
+              </Pressable>
+            </View>
           </View>
           <View style={styles.dockRow}>
-            {quickFiveApps.map(({ key, label, route, symbol, bg, fg }) => (
+            {quickFiveApps.map(({ key, label, route, asset, bg }) => (
               <SpringPressable
                 key={key}
                 testID={`apps-quick-${key}`}
-                onPress={() => router.push(route as never)}
+                onPress={() => {
+                  impactLight();
+                  router.push(route as never);
+                }}
                 pressScale={0.92}
                 glassSheen={false}
                 style={styles.dockItem}
               >
-                <View style={[styles.dockIconWrap, { backgroundColor: bg }]}>
-                  <AppSymbol name={symbol} size={22} color={fg} weight="semibold" filled />
-                </View>
+                <OpenCoreAssetIcon
+                  name={asset}
+                  size={28}
+                  containerSize={52}
+                  backgroundColor={bg}
+                  radius={Radius.lg}
+                />
                 <AppText variant="captionSemiBold" numberOfLines={1}>
                   {label}
                 </AppText>
@@ -342,13 +500,13 @@ export default function AppsHubScreen() {
               >
                 <AppSymbol name="arrow.clockwise" size={13} color={theme.accentInfo} weight="semibold" />
                 <AppText variant="micro" color={theme.accentInfo}>
-                  {bootstrapQuery.isFetching ? 'Syncing...' : 'Refresh Modules'}
+                  {bootstrapQuery.isFetching ? 'Syncing...' : 'Refresh'}
                 </AppText>
               </Pressable>
             </View>
 
             <View style={styles.suiteList}>
-              {visibleSuites.map(({ key, label, subtitle, route, symbol, bg, fg }) => {
+              {visibleSuites.map(({ key, label, subtitle, route, asset, bg }) => {
                 const descriptor = descriptorByKey.get(key);
                 const badgeCount =
                   typeof descriptor?.badgeCount === 'number' && descriptor.badgeCount > 0
@@ -360,15 +518,22 @@ export default function AppsHubScreen() {
                     testID={`apps-suite-${key}`}
                     accessibilityRole="button"
                     accessibilityLabel={`Open ${label}`}
-                    onPress={() => router.push(route as never)}
+                    onPress={() => {
+                      impactLight();
+                      router.push(route as never);
+                    }}
                     style={[
                       styles.suiteRow,
                       { backgroundColor: theme.bgCanvas, borderColor: theme.border },
                     ]}
                   >
-                    <View style={[styles.suiteIconWrap, { backgroundColor: bg }]}>
-                      <AppSymbol name={symbol} size={20} color={fg} weight="semibold" filled />
-                    </View>
+                    <OpenCoreAssetIcon
+                      name={asset}
+                      size={24}
+                      containerSize={42}
+                      backgroundColor={bg}
+                      radius={Radius.md}
+                    />
                     <View style={styles.suiteTextWrap}>
                       <AppText variant="bodySemiBold" numberOfLines={1}>
                         {label}
@@ -378,9 +543,7 @@ export default function AppsHubScreen() {
                       </AppText>
                     </View>
                     <View style={styles.suiteTrailing}>
-                      {badgeCount > 0 ? (
-                        <AppBadge label={String(badgeCount)} tone="brand" />
-                      ) : null}
+                      {badgeCount > 0 ? <AppBadge label={String(badgeCount)} tone="brand" /> : null}
                       <AppSymbol name="chevron.right" size={16} color={theme.textMuted} weight="semibold" />
                     </View>
                   </Pressable>
@@ -390,84 +553,19 @@ export default function AppsHubScreen() {
           </AppCard>
         ) : null}
 
-        {canAccessHr ? (
-          (() => {
-            const filteredHr = normalized
-              ? hrSuiteItems.filter((it) => it.label.toLowerCase().includes(normalized))
-              : hrSuiteItems;
-            if (filteredHr.length === 0) return null;
-            return (
-              <View style={styles.catSection}>
-                <AppText variant="captionSemiBold" color={theme.brandPrimary}>
-                  HR MANAGEMENT SUITE (ADMIN)
-                </AppText>
-                <View style={styles.pastelGrid}>
-                  {filteredHr.map((item) => (
-                    <SpringPressable
-                      key={item.label}
-                      testID={`apps-hr-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-                      onPress={() => router.push(item.route as never)}
-                      pressScale={0.96}
-                      style={[
-                        styles.pastelTile,
-                        getLiquidGlassStyle(theme, 'tile'),
-                        { backgroundColor: item.bg },
-                      ]}
-                    >
-                      <View style={styles.pastelTileTop}>
-                        <View style={[styles.pastelIconBadge, { backgroundColor: theme.bgSurface }]}>
-                          <AppSymbol name={item.symbol} size={19} color={item.fg} weight="semibold" filled />
-                        </View>
-                        <AppSymbol name="chevron.right" size={13} color={theme.textMuted} weight="semibold" />
-                      </View>
-                      <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={2}>
-                        {item.label}
-                      </AppText>
-                    </SpringPressable>
-                  ))}
-                </View>
-              </View>
-            );
-          })()
-        ) : null}
+        {filteredHr.length > 0
+          ? renderTileGroup('HR Management Suite (Admin)', filteredHr, true)
+          : null}
 
-        {categories.map((cat) => {
-          const filtered = normalized
-            ? cat.items.filter((it) => it.label.toLowerCase().includes(normalized))
-            : cat.items;
-          if (filtered.length === 0) return null;
-          return (
-            <View key={cat.title} style={styles.catSection}>
-              <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                {cat.title.toUpperCase()}
-              </AppText>
-              <View style={styles.pastelGrid}>
-                {filtered.map((item) => (
-                  <SpringPressable
-                    key={item.label}
-                    onPress={() => router.push(item.route as never)}
-                    pressScale={0.96}
-                    style={[
-                      styles.pastelTile,
-                      getLiquidGlassStyle(theme, 'tile'),
-                      { backgroundColor: item.bg },
-                    ]}
-                  >
-                    <View style={styles.pastelTileTop}>
-                      <View style={[styles.pastelIconBadge, { backgroundColor: theme.bgSurface }]}>
-                        <AppSymbol name={item.symbol} size={19} color={item.fg} weight="semibold" filled />
-                      </View>
-                      <AppSymbol name="chevron.right" size={13} color={theme.textMuted} weight="semibold" />
-                    </View>
-                    <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={2}>
-                      {item.label}
-                    </AppText>
-                  </SpringPressable>
-                ))}
-              </View>
-            </View>
-          );
-        })}
+        {filteredCategories.map((cat) => renderTileGroup(cat.title, cat.items))}
+
+        {normalized && !hasAnySearchMatch ? (
+          <EmptyState
+            illustration="queries"
+            title="No Modules Matched"
+            message={`No workspace tool matches "${query.trim()}". Try searching leaves, payslips, loans, or assets.`}
+          />
+        ) : null}
       </LiquidScrollView>
       <LiquidGlassBackdrop />
     </View>
@@ -479,18 +577,8 @@ const styles = StyleSheet.create({
   scroll: {
     paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 28,
+    paddingBottom: 110,
     gap: 16,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-  },
-  headerTextWrap: {
-    flex: 1,
-    gap: 2,
   },
   searchBar: {
     height: 46,
@@ -523,6 +611,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  viewToggleRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  viewToggleBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   suiteHeaderTitles: {
     flex: 1,
     gap: 2,
@@ -549,14 +650,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     minHeight: 62,
   },
-  suiteIconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   suiteTextWrap: {
     flex: 1,
     gap: 2,
@@ -576,14 +669,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  dockIconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: Radius.lg,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   catSection: {
     gap: 10,
   },
@@ -595,25 +680,20 @@ const styles = StyleSheet.create({
   },
   pastelTile: {
     width: '48.3%',
-    minHeight: 102,
+    minHeight: 106,
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     padding: 14,
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
   },
   pastelTileTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  pastelIconBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
+  tileCopy: {
+    gap: 2,
   },
 });

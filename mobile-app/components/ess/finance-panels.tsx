@@ -636,10 +636,12 @@ export function EssPayrollPanel() {
   );
 }
 
-export function EssExpensesPanel() {
+export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'claims' | 'loans' | 'submit'>('claims');
+  const resolvedInitTab: 'claims' | 'loans' | 'submit' =
+    initialTab === 'loans' || initialTab === 'submit' ? initialTab : 'claims';
+  const [tab, setTab] = useState<'claims' | 'loans' | 'submit'>(resolvedInitTab);
   const [submitKind, setSubmitKind] = useState<'reimbursement' | 'loan'>('reimbursement');
   const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
 

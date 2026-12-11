@@ -9,6 +9,9 @@ import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
+import { SpringPressable } from '@/components/ui/motion-primitives';
+import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -89,29 +92,29 @@ export default function OfflineScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <Stack.Screen options={{ title: 'Offline Workspace' }} />
+      <Stack.Screen options={{ title: 'Offline Sync Dashboard' }} />
 
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.scroll}>
         <View style={[styles.topStrip, { backgroundColor: theme.bgWarningSoft }]}>
-          <AppSymbol name="icloud.slash" size={16} color={theme.warning}  weight="medium" />
+          <AppSymbol name="icloud.slash" size={16} color={theme.warning} weight="medium" />
           <AppText variant="captionSemiBold" color={theme.warning}>
-            Offline Mode · Local Punch Buffer
+            Offline Sync Dashboard · Local Punch Buffer
           </AppText>
         </View>
         <View style={styles.hero}>
-          <View
-            style={[
-              styles.offBox,
-              { backgroundColor: theme.bgSurface, borderColor: theme.warning },
-            ]}
-          >
-            <AppSymbol name="icloud.slash" size={34} color={theme.warning}  weight="medium" />
-          </View>
+          <OpenCoreAssetIcon
+            name="location_routes"
+            size={44}
+            containerSize={76}
+            backgroundColor={theme.bgSurface}
+            borderColor={theme.warning}
+            radius={Radius.xl}
+          />
           <AppText variant="h1" style={styles.centerText}>
-            You&apos;re Offline
+            Offline Sync & Queue
           </AppText>
           <AppText variant="body" color={theme.textSecondary} style={styles.centerText}>
-            You can still buffer attendance punches locally and view your Digital Employee ID.
+            Buffer attendance punches locally with GPS & view your Digital Employee ID anytime.
           </AppText>
         </View>
 
@@ -151,9 +154,13 @@ export default function OfflineScreen() {
 
         <AppCard padding={14} style={styles.actionCard}>
           <View style={styles.rowItem}>
-            <View style={[styles.rowIcon, { backgroundColor: theme.bgBrandSoft }]}>
-              <AppSymbol name="touchid" size={20} color={theme.brandPrimary}  weight="medium" />
-            </View>
+            <OpenCoreAssetIcon
+              name="time"
+              size={24}
+              containerSize={42}
+              backgroundColor={theme.bgBrandSoft}
+              radius={Radius.md}
+            />
             <View style={styles.rowText}>
               <AppText variant="bodySemiBold">Offline Attendance Punch</AppText>
               <AppText variant="caption" color={theme.textSecondary}>
@@ -169,26 +176,37 @@ export default function OfflineScreen() {
           />
         </AppCard>
 
-        <AppCard padding={14} style={styles.rowItem}>
-          <View style={[styles.rowIcon, { backgroundColor: theme.bgInfoSoft }]}>
-            <AppSymbol name="creditcard" size={20} color={theme.accentInfo}  weight="medium" />
-          </View>
-          <View style={styles.rowText}>
-            <AppText variant="bodySemiBold">Digital Employee ID Card</AppText>
-            <AppText variant="caption" color={theme.textSecondary}>
-              Available in Profile tab from SecureStore
-            </AppText>
-          </View>
-        </AppCard>
+        <SpringPressable onPress={() => router.push('/sheets/qr-badge')} pressScale={0.97}>
+          <AppCard padding={14} style={styles.rowItem}>
+            <OpenCoreAssetIcon
+              name="profile"
+              size={24}
+              containerSize={42}
+              backgroundColor={theme.bgInfoSoft}
+              radius={Radius.md}
+            />
+            <View style={styles.rowText}>
+              <AppText variant="bodySemiBold">Digital Employee ID Card</AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                Tap to open verified QR ID badge offline
+              </AppText>
+            </View>
+            <AppSymbol name="chevron.right" size={15} color={theme.textMuted} weight="semibold" />
+          </AppCard>
+        </SpringPressable>
 
         <AppCard padding={14} style={styles.rowItem}>
-          <View style={[styles.rowIcon, { backgroundColor: theme.bgSuccessSoft }]}>
-            <AppSymbol name="doc" size={20} color={theme.success}  weight="medium" />
-          </View>
+          <OpenCoreAssetIcon
+            name="mobile_security_lock"
+            size={24}
+            containerSize={42}
+            backgroundColor={theme.bgSuccessSoft}
+            radius={Radius.md}
+          />
           <View style={styles.rowText}>
             <AppText variant="bodySemiBold">Cached Workspace Session</AppText>
             <AppText variant="caption" color={theme.textSecondary}>
-              Re-syncs automatically when online
+              Encrypted SecureStore queue syncs automatically when online
             </AppText>
           </View>
         </AppCard>
@@ -198,9 +216,10 @@ export default function OfflineScreen() {
           variant="primary"
           loading={syncing}
           onPress={() => void handleRetryConnection()}
-          icon={<AppSymbol name="arrow.clockwise" size={18} color={theme.textOnBrand}  weight="medium" />}
+          icon={<AppSymbol name="arrow.clockwise" size={18} color={theme.textOnBrand} weight="medium" />}
         />
       </ScrollView>
+      <LiquidGlassBackdrop />
     </View>
   );
 }

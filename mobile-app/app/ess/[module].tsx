@@ -65,8 +65,9 @@ const MODULE_META: Record<string, { title: string; subtitle: string }> = {
 export default function EssModuleScreen() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
-  const { module } = useLocalSearchParams<{ module: string }>();
+  const { module, tab } = useLocalSearchParams<{ module: string; tab?: string }>();
   const key = String(module || 'leave');
+  const initialTab = tab ? String(tab) : undefined;
   const meta = MODULE_META[key] || { title: 'Employee Service', subtitle: 'Master HRMS ESS' };
 
   const user = useAppStore((s) => s.user);
@@ -148,15 +149,15 @@ export default function EssModuleScreen() {
         {key === 'timesheet' ? <EssTimesheetPanel /> : null}
         {key === 'leave' ? <EssLeavePanel /> : null}
         {key === 'payroll' ? <EssPayrollPanel /> : null}
-        {key === 'expenses' ? <EssExpensesPanel /> : null}
+        {key === 'expenses' ? <EssExpensesPanel initialTab={initialTab} /> : null}
         {key === 'benefits' ? <EssBenefitsPanel /> : null}
         {key === 'performance' ? <EssPerformancePanel /> : null}
         {key === 'training' ? <EssTrainingPanel /> : null}
         {key === 'lifecycle' ? <EssLifecyclePanel /> : null}
         {key === 'recruitment' ? <EssRecruitmentPanel /> : null}
-        {key === 'documents' ? <EssDocumentsPanel /> : null}
+        {key === 'documents' ? <EssDocumentsPanel initialTab={initialTab} /> : null}
         {key === 'assets' ? <EssAssetsPanel /> : null}
-        {key === 'people' ? <EssPeoplePanel /> : null}
+        {key === 'people' ? <EssPeoplePanel initialTab={initialTab} /> : null}
         {key === 'support' ? <EssSupportPanel /> : null}
         {key === 'profile-requests' ? <EssProfileRequestsPanel /> : null}
 

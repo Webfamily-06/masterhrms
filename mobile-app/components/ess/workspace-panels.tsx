@@ -8,8 +8,10 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { OpenCoreAssetIcon } from '@/components/ui/opencore-asset-icon';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { resolveFileTypeAsset } from '@/constants/opencore-assets';
 import {
   ApprovalCardSkeleton,
   CalendarSkeleton,
@@ -37,10 +39,14 @@ const LETTER_PRESETS = [
 
 const ASSET_URGENCIES = ['low', 'normal', 'high', 'urgent'] as const;
 
-export function EssDocumentsPanel() {
+export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'vault' | 'requests' | 'contracts' | 'policies'>('vault');
+  const resolvedInitTab: 'vault' | 'requests' | 'contracts' | 'policies' =
+    initialTab === 'requests' || initialTab === 'contracts' || initialTab === 'policies'
+      ? initialTab
+      : 'vault';
+  const [tab, setTab] = useState<'vault' | 'requests' | 'contracts' | 'policies'>(resolvedInitTab);
   const [letterTitle, setLetterTitle] = useState('');
   const [letterNotes, setLetterNotes] = useState('');
   const [letterErr, setLetterErr] = useState<string | null>(null);
@@ -169,9 +175,13 @@ export function EssDocumentsPanel() {
                       title={asStr(doc.title || doc.name || doc.fileName, 'Document')}
                       subtitle={[asStr(doc.category || doc.documentType, 'HR Document'), expiry ? `Exp ${expiry}` : null].filter(Boolean).join(' · ')}
                       leading={
-                        <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
-                          <AppSymbol name="doc" size={18} color={theme.brandPrimary} weight="medium" />
-                        </View>
+                        <OpenCoreAssetIcon
+                          name={resolveFileTypeAsset(asStr(doc.fileName || doc.fileUrl || doc.title))}
+                          size={22}
+                          containerSize={36}
+                          backgroundColor={theme.bgBrandSoft}
+                          radius={Radius.sm}
+                        />
                       }
                       trailing={
                         <View style={styles.trailingRow}>
@@ -635,10 +645,14 @@ export function EssAssetsPanel() {
   );
 }
 
-export function EssPeoplePanel() {
+export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'directory' | 'announcements' | 'holidays' | 'kudos'>('directory');
+  const resolvedInitTab: 'directory' | 'announcements' | 'holidays' | 'kudos' =
+    initialTab === 'announcements' || initialTab === 'holidays' || initialTab === 'kudos'
+      ? initialTab
+      : 'directory';
+  const [tab, setTab] = useState<'directory' | 'announcements' | 'holidays' | 'kudos'>(resolvedInitTab);
   const [search, setSearch] = useState('');
 
   const dirQuery = useQuery({ queryKey: ['ess-directory'], queryFn: () => hrmsApi.getDirectory(), enabled: tab === 'directory' });
