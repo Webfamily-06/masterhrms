@@ -37,11 +37,11 @@
 | **B.1 Wire Existing Skeletons & ErrorStates to All HR/ESS/Chat Panels** | `components/hr/{talent-org,operations}-panels.tsx`, `components/ess/{growth,workforce,workspace,finance}-panels.tsx`, `components/chat/chat-list-views.tsx` | **DONE** | Replaced all remaining `<LoadingState />` spinners across all 7 panel files and wired retryable `<ErrorState onRetry />` across all 9 HR panels in `talent-org-panels.tsx`. |
 | **B.2 Wire Skeletons & `<ErrorState onRetry />` to All Remaining Screens** | `apps/{calendar,reminders,tasks,todo,leads,projects,sales,tickets,ticket-detail}.tsx`, `chat/{[threadId],info/[threadId],create-group,forward,new-chat,power-tools}.tsx`, `ess/[module].tsx`, `sheets/{apply-leave,calendar-event-form}.tsx`, `talento/{[section],attendance-status}.tsx` | **DONE** | Verified `tsc --noEmit` (0 errors) and 27/27 Phase B files audit (`missingSkeleton=0, missingErrorState=0, leftoverLoadingState=0`). |
 
-### Phase C — Theme Token Polish & `< 50 MB` APK Rebuild with `e6e90435` *(Priority: P1 — ~0.5 day)*
-| Task | Target Files | Dependencies | Exit Criteria |
+### Phase C — Theme Token Polish & `< 50 MB` APK Rebuild with `e6e90435` *(Priority: P1 — **COMPLETED & VERIFIED**)*
+| Task | Target Files | Status | Verified Result |
 |---|---|---|---|
 | **C.1 Replace Remaining Hardcoded Hex Values** | `theme/tokens.ts`, `+html.tsx`, `auth/login.tsx`, `permissions.tsx`, `chat/pre-call.tsx`, `calling/{active-call-views,global-call-overlay}.tsx`, `talento-primitives.tsx`, `approval-status-hero.tsx`, `masterhrms-widgets/{hr,sales-crm}-widgets.tsx` | **DONE** | Added `CallSurfaceTokens`; verified `tsc --noEmit` (0 errors) and `0` hex violations across all 10 target files. |
-| **C.2 Rebuild Production Android APK (`v2.0.6`)** | `mobile-app/app.json`, `mobile-app/android/app/build.gradle` | Phase A–C.1 | Includes `expo-glass-effect@~58.0.6` & `e6e90435` media gallery/biometrics/approval motion; verified `< 50 MB` (`arm64-v8a`), `apksigner` V2+V3 pass. |
+| **C.2 Rebuild Production Android APK (`v2.0.6`)** | `mobile-app/app.json`, `mobile-app/android/app/build.gradle` | **DONE** | Built `MasterHRMS-v2.0.6-production.apk` (`35.49 MB` < `50 MB`, `versionCode='7'`, `versionName='2.0.6'`, `arm64-v8a`, `https://www.masterhrms.com`); `apksigner verify` V2+V3 PASS; `libjingle_peerconnection_so.so` & `index.android.bundle` verified present. |
 
 ### Phase D — Full 9-Persona QA & Android/iOS Store Sign-Off *(Priority: P2 — ~1 day)*
 | Task | Validation Scope | Exit Criteria |
