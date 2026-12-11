@@ -220,7 +220,9 @@ export const VENDOR_ALLOWED_PREFIXES: string[] = [
 export const CUSTOMER_ALLOWED_PREFIXES: string[] = [
   "/customer",
   "/invoice",
+  "/invoices",
   "/project",
+  "/projects",
   "/profile",
   "/portal",
   "/offline",

@@ -1200,15 +1200,20 @@ export function DreamsSidebar({
                 </Fragment>
               ))}
 
-              {/* ===================== UNDEFINED (ALL OTHER PAGES & ADD-ONS) ===================== */}
-              <li className="menu-title">
-                <span>UNDEFINED</span>
-              </li>
-
-              {renderTenantNavItems(TENANT_UNDEFINED_GROUPS, 0)}
+              {/* ===================== HR & WORKFORCE SUITE ===================== */}
+              {filteredTenantHrSidebar.length > 0 && (
+                <li className="menu-title">
+                  <span>HR &amp; WORKFORCE SUITE</span>
+                </li>
+              )}
 
               {/* Detailed HR & Workforce Sub-Modules not individually listed under HRM */}
               {renderHrMenuSections(filteredTenantHrSidebar, "tenanthr", true)}
+
+              {/* ===================== EXTENSIONS & ADD-ONS ===================== */}
+              <li className="menu-title">
+                <span>EXTENSIONS &amp; ADD-ONS</span>
+              </li>
 
               {/* Standalone Add-on Modules (E-Commerce, Planning, Strategy Studio, Smart Dashboard, Smart Reports, AI Advisor) */}
               {(() => {

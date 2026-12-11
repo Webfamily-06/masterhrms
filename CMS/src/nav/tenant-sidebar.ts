@@ -1,17 +1,16 @@
 /**
- * Authoritative Tenant Sidebar Menu Structure & Order.
+ * Authoritative Tenant Sidebar Menu Structure & Order (Open Core Unified Architecture).
  *
- * Sections and items follow the exact user-specified order:
- *   1. Sales & Revenue
- *   2. Purchase & Inventory
- *   3. Project Management
- *   4. Accounting & Finance
- *   5. HRM
- *   6. Support & Communication
- *   7. System
- *
- * Any tenant page / dashboard / add-on / HR sub-module not listed here is rendered
- * under the "Undefined" section below these groups in `DreamsSidebar`.
+ * Canonical domain ordering:
+ *   1. Main (Dashboards & Applications)
+ *   2. Sales & Revenue
+ *   3. Purchase & Inventory
+ *   4. Project Management
+ *   5. Accounting & Finance
+ *   6. HRM
+ *   7. Support & Communication
+ *   8. AI Center
+ *   9. System & Administration
  */
 
 export interface TenantNavItem {
@@ -65,11 +64,13 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         label: "Applications",
         icon: "ph-app-window",
         children: [
-          { key: "app_chat", label: "Chat", path: "/chat" },
+          { key: "app_chat", label: "Chat", path: "/hr/chat" },
           { key: "app_email", label: "Email", path: "/email" },
-          { key: "app_notes", label: "Notes", path: "/notes" },
+          { key: "app_notes", label: "Notes", path: "/apps/notes" },
+          { key: "app_workflows", label: "Workflow Studio", path: "/workflows" },
           { key: "app_approvals", label: "Workflow Approvals", path: "/workflow-approvals" },
-          { key: "app_documents", label: "Document Repository", path: "/documents" },
+          { key: "app_approval_levels", label: "Approval Hierarchy", path: "/workflow-approval-levels" },
+          { key: "app_documents", label: "Document Repository", path: "/hr/documents" },
           { key: "app_todo", label: "To-Do & Tasks", path: "/hr/todo" },
         ],
       },
@@ -87,13 +88,18 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
       },
       {
         key: "sr_sales_invoice",
-        label: "Sales Invoice",
+        label: "Sales & Billing",
         icon: "ph-receipt",
         children: [
-          { key: "sr_sales_invoice_list", label: "Sales Invoice", path: "/invoices" },
+          { key: "sr_sales_invoice_list", label: "Sales Invoices", path: "/invoices" },
+          { key: "sr_recurring_inv", label: "Recurring Invoices", path: "/recurring-invoices" },
+          { key: "sr_sales_orders", label: "Sales Orders", path: "/sales-orders" },
+          { key: "sr_delivery_notes", label: "Delivery Notes", path: "/delivery-notes" },
+          { key: "sr_cash_sales", label: "Cash Sales", path: "/cash-sales" },
+          { key: "sr_refunds", label: "Refunds", path: "/refunds" },
           {
             key: "sr_sales_invoice_returns",
-            label: "Sales Invoice Returns",
+            label: "Sales Returns",
             path: "/returns?tab=sales-returns",
           },
         ],
@@ -109,8 +115,12 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         label: "CRM",
         icon: "ph-users-three",
         children: [
+          { key: "sr_crm_hub", label: "CRM Hub", path: "/crm" },
+          { key: "sr_crm_companies", label: "Companies", path: "/companies" },
           { key: "sr_crm_leads", label: "Leads", path: "/leads" },
           { key: "sr_crm_deals", label: "Deals", path: "/deals" },
+          { key: "sr_crm_campaigns", label: "Campaigns", path: "/campaigns" },
+          { key: "sr_crm_feedback", label: "Customer Feedback", path: "/customer-feedback" },
           {
             key: "sr_crm_reports",
             label: "Reports",
@@ -123,7 +133,7 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
               },
             ],
           },
-          { key: "sr_crm_system_setup", label: "System Setup", path: "/pipeline" },
+          { key: "sr_crm_system_setup", label: "Pipelines & Setup", path: "/pipeline" },
         ],
       },
       {
@@ -150,10 +160,26 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         label: "Purchase",
         icon: "ph-shopping-bag",
         children: [
-          { key: "pi_purchase_invoice", label: "Purchase Invoice", path: "/purchases" },
+          { key: "pi_purchase_invoice", label: "Purchase Invoices", path: "/purchases" },
+          { key: "pi_purchase_orders", label: "Purchase Orders", path: "/purchase-orders" },
           { key: "pi_purchase_returns", label: "Purchase Returns", path: "/purchase-return" },
+          { key: "pi_suppliers", label: "Suppliers & Vendors", path: "/suppliers" },
+          { key: "pi_proc_analytics", label: "Procurement Analytics", path: "/procurement-analytics" },
+        ],
+      },
+      {
+        key: "pi_inventory",
+        label: "Warehouse & Inventory",
+        icon: "ph-warehouse",
+        children: [
           { key: "pi_warehouses", label: "Warehouses", path: "/warehouse" },
-          { key: "pi_transfers", label: "Transfers", path: "/stock-transfer" },
+          { key: "pi_manage_stock", label: "Manage Stock", path: "/manage-stock" },
+          { key: "pi_stock_adj", label: "Stock Adjustments", path: "/adjustments" },
+          { key: "pi_transfers", label: "Stock Transfers", path: "/transfers" },
+          { key: "pi_categories", label: "Categories", path: "/categories" },
+          { key: "pi_brands", label: "Brands", path: "/brands" },
+          { key: "pi_units", label: "Units", path: "/units" },
+          { key: "pi_qr_print", label: "QR Code Print", path: "/qr-code-print" },
         ],
       },
       {
@@ -163,6 +189,7 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         children: [
           { key: "pi_items", label: "Items", path: "/products?tab=items" },
           { key: "pi_system_setup", label: "System Setup", path: "/products?tab=categories" },
+          { key: "pi_storefront", label: "Storefront Catalog", path: "/store" },
         ],
       },
       {
@@ -208,8 +235,10 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         icon: "ph-kanban",
         children: [
           { key: "pm_projects", label: "Projects", path: "/projects" },
+          { key: "pm_proj_workload", label: "Team Workload", path: "/projects/workload" },
+          { key: "pm_proj_analytics", label: "Project Analytics", path: "/project-analytics" },
           { key: "pm_project_report", label: "Project Report", path: "/project-report" },
-          { key: "pm_system_setup", label: "System Setup", path: "/projects/templates" },
+          { key: "pm_system_setup", label: "Project Templates", path: "/projects/templates" },
         ],
       },
       {
@@ -247,10 +276,11 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         label: "Accounting",
         icon: "ph-calculator",
         children: [
-          { key: "af_customer", label: "Customer", path: "/customers" },
-          { key: "af_vendor", label: "Vendor", path: "/vendors" },
+          { key: "af_customer", label: "Customers", path: "/customers" },
+          { key: "af_vendor", label: "Suppliers & Vendors", path: "/suppliers" },
           { key: "af_revenue", label: "Revenue", path: "/income-expense" },
-          { key: "af_expense", label: "Expense", path: "/expenses" },
+          { key: "af_expense", label: "Expenses", path: "/expenses" },
+          { key: "af_expense_cat", label: "Expense Categories", path: "/expense-category" },
           {
             key: "af_banking",
             label: "Banking",
@@ -276,13 +306,17 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
           { key: "af_vendor_payments", label: "Vendor Payments", path: "/expenses-report" },
           { key: "af_debit_notes", label: "Debit Notes", path: "/returns?tab=debit-notes" },
           { key: "af_credit_notes", label: "Credit Notes", path: "/credit-notes" },
-          { key: "af_reports", label: "Reports", path: "/accounting?tab=aging" },
+          { key: "af_taxes", label: "Taxes & GST", path: "/taxes" },
+          { key: "af_tax_summary", label: "Tax Summary", path: "/tax-summary" },
+          { key: "af_currencies", label: "Currencies", path: "/currencies" },
+          { key: "af_reports", label: "Aging Reports", path: "/accounting?tab=aging" },
+          { key: "af_smart_reports", label: "Smart Reports Hub", path: "/smart-reports" },
           {
             key: "af_chart_of_accounts",
             label: "Chart Of Accounts",
             path: "/accounting?tab=accounts",
           },
-          { key: "af_system_setup", label: "System Setup", path: "/accounting?tab=periods" },
+          { key: "af_system_setup", label: "Fiscal Periods", path: "/accounting?tab=periods" },
         ],
       },
       {
@@ -341,7 +375,7 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
             path: "/accounting?tab=statements",
           },
           { key: "af_profit_loss", label: "Profit & Loss", path: "/profit-loss" },
-          { key: "af_de_reports", label: "Reports", path: "/accounting?tab=journals" },
+          { key: "af_de_reports", label: "Journal Reports", path: "/accounting?tab=journals" },
         ],
       },
     ],
@@ -350,7 +384,7 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
     key: "hrm",
     title: "HRM",
     items: [
-      { key: "hrm_main", label: "HRM", icon: "ph-users-four", path: "/hrm" },
+      { key: "hrm_main", label: "HRM Hub", icon: "ph-users-four", path: "/hrm" },
       {
         key: "hrm_performance",
         label: "Performance",
@@ -369,6 +403,12 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         icon: "ph-user-plus",
         path: "/hr/recruitment",
       },
+      {
+        key: "hrm_assets_disposal",
+        label: "Asset Disposal",
+        icon: "ph-trash",
+        path: "/disposal",
+      },
     ],
   },
   {
@@ -384,20 +424,47 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
           { key: "sc_knowledge_base", label: "Knowledge Base", path: "/knowledge-base" },
           { key: "sc_faq", label: "FAQ", path: "/faq" },
           { key: "sc_contact", label: "Contact", path: "/contacts" },
-          { key: "sc_system_setup", label: "System Setup", path: "/sla-management" },
+          { key: "sc_system_setup", label: "SLA Setup", path: "/sla-management" },
         ],
       },
       {
         key: "sc_help_desk",
         label: "Help Desk",
         icon: "ph-headset",
-        path: "/helpdesk",
+        path: "/me/helpdesk",
+      },
+      {
+        key: "sc_tenant_support",
+        label: "Platform Support",
+        icon: "ph-chat-teardrop-dots",
+        path: "/tenant/support",
+      },
+    ],
+  },
+  {
+    key: "ai_center",
+    title: "AI Hub",
+    items: [
+      {
+        key: "ai_suite",
+        label: "AI Suite & Copilots",
+        icon: "ph-sparkle",
+        children: [
+          { key: "uai_assistant", label: "AI Assistant", path: "/addons/ai-assistant/settings" },
+          { key: "uai_people_ai", label: "People Analytics & AI", path: "/hr/analytics/people-ai" },
+          { key: "uai_agents", label: "AI Agents & Governance", path: "/hr/ai-agents" },
+          { key: "uai_advisor", label: "AI Business Advisor", path: "/ai-business-advisor" },
+          { key: "uai_writer", label: "AI Writer", path: "/ai-writer" },
+          { key: "uai_ocr", label: "AI OCR", path: "/ai-ocr" },
+          { key: "uai_config", label: "AI Configuration", path: "/ai-configuration" },
+          { key: "uai_settings", label: "AI API Credentials", path: "/ai-settings" },
+        ],
       },
     ],
   },
   {
     key: "system",
-    title: "System",
+    title: "System & Administration",
     items: [
       {
         key: "sys_user_management",
@@ -410,26 +477,63 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
       },
       {
         key: "sys_file_manager",
-        label: "File Manager",
+        label: "Storage & File Manager",
         icon: "ph-folder-open",
-        path: "/tenant/files",
+        children: [
+          { key: "sys_files_home", label: "File Manager", path: "/tenant/files" },
+          { key: "sys_files_storage", label: "Storage Vault & Quotas", path: "/tenant/files/storage" },
+          { key: "sys_files_security", label: "Security & DLP", path: "/tenant/files/security" },
+          { key: "sys_files_connectors", label: "Cloud Connectors", path: "/tenant/files/connectors" },
+          { key: "sys_files_webdav", label: "WebDAV Access", path: "/tenant/files/webdav" },
+        ],
+      },
+      {
+        key: "sys_workspace_config",
+        label: "Workspace & Integrations",
+        icon: "ph-sliders-horizontal",
+        children: [
+          { key: "uta_modules", label: "Core Modules", path: "/tenant/modules" },
+          { key: "uta_domain", label: "Custom Domain", path: "/tenant/domain" },
+          { key: "uta_integrations", label: "Integrations", path: "/tenant/integrations" },
+          { key: "uta_whatsapp", label: "WhatsApp Onboarding", path: "/tenant/whatsapp-onboarding" },
+          { key: "uta_biometric", label: "Biometric Cloud Sync", path: "/tenant/biometric-sync" },
+          { key: "uta_hrm_setup", label: "HRM Setup", path: "/tenant/hrm-setup" },
+          { key: "uta_mail_tpl", label: "Mail Templates", path: "/tenant/mail-templates" },
+          { key: "uta_inv_tpl", label: "Invoice Templates", path: "/settings/invoice-templates" },
+          { key: "uta_email_acct", label: "Email Accounts", path: "/settings/email-accounts" },
+          { key: "uta_onboarding", label: "Workspace Onboarding", path: "/tenant/onboarding" },
+        ],
       },
       {
         key: "sys_plan",
-        label: "Plan",
+        label: "Plan & Billing",
         icon: "ph-crown",
         children: [
           {
             key: "sys_setup_subscription_plan",
-            label: "Setup Subscription Plan",
+            label: "Subscription Plan",
             path: "/tenant/subscription",
           },
           {
             key: "sys_bank_transfer_request",
-            label: "Bank Transfer Request",
+            label: "Billing & Transfers",
             path: "/tenant/billing",
           },
-          { key: "sys_orders", label: "Orders", path: "/tenant/addon" },
+          { key: "sys_orders", label: "Add-on Marketplace", path: "/tenant/addon" },
+        ],
+      },
+      {
+        key: "sys_ops_security",
+        label: "Security & Maintenance",
+        icon: "ph-shield-check",
+        children: [
+          { key: "uta_data", label: "Data & Export", path: "/tenant/data" },
+          { key: "uta_audit", label: "Tenant Audit Logs", path: "/tenant/audit-logs" },
+          { key: "uta_activity", label: "Activity Logs", path: "/activity-logs" },
+          { key: "uta_backup", label: "Backup & Restore", path: "/backup-restore" },
+          { key: "uta_ban_ip", label: "IP Access & Bans", path: "/ban-ip-address" },
+          { key: "uta_cronjob", label: "Scheduled Jobs", path: "/cronjob" },
+          { key: "uta_clear_cache", label: "System Cache", path: "/clear-cache" },
         ],
       },
       {
@@ -443,98 +547,10 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
 ];
 
 /**
- * Extra tenant workspace pages not explicitly named in the 7 ordered sections above.
- * Shown cleanly grouped under the "Undefined" heading at the bottom of the tenant sidebar.
+ * Legacy export kept empty for backward compatibility — all items have been
+ * reassigned into canonical Open Core sections in `TENANT_SIDEBAR_SECTIONS`.
  */
-export const TENANT_UNDEFINED_GROUPS: TenantNavItem[] = [
-  {
-    key: "undef_sales_inventory_extra",
-    label: "Sales, Purchase & Inventory Extras",
-    icon: "ph-storefront",
-    children: [
-      { key: "usi_sales_orders", label: "Sales Orders", path: "/sales-orders" },
-      { key: "usi_delivery_notes", label: "Delivery Notes", path: "/delivery-notes" },
-      { key: "usi_cash_sales", label: "Cash Sales", path: "/cash-sales" },
-      { key: "usi_refunds", label: "Refunds", path: "/refunds" },
-      { key: "usi_recurring_inv", label: "Recurring Invoices", path: "/recurring-invoices" },
-      { key: "usi_purchase_orders", label: "Purchase Orders", path: "/purchase-orders" },
-      { key: "usi_suppliers", label: "Suppliers", path: "/suppliers" },
-      { key: "usi_proc_analytics", label: "Procurement Analytics", path: "/procurement-analytics" },
-      { key: "usi_manage_stock", label: "Manage Stock", path: "/manage-stock" },
-      { key: "usi_stock_adj", label: "Stock Adjustment", path: "/stock-adjustment" },
-      { key: "usi_categories", label: "Categories", path: "/categories" },
-      { key: "usi_brands", label: "Brands", path: "/brands" },
-      { key: "usi_units", label: "Units", path: "/units" },
-      { key: "usi_qr_print", label: "QR Code Print", path: "/qr-code-print" },
-      { key: "usi_storefront", label: "Storefront Catalog", path: "/store" },
-    ],
-  },
-  {
-    key: "undef_crm_projects_extra",
-    label: "CRM, Projects & Assets Extras",
-    icon: "ph-briefcase",
-    children: [
-      { key: "ucp_crm_hub", label: "CRM Hub", path: "/crm" },
-      { key: "ucp_companies", label: "Companies", path: "/companies" },
-      { key: "ucp_campaigns", label: "Campaigns", path: "/campaigns" },
-      { key: "ucp_feedback", label: "Customer Feedback", path: "/customer-feedback" },
-      { key: "ucp_proj_workload", label: "Team Workload", path: "/projects/workload" },
-      { key: "ucp_proj_analytics", label: "Project Analytics", path: "/project-analytics" },
-      { key: "ucp_asset_register", label: "Asset Register", path: "/asset-register" },
-      { key: "ucp_asset_alloc", label: "Asset Allocation", path: "/assignments" },
-      { key: "ucp_asset_disposal", label: "Asset Disposal", path: "/disposal" },
-      { key: "ucp_asset_analytics", label: "Asset Analytics", path: "/asset-analytics" },
-    ],
-  },
-  {
-    key: "undef_finance_extra",
-    label: "Finance & Tax Extras",
-    icon: "ph-currency-circle-dollar",
-    children: [
-      { key: "ufe_expense_cat", label: "Expense Categories", path: "/expense-category" },
-      { key: "ufe_taxes", label: "Taxes", path: "/taxes" },
-      { key: "ufe_tax_summary", label: "Tax Summary", path: "/tax-summary" },
-      { key: "ufe_currencies", label: "Currencies", path: "/currencies" },
-      { key: "ufe_smart_reports", label: "Smart Reports Hub", path: "/smart-reports" },
-    ],
-  },
-  {
-    key: "undef_ai_center",
-    label: "AI Center",
-    icon: "ph-sparkle",
-    children: [
-      { key: "uai_assistant", label: "AI Assistant", path: "/addons/ai-assistant/settings" },
-      { key: "uai_people_ai", label: "People Analytics & AI", path: "/hr/analytics/people-ai" },
-      { key: "uai_agents", label: "AI Agents & Governance", path: "/hr/ai-agents" },
-      { key: "uai_advisor", label: "AI Business Advisor", path: "/ai-business-advisor" },
-      { key: "uai_writer", label: "AI Writer", path: "/ai-writer" },
-      { key: "uai_ocr", label: "AI OCR", path: "/ai-ocr" },
-      { key: "uai_config", label: "AI Configuration", path: "/ai-configuration" },
-      { key: "uai_settings", label: "AI API Credentials", path: "/ai-settings" },
-    ],
-  },
-  {
-    key: "undef_tenant_admin",
-    label: "Workspace Control & System Extras",
-    icon: "ph-sliders-horizontal",
-    children: [
-      { key: "uta_modules", label: "Core Modules", path: "/tenant/modules" },
-      { key: "uta_domain", label: "Custom Domain", path: "/tenant/domain" },
-      { key: "uta_integrations", label: "Integrations", path: "/tenant/integrations" },
-      { key: "uta_whatsapp", label: "WhatsApp Onboarding", path: "/tenant/whatsapp-onboarding" },
-      { key: "uta_biometric", label: "Biometric Cloud Sync", path: "/tenant/biometric-sync" },
-      { key: "uta_data", label: "Data & Export", path: "/tenant/data" },
-      { key: "uta_audit", label: "Tenant Audit Logs", path: "/tenant/audit-logs" },
-      { key: "uta_onboarding", label: "Workspace Onboarding", path: "/tenant/onboarding" },
-      { key: "uta_support", label: "Tenant Support", path: "/tenant/support" },
-      { key: "uta_hrm_setup", label: "HRM Setup", path: "/tenant/hrm-setup" },
-      { key: "uta_mail_tpl", label: "Mail Templates", path: "/tenant/mail-templates" },
-      { key: "uta_sec_settings", label: "Security & System Settings", path: "/settings" },
-      { key: "uta_activity", label: "Activity Logs", path: "/activity-logs" },
-      { key: "uta_backup", label: "Backup & Restore", path: "/backup-restore" },
-    ],
-  },
-];
+export const TENANT_UNDEFINED_GROUPS: TenantNavItem[] = [];
 
 /** Match helper that respects `?tab=...` when specified on a sidebar item. */
 export function isTenantNavPathActive(

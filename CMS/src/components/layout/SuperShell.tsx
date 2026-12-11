@@ -227,6 +227,12 @@ const ALL_SUPER_SEARCH_ITEMS: SuperNavItem[] = [
       { to: '/chart-c3', label: 'C3 Charts' },
     ],
   },
+  {
+    to: '/system-states',
+    label: 'System States',
+    iconClass: 'ph-stack',
+    group: 'UI & Design System',
+  },
 ];
 
 const SUPER_SIDEBAR_GROUP_ORDER = [

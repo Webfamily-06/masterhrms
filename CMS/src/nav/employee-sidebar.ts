@@ -54,6 +54,8 @@ export const employeeSidebar: EmployeeMenuSection[] = [
     icon: "ph-squares-four",
     children: [
       { label: "My Dashboard", path: "/me/dashboard", icon: "ph-squares-four" },
+      { label: "My Approvals", path: "/me/approvals", icon: "ph-check-circle" },
+      { label: "Team Manager Hub", path: "/me/team/hub", icon: "ph-users-four" },
       { label: "My Calendar", path: "/me/calendar", icon: "ph-calendar" },
       {
         label: "My Tasks & Todo",
@@ -106,6 +108,7 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         children: [
           { label: "My Selfie & Field Punch", path: "/me/attendance/smart", icon: "ph-scan-smiley", addonSlug: "smart-attendance" },
           { label: "My Attendance", path: "/me/attendance/records", icon: "ph-clock" },
+          { label: "My Attendance Requests", path: "/me/attendance/requests", icon: "ph-clipboard-text" },
           { label: "My Daily Report", path: "/me/attendance/daily-report", icon: "ph-file-text" },
           { label: "My Timesheet", path: "/me/attendance/timesheet", icon: "ph-calendar-check" },
           { label: "My Regularizations", path: "/me/attendance/regularizations", icon: "ph-check-circle" },
@@ -207,6 +210,7 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         label: "My Assets",
         icon: "ph-laptop",
         children: [
+          { label: "Assets Overview", path: "/me/assets/dashboard", icon: "ph-squares-four" },
           { label: "My Assigned Assets", path: "/me/assets", icon: "ph-desktop" },
           { label: "My Asset Requests", path: "/me/assets/requests", icon: "ph-package" },
           { label: "Equipment Catalog", path: "/me/assets/types", icon: "ph-tag" },
@@ -254,6 +258,8 @@ export const employeeSidebar: EmployeeMenuSection[] = [
     children: [
       { label: "My Files", path: "/me/files", icon: "ph-folder-open" },
       { label: "My Profile & Account", path: "/me/account", icon: "ph-user-circle" },
+      { label: "Device & Browser Permissions", path: "/me/permissions", icon: "ph-shield-check" },
+      { label: "Report a Bug", path: "/me/report-bug", icon: "ph-bug" },
       { label: "My Preferences", path: "/me/settings", icon: "ph-gear" },
     ],
   },

@@ -1776,7 +1776,7 @@ export const TENANT_NAVIGATION_REGISTRY: NavRegistryItem[] = [
       { id: "app-chat", portal: "tenant", heading: "1. Main", label: "Team Chat", path: ROUTES.tenant.chat, icon: "MessageSquare", order: 44 },
       { id: "app-email", portal: "tenant", heading: "1. Main", label: "Email Client", path: "/email", icon: "Mail", order: 45 },
       { id: "app-files", portal: "tenant", heading: "1. Main", label: "File Manager", path: ROUTES.tenant.files, icon: "FolderLock", order: 46 },
-      { id: "app-notes", portal: "tenant", heading: "1. Main", label: "Quick Notes", path: "/notes", icon: "StickyNote", order: 47 },
+      { id: "app-notes", portal: "tenant", heading: "1. Main", label: "Quick Notes", path: "/apps/notes", icon: "StickyNote", order: 47 },
       { id: "app-reports", portal: "tenant", heading: "1. Main", label: "Smart Reports", path: "/smart-reports", icon: "FileSpreadsheet", order: 48 },
     ],
   },
@@ -1808,8 +1808,8 @@ export const TENANT_NAVIGATION_REGISTRY: NavRegistryItem[] = [
     order: 100,
     children: [
       { id: "stock-manage", portal: "tenant", heading: "2. Inventory", label: "Manage Stock", path: "/manage-stock", icon: "Boxes", order: 101 },
-      { id: "stock-adjust", portal: "tenant", heading: "2. Inventory", label: "Stock Adjustment", path: "/stock-adjustment", icon: "Sliders", order: 102 },
-      { id: "stock-transfer", portal: "tenant", heading: "2. Inventory", label: "Stock Transfer", path: "/stock-transfer", icon: "ArrowLeftRight", order: 103 },
+      { id: "stock-adjust", portal: "tenant", heading: "2. Inventory", label: "Stock Adjustment", path: "/adjustments", icon: "Sliders", order: 102 },
+      { id: "stock-transfer", portal: "tenant", heading: "2. Inventory", label: "Stock Transfer", path: "/transfers", icon: "ArrowLeftRight", order: 103 },
     ],
   },
   { id: "inv-products", portal: "tenant", heading: "2. Inventory", label: "Products", path: "/products", icon: "Box", order: 110 },
@@ -1837,7 +1837,7 @@ export const TENANT_NAVIGATION_REGISTRY: NavRegistryItem[] = [
   { id: "purch-list", portal: "tenant", heading: "4. Purchase", label: "Purchases", path: "/purchases", icon: "ShoppingBag", order: 300 },
   { id: "purch-orders", portal: "tenant", heading: "4. Purchase", label: "Purchase Orders", path: "/purchase-orders", icon: "FilePlus", order: 310 },
   { id: "purch-returns", portal: "tenant", heading: "4. Purchase", label: "Purchase Return", path: "/purchase-return", icon: "CornerUpLeft", order: 320 },
-  { id: "purch-vendors", portal: "tenant", heading: "4. Purchase", label: "Vendors", path: "/vendors", icon: "Building2", order: 330 },
+  { id: "purch-vendors", portal: "tenant", heading: "4. Purchase", label: "Vendors", path: "/suppliers", icon: "Building2", order: 330 },
   { id: "purch-suppliers", portal: "tenant", heading: "4. Purchase", label: "Suppliers", path: "/suppliers", icon: "Briefcase", order: 340 },
   { id: "purch-analytics", portal: "tenant", heading: "4. Purchase", label: "Procurement Analytics", path: "/procurement-analytics", icon: "BarChart3", order: 350 },
 
@@ -1881,14 +1881,14 @@ export const TENANT_NAVIGATION_REGISTRY: NavRegistryItem[] = [
       { id: "hrm-leave-report", portal: "tenant", heading: "6. HRM", label: "Leave Report", path: "/leave-report", icon: "FileText", order: 503 },
     ],
   },
-  { id: "hrm-employees", portal: "tenant", heading: "6. HRM", label: "Employees", path: "/employees", icon: "Users", order: 510 },
+  { id: "hrm-employees", portal: "tenant", heading: "6. HRM", label: "Employees", path: "/hr/employees", icon: "Users", order: 510 },
   { id: "hrm-departments", portal: "tenant", heading: "6. HRM", label: "Departments", path: "/departments", icon: "Building", order: 520 },
   { id: "hrm-designations", portal: "tenant", heading: "6. HRM", label: "Designations & Roles", path: "/designations", icon: "Briefcase", order: 530 },
   { id: "hrm-attendance", portal: "tenant", heading: "6. HRM", label: "Attendance", path: "/attendance", icon: "Clock", order: 540 },
   { id: "hrm-timesheets", portal: "tenant", heading: "6. HRM", label: "Timesheets", path: "/timesheets", icon: "CalendarDays", order: 550 },
   { id: "hrm-shifts", portal: "tenant", heading: "6. HRM", label: "Shift & Schedule", path: "/shifts", icon: "SunMedium", order: 560 },
   { id: "hrm-holidays", portal: "tenant", heading: "6. HRM", label: "Holidays", path: "/holidays", icon: "Calendar", order: 570 },
-  { id: "hrm-payroll", portal: "tenant", heading: "6. HRM", label: "Payroll", path: "/payroll", icon: "CircleDollarSign", order: 580 },
+  { id: "hrm-payroll", portal: "tenant", heading: "6. HRM", label: "Payroll", path: "/hr/payroll", icon: "CircleDollarSign", order: 580 },
   { id: "hrm-recruitment", portal: "tenant", heading: "6. HRM", label: "Recruitment", path: "/recruitment", icon: "UserPlus", order: 590 },
   { id: "hrm-pipeline", portal: "tenant", heading: "6. HRM", label: "Candidate Pipeline", path: "/candidate-pipeline", icon: "GitBranch", order: 600 },
   { id: "hrm-interviews", portal: "tenant", heading: "6. HRM", label: "Interview Scheduler", path: "/interview-scheduler", icon: "CalendarCheck", order: 610 },
@@ -1928,7 +1928,7 @@ export const TENANT_NAVIGATION_REGISTRY: NavRegistryItem[] = [
   { id: "asset-analytics", portal: "tenant", heading: "10. Assets", label: "Asset Analytics", path: "/asset-analytics", icon: "TrendingUp", order: 1030 },
 
   // ===================== 11. DOCUMENTS =====================
-  { id: "doc-repository", portal: "tenant", heading: "11. Documents", label: "Document Repository", path: "/documents", icon: "FolderArchive", order: 1100 },
+  { id: "doc-repository", portal: "tenant", heading: "11. Documents", label: "Document Repository", path: "/hr/documents", icon: "FolderArchive", order: 1100 },
   { id: "doc-types", portal: "tenant", heading: "11. Documents", label: "Document Types", path: "/hr/organization/document-types", icon: "FileText", order: 1110 },
 
   // ===================== 12. SUPPORT =====================
