@@ -40,8 +40,8 @@ import {
   getAvatarAccent,
   getProposalStatusBadgeClass,
   getProposalStatusLabel,
-  printProposalPdf,
 } from "./types";
+import { downloadProposalPdf } from "./download-proposal-pdf";
 import { SendProposalDialog } from "./send-proposal-dialog";
 import { DeleteProposalDialog } from "./delete-proposal-dialog";
 
@@ -55,6 +55,17 @@ export function ProposalDetailView({ proposalId }: ProposalDetailViewProps) {
   const [sendOpen, setSendOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  async function handleDownloadPdf() {
+    if (!proposal) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadProposalPdf(proposal, orgName, sysConfig);
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }
 
   const { data: sysConfig } = useQuery({
     queryKey: ["realtime-platform-settings"],
@@ -516,11 +527,21 @@ export function ProposalDetailView({ proposalId }: ProposalDetailViewProps) {
                   <Button
                     type="button"
                     variant="outline"
+                    disabled={downloadingPdf}
                     className="w-full justify-center"
-                    onClick={() => printProposalPdf(proposal, orgName, sysConfig)}
+                    onClick={handleDownloadPdf}
                   >
-                    <Download className="size-4" />
-                    Download PDF
+                    {downloadingPdf ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" />
+                        Generating PDF...
+                      </>
+                    ) : (
+                      <>
+                        <Download className="size-4" />
+                        Download PDF
+                      </>
+                    )}
                   </Button>
 
                   {/* Send Proposal Email */}

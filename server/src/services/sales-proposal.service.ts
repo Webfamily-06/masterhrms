@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { prisma } from "../prisma";
 import { MailerFactory } from "./factories/mailer.factory";
 import { getBaseDomain } from "../lib/workspace-host";
+import { generateSalesProposalPdf } from "./proposal-pdf.service";
 
 export interface ProposalTaxEntry {
   name: string;
@@ -499,7 +500,7 @@ export async function dispatchProposalEmail(params: {
 }) {
   const tenant = await prisma.tenant.findUnique({
     where: { id: params.tenantId },
-    select: { name: true, slug: true },
+    select: { name: true, slug: true, address: true, phone: true, logoUrl: true, currency: true },
   });
 
   const organizationName = tenant?.name || "Master HRMS";
@@ -518,6 +519,31 @@ export async function dispatchProposalEmail(params: {
     customMessage: params.customMessage,
   });
 
+  let attachments: any[] = [];
+  try {
+    const pdfBuffer = await generateSalesProposalPdf({
+      proposal: params.proposal,
+      organization: {
+        name: organizationName,
+        address: tenant?.address || null,
+        phone: tenant?.phone || null,
+        logoUrl: tenant?.logoUrl || null,
+      },
+      currencyCode: tenant?.currency || "INR",
+      currencySymbol: params.currencySymbol,
+    });
+    const safeFileName = `Sales-Proposal-${params.proposal.proposalNo.replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
+    attachments = [
+      {
+        filename: safeFileName,
+        content: pdfBuffer,
+        contentType: "application/pdf",
+      },
+    ];
+  } catch (pdfErr: any) {
+    console.warn("[dispatchProposalEmail] PDF attachment skipped:", pdfErr?.message);
+  }
+
   const result = await MailerFactory.sendMail({
     scope: "TENANT",
     tenantId: params.tenantId,
@@ -526,6 +552,7 @@ export async function dispatchProposalEmail(params: {
     html: content.html,
     text: content.text,
     fromName: organizationName,
+    attachments,
   });
 
   return {

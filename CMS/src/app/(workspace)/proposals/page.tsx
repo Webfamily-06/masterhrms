@@ -44,8 +44,8 @@ import {
   getAvatarAccent,
   getProposalStatusBadgeClass,
   getProposalStatusLabel,
-  printProposalPdf,
 } from "@/components/proposals/types";
+import { downloadProposalPdf } from "@/components/proposals/download-proposal-pdf";
 import { SendProposalDialog } from "@/components/proposals/send-proposal-dialog";
 import { DeleteProposalDialog } from "@/components/proposals/delete-proposal-dialog";
 
@@ -95,6 +95,16 @@ export default function ProposalsPage() {
   const [sendTarget, setSendTarget] = useState<SalesProposal | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SalesProposal | null>(null);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
+
+  async function handleDownloadPdf(p: SalesProposal) {
+    setDownloadingPdfId(p.id);
+    try {
+      await downloadProposalPdf(p, orgName, sysConfig);
+    } finally {
+      setDownloadingPdfId(null);
+    }
+  }
 
   const { data: sysConfig } = useQuery({
     queryKey: ["realtime-platform-settings"],
@@ -300,10 +310,15 @@ export default function ProposalsPage() {
           type="button"
           title="Download PDF"
           aria-label={`Download PDF for ${p.proposalNo}`}
+          disabled={downloadingPdfId === p.id}
           className={`${btnCls} text-amber-600 hover:bg-amber-500/10`}
-          onClick={() => printProposalPdf(p, orgName, sysConfig)}
+          onClick={() => handleDownloadPdf(p)}
         >
-          <Download className="size-3.5" />
+          {downloadingPdfId === p.id ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : (
+            <Download className="size-3.5" />
+          )}
         </button>
 
         {/* Send Email (Draft or Resend when Sent) */}
@@ -855,10 +870,16 @@ export default function ProposalsPage() {
                         <button
                           type="button"
                           title="Download PDF"
-                          className="inline-flex size-7 items-center justify-center rounded-md text-amber-600 hover:bg-amber-500/10 transition-colors"
-                          onClick={() => printProposalPdf(p, orgName, sysConfig)}
+                          aria-label={`Download PDF for ${p.proposalNo}`}
+                          disabled={downloadingPdfId === p.id}
+                          className="inline-flex size-7 items-center justify-center rounded-md text-amber-600 hover:bg-amber-500/10 transition-colors disabled:opacity-50"
+                          onClick={() => handleDownloadPdf(p)}
                         >
-                          <Download className="size-3.5" />
+                          {downloadingPdfId === p.id ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Download className="size-3.5" />
+                          )}
                         </button>
                         <Link
                           href={`/proposals/${p.id}`}

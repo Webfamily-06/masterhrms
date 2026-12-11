@@ -19,6 +19,7 @@ import {
   dispatchProposalEmail,
   type NormalizedSalesProposal,
 } from "../services/sales-proposal.service";
+import { generateSalesProposalPdf } from "../services/proposal-pdf.service";
 
 export const crmRouter = Router();
 
@@ -963,6 +964,60 @@ crmRouter.get(["/proposals", "/quotations"], requireAuth, resolveTenantContext, 
   }
 });
 
+// GET /api/crm/proposals/:id/pdf or /api/crm/quotations/:id/pdf - Download formatted A4 Sales Proposal PDF
+crmRouter.get(["/proposals/:id/pdf", "/quotations/:id/pdf"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id } = req.params;
+
+    const proposal = await prisma.crmProposal.findFirst({
+      where: { id, tenantId },
+      include: {
+        tenant: {
+          select: { name: true, logoUrl: true, address: true, phone: true, currency: true },
+        },
+      },
+    });
+
+    if (!proposal) {
+      return res.status(404).json({ error: "Sales proposal not found" });
+    }
+
+    const unpacked = unpackProposalRecord(proposal);
+    const primaryColor = typeof req.query.primaryColor === "string" ? req.query.primaryColor : undefined;
+    const currencyCode =
+      typeof req.query.currency === "string" && req.query.currency.trim()
+        ? req.query.currency.trim()
+        : proposal.tenant?.currency || "INR";
+    const currencySymbol = typeof req.query.currencySymbol === "string" ? req.query.currencySymbol : undefined;
+
+    const pdfBuffer = await generateSalesProposalPdf({
+      proposal: unpacked,
+      organization: {
+        name: proposal.tenant?.name || "Master HRMS",
+        address: proposal.tenant?.address || null,
+        phone: proposal.tenant?.phone || null,
+        logoUrl: proposal.tenant?.logoUrl || null,
+        primaryColor: primaryColor || null,
+      },
+      currencyCode,
+      currencySymbol,
+    });
+
+    const safeFileName = `Sales-Proposal-${unpacked.proposalNo.replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
+    const disposition = req.query.inline === "1" ? "inline" : "attachment";
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `${disposition}; filename="${safeFileName}"`);
+    res.setHeader("Content-Length", String(pdfBuffer.length));
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    console.error("Proposal PDF GET error:", err);
+    return res.status(500).json({ error: err.message || "Failed to generate proposal PDF" });
+  }
+});
+
 // GET /api/crm/proposals/:id or /api/crm/quotations/:id - Single proposal detail
 crmRouter.get(["/proposals/:id", "/quotations/:id"], requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
@@ -1637,6 +1692,47 @@ crmRouter.delete(["/proposals/:id", "/quotations/:id"], requireAuth, resolveTena
 // ==========================================
 // PUBLIC CLIENT QUOTATION SELF-SERVICE PORTAL
 // ==========================================
+
+// GET /api/crm/proposals/public/:id/pdf - Public Customer Portal PDF Download
+crmRouter.get(["/proposals/public/:id/pdf", "/quotations/public/:id/pdf"], async (req, res: Response) => {
+  try {
+    const { id } = req.params;
+    const proposal = await prisma.crmProposal.findUnique({
+      where: { id },
+      include: {
+        tenant: {
+          select: { name: true, logoUrl: true, address: true, phone: true, currency: true },
+        },
+      },
+    });
+
+    if (!proposal) {
+      return res.status(404).json({ error: "Sales proposal not found" });
+    }
+
+    const unpacked = unpackProposalRecord(proposal);
+    const pdfBuffer = await generateSalesProposalPdf({
+      proposal: unpacked,
+      organization: {
+        name: proposal.tenant?.name || "Master HRMS",
+        address: proposal.tenant?.address || null,
+        phone: proposal.tenant?.phone || null,
+        logoUrl: proposal.tenant?.logoUrl || null,
+      },
+      currencyCode: proposal.tenant?.currency || "INR",
+    });
+
+    const safeFileName = `Sales-Proposal-${unpacked.proposalNo.replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeFileName}"`);
+    res.setHeader("Content-Length", String(pdfBuffer.length));
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    console.error("Public Proposal PDF GET error:", err);
+    return res.status(500).json({ error: err.message || "Failed to generate proposal PDF" });
+  }
+});
 
 // GET /api/crm/proposals/public/:id or /api/crm/quotations/public/:id - Public Client view of quotation
 crmRouter.get(["/proposals/public/:id", "/quotations/public/:id"], async (req, res: Response) => {
