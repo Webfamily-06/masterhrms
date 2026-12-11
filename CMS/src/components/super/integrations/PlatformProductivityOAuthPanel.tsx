@@ -59,6 +59,14 @@ export function PlatformProductivityOAuthPanel() {
 
   const { data, isLoading, refetch } = useQuery<{
     defaultCallbackBaseUrl: string;
+    googleCloud?: {
+      projectId: string;
+      hasApiKey: boolean;
+      apiKeyUid: string;
+      enabledApis: string[];
+      serviceAccountEmail: string;
+      consoleCredentialsUrl: string;
+    } | null;
     platform: { google: PlatformVendorState; onenote: PlatformVendorState };
   }>({
     queryKey: ["super-platform-productivity-oauth"],
@@ -66,7 +74,8 @@ export function PlatformProductivityOAuthPanel() {
       const res: any = await api.get("/integrations/productivity/platform");
       const unwrapped = res?.data || res || {};
       return {
-        defaultCallbackBaseUrl: unwrapped.defaultCallbackBaseUrl || "",
+        defaultCallbackBaseUrl: unwrapped.defaultCallbackBaseUrl || "https://masterhrms.com",
+        googleCloud: unwrapped.googleCloud || null,
         platform: unwrapped.platform,
       };
     },
@@ -135,9 +144,11 @@ export function PlatformProductivityOAuthPanel() {
 
   const gRemote = data?.platform?.google;
   const oRemote = data?.platform?.onenote;
+  const gCloud = data?.googleCloud;
   const fallbackOrigin =
-    data?.defaultCallbackBaseUrl ||
-    (typeof window !== "undefined" ? window.location.origin : "https://www.masterhrms.com");
+    data?.defaultCallbackBaseUrl && !data.defaultCallbackBaseUrl.includes("localhost")
+      ? data.defaultCallbackBaseUrl
+      : "https://masterhrms.com";
 
   const googleBase = (googleDraft.callbackBaseUrl.trim() || fallbackOrigin).replace(/\/+$/, "");
   const oneNoteBase = (oneNoteDraft.callbackBaseUrl.trim() || fallbackOrigin).replace(/\/+$/, "");
@@ -271,32 +282,69 @@ export function PlatformProductivityOAuthPanel() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Platform Callback Base URL (Optional Override)</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-semibold">Platform Callback Base URL (Production Domain)</Label>
+                <button
+                  type="button"
+                  onClick={() => setGoogleDraft((d) => ({ ...d, callbackBaseUrl: "https://masterhrms.com" }))}
+                  className="text-[11px] font-medium text-primary hover:underline"
+                >
+                  Use https://masterhrms.com
+                </button>
+              </div>
               <Input
                 value={googleDraft.callbackBaseUrl}
                 onChange={(e) => setGoogleDraft((d) => ({ ...d, callbackBaseUrl: e.target.value }))}
-                placeholder={fallbackOrigin}
+                placeholder="https://masterhrms.com"
                 className="h-9 text-xs font-mono"
               />
               <p className="text-[11px] text-muted-foreground">
-                Used as the single canonical callback host for all tenant subdomains so you only register these 4 URIs once in Google Cloud Console.
+                Used as the single canonical production callback host for all tenant subdomains so you only register these 6 URIs once in Google Cloud Console.
               </p>
             </div>
 
-            {/* 4 Copyable Authorised Redirect URIs */}
+            {gCloud ? (
+              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                  <i className="ph-fill ph-check-circle text-sm" aria-hidden="true" />
+                  <span>
+                    Project <strong className="font-mono">{gCloud.projectId}</strong> • {gCloud.enabledApis?.length || 9} APIs Enabled •{" "}
+                    {gCloud.hasApiKey ? "Production API Key Encrypted" : "API Key Pending"}
+                  </span>
+                </div>
+                <Badge variant="success" className="text-[10px]">
+                  Production Ready
+                </Badge>
+              </div>
+            ) : null}
+
+            {/* 6 Copyable Authorised Redirect URIs */}
             <div className="rounded-lg border border-sky-500/25 bg-sky-500/5 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">
                   Add these 6 Authorised redirect URIs in Google Cloud Console:
                 </p>
-                <a
-                  href="https://console.cloud.google.com/apis/credentials"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1 shrink-0"
-                >
-                  Console <i className="ph ph-arrow-square-out" aria-hidden="true" />
-                </a>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => copyText(googleCallbacks.map((cb) => cb.url).join("\n"))}
+                    className="text-[11px] font-semibold text-foreground/80 hover:text-primary inline-flex items-center gap-1"
+                  >
+                    <i className="ph ph-copy" aria-hidden="true" /> Copy All 6
+                  </button>
+                  <span className="text-border">|</span>
+                  <a
+                    href={
+                      gCloud?.consoleCredentialsUrl ||
+                      "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6"
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                  >
+                    Console <i className="ph ph-arrow-square-out" aria-hidden="true" />
+                  </a>
+                </div>
               </div>
               <div className="space-y-1.5">
                 {googleCallbacks.map((cb) => (

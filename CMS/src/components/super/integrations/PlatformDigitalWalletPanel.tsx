@@ -20,12 +20,17 @@ interface DigitalWalletConfigResponse {
     issuerId: string;
     serviceAccountEmail: string;
     hasPrivateKey: boolean;
+    hasApiKey: boolean;
+    apiKeyUid: string;
+    enabledApis: string[];
+    productionDomain: string;
     missingFields: string[];
     source: "super-admin" | "env" | "none";
     lastTestStatus: "success" | "failed" | "idle";
     lastTestMessage: string;
     lastTestedAt: string | null;
     consoleEnableApiUrl: string;
+    consoleCredentialsUrl: string;
     walletBusinessConsoleUrl: string;
   };
   apple: {
@@ -46,14 +51,17 @@ interface DigitalWalletConfigResponse {
 export function PlatformDigitalWalletPanel() {
   const queryClient = useQueryClient();
 
-  // Google Wallet form state
+  // Google Wallet & Suite form state
   const [googleEnabled, setGoogleEnabled] = useState(true);
-  const [googleProjectId, setGoogleProjectId] = useState("masterhrms-ab50b");
+  const [googleProjectId, setGoogleProjectId] = useState("device-streaming-0088b1c6");
+  const [googleProductionDomain, setGoogleProductionDomain] = useState("https://masterhrms.com");
   const [googleIssuerId, setGoogleIssuerId] = useState("");
   const [googleServiceEmail, setGoogleServiceEmail] = useState("");
   const [googlePrivateKey, setGooglePrivateKey] = useState("");
+  const [googleApiKey, setGoogleApiKey] = useState("");
   const [googleJsonPaste, setGoogleJsonPaste] = useState("");
   const [showGoogleKey, setShowGoogleKey] = useState(false);
+  const [showApiKey, setShowApiKey] = useState(false);
 
   // Apple Wallet (optional / added later)
   const [appleExpanded, setAppleExpanded] = useState(false);
@@ -77,10 +85,12 @@ export function PlatformDigitalWalletPanel() {
   useEffect(() => {
     if (!data?.google) return;
     setGoogleEnabled(Boolean(data.google.enabled));
-    setGoogleProjectId(data.google.projectId || "masterhrms-ab50b");
+    setGoogleProjectId(data.google.projectId || "device-streaming-0088b1c6");
+    setGoogleProductionDomain(data.google.productionDomain || "https://masterhrms.com");
     setGoogleIssuerId(data.google.issuerId || "");
     setGoogleServiceEmail(data.google.serviceAccountEmail || "");
     setGooglePrivateKey(data.google.hasPrivateKey ? "••••••••••••••••••••••••••••••••" : "");
+    setGoogleApiKey(data.google.hasApiKey ? "•••••••••••••••••••••••••••••••••••••••" : "");
 
     if (data.apple) {
       setAppleEnabled(Boolean(data.apple.enabled));
@@ -100,9 +110,11 @@ export function PlatformDigitalWalletPanel() {
           ? {
               googleEnabled,
               googleProjectId: googleProjectId.trim(),
+              googleProductionDomain: googleProductionDomain.trim() || "https://masterhrms.com",
               googleIssuerId: googleIssuerId.trim(),
               googleServiceAccountEmail: googleServiceEmail.trim(),
               googlePrivateKey: googlePrivateKey.trim(),
+              googleApiKey: googleApiKey.trim(),
               googleServiceAccountJson: googleJsonPaste.trim() || undefined,
             }
           : {
@@ -179,9 +191,12 @@ export function PlatformDigitalWalletPanel() {
             Configure Google Wallet (Generic Pass JWT) and Apple Wallet (.pkpass) signing credentials once for all tenants. Secrets are AES-256-GCM encrypted at rest.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge variant={g?.configured ? "success" : "warning"}>
-            Google Wallet: {g?.configured ? "Active" : "Needs Credentials"}
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={g?.hasApiKey ? "success" : "warning"}>
+            Google Cloud API Key: {g?.hasApiKey ? "Stored (AES-256)" : "Missing"}
+          </Badge>
+          <Badge variant={g?.configured ? "success" : g?.hasPrivateKey ? "info" : "warning"}>
+            Google Wallet: {g?.configured ? "Active" : g?.hasPrivateKey ? "SA Ready (Needs Issuer ID)" : "Needs Credentials"}
           </Badge>
           <Badge variant={a?.configured ? "success" : "soft"}>
             Apple Wallet: {a?.configured ? "Active" : "Optional / Later"}
@@ -218,35 +233,49 @@ export function PlatformDigitalWalletPanel() {
               </Alert>
             ) : null}
 
-            {/* Quick Console Links */}
-            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/40 border border-border/70 p-3">
-              <span className="text-xs font-medium text-muted-foreground mr-auto">
-                Google Cloud Project: <strong className="text-foreground">{googleProjectId || "masterhrms-ab50b"}</strong>
-              </span>
-              <a
-                href={
-                  g?.consoleEnableApiUrl ||
-                  `https://console.cloud.google.com/apis/library/walletobjects.googleapis.com?project=${encodeURIComponent(
-                    googleProjectId || "masterhrms-ab50b"
-                  )}`
-                }
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
-              >
-                <i className="ph ph-arrow-square-out" />
-                Enable Wallet API
-              </a>
-              <span className="text-border">|</span>
-              <a
-                href={g?.walletBusinessConsoleUrl || "https://pay.google.com/business/console"}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
-              >
-                <i className="ph ph-buildings" />
-                Get Issuer ID
-              </a>
+            {/* Quick Console Links & Provisioned GCP Suite Summary */}
+            <div className="rounded-lg bg-muted/40 border border-border/70 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-muted-foreground mr-auto">
+                  GCP Project: <strong className="text-foreground font-mono">{googleProjectId || "device-streaming-0088b1c6"}</strong>
+                  <span className="mx-1.5 text-border">•</span>
+                  Domain: <strong className="text-foreground font-mono">{googleProductionDomain || "https://masterhrms.com"}</strong>
+                </span>
+                <a
+                  href={
+                    g?.consoleCredentialsUrl ||
+                    `https://console.cloud.google.com/apis/credentials?project=${encodeURIComponent(
+                      googleProjectId || "device-streaming-0088b1c6"
+                    )}`
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  <i className="ph ph-key" />
+                  Credentials
+                </a>
+                <span className="text-border">|</span>
+                <a
+                  href={g?.walletBusinessConsoleUrl || "https://pay.google.com/business/console"}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  <i className="ph ph-buildings" />
+                  Get Issuer ID
+                </a>
+              </div>
+              {g?.enabledApis && g.enabledApis.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t border-border/60">
+                  {g.enabledApis.map((apiName) => (
+                    <Badge key={apiName} variant="success" className="text-[10px] font-mono">
+                      <i className="ph-fill ph-check-circle mr-1" />
+                      {apiName.replace(".googleapis.com", "")}
+                    </Badge>
+                  ))}
+                </div>
+              ) : null}
             </div>
 
             {/* 1-Click JSON Key File Import */}
@@ -293,7 +322,55 @@ export function PlatformDigitalWalletPanel() {
                   id="gw-project-id"
                   value={googleProjectId}
                   onChange={(e) => setGoogleProjectId(e.target.value)}
-                  placeholder="masterhrms-ab50b"
+                  placeholder="device-streaming-0088b1c6"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="gw-api-key" className="text-xs font-semibold">
+                    Google Cloud Production API Key
+                  </Label>
+                  {g?.apiKeyUid ? (
+                    <span className="text-[10px] text-emerald-600 font-mono">
+                      AES-256 • {g.apiKeyUid.slice(0, 8)}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="relative">
+                  <Input
+                    id="gw-api-key"
+                    type={showApiKey ? "text" : "password"}
+                    value={googleApiKey}
+                    onFocus={() => {
+                      if (/^[•*]+$/.test(googleApiKey.trim())) setGoogleApiKey("");
+                    }}
+                    onChange={(e) => setGoogleApiKey(e.target.value)}
+                    placeholder={g?.hasApiKey ? "Stored & encrypted (enter new to rotate)" : "AIza..."}
+                    className="pr-9"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey((v) => !v)}
+                    className="absolute inset-y-0 right-0 px-2.5 flex items-center text-muted-foreground hover:text-foreground"
+                    aria-label="Toggle Google API key visibility"
+                  >
+                    <i className={showApiKey ? "ph ph-eye-slash" : "ph ph-eye"} />
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="gw-prod-domain" className="text-xs font-semibold">
+                  Production Base Domain
+                </Label>
+                <Input
+                  id="gw-prod-domain"
+                  value={googleProductionDomain}
+                  onChange={(e) => setGoogleProductionDomain(e.target.value)}
+                  placeholder="https://masterhrms.com"
+                  className="font-mono text-xs"
                 />
               </div>
             </div>
@@ -357,11 +434,11 @@ export function PlatformDigitalWalletPanel() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={testGoogleMutation.isPending || !g?.issuerId}
+                disabled={testGoogleMutation.isPending || !g?.hasPrivateKey}
                 onClick={() => testGoogleMutation.mutate()}
               >
                 <i className="ph ph-lightning mr-1.5" />
-                {testGoogleMutation.isPending ? "Verifying..." : "Test Signing & Enable API"}
+                {testGoogleMutation.isPending ? "Verifying..." : "Verify Signing & Enable All 9 APIs"}
               </Button>
             </div>
           </CardContent>

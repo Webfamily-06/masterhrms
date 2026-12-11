@@ -9,6 +9,7 @@ import { encryptSecret, decryptSecret } from "../services/settings/settings.serv
 import { OAuthFactory } from "../services/factories/oauth.factory";
 import { getRootUrl } from "../lib/workspace-host";
 import { writeSuperAuditLog } from "../lib/super-audit";
+import { getSanitizedDigitalWalletConfig } from "../services/digital-id-wallet-config.service";
 
 const prisma = rawPrisma || proxiedPrisma;
 
@@ -470,23 +471,18 @@ function normalizeShopifyDomain(raw?: string): string {
   return cleaned;
 }
 
+const DEFAULT_PRODUCTION_CALLBACK_ORIGIN = "https://masterhrms.com";
+
 function resolveCanonicalPlatformOrigin(req: Request): string {
-  const isProd = process.env.NODE_ENV === "production";
   const configured = sanitizeBaseUrl(process.env.FRONTEND_URL || process.env.APP_URL);
-  if (configured) {
-    if (!(isProd && (configured.includes("localhost") || configured.includes("127.0.0.1")))) {
-      return configured;
-    }
+  if (configured && !configured.includes("localhost") && !configured.includes("127.0.0.1")) {
+    return configured;
   }
-  if (!isProd) {
-    const originHeader = sanitizeBaseUrl(typeof req.headers.origin === "string" ? req.headers.origin : "");
-    if (originHeader) return originHeader;
-    const host = req.hostname?.toLowerCase() || "";
-    if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost")) {
-      return `${req.protocol}://${req.hostname}:${process.env.FRONTEND_PORT || 3000}`;
-    }
+  const rootUrl = sanitizeBaseUrl(getRootUrl());
+  if (rootUrl && !rootUrl.includes("localhost") && !rootUrl.includes("127.0.0.1")) {
+    return rootUrl;
   }
-  return getRootUrl().replace(/\/+$/, "");
+  return DEFAULT_PRODUCTION_CALLBACK_ORIGIN;
 }
 
 function resolveDefaultFrontendOrigin(req: Request): string {
@@ -1312,14 +1308,25 @@ tenantProductivityOAuthRouter.get(
   async (req: AuthRequest, res: Response) => {
     try {
       const defaultOrigin = resolveCanonicalPlatformOrigin(req);
-      const [googleCfg, onenoteCfg] = await Promise.all([
+      const [googleCfg, onenoteCfg, walletCfg] = await Promise.all([
         loadPlatformVendorConfig("google"),
         loadPlatformVendorConfig("onenote"),
+        getSanitizedDigitalWalletConfig().catch(() => null),
       ]);
 
       return res.json({
         success: true,
         defaultCallbackBaseUrl: defaultOrigin,
+        googleCloud: walletCfg
+          ? {
+              projectId: walletCfg.google.projectId,
+              hasApiKey: walletCfg.google.hasApiKey,
+              apiKeyUid: walletCfg.google.apiKeyUid,
+              enabledApis: walletCfg.google.enabledApis,
+              serviceAccountEmail: walletCfg.google.serviceAccountEmail,
+              consoleCredentialsUrl: walletCfg.google.consoleCredentialsUrl,
+            }
+          : null,
         platform: {
           google: serializePlatformVendorConfig("google", googleCfg, defaultOrigin),
           onenote: serializePlatformVendorConfig("onenote", onenoteCfg, defaultOrigin),

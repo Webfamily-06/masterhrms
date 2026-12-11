@@ -5,6 +5,20 @@ import { rawPrisma as prisma } from "../prisma";
 import { decryptSecret, encryptSecret } from "./settings/settings.service";
 
 const DIGITAL_WALLET_CONFIG_SLUG = "system-platform-digital-wallet";
+const DEFAULT_GOOGLE_PROJECT_ID = "device-streaming-0088b1c6";
+const DEFAULT_PRODUCTION_DOMAIN = "https://masterhrms.com";
+
+export const MASTERHRMS_GOOGLE_SUITE_APIS = [
+  "walletobjects.googleapis.com",
+  "slides.googleapis.com",
+  "sheets.googleapis.com",
+  "forms.googleapis.com",
+  "docs.googleapis.com",
+  "calendar-json.googleapis.com",
+  "meet.googleapis.com",
+  "drive.googleapis.com",
+  "apikeys.googleapis.com",
+] as const;
 
 interface EncryptedBlob {
   ciphertext: string;
@@ -19,6 +33,10 @@ interface StoredDigitalWalletConfig {
   googleIssuerId?: string;
   googleServiceAccountEmail?: string;
   googlePrivateKeyEnc?: string;
+  googleApiKeyEnc?: string;
+  googleApiKeyUid?: string;
+  googleEnabledApis?: string[];
+  googleProductionDomain?: string;
   googleLastTestStatus?: "success" | "failed" | "idle";
   googleLastTestMessage?: string;
   googleLastTestedAt?: string;
@@ -43,6 +61,10 @@ export interface ResolvedDigitalWalletConfig {
     issuerId: string | null;
     serviceAccountEmail: string | null;
     privateKey: string | null;
+    apiKey: string | null;
+    apiKeyUid: string | null;
+    enabledApis: string[];
+    productionDomain: string;
     missingFields: string[];
     source: "super-admin" | "env" | "none";
     lastTestStatus: "success" | "failed" | "idle";
@@ -75,7 +97,7 @@ function decStr(blob?: string | null): string | null {
   try {
     const parsed = JSON.parse(blob) as any;
     if (parsed?.ciphertext && parsed?.iv && parsed?.authTag) {
-      return decryptSecret(parsed.ciphertext, parsed.iv, parsed.authTag, parsed.keyVersion);
+      return decryptSecret(parsed.ciphertext, parsed.iv, parsed.authTag);
     }
     return blob;
   } catch {
@@ -131,6 +153,14 @@ export async function getResolvedDigitalWalletConfig(): Promise<ResolvedDigitalW
   const envGoogleKey = resolvePemEnv("GOOGLE_WALLET_PRIVATE_KEY");
   const googlePrivateKey = dbGoogleKey || envGoogleKey;
 
+  const dbGoogleApiKey = decStr(stored.googleApiKeyEnc);
+  const envGoogleApiKey = (process.env.GOOGLE_CLOUD_API_KEY || process.env.GOOGLE_API_KEY || "").trim() || null;
+  const googleApiKey = dbGoogleApiKey || envGoogleApiKey;
+  const googleApiKeyUid = (stored.googleApiKeyUid || "").trim() || null;
+  const googleEnabledApis = Array.isArray(stored.googleEnabledApis) ? stored.googleEnabledApis : [];
+  const googleProductionDomain =
+    (stored.googleProductionDomain || "").trim().replace(/\/+$/, "") || DEFAULT_PRODUCTION_DOMAIN;
+
   const googleIssuerId =
     (stored.googleIssuerId || "").trim() || (process.env.GOOGLE_WALLET_ISSUER_ID || "").trim() || null;
   const googleServiceAccountEmail =
@@ -139,15 +169,20 @@ export async function getResolvedDigitalWalletConfig(): Promise<ResolvedDigitalW
     null;
   const googleProjectId =
     (stored.googleProjectId || "").trim() ||
-    (process.env.FIREBASE_PROJECT_ID || "").trim() ||
-    "masterhrms-ab50b";
+    (process.env.GOOGLE_CLOUD_PROJECT || "").trim() ||
+    DEFAULT_GOOGLE_PROJECT_ID;
 
   const googleMissing: string[] = [];
   if (!googleIssuerId) googleMissing.push("GOOGLE_WALLET_ISSUER_ID");
   if (!googleServiceAccountEmail) googleMissing.push("GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL");
   if (!googlePrivateKey) googleMissing.push("GOOGLE_WALLET_PRIVATE_KEY");
 
-  const hasDbGoogle = Boolean(stored.googleIssuerId || stored.googleServiceAccountEmail || stored.googlePrivateKeyEnc);
+  const hasDbGoogle = Boolean(
+    stored.googleIssuerId ||
+      stored.googleServiceAccountEmail ||
+      stored.googlePrivateKeyEnc ||
+      stored.googleApiKeyEnc
+  );
   const googleEnabled =
     stored.googleEnabled !== undefined ? Boolean(stored.googleEnabled) : googleMissing.length === 0;
   const googleConfigured = googleEnabled && googleMissing.length === 0;
@@ -188,6 +223,10 @@ export async function getResolvedDigitalWalletConfig(): Promise<ResolvedDigitalW
       issuerId: googleIssuerId,
       serviceAccountEmail: googleServiceAccountEmail,
       privateKey: googlePrivateKey,
+      apiKey: googleApiKey,
+      apiKeyUid: googleApiKeyUid,
+      enabledApis: googleEnabledApis,
+      productionDomain: googleProductionDomain,
       missingFields: googleMissing,
       source: hasDbGoogle ? "super-admin" : envGoogleKey ? "env" : "none",
       lastTestStatus: stored.googleLastTestStatus || "idle",
@@ -220,12 +259,19 @@ export async function getSanitizedDigitalWalletConfig() {
       issuerId: resolved.google.issuerId || "",
       serviceAccountEmail: resolved.google.serviceAccountEmail || "",
       hasPrivateKey: Boolean(resolved.google.privateKey),
+      hasApiKey: Boolean(resolved.google.apiKey),
+      apiKeyUid: resolved.google.apiKeyUid || "",
+      enabledApis: resolved.google.enabledApis,
+      productionDomain: resolved.google.productionDomain,
       missingFields: resolved.google.missingFields,
       source: resolved.google.source,
       lastTestStatus: resolved.google.lastTestStatus,
       lastTestMessage: resolved.google.lastTestMessage,
       lastTestedAt: resolved.google.lastTestedAt,
       consoleEnableApiUrl: `https://console.cloud.google.com/apis/library/walletobjects.googleapis.com?project=${encodeURIComponent(
+        resolved.google.projectId
+      )}`,
+      consoleCredentialsUrl: `https://console.cloud.google.com/apis/credentials?project=${encodeURIComponent(
         resolved.google.projectId
       )}`,
       walletBusinessConsoleUrl: "https://pay.google.com/business/console",
@@ -252,8 +298,11 @@ export interface SaveDigitalWalletInput {
   googleIssuerId?: string;
   googleServiceAccountEmail?: string;
   googlePrivateKey?: string;
+  googleApiKey?: string;
+  googleProductionDomain?: string;
   googleServiceAccountJson?: string;
   clearGooglePrivateKey?: boolean;
+  clearGoogleApiKey?: boolean;
 
   appleEnabled?: boolean;
   applePassTypeId?: string;
@@ -304,6 +353,20 @@ export async function saveDigitalWalletConfig(
     !input.googlePrivateKey.includes("••••")
   ) {
     next.googlePrivateKeyEnc = encStr(input.googlePrivateKey);
+  }
+
+  if (input.clearGoogleApiKey) {
+    delete next.googleApiKeyEnc;
+  } else if (
+    typeof input.googleApiKey === "string" &&
+    input.googleApiKey.trim() &&
+    !input.googleApiKey.includes("••••")
+  ) {
+    next.googleApiKeyEnc = encStr(input.googleApiKey);
+  }
+
+  if (typeof input.googleProductionDomain === "string" && input.googleProductionDomain.trim()) {
+    next.googleProductionDomain = input.googleProductionDomain.trim().replace(/\/+$/, "");
   }
 
   if (typeof input.appleEnabled === "boolean") next.appleEnabled = input.appleEnabled;
@@ -362,24 +425,29 @@ export async function saveDigitalWalletConfig(
 }
 
 /**
- * Tests Google Wallet RS256 signing locally AND attempts to check/enable `walletobjects.googleapis.com`
- * on the configured GCP project using the stored Service Account credentials.
+ * Tests Google Wallet RS256 signing locally AND verifies/batch-enables all 9 Google Cloud Suite APIs
+ * (Wallet, Slides, Sheets, Forms, Docs, Calendar, Meet, Drive, API Keys) on the configured GCP project
+ * using the stored Service Account credentials.
  */
 export async function testAndEnableGoogleWalletApi(userId?: string): Promise<{
   ok: boolean;
   jwtSigned: boolean;
   apiEnabled: boolean | null;
+  enabledApis: string[];
+  hasApiKey: boolean;
   message: string;
 }> {
   const resolved = await getResolvedDigitalWalletConfig();
-  const { issuerId, serviceAccountEmail, privateKey, projectId } = resolved.google;
+  const { issuerId, serviceAccountEmail, privateKey, projectId, apiKey } = resolved.google;
 
-  if (!issuerId || !serviceAccountEmail || !privateKey) {
+  if (!serviceAccountEmail || !privateKey) {
     return {
       ok: false,
       jwtSigned: false,
       apiEnabled: null,
-      message: `Missing required Google Wallet fields: ${resolved.google.missingFields.join(", ")}`,
+      enabledApis: resolved.google.enabledApis,
+      hasApiKey: Boolean(apiKey),
+      message: `Missing Service Account credentials: ${resolved.google.missingFields.join(", ")}`,
     };
   }
 
@@ -401,12 +469,22 @@ export async function testAndEnableGoogleWalletApi(userId?: string): Promise<{
   } catch (err: any) {
     const msg = `RS256 private key signing failed: ${err?.message || "Invalid PEM private key"}`;
     await recordGoogleTestResult("failed", msg, userId);
-    return { ok: false, jwtSigned: false, apiEnabled: null, message: msg };
+    return {
+      ok: false,
+      jwtSigned: false,
+      apiEnabled: null,
+      enabledApis: resolved.google.enabledApis,
+      hasApiKey: Boolean(apiKey),
+      message: msg,
+    };
   }
 
-  // 2. Exchange Service Account JWT for Google OAuth2 access token to check/enable walletobjects API
+  // 2. Exchange Service Account JWT for Google OAuth2 access token to check/batch-enable all 9 Google Suite APIs
   let apiEnabled: boolean | null = null;
-  let detailMsg = "Google Wallet RS256 JWT signing verified! Ready to issue employee passes.";
+  let verifiedEnabledApis: string[] = [...resolved.google.enabledApis];
+  let detailMsg = issuerId
+    ? `Google Wallet RS256 JWT signing verified on ${projectId}! Ready to issue employee passes.`
+    : `Service Account RS256 key verified on ${projectId}! Add your 19-digit Google Wallet Issuer ID from pay.google.com/business/console to activate 1-tap Wallet passes.`;
 
   try {
     const now = Math.floor(Date.now() / 1000);
@@ -436,28 +514,40 @@ export async function testAndEnableGoogleWalletApi(userId?: string): Promise<{
     const tokenData = (await tokenResp.json()) as { access_token?: string };
 
     if (tokenData.access_token && projectId) {
-      const checkUrl = `https://serviceusage.googleapis.com/v1/projects/${encodeURIComponent(
+      // Batch-enable all 9 Google Cloud Suite APIs
+      const batchUrl = `https://serviceusage.googleapis.com/v1/projects/${encodeURIComponent(
         projectId
-      )}/services/walletobjects.googleapis.com`;
-      const checkResp = await fetch(checkUrl, {
-        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      )}/services:batchEnable`;
+      const batchResp = await fetch(batchUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tokenData.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ serviceIds: [...MASTERHRMS_GOOGLE_SUITE_APIS] }),
       });
-      if (checkResp.ok) {
-        const checkJson = (await checkResp.json()) as { state?: string };
-        if (checkJson.state === "ENABLED") {
-          apiEnabled = true;
-          detailMsg = `Verified RS256 signing & confirmed walletobjects.googleapis.com is ENABLED on ${projectId}.`;
-        } else {
-          const enableResp = await fetch(`${checkUrl}:enable`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${tokenData.access_token}` },
-          });
-          if (enableResp.ok) {
-            apiEnabled = true;
-            detailMsg = `Enabled walletobjects.googleapis.com on ${projectId} & verified RS256 pass signing!`;
-          } else {
-            apiEnabled = false;
-            detailMsg = `RS256 signing verified! Enable walletobjects.googleapis.com in Google Cloud Console for ${projectId} if not already enabled.`;
+
+      if (batchResp.ok) {
+        apiEnabled = true;
+        verifiedEnabledApis = [...MASTERHRMS_GOOGLE_SUITE_APIS];
+        detailMsg = issuerId
+          ? `Verified RS256 signing & all ${verifiedEnabledApis.length} Google Suite APIs are ENABLED on ${projectId}.`
+          : `All ${verifiedEnabledApis.length} Google Suite APIs & RS256 signing verified on ${projectId}. Add your Google Wallet Issuer ID to complete live pass issuance.`;
+      } else {
+        // Fallback: check individual walletobjects service status
+        const checkUrl = `https://serviceusage.googleapis.com/v1/projects/${encodeURIComponent(
+          projectId
+        )}/services/walletobjects.googleapis.com`;
+        const checkResp = await fetch(checkUrl, {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        });
+        if (checkResp.ok) {
+          const checkJson = (await checkResp.json()) as { state?: string };
+          apiEnabled = checkJson.state === "ENABLED";
+          if (apiEnabled) {
+            detailMsg = issuerId
+              ? `Verified RS256 signing & confirmed walletobjects.googleapis.com is ENABLED on ${projectId}.`
+              : `Verified RS256 signing & confirmed walletobjects.googleapis.com is ENABLED on ${projectId}. Add your Google Wallet Issuer ID to issue live passes.`;
           }
         }
       }
@@ -466,14 +556,22 @@ export async function testAndEnableGoogleWalletApi(userId?: string): Promise<{
     // Network/scope restriction on serviceusage is non-fatal when RS256 signing succeeded
   }
 
-  await recordGoogleTestResult("success", detailMsg, userId);
-  return { ok: true, jwtSigned, apiEnabled, message: detailMsg };
+  await recordGoogleTestResult("success", detailMsg, userId, verifiedEnabledApis);
+  return {
+    ok: true,
+    jwtSigned,
+    apiEnabled,
+    enabledApis: verifiedEnabledApis,
+    hasApiKey: Boolean(apiKey),
+    message: detailMsg,
+  };
 }
 
 async function recordGoogleTestResult(
   status: "success" | "failed",
   message: string,
-  userId?: string
+  userId?: string,
+  enabledApis?: string[]
 ) {
   const existing = await loadStoredWalletConfig();
   await prisma.cmsPage.upsert({
@@ -482,6 +580,7 @@ async function recordGoogleTestResult(
       title: "System Platform Digital Wallet Config",
       content: {
         ...existing,
+        ...(enabledApis && enabledApis.length > 0 ? { googleEnabledApis: enabledApis } : {}),
         googleLastTestStatus: status,
         googleLastTestMessage: message,
         googleLastTestedAt: new Date().toISOString(),
@@ -494,6 +593,7 @@ async function recordGoogleTestResult(
       title: "System Platform Digital Wallet Config",
       content: {
         ...existing,
+        ...(enabledApis && enabledApis.length > 0 ? { googleEnabledApis: enabledApis } : {}),
         googleLastTestStatus: status,
         googleLastTestMessage: message,
         googleLastTestedAt: new Date().toISOString(),

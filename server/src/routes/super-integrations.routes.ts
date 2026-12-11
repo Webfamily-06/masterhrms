@@ -77,7 +77,7 @@ function safeDecrypt(encrypted?: string): string {
   try {
     const parsed = JSON.parse(encrypted);
     if (parsed && parsed.ciphertext && parsed.iv && parsed.authTag) {
-      return decryptSecret(parsed.ciphertext, parsed.iv, parsed.authTag, parsed.keyVersion);
+      return decryptSecret(parsed.ciphertext, parsed.iv, parsed.authTag);
     }
     return encrypted;
   } catch {
