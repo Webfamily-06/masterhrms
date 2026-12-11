@@ -33,9 +33,12 @@ import { generateBarcodeSvg, playScannerBeep } from "@/lib/barcode";
 import {
   printThermalReceipt,
   triggerCashDrawerKick,
-  generateThermalReceiptHtml,
   openThermalPrintWindow,
 } from "@/lib/qz-print";
+import { DEFAULT_TEMPLATE_CONFIG, normalizePosReceiptRecord } from "@/components/invoice-templates/types";
+import { useInvoiceTemplateSettings } from "@/components/invoice-templates/use-invoice-template-settings";
+import { ReceiptTemplateRenderer, buildThemedThermalReceiptHtml } from "@/components/invoice-templates/receipt-template-renderer";
+import { resolveActivePrimaryHex } from "@/components/proposals/download-proposal-pdf";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
@@ -191,6 +194,8 @@ function PosPage() {
   const [lastReceipt, setLastReceipt] = useState<PosSale | null>(null);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [receiptPaperSize, setReceiptPaperSize] = useState<"80mm" | "58mm">("80mm");
+  const { data: templateSettings } = useInvoiceTemplateSettings();
+  useEffect(() => { if (templateSettings?.config?.receiptPaperWidth) { setReceiptPaperSize(templateSettings.config.receiptPaperWidth); } }, [templateSettings?.config?.receiptPaperWidth]);
   const [isHeldOpen, setIsHeldOpen] = useState(false);
   const [holdName, setHoldName] = useState("");
   const [barcodeInput, setBarcodeInput] = useState("");
@@ -1822,115 +1827,14 @@ function PosPage() {
               </div>
             </DialogHeader>
             {lastReceipt && (
-              <div
-                className={cn(
-                  "p-3.5 my-1 bg-white text-zinc-900 border border-dashed border-zinc-300 rounded-md shadow-xs font-mono select-text transition-all",
-                  receiptPaperSize === "58mm" ? "text-[10px] max-w-[280px] mx-auto" : "text-xs max-w-[340px] mx-auto"
-                )}
-              >
-                {/* Store Header */}
-                <div className="text-center space-y-0.5 border-b border-dashed border-zinc-300 pb-2 mb-2 flex flex-col items-center">
-                  <div className="font-extrabold text-sm uppercase tracking-wide text-zinc-900">
-                    {sysConfig?.appName || "MASTER POS"}
-                  </div>
-                  {sysConfig?.address && (
-                    <div className="text-[10px] text-zinc-600 leading-tight">{sysConfig.address}</div>
-                  )}
-                  {sysConfig?.phone && (
-                    <div className="text-[10px] text-zinc-600">Tel: {sysConfig.phone}</div>
-                  )}
-                  {sysConfig?.gstin && (
-                    <div className="text-[10px] font-bold text-zinc-800">GSTIN: {sysConfig.gstin}</div>
-                  )}
-                </div>
-
-                {/* Receipt Metadata */}
-                <div className="space-y-0.5 border-b border-dashed border-zinc-300 pb-2 mb-2 text-[10px]">
-                  <div className="flex justify-between font-bold">
-                    <span>RC: {lastReceipt.receiptNo}</span>
-                    <span>{lastReceipt.date}</span>
-                  </div>
-                  {lastReceipt.cashier && (
-                    <div className="text-zinc-600">Cashier: {lastReceipt.cashier}</div>
-                  )}
-                  <div className="text-zinc-700">
-                    Customer: <strong>{lastReceipt.customer || "Walk-in Guest"}</strong>
-                  </div>
-                  {lastReceipt.customerGstin && (
-                    <div className="text-zinc-600">Cust GSTIN: {lastReceipt.customerGstin}</div>
-                  )}
-                </div>
-
-                {/* Itemized Line Items */}
-                <div className="space-y-1.5 border-b border-dashed border-zinc-300 pb-2 mb-2">
-                  <div className="flex justify-between font-bold text-[10px] text-zinc-700 border-b border-zinc-200 pb-1">
-                    <span>ITEM & DETAILS</span>
-                    <span>AMOUNT</span>
-                  </div>
-                  {lastReceipt.items.map((item) => (
-                    <div key={item.id} className="space-y-0.5">
-                      <div className="font-bold text-zinc-900 truncate">{item.name}</div>
-                      <div className="flex justify-between text-[10px] text-zinc-600">
-                        <span>
-                          {item.qty} x {fmt(item.price, sysConfig?.currency)}
-                        </span>
-                        <span className="font-bold text-zinc-900">
-                          {fmt(item.price * item.qty, sysConfig?.currency)}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Financial Summary & Tax Breakout */}
-                <div className="space-y-0.5 text-[10px]">
-                  <div className="flex justify-between text-zinc-600">
-                    <span>Subtotal</span>
-                    <span>{fmt(lastReceipt.subtotal, sysConfig?.currency)}</span>
-                  </div>
-                  {lastReceipt.discountAmt > 0 && (
-                    <div className="flex justify-between text-emerald-700 font-semibold">
-                      <span>Discount</span>
-                      <span>-{fmt(lastReceipt.discountAmt, sysConfig?.currency)}</span>
-                    </div>
-                  )}
-                  {lastReceipt.taxMode === "sgst_cgst" ? (
-                    <>
-                      <div className="flex justify-between text-zinc-600">
-                        <span>CGST</span>
-                        <span>{fmt(lastReceipt.cgst, sysConfig?.currency)}</span>
-                      </div>
-                      <div className="flex justify-between text-zinc-600">
-                        <span>SGST</span>
-                        <span>{fmt(lastReceipt.sgst, sysConfig?.currency)}</span>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="flex justify-between text-zinc-600">
-                      <span>Tax / IGST</span>
-                      <span>{fmt(lastReceipt.igst, sysConfig?.currency)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between font-black text-sm border-y-2 border-double border-zinc-900 py-1 my-1">
-                    <span>GRAND TOTAL</span>
-                    <span>{fmt(lastReceipt.total, sysConfig?.currency)}</span>
-                  </div>
-                  <div className="flex justify-between text-zinc-700 font-medium">
-                    <span>Paid via ({lastReceipt.paymentMode})</span>
-                    <span>{fmt(lastReceipt.total, sysConfig?.currency)}</span>
-                  </div>
-                </div>
-
-                {/* Barcode & Footer Notice */}
-                <div className="text-center pt-2 mt-2 border-t border-dashed border-zinc-300 space-y-1">
-                  <div className="text-[10px] font-bold text-zinc-800">*** THANK YOU FOR VISITING ***</div>
-                  <div className="text-[9px] text-zinc-500">
-                    Goods once sold are subject to store exchange policy.
-                  </div>
-                  <div className="font-mono text-[10px] tracking-widest text-zinc-700 pt-1">
-                    *{lastReceipt.receiptNo}*
-                  </div>
-                </div>
+              <div className="my-2">
+                <ReceiptTemplateRenderer
+                  receipt={normalizePosReceiptRecord(lastReceipt)}
+                  organization={templateSettings?.organization || { name: sysConfig?.appName || "Master HRMS POS", address: sysConfig?.address || "", phone: sysConfig?.phone || "", email: sysConfig?.email || "", gstin: sysConfig?.gstin || "", logoUrl: null }}
+                  config={templateSettings?.config || DEFAULT_TEMPLATE_CONFIG}
+                  currencyConfig={sysConfig}
+                  paperWidth={receiptPaperSize}
+                />
               </div>
             )}
             <DialogFooter className="gap-1.5 sm:gap-2 pt-2 border-t">
@@ -1992,7 +1896,10 @@ function PosPage() {
                     gstin: sysConfig?.gstin,
                     currencySymbol: sysConfig?.currency_symbol || "₹",
                   };
-                  const html = generateThermalReceiptHtml(lastReceipt, storeInfo, receiptPaperSize);
+                  const tplCfg = templateSettings?.config || DEFAULT_TEMPLATE_CONFIG;
+                  const orgInfo = templateSettings?.organization || { name: sysConfig?.appName || "Master HRMS POS", address: sysConfig?.address || "", phone: sysConfig?.phone || "", email: sysConfig?.email || "", gstin: sysConfig?.gstin || "", logoUrl: null };
+                  const accentHex = tplCfg.accentColorMode === "custom" ? tplCfg.customAccentColor : resolveActivePrimaryHex("#0D6EFD");
+                  const html = buildThemedThermalReceiptHtml({ receipt: normalizePosReceiptRecord(lastReceipt), organization: orgInfo, config: tplCfg, accentHex, currencyConfig: sysConfig, paperWidth: receiptPaperSize });
                   openThermalPrintWindow(html, `Receipt_${lastReceipt.receiptNo}`);
                 }}
                 className="gap-2 font-bold bg-primary text-white"

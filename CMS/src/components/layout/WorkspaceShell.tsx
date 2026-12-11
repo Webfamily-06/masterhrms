@@ -352,6 +352,7 @@ const ALL_SEARCH_ITEMS = [
   { title: "Suggestion Box", url: "/suggestion-box", group: "Extensions", icon: Lightbulb },
   { title: "SMS Gateway Integration", url: "/sms-gateway", group: "Extensions", icon: MessageSquare },
   { title: "Workspace Settings", url: "/settings", group: "Platform", icon: Settings },
+  { title: "Invoice & Receipt Templates", url: "/settings/invoice-templates", group: "Sales & Finance", icon: Receipt },
   { title: "Primary Custom Domain", url: "/settings/custom-domain", group: "Platform", icon: Globe },
   { title: "Custom Fields", url: "/custom-fields", group: "Platform", icon: SlidersHorizontal },
   { title: "Marketing Campaigns", url: "/campaigns", group: "CRM & Growth", icon: Megaphone },

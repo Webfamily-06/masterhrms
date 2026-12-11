@@ -1248,6 +1248,16 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "section": "Settings & Administration"
   },
   {
+    "id": "hr-invoice-templates",
+    "portal": "hr",
+    "module": "settings",
+    "label": "Invoice & Receipt Templates",
+    "route": "/settings/invoice-templates",
+    "icon": "Receipt",
+    "order": 516,
+    "section": "Settings & Administration"
+  },
+  {
     "id": "hr-custom-fields",
     "portal": "hr",
     "module": "settings",

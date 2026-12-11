@@ -26,6 +26,14 @@ import {
   ZATCA_GENESIS_PIH,
   UUID_REGEX,
 } from "../services/fiscal-einvoice.service";
+import {
+  getTenantTemplateSettings,
+  saveTenantTemplateSettings,
+  generateThemedInvoicePdf,
+  VALID_INVOICE_TEMPLATE_IDS,
+  VALID_RECEIPT_TEMPLATE_IDS,
+  type InvoiceTemplateId,
+} from "../services/invoice-template.service";
 
 export const invoicesRouter = Router();
 
@@ -37,9 +45,146 @@ invoicesRouter.use((req, res, next) => {
   return requireAuth(req as AuthRequest, res, () => {
     return resolveTenantContext(req as any, res, (err?: any) => {
       if (err) return next(err);
+      if (req.path.startsWith("/template-settings")) {
+        return next();
+      }
       return requireCoreModule("finance")(req as any, res, next);
     });
   });
+});
+
+// ==========================================
+// TENANT INVOICE & POS RECEIPT TEMPLATE SETTINGS
+// ==========================================
+
+// GET /api/invoices/template-settings - Fetch tenant active invoice & receipt template configuration + live branding
+invoicesRouter.get("/template-settings", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(400).json({ error: "Tenant context required" });
+    }
+    const result = await getTenantTemplateSettings(tenantId);
+    return res.json({
+      success: true,
+      config: result.config,
+      organization: result.organization,
+      availableInvoiceTemplates: VALID_INVOICE_TEMPLATE_IDS,
+      availableReceiptTemplates: VALID_RECEIPT_TEMPLATE_IDS,
+    });
+  } catch (err: any) {
+    console.error("Invoice template-settings GET error:", err);
+    return res.status(500).json({ error: err.message || "Failed to load invoice template settings" });
+  }
+});
+
+// PUT /api/invoices/template-settings - Tenant Admin saves active invoice & receipt templates and dynamic options
+invoicesRouter.put("/template-settings", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(400).json({ error: "Tenant context required" });
+    }
+    const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+    const isAdminLike =
+      roles.length === 0 ||
+      roles.some((r) =>
+        [
+          "superadmin",
+          "admin",
+          "tenantadmin",
+          "workspaceadmin",
+          "organizationadmin",
+          "owner",
+          "financeadmin",
+          "financemanager",
+          "accountant",
+          "hradmin",
+          "hrmanager",
+          "manager",
+        ].includes(r),
+      );
+    if (!isAdminLike) {
+      return res.status(403).json({ error: "Only workspace administrators can update invoice & receipt templates." });
+    }
+
+    const result = await saveTenantTemplateSettings(tenantId, req.body || {}, req.user?.id || null);
+    return res.json({
+      success: true,
+      message: "Invoice & receipt template settings updated across your workspace.",
+      config: result.config,
+      organization: result.organization,
+    });
+  } catch (err: any) {
+    console.error("Invoice template-settings PUT error:", err);
+    return res.status(500).json({ error: err.message || "Failed to save invoice template settings" });
+  }
+});
+
+// POST /api/invoices/template-settings/sample-pdf - Preview any template as a real A4 PDF using live tenant branding
+invoicesRouter.post("/template-settings/sample-pdf", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required" });
+
+    const { config: savedConfig, organization } = await getTenantTemplateSettings(tenantId);
+    const body = req.body || {};
+    const effectiveConfig = {
+      ...savedConfig,
+      ...(body.config || {}),
+      invoiceTemplateId: VALID_INVOICE_TEMPLATE_IDS.includes(body.templateId as InvoiceTemplateId)
+        ? (body.templateId as InvoiceTemplateId)
+        : VALID_INVOICE_TEMPLATE_IDS.includes(body.config?.invoiceTemplateId as InvoiceTemplateId)
+          ? (body.config.invoiceTemplateId as InvoiceTemplateId)
+          : savedConfig.invoiceTemplateId,
+    };
+
+    const primaryColor = typeof body.primaryColor === "string" ? body.primaryColor : undefined;
+    const sampleInvoice = body.sampleInvoice || {
+      documentLabel: effectiveConfig.invoiceTemplateId === "gst-tax-pro" ? "TAX INVOICE" : "INVOICE",
+      invoiceNo: `INV-${new Date().getFullYear()}-0101`,
+      status: "PAID",
+      issueDate: new Date().toISOString().slice(0, 10),
+      dueDate: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
+      customerName: "Apex Global Enterprises",
+      customerEmail: "billing@apexglobal.com",
+      customerAddress: "400 Commerce Boulevard, Business District",
+      customerGstin: "29AABCA8095Q1Z5",
+      paymentMethod: "Bank Transfer / UPI",
+      subtotal: 42500,
+      discountTotal: 2500,
+      cgst: 3600,
+      sgst: 3600,
+      igst: 0,
+      taxTotal: 7200,
+      grandTotal: 47200,
+      paidAmount: 47200,
+      balanceDue: 0,
+      notes: effectiveConfig.defaultNotes,
+      terms: effectiveConfig.defaultTerms,
+      currencyCode: organization.currency || "INR",
+      items: [
+        { name: "Enterprise Cloud License (Annual)", sku: "LIC-ENT-01", hsnSac: "998314", quantity: 1, unitPrice: 25000, taxRate: 18, taxAmount: 4500, lineTotal: 29500 },
+        { name: "Implementation & Onboarding Services", sku: "SVC-IMP-02", hsnSac: "998313", quantity: 1, unitPrice: 12500, discountAmount: 2500, taxRate: 18, taxAmount: 1800, lineTotal: 11800 },
+        { name: "Priority Support Add-on", sku: "SUP-24X7", hsnSac: "998316", quantity: 2, unitPrice: 2500, taxRate: 18, taxAmount: 900, lineTotal: 5900 },
+      ],
+    };
+
+    const pdfBuf = await generateThemedInvoicePdf({
+      invoice: sampleInvoice,
+      organization,
+      config: effectiveConfig,
+      workspacePrimaryColor: primaryColor,
+    });
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="Invoice-Template-${effectiveConfig.invoiceTemplateId}.pdf"`);
+    res.setHeader("Content-Length", String(pdfBuf.length));
+    return res.send(pdfBuf);
+  } catch (err: any) {
+    console.error("Sample Invoice PDF error:", err);
+    return res.status(500).json({ error: err.message || "Failed to generate sample template PDF" });
+  }
 });
 
 // GET /api/invoices - List formal invoices from Sale table or fallback
@@ -1239,6 +1384,100 @@ invoicesRouter.get(
 );
 
 // ─── END FISCAL E-INVOICING ENDPOINTS ──────────────────────────────────────────
+
+// GET /api/invoices/:id/pdf - Download real A4 PDF using the tenant's active Invoice Template
+invoicesRouter.get("/:id/pdf", requireAuth, requirePermission("finance.invoices.view"), async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const { id } = req.params;
+
+    const [sale, templateData] = await Promise.all([
+      prisma.sale.findFirst({
+        where: {
+          tenantId,
+          OR: [{ id }, { invoiceNo: id }],
+        },
+        include: {
+          customer: true,
+          warehouse: true,
+          details: true,
+          payments: { orderBy: { paidAt: "asc" } },
+        },
+      }),
+      getTenantTemplateSettings(tenantId),
+    ]);
+
+    if (!sale) {
+      return res.status(404).json({ error: "Invoice not found" });
+    }
+
+    const overrideTemplateId =
+      typeof req.query.templateId === "string" && VALID_INVOICE_TEMPLATE_IDS.includes(req.query.templateId as InvoiceTemplateId)
+        ? (req.query.templateId as InvoiceTemplateId)
+        : templateData.config.invoiceTemplateId;
+
+    const effectiveConfig = { ...templateData.config, invoiceTemplateId: overrideTemplateId };
+    const primaryColor = typeof req.query.primaryColor === "string" ? req.query.primaryColor : undefined;
+    const currencyCode = typeof req.query.currency === "string" ? req.query.currency : templateData.organization.currency;
+    const currencySymbol = typeof req.query.currencySymbol === "string" ? req.query.currencySymbol : undefined;
+
+    const totalNum = Number(sale.total || 0);
+    const paidNum = Number(sale.paidAmount || 0);
+    const statusLabel = sale.paymentStatus === "paid" || paidNum >= totalNum ? "PAID" : paidNum > 0 ? "PARTIAL" : "UNPAID";
+
+    const pdfBuf = await generateThemedInvoicePdf({
+      invoice: {
+        documentLabel: overrideTemplateId === "gst-tax-pro" ? "TAX INVOICE" : "INVOICE",
+        invoiceNo: sale.invoiceNo,
+        status: statusLabel,
+        issueDate: sale.date.toISOString().slice(0, 10),
+        dueDate: sale.dueDate ? sale.dueDate.toISOString().slice(0, 10) : null,
+        customerName: sale.customerName || sale.customer?.name || "Customer",
+        customerEmail: sale.customer?.email || "",
+        customerPhone: sale.customer?.phone || "",
+        customerAddress: sale.customer?.address || "",
+        customerGstin: sale.customerGstin || sale.customer?.gstin || "",
+        paymentMethod: sale.payments?.[0]?.method || "Standard",
+        warehouseName: sale.warehouse?.name || "",
+        subtotal: Number(sale.subtotal || 0),
+        discountTotal: Number((sale as any).discount || 0),
+        cgst: Number(sale.cgst || 0),
+        sgst: Number(sale.sgst || 0),
+        igst: Number(sale.igst || 0),
+        taxTotal: Number(sale.totalTax || 0),
+        grandTotal: totalNum,
+        paidAmount: paidNum,
+        balanceDue: Math.max(0, totalNum - paidNum),
+        notes: sale.notes || effectiveConfig.defaultNotes,
+        terms: effectiveConfig.defaultTerms,
+        currencyCode,
+        currencySymbol,
+        items: sale.details.map((d) => ({
+          name: d.productName,
+          hsnSac: d.hsnSac || "",
+          quantity: Number(d.quantity || 1),
+          unitPrice: Number(d.price || 0),
+          taxRate: Number(d.taxRate || 0),
+          taxAmount: Number(d.taxAmount || 0),
+          lineTotal: Number(d.price || 0) * Number(d.quantity || 1) + Number(d.taxAmount || 0),
+        })),
+      },
+      organization: templateData.organization,
+      config: effectiveConfig,
+      workspacePrimaryColor: primaryColor,
+    });
+
+    const safeName = `Invoice-${sale.invoiceNo.replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `${req.query.inline === "1" ? "inline" : "attachment"}; filename="${safeName}"`);
+    res.setHeader("Content-Length", String(pdfBuf.length));
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(pdfBuf);
+  } catch (err: any) {
+    console.error("Invoice PDF GET error:", err);
+    return res.status(500).json({ error: err.message || "Failed to generate invoice PDF" });
+  }
+});
 
 // GET /api/invoices/:id - Retrieve single invoice with details & payments
 invoicesRouter.get("/:id", requireAuth, requirePermission("finance.invoices.view"), async (req: AuthRequest, res: Response) => {

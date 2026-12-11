@@ -60,6 +60,10 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { Palette } from "lucide-react";
+import { DEFAULT_TEMPLATE_CONFIG, normalizeInvoiceRecord } from "@/components/invoice-templates/types";
+import { useInvoiceTemplateSettings, downloadInvoicePdf } from "@/components/invoice-templates/use-invoice-template-settings";
+import { InvoiceTemplateRenderer } from "@/components/invoice-templates/invoice-template-renderer";
 // Types
 export type InvoiceLine = {
   id: string;
@@ -167,6 +171,8 @@ function InvoicesPage() {
 
   const [builderOpen, setBuilderOpen] = useState(false);
   const [viewingInv, setViewingInv] = useState<InvoiceRecord | null>(null);
+  const [downloadingInvPdf, setDownloadingInvPdf] = useState(false);
+  const { data: templateSettings } = useInvoiceTemplateSettings();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
 
@@ -369,6 +375,11 @@ function InvoicesPage() {
         {/* Header */}
         <PageHeader title="Sales Invoices & Billing" description="GST-compliant invoices with multi-line items, CGST/SGST/IGST breakdown and PDF export." actions={<><div className="flex items-center gap-2">
             <PlanLimitBar used={invoices.length} limit={500} label="Invoice Quota" />
+            <Link to="/settings/invoice-templates">
+              <Button variant="outline" className="gap-2">
+                <Palette className="size-4" /> Templates
+              </Button>
+            </Link>
             <Link to="/invoice/create">
               <Button className="gap-2 font-bold">
                 <Plus className="size-4" /> New Invoice
@@ -647,120 +658,12 @@ function InvoicesPage() {
                 </DialogTitle>
               </DialogHeader>
               <div id="invoice-print" className="space-y-4 text-xs">
-                {/* Company Header */}
-                <div className="flex items-start justify-between p-5 rounded-xl bg-gradient-to-r from-primary/10 to-indigo-500/10 border">
-                  <div className="flex items-center gap-3">
-                    <div className="size-14 rounded-xl bg-primary grid place-items-center shrink-0">
-                      <Building2 className="size-7 text-white" />
-                    </div>
-                    <div>
-                      <div className="font-black text-xl">{sysConfig?.appName || "Master ERP"}</div>
-                      {sysConfig?.address && <div className="text-muted-foreground text-xs">{sysConfig.address}</div>}
-                      {sysConfig?.email && <div className="text-muted-foreground text-xs">{sysConfig.email}</div>}
-                      {sysConfig?.gstin && <div className="text-xs font-mono">GSTIN: <strong>{sysConfig.gstin}</strong></div>}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-black text-xl text-primary">TAX INVOICE</div>
-                    <div className="font-mono text-muted-foreground text-xs mt-1">#{viewingInv.number || viewingInv.id}</div>
-                    <div className="text-xs mt-1">Date: <strong>{viewingInv.date}</strong></div>
-                    <div className="text-xs">Due: <strong>{viewingInv.dueDate}</strong></div>
-                    <Badge className={`mt-2 font-bold text-[10px] border-0 ${STATUS_STYLE[viewingInv.status]?.className}`}>
-                      {STATUS_STYLE[viewingInv.status]?.label}
-                    </Badge>
-                  </div>
-                </div>
-
-                {/* Bill To */}
-                <div className="p-4 border rounded-xl">
-                  <div className="text-[10px] font-bold uppercase text-muted-foreground tracking-wider mb-2">Bill To</div>
-                  <div className="font-bold text-sm">{viewingInv.client}</div>
-                  {viewingInv.client_gstin && <div className="font-mono text-xs text-muted-foreground">GSTIN: {viewingInv.client_gstin}</div>}
-                  {viewingInv.client_email && <div className="text-xs text-muted-foreground">{viewingInv.client_email}</div>}
-                  {viewingInv.client_address && <div className="text-xs text-muted-foreground mt-1">{viewingInv.client_address}</div>}
-                </div>
-
-                {/* Line Items Table */}
-                {viewingInv.lines && viewingInv.lines.length > 0 && (
-                  <div className="rounded-xl border overflow-hidden">
-                    <table className="w-full text-xs">
-                      <thead className="bg-secondary/50">
-                        <tr>{["#", "Description", "HSN/SAC", "Qty", "Rate", "GST %", "GST Amt", "Total"].map((h) => (
-                          <th key={h} className="p-2.5 text-left font-semibold">{h}</th>
-                        ))}</tr>
-                      </thead>
-                      <tbody>
-                        {viewingInv.lines.map((line, idx) => (
-                          <tr key={line.id || idx} className="border-t">
-                            <td className="p-2.5 text-muted-foreground">{idx + 1}</td>
-                            <td className="p-2.5 font-semibold">{line.description}</td>
-                            <td className="p-2.5 font-mono text-muted-foreground">{line.hsn_sac || "—"}</td>
-                            <td className="p-2.5 font-mono">{line.qty} {line.unit}</td>
-                            <td className="p-2.5 font-mono">{fmt(line.rate, sysConfig?.currency)}</td>
-                            <td className="p-2.5">
-                              <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300 text-[9px]">{line.gst_rate}%</Badge>
-                            </td>
-                            <td className="p-2.5 font-mono text-indigo-600">+{fmt(line.gst_amount, sysConfig?.currency)}</td>
-                            <td className="p-2.5 font-mono font-bold">{fmt(line.amount + line.gst_amount, sysConfig?.currency)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {/* GST Summary & Totals */}
-                <div className="flex gap-4">
-                  {/* GST Breakup */}
-                  <div className="flex-1 border rounded-xl overflow-hidden">
-                    <div className="p-3 bg-secondary/30 border-b">
-                      <div className="font-bold text-[10px] uppercase tracking-wider">GST Summary</div>
-                    </div>
-                    <table className="w-full text-xs">
-                      <thead className="bg-secondary/20"><tr><th className="p-2 text-left">HSN/SAC</th><th className="p-2 text-right">Taxable</th><th className="p-2 text-right">{viewingInv.tax_mode === "igst" ? "IGST" : "CGST"}</th>{viewingInv.tax_mode !== "igst" && <th className="p-2 text-right">SGST</th>}</tr></thead>
-                      <tbody>
-                        {viewingInv.lines?.map((line, i) => (
-                          <tr key={i} className="border-t">
-                            <td className="p-2 font-mono">{line.hsn_sac || "—"}</td>
-                            <td className="p-2 text-right font-mono">{fmt(line.amount, sysConfig?.currency)}</td>
-                            <td className="p-2 text-right font-mono text-indigo-600">
-                              {viewingInv.tax_mode === "igst" ? fmt(line.gst_amount, sysConfig?.currency) : fmt(Math.round(line.gst_amount / 2), sysConfig?.currency)}
-                            </td>
-                            {viewingInv.tax_mode !== "igst" && <td className="p-2 text-right font-mono text-indigo-600">{fmt(Math.round(line.gst_amount / 2), sysConfig?.currency)}</td>}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {/* Amount Summary */}
-                  <div className="w-64 space-y-2 p-4 border rounded-xl bg-secondary/10">
-                    <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span className="font-mono">{fmt(viewingInv.subtotal || viewingInv.amount, sysConfig?.currency)}</span></div>
-                    {viewingInv.tax_mode === "sgst_cgst" ? (
-                      <>
-                        <div className="flex justify-between"><span className="text-muted-foreground">CGST</span><span className="font-mono">+{fmt(viewingInv.cgst || 0, sysConfig?.currency)}</span></div>
-                        <div className="flex justify-between"><span className="text-muted-foreground">SGST</span><span className="font-mono">+{fmt(viewingInv.sgst || 0, sysConfig?.currency)}</span></div>
-                      </>
-                    ) : (
-                      <div className="flex justify-between"><span className="text-muted-foreground">IGST</span><span className="font-mono">+{fmt(viewingInv.igst || viewingInv.total_gst || 0, sysConfig?.currency)}</span></div>
-                    )}
-                    <Separator />
-                    <div className="flex justify-between font-extrabold text-lg">
-                      <span>Total</span>
-                      <span className="font-mono text-primary">{fmt(viewingInv.total || viewingInv.amount, sysConfig?.currency)}</span>
-                    </div>
-                    <div className="flex justify-between text-xs text-emerald-600 font-semibold">
-                      <span>Amount Paid</span>
-                      <span className="font-mono">{fmt(viewingInv.paidAmount || 0, sysConfig?.currency)}</span>
-                    </div>
-                    <div className="flex justify-between text-xs font-bold text-destructive">
-                      <span>Balance Due</span>
-                      <span className="font-mono">{fmt(Math.max(0, (viewingInv.total || viewingInv.amount || 0) - (viewingInv.paidAmount || 0)), sysConfig?.currency)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Payment History & Settlements */}
+                <InvoiceTemplateRenderer
+                  invoice={normalizeInvoiceRecord(viewingInv)}
+                  organization={templateSettings?.organization || { name: sysConfig?.appName || "Master HRMS", address: sysConfig?.address || "", email: sysConfig?.email || "", phone: sysConfig?.phone || "", gstin: sysConfig?.gstin || "", logoUrl: null }}
+                  config={templateSettings?.config || DEFAULT_TEMPLATE_CONFIG}
+                  currencyConfig={sysConfig}
+                />
                 {viewingInv.payments && viewingInv.payments.length > 0 && (
                   <div className="border rounded-xl overflow-hidden">
                     <div className="p-3 bg-secondary/30 border-b flex items-center justify-between">
@@ -771,37 +674,8 @@ function InvoicesPage() {
                         Total Settled: {fmt(viewingInv.payments.reduce((s, p) => s + p.amount, 0), sysConfig?.currency)}
                       </span>
                     </div>
-                    <table className="w-full text-xs">
-                      <thead className="bg-secondary/20">
-                        <tr>
-                          {["Date", "Method", "Reference No", "Notes", "Amount"].map((h) => (
-                            <th key={h} className="p-2 text-left font-semibold">{h}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {viewingInv.payments.map((p) => (
-                          <tr key={p.id} className="border-t">
-                            <td className="p-2 font-mono text-muted-foreground">{new Date(p.paidAt).toLocaleDateString()}</td>
-                            <td className="p-2 font-semibold">{p.method}</td>
-                            <td className="p-2 font-mono">{p.referenceNo || "—"}</td>
-                            <td className="p-2 text-muted-foreground">{p.notes || "—"}</td>
-                            <td className="p-2 font-mono font-bold text-emerald-600">+{fmt(p.amount, sysConfig?.currency)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
                   </div>
                 )}
-
-                {/* Terms & Notes */}
-                {(viewingInv.terms || viewingInv.notes) && (
-                  <div className="grid grid-cols-2 gap-4 p-4 border rounded-xl bg-secondary/10 text-[10px]">
-                    {viewingInv.terms && <div><div className="font-bold mb-1 uppercase tracking-wider text-muted-foreground">Terms</div><div>{viewingInv.terms}</div></div>}
-                    {viewingInv.notes && <div><div className="font-bold mb-1 uppercase tracking-wider text-muted-foreground">Notes</div><div>{viewingInv.notes}</div></div>}
-                  </div>
-                )}
-                <div className="text-center text-[10px] text-muted-foreground pt-2">This is a computer-generated invoice and does not require a signature.</div>
               </div>
               <DialogFooter className="mt-4 gap-2">
                 <Button variant="outline" onClick={() => setViewingInv(null)}>Close</Button>
@@ -822,9 +696,32 @@ function InvoicesPage() {
                     <DollarSign className="size-4" /> Record Payment
                   </Button>
                 )}
-                <Button className="gap-2 font-bold" onClick={() => { window.print(); toast.success("Opening print dialog..."); }}>
-                  <Printer className="size-4" /> Print / Download PDF
+                <Button
+                  variant="outline"
+                  className="gap-2 font-semibold"
+                  disabled={downloadingInvPdf}
+                  onClick={async () => {
+                    setDownloadingInvPdf(true);
+                    try {
+                      await downloadInvoicePdf({
+                        invoiceId: viewingInv.id,
+                        invoiceNo: viewingInv.number || viewingInv.id,
+                        currencyConfig: sysConfig,
+                      });
+                    } catch (err: any) {
+                      toast.error(err?.message || "Failed to download PDF");
+                    } finally {
+                      setDownloadingInvPdf(false);
+                    }
+                  }}
+                >
+                  {downloadingInvPdf ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} Download PDF
                 </Button>
+                <Link to="/invoice/$id/print" params={{ id: viewingInv.id }}>
+                  <Button className="gap-2 font-bold">
+                    <Printer className="size-4" /> Print View
+                  </Button>
+                </Link>
               </DialogFooter>
             </DialogContent>
           </Dialog>

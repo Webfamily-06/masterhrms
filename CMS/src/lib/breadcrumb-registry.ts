@@ -235,6 +235,7 @@ export const ROUTE_BREADCRUMBS: Record<string, BreadcrumbItem[]> = {
   // Settings & System
   "/settings": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Settings", href: "/settings" }, { label: "Workspace Settings" }],
   "/settings/custom-domain": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Settings", href: "/settings" }, { label: "Custom Domain" }],
+  "/settings/invoice-templates": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Settings", href: "/settings" }, { label: "Invoice & Receipt Templates" }],
   "/custom-fields": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Settings", href: "/settings" }, { label: "Custom Fields" }],
   "/users": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Settings", href: "/settings" }, { label: "Users & Roles" }],
   "/subscription": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Settings", href: "/settings" }, { label: "Plan & Subscription" }],
