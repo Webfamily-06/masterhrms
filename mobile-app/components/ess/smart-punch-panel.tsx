@@ -66,6 +66,71 @@ export function SmartPunchPanel() {
   const [punchError, setPunchError] = useState<string | null>(null);
   const [punchSuccess, setPunchSuccess] = useState<string | null>(null);
 
+  // MasterHRMS Attendance Verification Masters (Geofence / Office IP / Rotating Dynamic QR)
+  const [qrTokenInput, setQrTokenInput] = useState('');
+  const [verifyMsg, setVerifyMsg] = useState<{ tone: 'success' | 'danger' | 'info'; text: string } | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+
+  const handleRunGeoIpCheck = useCallback(async () => {
+    setVerifyBusy(true);
+    setVerifyMsg(null);
+    try {
+      const checks: string[] = [];
+      let allOk = true;
+      if (coords) {
+        const geo = await hrmsApi.validateGeofence({
+          latitude: coords.lat,
+          longitude: coords.lng,
+          accuracyMeters: coords.accuracyMeters,
+        });
+        if (geo.valid) {
+          checks.push(`Geofence OK (${asNum(geo.distanceMeters, 0)}m)`);
+        } else {
+          allOk = false;
+          checks.push(asStr(geo.reason, 'Outside Geofence'));
+        }
+      } else {
+        checks.push('Capture GPS first for Geofence check');
+      }
+      const ipRes = await hrmsApi.validateOfficeIp();
+      if (ipRes.valid) {
+        checks.push(`IP ${asStr(ipRes.clientIp, '')} Authorized`);
+      } else {
+        allOk = false;
+        checks.push(`IP ${asStr(ipRes.clientIp, '')} Not Whitelisted`);
+      }
+      setVerifyMsg({ tone: allOk ? 'success' : 'danger', text: checks.join(' · ') });
+      if (allOk) void notifySuccess();
+      else void notifyError();
+    } catch (err: unknown) {
+      void notifyError();
+      setVerifyMsg({ tone: 'danger', text: err instanceof Error ? err.message : 'Verification failed.' });
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [coords]);
+
+  const handleVerifyQr = useCallback(async () => {
+    if (!qrTokenInput.trim()) return;
+    setVerifyBusy(true);
+    setVerifyMsg(null);
+    try {
+      const res = await hrmsApi.verifyQrAttendanceToken(qrTokenInput.trim());
+      if (res.valid) {
+        void notifySuccess();
+        setVerifyMsg({ tone: 'success', text: `Verified ${asStr(res.mode, 'QR')} checkpoint: ${asStr(res.checkpoint, 'Gate')}` });
+      } else {
+        void notifyError();
+        setVerifyMsg({ tone: 'danger', text: asStr(res.error, 'Expired or invalid QR token.') });
+      }
+    } catch (err: unknown) {
+      void notifyError();
+      setVerifyMsg({ tone: 'danger', text: err instanceof Error ? err.message : 'QR verification failed.' });
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [qrTokenInput]);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -610,6 +675,53 @@ export function SmartPunchPanel() {
           { key: 'check_out', label: 'Check Out' },
         ]}
       />
+
+      {/* MasterHRMS Geofence, Office IP & Dynamic QR Pre-Check */}
+      <AppCard padding={14} style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
+            <AppSymbol name="qrcode" size={18} color={theme.accentInfo} weight="semibold" />
+          </View>
+          <View style={styles.flex}>
+            <AppText variant="cardTitle">Geofence, Office IP &amp; Dynamic QR Check</AppText>
+            <AppText variant="caption" color={theme.textSecondary}>
+              Pre-validate perimeter, Wi-Fi IP whitelist, or rotating kiosk QR token
+            </AppText>
+          </View>
+        </View>
+        <View style={styles.rowGap}>
+          <TextInput
+            value={qrTokenInput}
+            onChangeText={setQrTokenInput}
+            placeholder="Paste MHRMS-QR:... token (optional)"
+            placeholderTextColor={theme.textMuted}
+            autoCapitalize="characters"
+            autoComplete="off"
+            returnKeyType="done"
+            style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+          />
+          <AppButton
+            label="Verify QR"
+            variant="outline"
+            disabled={!qrTokenInput.trim() || verifyBusy}
+            onPress={() => void handleVerifyQr()}
+          />
+        </View>
+        <AppButton
+          label={verifyBusy ? 'Checking...' : 'Validate Geofence & Office IP'}
+          variant="outline"
+          loading={verifyBusy}
+          onPress={() => void handleRunGeoIpCheck()}
+        />
+        {verifyMsg ? (
+          <AppText
+            variant="captionSemiBold"
+            color={verifyMsg.tone === 'success' ? theme.success : verifyMsg.tone === 'danger' ? theme.danger : theme.accentInfo}
+          >
+            {verifyMsg.text}
+          </AppText>
+        ) : null}
+      </AppCard>
 
       {/* Step 1: Live Selfie Verification Card */}
       <AppCard padding={16} style={styles.card}>

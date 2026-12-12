@@ -189,7 +189,9 @@ export default function AppsHubScreen() {
       {
         title: 'Workday & Attendance',
         items: [
-          { essKey: 'smart-punch', label: 'Smart Selfie & Visits', subtitle: 'GPS punch & field check-in', route: '/ess/smart-punch', asset: 'visit', bg: theme.bgBrandSoft },
+          { essKey: 'smart-punch', label: 'Smart Selfie & Visits', subtitle: 'GPS, Geo/IP, QR & field check-in', route: '/ess/smart-punch', asset: 'visit', bg: theme.bgBrandSoft },
+          { essKey: 'field-ops', label: 'Field Ops & SOS', subtitle: 'Tasks, routes, collections & targets', route: '/ess/field-ops', asset: 'location_routes', bg: theme.bgDangerSoft },
+          { essKey: 'daily-report', label: 'Daily Work Report', subtitle: 'End-of-day log & blockers', route: '/ess/daily-report', asset: 'clipboard', bg: theme.bgInfoSoft },
           { essKey: 'timesheet', label: 'Timesheet & History', subtitle: 'Monthly logs & WFH', route: '/ess/timesheet', asset: 'history', bg: theme.bgInfoSoft },
           { essKey: 'leave', label: 'Leave & Comp-Off', subtitle: 'Balances & applications', route: '/ess/leave', asset: 'leave', bg: theme.bgSuccessSoft },
           { essKey: 'timesheet', label: 'Regularization', subtitle: 'Fix missed punches', route: '/sheets/submit-regularization', asset: 'clipboard', bg: theme.bgWarningSoft },
@@ -213,6 +215,8 @@ export default function AppsHubScreen() {
           { label: 'Digital ID Card', subtitle: 'Verified QR employee pass', route: '/sheets/qr-badge', asset: 'profile', bg: theme.bgInfoSoft },
           { label: 'My Profile & Bank', subtitle: 'Contact, photo & payout', route: '/sheets/my-profile', asset: 'team', bg: theme.bgBrandSoft },
           { essKey: 'documents', label: 'Documents & Letters', subtitle: 'Vault, NOC & renewals', route: '/ess/documents', asset: 'file_doc', bg: theme.bgBrandSoft },
+          { essKey: 'files', label: 'My Files & Drive', subtitle: 'Personal & shared drive', route: '/ess/files', asset: 'boxes', bg: theme.bgInfoSoft },
+          { essKey: 'notes', label: 'My Notes', subtitle: 'Synced work notes & checklists', route: '/ess/notes', asset: 'clipboard', bg: theme.bgWarningSoft },
           { essKey: 'documents', label: 'HR Policies', subtitle: 'Company handbook & ack', route: '/ess/documents?tab=policies', asset: 'terms', bg: theme.bgVioletSoft },
           { essKey: 'assets', label: 'My Assets & Repairs', subtitle: 'Assigned gear & IT issues', route: '/ess/assets', asset: 'boxes', bg: theme.bgInfoSoft },
           { essKey: 'lifecycle', label: 'Warnings & Lifecycle', subtitle: 'Appeals, awards & exit', route: '/ess/lifecycle', asset: 'mobile_security_lock', bg: theme.bgDangerSoft },
@@ -224,6 +228,8 @@ export default function AppsHubScreen() {
       {
         title: 'Connect, News & Support',
         items: [
+          { essKey: 'meetings', label: 'My Meetings', subtitle: 'Scheduled reviews & video calls', route: '/ess/meetings', asset: 'calendar', bg: theme.bgInfoSoft },
+          { essKey: 'feedback', label: 'Suggestions & Feedback', subtitle: 'Ideas & workplace polls', route: '/ess/feedback', asset: 'chat', bg: theme.bgSuccessSoft },
           { essKey: 'people', label: 'Notice Board', subtitle: 'Company broadcasts', route: '/ess/people?tab=announcements', asset: 'signboard', bg: theme.bgBrandSoft },
           { essKey: 'people', label: 'People & Kudos', subtitle: 'Directory & recognition', route: '/ess/people', asset: 'clients', bg: theme.bgVioletSoft },
           { essKey: 'support', label: 'Helpdesk & POSH', subtitle: 'Support tickets & ICC', route: '/ess/support', asset: 'info', bg: theme.bgDangerSoft },

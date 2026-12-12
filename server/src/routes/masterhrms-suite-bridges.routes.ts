@@ -240,14 +240,26 @@ masterhrmsSuiteBridgesRouter.get("/attendance/breaks", async (req: AuthRequest, 
   if (!tenantId) return;
 
   try {
-    const employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
+    let employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
+    if (!employeeId && String(req.query.mine || "") === "1") {
+      employeeId = (await resolveCallerEmployeeId(tenantId, req)) || undefined;
+    }
     const rows = await db.attendanceBreak.findMany({
       where: { tenantId, ...(employeeId ? { employeeId } : {}) },
       orderBy: { startTime: "desc" },
       take: 100,
     });
     const activeBreak = rows.find((b) => !b.endTime) || null;
-    return res.json({ success: true, breaks: rows, activeBreak });
+    const totalMinutesToday = rows
+      .filter((b) => new Date(b.startTime).toDateString() === new Date().toDateString())
+      .reduce((sum, b) => sum + Number(b.durationMinutes || 0), 0);
+    return res.json({
+      success: true,
+      breaks: rows,
+      activeBreak,
+      onBreak: Boolean(activeBreak),
+      totalMinutesToday,
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to fetch breaks" });
   }

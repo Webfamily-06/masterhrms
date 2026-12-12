@@ -23,11 +23,13 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { pickProofAttachment } from '@/utils/attachment-picker';
 import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
+import { isEssSubTabEnabled } from '@/utils/permissions';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
 const LETTER_PRESETS = [
@@ -662,9 +664,11 @@ export function EssAssetsPanel() {
 
 export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
   const theme = useAppTheme();
+  const user = useAppStore((s) => s.user);
+  const kudosEnabled = isEssSubTabEnabled(user, 'engagement-suite');
   const queryClient = useQueryClient();
   const resolvedInitTab: 'directory' | 'announcements' | 'holidays' | 'kudos' =
-    initialTab === 'announcements' || initialTab === 'holidays' || initialTab === 'kudos'
+    initialTab === 'announcements' || initialTab === 'holidays' || (initialTab === 'kudos' && kudosEnabled)
       ? initialTab
       : 'directory';
   const [tab, setTab] = useState<'directory' | 'announcements' | 'holidays' | 'kudos'>(resolvedInitTab);
@@ -735,12 +739,12 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
           { key: 'directory', label: 'Directory' },
           { key: 'announcements', label: 'News' },
           { key: 'holidays', label: 'Holidays' },
-          { key: 'kudos', label: 'Kudos' },
+          ...(kudosEnabled ? [{ key: 'kudos' as const, label: 'Kudos' }] : []),
         ]}
       />
 
       <SwipeTabView
-        tabs={['directory', 'announcements', 'holidays', 'kudos'] as const}
+        tabs={kudosEnabled ? (['directory', 'announcements', 'holidays', 'kudos'] as const) : (['directory', 'announcements', 'holidays'] as const)}
         value={tab}
         onChange={setTab}
         style={styles.stack}
@@ -919,6 +923,8 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
 
 export function EssSupportPanel() {
   const theme = useAppTheme();
+  const user = useAppStore((s) => s.user);
+  const poshEnabled = isEssSubTabEnabled(user, 'posh-compliance');
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'helpdesk' | 'posh'>('helpdesk');
   const [subject, setSubject] = useState('');
@@ -982,12 +988,12 @@ export function EssSupportPanel() {
         onChange={setTab}
         options={[
           { key: 'helpdesk', label: 'HR / IT Helpdesk' },
-          { key: 'posh', label: 'POSH Safe Space' },
+          ...(poshEnabled ? [{ key: 'posh' as const, label: 'POSH Safe Space' }] : []),
         ]}
       />
 
       <SwipeTabView
-        tabs={['helpdesk', 'posh'] as const}
+        tabs={poshEnabled ? (['helpdesk', 'posh'] as const) : (['helpdesk'] as const)}
         value={tab}
         onChange={setTab}
         style={styles.stack}

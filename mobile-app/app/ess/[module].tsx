@@ -15,6 +15,14 @@ import {
 } from '@/components/ess/growth-panels';
 import { asNum, asStr, formatCurrency, statusTone } from '@/components/ess/helpers';
 import { SmartPunchPanel } from '@/components/ess/smart-punch-panel';
+import { EssFieldOpsPanel } from '@/components/ess/field-ops-panel';
+import {
+  EssDailyReportPanel,
+  EssFeedbackPanel,
+  EssFilesPanel,
+  EssMeetingsPanel,
+  EssNotesPanel,
+} from '@/components/ess/ess-parity-panels';
 import { ReanimatedNotificationsCenter } from '@/components/notifications/reanimated-notifications-center';
 import { EssLeavePanel, EssTimesheetPanel } from '@/components/ess/workforce-panels';
 import {
@@ -49,6 +57,12 @@ const MODULE_META: Record<
   { title: string; subtitle: string; asset: MasterHrmsAssetKey; tone?: MasterHrmsHeroTone; hasOwnHero?: boolean }
 > = {
   'smart-punch': { title: 'Smart Selfie & Field Punch', subtitle: 'GPS Verification · Field Visit', asset: 'camera', hasOwnHero: true },
+  'field-ops': { title: 'Field Operations Suite', subtitle: 'Tasks · Beat Routes · Collections · Targets · SOS', asset: 'location_routes', tone: 'brand' },
+  'daily-report': { title: 'My Daily Work Report', subtitle: 'End-of-Day Progress & Blockers', asset: 'clipboard', tone: 'info' },
+  meetings: { title: 'My Meetings & Hub', subtitle: 'Scheduled Reviews & Calls', asset: 'calendar', tone: 'info' },
+  notes: { title: 'My Personal Notes', subtitle: 'Synced Workspace Scratchpad', asset: 'clipboard', tone: 'warning' },
+  files: { title: 'My Files & Drive', subtitle: 'Personal & Shared Documents', asset: 'file_doc', tone: 'brand' },
+  feedback: { title: 'Suggestions & Feedback', subtitle: 'Workplace Ideas & Upvotes', asset: 'chat', tone: 'violet' },
   timesheet: { title: 'Timesheet & Regularization', subtitle: 'Logs · Regularize · WFH · Shift', asset: 'history', hasOwnHero: true },
   leave: { title: 'Leave Management', subtitle: 'Balances · Apply · Team Calendar · Comp-Off', asset: 'leave', hasOwnHero: true },
   payroll: { title: 'Payroll, Salary & Tax', subtitle: 'Payslips · CTC · Tax · Form 16', asset: 'salary', hasOwnHero: true },
@@ -268,6 +282,12 @@ export default function EssModuleScreen() {
         ) : null}
 
         {key === 'smart-punch' ? <SmartPunchPanel /> : null}
+        {key === 'field-ops' ? <EssFieldOpsPanel initialTab={initialTab} /> : null}
+        {key === 'daily-report' ? <EssDailyReportPanel /> : null}
+        {key === 'meetings' ? <EssMeetingsPanel /> : null}
+        {key === 'notes' ? <EssNotesPanel /> : null}
+        {key === 'files' ? <EssFilesPanel /> : null}
+        {key === 'feedback' ? <EssFeedbackPanel /> : null}
 
         {key === 'notifications' ? <ReanimatedNotificationsCenter /> : null}
       </KeyboardAwareScrollView>

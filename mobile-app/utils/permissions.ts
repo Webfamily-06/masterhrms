@@ -27,6 +27,8 @@ export type HrMobileModuleKey =
 
 export type EssMobileModuleKey =
   | 'smart-punch'
+  | 'field-ops'
+  | 'daily-report'
   | 'timesheet'
   | 'leave'
   | 'payroll'
@@ -36,6 +38,10 @@ export type EssMobileModuleKey =
   | 'performance'
   | 'training'
   | 'documents'
+  | 'files'
+  | 'meetings'
+  | 'notes'
+  | 'feedback'
   | 'assets'
   | 'people'
   | 'support'
@@ -190,9 +196,18 @@ export function canAccessHrModule(
 }
 
 const ESS_MODULE_ADDONS: Partial<Record<EssMobileModuleKey, string>> = {
+  'smart-punch': 'smart-attendance',
   ewa: 'earned-wage-access',
   benefits: 'benefits-admin',
 };
+
+export function isEssSubTabEnabled(
+  user: UserSession | null | undefined,
+  addonSlug?: string
+): boolean {
+  if (!addonSlug) return true;
+  return isAddonEnabled(user, addonSlug);
+}
 
 export function canAccessEssModule(
   user: UserSession | null | undefined,

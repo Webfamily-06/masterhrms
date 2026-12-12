@@ -1244,21 +1244,21 @@ export const hrmsApi = {
   },
 
   async getBreakState() {
-    const res = await apiRequest<Record<string, unknown>>('/api/v1/figma-suite/me/break');
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/masterhrms-suite/attendance/breaks?mine=1');
     return unwrapData<Record<string, unknown>>(res, {});
   },
 
-  async startBreak() {
-    return apiRequest<Record<string, unknown>>('/api/v1/figma-suite/me/break/start', {
+  async startBreak(breakType = 'lunch', isPaid = false) {
+    return apiRequest<Record<string, unknown>>('/api/v1/masterhrms-suite/attendance/breaks/start', {
       method: 'POST',
-      body: {},
+      body: { breakType, isPaid },
     });
   },
 
-  async endBreak() {
-    return apiRequest<Record<string, unknown>>('/api/v1/figma-suite/me/break/end', {
+  async endBreak(breakId?: string) {
+    return apiRequest<Record<string, unknown>>('/api/v1/masterhrms-suite/attendance/breaks/stop', {
       method: 'POST',
-      body: {},
+      body: breakId ? { breakId } : {},
     });
   },
 
@@ -2931,6 +2931,213 @@ export const hrmsApi = {
   }> {
     const res = await apiRequest<Record<string, unknown>>('/api/v1/me/digital-id');
     return unwrapData(res, {} as never);
+  },
+
+  // ── MasterHRMS Attendance Verification Masters (Geofence / IP / Dynamic QR / Sites) ──
+  async validateGeofence(payload: {
+    latitude: number;
+    longitude: number;
+    accuracyMeters?: number | null;
+    isMockLocation?: boolean;
+  }) {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/attendance-verification/geofences/validate', {
+      method: 'POST',
+      body: payload,
+    });
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async validateOfficeIp() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/attendance-verification/ip-groups/validate', {
+      method: 'POST',
+      body: {},
+    });
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async verifyQrAttendanceToken(token: string) {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/attendance-verification/qr-groups/verify', {
+      method: 'POST',
+      body: { token },
+    });
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getWorkSites() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/attendance-verification/sites');
+    return asArray<Record<string, unknown>>(res, ['sites', 'data']);
+  },
+
+  // ── MasterHRMS Field Operations Suite (Tasks, Routes, Collections, Targets, SOS, Devices) ──
+  async getFieldTasks() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/field-ops/tasks');
+    return asArray<Record<string, unknown>>(res, ['tasks', 'data']);
+  },
+
+  async updateFieldTaskStatus(id: string, status: 'new' | 'in_progress' | 'completed' | 'cancelled', remarks?: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/field-ops/tasks/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: { status, remarks },
+    });
+  },
+
+  async getJourneyPlans() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/field-ops/journey-plans');
+    return asArray<Record<string, unknown>>(res, ['journeyPlans', 'data']);
+  },
+
+  async getFieldCollections() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/field-ops/collections');
+    return asArray<Record<string, unknown>>(res, ['collections', 'data']);
+  },
+
+  async recordFieldCollection(payload: {
+    clientName: string;
+    amount: number;
+    paymentMode: 'cash' | 'cheque' | 'upi' | 'bank_transfer';
+    referenceNo?: string;
+    remarks?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/field-ops/collections', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getSalesTargets() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/field-ops/sales-targets');
+    return asArray<Record<string, unknown>>(res, ['salesTargets', 'data']);
+  },
+
+  async triggerSosAlert(payload: {
+    latitude?: number | null;
+    longitude?: number | null;
+    address?: string | null;
+    message?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/field-ops/sos', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async syncOfflineTelemetryBatch(events: Array<{
+    latitude: number;
+    longitude: number;
+    batteryLevel?: number;
+    activityState?: string;
+    clientEventId?: string;
+    capturedAt?: string;
+  }>) {
+    return apiRequest<Record<string, unknown>>('/api/v1/field-ops/telemetry/batch', {
+      method: 'POST',
+      body: { events },
+    });
+  },
+
+  async registerEmployeeDevice(payload: {
+    deviceUid: string;
+    deviceName?: string;
+    platform?: string;
+    osVersion?: string;
+    appVersion?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/field-ops/devices/register', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  // ── MasterHRMS Disciplinary Appeals ──
+  async getDisciplinaryAppeals() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/masterhrms-suite/disciplinary/appeals');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async submitDisciplinaryAppeal(payload: {
+    warningId: string;
+    reason: string;
+    supportingEvidenceUrl?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/masterhrms-suite/disciplinary/appeals', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  // ── Web ESS Parity APIs (Meetings, Notes, Daily Reports, Personal Files, Feedback) ──
+  async getMyMeetings() {
+    const res = await apiRequest<Record<string, unknown>>('/api/hr/meetings');
+    return asArray<Record<string, unknown>>(res, ['meetings', 'data', 'items']);
+  },
+
+  async getMyNotes() {
+    const res = await apiRequest<Record<string, unknown>>('/api/notes?isTrash=all');
+    return asArray<Record<string, unknown>>(res, ['data', 'notes', 'items']);
+  },
+
+  async createMyNote(payload: { title: string; content: string; tag?: string; priority?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/notes', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async deleteMyNote(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/notes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getMyDailyReports() {
+    const res = await apiRequest<Record<string, unknown>>('/api/attendance/my-daily-reports');
+    return asArray<Record<string, unknown>>(res, ['data', 'reports', 'items']);
+  },
+
+  async submitMyDailyReport(payload: {
+    date: string;
+    hours: number;
+    tasksCompleted: number;
+    summary: string;
+    blockers?: string;
+    planForTomorrow?: string;
+    status: 'draft' | 'submitted';
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/attendance/daily-report', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getMyPersonalFiles() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/files?limit=60');
+    return asArray<Record<string, unknown>>(res, ['files', 'nodes', 'data', 'items']);
+  },
+
+  async toggleStarFile(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/files/${encodeURIComponent(id)}/star`, {
+      method: 'POST',
+      body: {},
+    });
+  },
+
+  async getMyFeedback() {
+    const res = await apiRequest<Record<string, unknown>>('/api/suggestion-box/suggestions');
+    return asArray<Record<string, unknown>>(res, ['suggestions', 'data', 'items']);
+  },
+
+  async submitMyFeedback(payload: { title: string; description: string; isAnonymous?: boolean }) {
+    return apiRequest<Record<string, unknown>>('/api/suggestion-box/suggestions', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async voteFeedback(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/suggestion-box/suggestions/${encodeURIComponent(id)}/vote`, {
+      method: 'POST',
+      body: {},
+    });
   },
 
   mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {

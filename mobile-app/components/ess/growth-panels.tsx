@@ -14,14 +14,18 @@ import { ApprovalCardSkeleton, EmployeeRowSkeleton } from '@/components/ui/skele
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { downloadAuthenticatedPdf } from '@/utils/file-download';
 import { notifyError, notifySuccess } from '@/utils/haptics';
+import { isEssSubTabEnabled } from '@/utils/permissions';
 import { asNum, asStr, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
 export function EssPerformancePanel() {
   const theme = useAppTheme();
+  const user = useAppStore((s) => s.user);
   const queryClient = useQueryClient();
+  const appraisalsEnabled = isEssSubTabEnabled(user, 'appraisal-cycles');
   const [tab, setTab] = useState<'goals' | 'reviews' | 'cycles'>('goals');
 
   const okrsQuery = useQuery({
@@ -68,13 +72,13 @@ export function EssPerformancePanel() {
         onChange={setTab}
         options={[
           { key: 'goals', label: 'OKRs & Goals' },
-          { key: 'reviews', label: 'Appraisals' },
+          ...(appraisalsEnabled ? [{ key: 'reviews' as const, label: 'Appraisals' }] : []),
           { key: 'cycles', label: 'Cycles' },
         ]}
       />
 
       <SwipeTabView
-        tabs={['goals', 'reviews', 'cycles'] as const}
+        tabs={appraisalsEnabled ? (['goals', 'reviews', 'cycles'] as const) : (['goals', 'cycles'] as const)}
         value={tab}
         onChange={setTab}
         style={styles.stack}
@@ -406,14 +410,22 @@ export function EssLifecyclePanel() {
   });
 
   const appealWarningMutation = useMutation({
-    mutationFn: ({ id, response }: { id: string; response: string }) =>
-      hrmsApi.submitWarningResponse(id, response),
+    mutationFn: async ({ id, response }: { id: string; response: string }) => {
+      const trimmed = response.trim();
+      await Promise.allSettled([
+        hrmsApi.submitWarningResponse(id, trimmed),
+        hrmsApi.submitDisciplinaryAppeal({ warningId: id, reason: trimmed }),
+      ]);
+    },
     onSuccess: async () => {
       setAppealingWarningId(null);
       setAppealText('');
       setAppealErr(null);
       void notifySuccess();
-      await queryClient.invalidateQueries({ queryKey: ['ess-warnings'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ess-warnings'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-disciplinary-appeals'] }),
+      ]);
     },
     onError: (err: unknown) => {
       void notifyError();
