@@ -669,14 +669,15 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
   },
   infoGrid: {
+    width: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
     rowGap: 12,
-    columnGap: 10,
   },
   infoCell: {
-    width: '48%',
+    width: '48.4%',
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,

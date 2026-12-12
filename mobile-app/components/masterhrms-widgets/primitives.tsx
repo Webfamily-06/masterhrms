@@ -281,6 +281,8 @@ export function formatCompactCurrency(amount: number, currency: string): string 
 
 const styles = StyleSheet.create({
   cardShell: {
+    maxWidth: '100%',
+    minWidth: 0,
     borderRadius: 24,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

@@ -7,6 +7,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
@@ -191,7 +192,13 @@ export default function ChatInfoScreen() {
         </View>
       ) : null}
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <SwipeTabView
+        tabs={isGroup ? (['info', 'members', 'activity', 'files'] as const) : (['info', 'files'] as const)}
+        value={tab}
+        onChange={setTab}
+        style={styles.flex}
+      >
+        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {tab === 'info' ? (
           <View style={styles.sectionStack}>
             {/* Hero Profile / Group Card */}
@@ -670,6 +677,7 @@ export default function ChatInfoScreen() {
           </View>
         ) : null}
       </ScrollView>
+      </SwipeTabView>
     </View>
   );
 }

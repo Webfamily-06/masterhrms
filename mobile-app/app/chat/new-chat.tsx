@@ -7,6 +7,7 @@ import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
@@ -144,6 +145,12 @@ export default function NewChatScreen() {
         ) : null}
       </View>
 
+      <SwipeTabView
+        tabs={['direct', 'invite'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.flex}
+      >
       {tab === 'direct' ? (
         contactsQuery.isLoading ? (
           <View style={styles.listPad}>
@@ -229,6 +236,7 @@ export default function NewChatScreen() {
           <KeyboardInsetSpacer />
         </ScrollView>
       )}
+      </SwipeTabView>
     </View>
   );
 }

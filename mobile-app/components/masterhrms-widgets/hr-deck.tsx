@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppText } from '@/components/ui/app-text';
@@ -27,6 +27,7 @@ export function NativeHrMasterHrmsDeck({
   const theme = useAppTheme();
   const queryClient = useQueryClient();
   const { width } = useWindowDimensions();
+  const [deckWidth, setDeckWidth] = useState(0);
 
   const { data, isLoading } = useQuery<HrMasterHrmsWidgetsPayload>({
     queryKey: ['hr-masterhrms-widgets'],
@@ -78,12 +79,18 @@ export function NativeHrMasterHrmsDeck({
     });
   }, []);
 
-  const fullWidth = Math.max(280, Math.floor(width - 32));
-  const halfWidth = Math.max(140, Math.floor((width - 32 - 12) / 2));
+  const availWidth = deckWidth > 0 ? deckWidth : Math.max(260, Math.floor(width - 32));
+  const fullWidth = availWidth;
+  const halfWidth = Math.max(128, Math.floor((availWidth - 12) / 2));
+
+  const handleLayout = (e: { nativeEvent: { layout: { width: number } } }) => {
+    const w = Math.floor(e.nativeEvent.layout.width);
+    if (w > 0) setDeckWidth((prev) => (prev === w ? prev : w));
+  };
 
   if (isLoading) {
     return (
-      <View style={styles.section}>
+      <View onLayout={handleLayout} style={styles.section}>
         <View style={styles.pairRow}>
           <View style={[styles.skeletonSmall, { width: halfWidth, backgroundColor: theme.bgSurface }]} />
           <View style={[styles.skeletonSmall, { width: halfWidth, backgroundColor: theme.bgSurface }]} />
@@ -149,7 +156,7 @@ export function NativeHrMasterHrmsDeck({
   const row5Width = row5Count === 2 ? halfWidth : fullWidth;
 
   return (
-    <View style={styles.section}>
+    <View onLayout={handleLayout} style={styles.section}>
       <View style={styles.sectionHeader}>
         <View style={[styles.liveDot, { backgroundColor: theme.success }]} />
         <AppText variant="label" color={theme.textPrimary} style={styles.sectionTitle}>

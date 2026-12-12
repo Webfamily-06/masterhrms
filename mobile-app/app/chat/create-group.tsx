@@ -8,6 +8,7 @@ import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
 import { ErrorState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
@@ -200,6 +201,12 @@ export default function CreateGroupScreen() {
         {err ? <AppText variant="micro" color={theme.danger}>{err}</AppText> : null}
       </View>
 
+      <SwipeTabView
+        tabs={['custom', 'org'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.flex}
+      >
       {tab === 'custom' ? (
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
@@ -358,6 +365,7 @@ export default function CreateGroupScreen() {
           <KeyboardInsetSpacer />
         </ScrollView>
       )}
+      </SwipeTabView>
     </View>
   );
 }

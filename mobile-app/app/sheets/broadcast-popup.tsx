@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Href, useRouter } from 'expo-router';
@@ -108,6 +108,7 @@ export default function BroadcastPopupSheet() {
   const activePopup = useBroadcastPopupStore((s) => s.activePopup);
   const closePopup = useBroadcastPopupStore((s) => s.closePopup);
   const acknowledgePopup = useBroadcastPopupStore((s) => s.acknowledgePopup);
+  const [stageBox, setStageBox] = useState({ width: 0, height: 0 });
 
   const pulse = useSharedValue(1);
   const badgeScale = useSharedValue(0.82);
@@ -225,18 +226,36 @@ export default function BroadcastPopupSheet() {
             </View>
           </View>
         ) : (
-          <View style={styles.emblemStage}>
-            <Svg style={StyleSheet.absoluteFill} viewBox="0 0 340 168" preserveAspectRatio="xMidYMid slice">
-              <Defs>
-                <LinearGradient id="popupHeroBg" x1="0" y1="0" x2="340" y2="168" gradientUnits="userSpaceOnUse">
-                  <Stop offset="0%" stopColor={vis.gradStart} stopOpacity={0.22} />
-                  <Stop offset="100%" stopColor={vis.gradEnd} stopOpacity={0.14} />
-                </LinearGradient>
-              </Defs>
-              <Rect x={0} y={0} width={340} height={168} rx={22} fill="url(#popupHeroBg)" />
-              <Circle cx={170} cy={84} r={66} fill="none" stroke={vis.accentColor} strokeOpacity={0.18} strokeWidth={1.5} />
-              <Circle cx={170} cy={84} r={96} fill="none" stroke={vis.accentColor} strokeOpacity={0.1} strokeWidth={1} />
-            </Svg>
+          <View
+            onLayout={(e) => {
+              const w = Math.ceil(e.nativeEvent.layout.width);
+              const h = Math.ceil(e.nativeEvent.layout.height);
+              if (w > 0 && h > 0) {
+                setStageBox((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+              }
+            }}
+            style={[styles.emblemStage, { backgroundColor: `${vis.accentColor}16` }]}
+          >
+            {stageBox.width > 0 && stageBox.height > 0 ? (
+              <Svg
+                pointerEvents="none"
+                style={StyleSheet.absoluteFill}
+                width={stageBox.width}
+                height={stageBox.height}
+                viewBox="0 0 340 168"
+                preserveAspectRatio="none"
+              >
+                <Defs>
+                  <LinearGradient id="popupHeroBg" x1="0" y1="0" x2="340" y2="168" gradientUnits="userSpaceOnUse">
+                    <Stop offset="0%" stopColor={vis.gradStart} stopOpacity={0.22} />
+                    <Stop offset="100%" stopColor={vis.gradEnd} stopOpacity={0.14} />
+                  </LinearGradient>
+                </Defs>
+                <Rect x={0} y={0} width={340} height={168} rx={22} fill="url(#popupHeroBg)" />
+                <Circle cx={170} cy={84} r={66} fill="none" stroke={vis.accentColor} strokeOpacity={0.18} strokeWidth={1.5} />
+                <Circle cx={170} cy={84} r={96} fill="none" stroke={vis.accentColor} strokeOpacity={0.1} strokeWidth={1} />
+              </Svg>
+            ) : null}
 
             <Animated.View style={[styles.pulseHalo, { backgroundColor: `${vis.accentColor}22` }, pulseStyle]} />
             <Animated.View style={[styles.emblemTile, { backgroundColor: vis.accentColor }, emblemStyle]}>

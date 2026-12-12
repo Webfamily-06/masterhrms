@@ -12,6 +12,7 @@ import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { MasterHrmsHeroBanner, MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { PayrollSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -260,6 +261,12 @@ export function EssPayrollPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['payslips', 'salary', 'tax', 'forms'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {downloadMsg ? (
         <View
           style={[
@@ -652,6 +659,7 @@ export function EssPayrollPanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -793,6 +801,12 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['claims', 'loans', 'submit'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'claims' ? (
         dataQuery.isLoading ? (
           <PayrollSkeleton />
@@ -1236,6 +1250,7 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
           )}
         </AppCard>
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }

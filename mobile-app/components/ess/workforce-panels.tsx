@@ -10,6 +10,7 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { MasterHrmsHeroBanner } from '@/components/ui/masterhrms-page-kit';
 import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import {
   ApprovalCardSkeleton,
   AttendanceLogSkeleton,
@@ -21,6 +22,7 @@ import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
 import { pickProofAttachment, type PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { AttendanceHistoryList } from './attendance-history-list';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
 const REGULARIZATION_TYPES = [
@@ -34,10 +36,9 @@ export function EssTimesheetPanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'logs' | 'timesheets' | 'regularizations' | 'requests' | 'policies'>('logs');
-  const [logStatusFilter, setLogStatusFilter] = useState<'ALL' | 'PRESENT' | 'LATE' | 'HALF_DAY' | 'ON_LEAVE'>('ALL');
   const nowDate = new Date();
-  const [logMonth, setLogMonth] = useState(nowDate.getMonth() + 1);
-  const [logYear, setLogYear] = useState(nowDate.getFullYear());
+  const currentMonth = nowDate.getMonth() + 1;
+  const currentYear = nowDate.getFullYear();
 
   // Timesheet entry form
   const [tsDate, setTsDate] = useState(todayIsoDate);
@@ -61,29 +62,27 @@ export function EssTimesheetPanel() {
   const [reqError, setReqError] = useState<string | null>(null);
 
   const logsQuery = useQuery({
-    queryKey: ['ess-timesheet', logYear, logMonth],
-    queryFn: () => hrmsApi.getAttendanceRecords({ month: logMonth, year: logYear }),
+    queryKey: ['ess-timesheet-history'],
+    queryFn: () => hrmsApi.getAttendanceRecords({ scope: 'all', limit: 400 }),
     enabled: tab === 'logs',
   });
 
-  const shiftMonth = (delta: number) => {
-    impactLight();
-    const d = new Date(logYear, logMonth - 1 + delta, 1);
-    setLogYear(d.getFullYear());
-    setLogMonth(d.getMonth() + 1);
-  };
-
   const monthLabel = useMemo(() => {
-    const d = new Date(logYear, logMonth - 1, 1);
+    const d = new Date(currentYear, currentMonth - 1, 1);
     return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-  }, [logYear, logMonth]);
+  }, [currentMonth, currentYear]);
 
   const monthSummary = useMemo(() => {
     const list = logsQuery.data || [];
+    const thisMonthPrefix = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+    const thisMonthRows = list.filter((r) =>
+      String(r.date || r.attendanceDate || r.createdAt || '').startsWith(thisMonthPrefix)
+    );
+    const source = thisMonthRows.length > 0 ? thisMonthRows : list;
     let present = 0;
     let late = 0;
     let totalHours = 0;
-    for (const r of list) {
+    for (const r of source) {
       const st = asStr(r.status).toUpperCase();
       if (st === 'PRESENT' || st === 'LATE' || st === 'HALF_DAY') present += 1;
       if (st === 'LATE') late += 1;
@@ -91,7 +90,7 @@ export function EssTimesheetPanel() {
     }
     const avg = present > 0 ? totalHours / present : 0;
     return { present, late, totalHours, avg };
-  }, [logsQuery.data]);
+  }, [currentMonth, currentYear, logsQuery.data]);
 
   const timesheetsQuery = useQuery({
     queryKey: ['ess-my-timesheets'],
@@ -122,12 +121,6 @@ export function EssTimesheetPanel() {
     queryFn: () => hrmsApi.getMyAttendancePolicies(),
     enabled: tab === 'policies',
   });
-
-  const filteredLogs = useMemo(() => {
-    const all = logsQuery.data || [];
-    if (logStatusFilter === 'ALL') return all;
-    return all.filter((r) => asStr(r.status, 'PRESENT').toUpperCase() === logStatusFilter);
-  }, [logsQuery.data, logStatusFilter]);
 
   const submitTimesheetMutation = useMutation({
     mutationFn: () =>
@@ -228,120 +221,25 @@ export function EssTimesheetPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['logs', 'timesheets', 'regularizations', 'requests', 'policies'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'logs' ? (
         logsQuery.isLoading ? (
           <AttendanceLogSkeleton count={5} />
         ) : logsQuery.isError ? (
           <ErrorState message="Unable to load attendance records." onRetry={() => void logsQuery.refetch()} />
         ) : (
-          <>
-            <AppCard padding={14} style={styles.formCard}>
-              <View style={styles.monthBar}>
-                <Pressable onPress={() => shiftMonth(-1)} style={[styles.monthNavBtn, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                  <AppSymbol name="arrow.left" size={15} color={theme.textPrimary} weight="semibold" />
-                </Pressable>
-                <AppText variant="cardTitle">{monthLabel}</AppText>
-                <Pressable onPress={() => shiftMonth(1)} style={[styles.monthNavBtn, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                  <AppSymbol name="chevron.right" size={15} color={theme.textPrimary} weight="semibold" />
-                </Pressable>
-              </View>
-              <View style={styles.monthStatsGrid}>
-                <View style={styles.monthStatCell}>
-                  <AppText variant="h3" color={theme.success} tabular>{monthSummary.present}</AppText>
-                  <AppText variant="micro" color={theme.textSecondary}>Present</AppText>
-                </View>
-                <View style={styles.monthStatCell}>
-                  <AppText variant="h3" color={theme.brandPrimary} tabular>{monthSummary.totalHours.toFixed(1)}h</AppText>
-                  <AppText variant="micro" color={theme.textSecondary}>Total Hrs</AppText>
-                </View>
-                <View style={styles.monthStatCell}>
-                  <AppText variant="h3" color={theme.accentInfo} tabular>{monthSummary.avg.toFixed(1)}h</AppText>
-                  <AppText variant="micro" color={theme.textSecondary}>Avg/Day</AppText>
-                </View>
-                <View style={styles.monthStatCell}>
-                  <AppText variant="h3" color={theme.warning} tabular>{monthSummary.late}</AppText>
-                  <AppText variant="micro" color={theme.textSecondary}>Late</AppText>
-                </View>
-              </View>
-            </AppCard>
-
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {(
-                [
-                  { key: 'ALL', label: `All (${(logsQuery.data || []).length})` },
-                  { key: 'PRESENT', label: 'Present' },
-                  { key: 'LATE', label: 'Late' },
-                  { key: 'HALF_DAY', label: 'Half Day' },
-                  { key: 'ON_LEAVE', label: 'On Leave' },
-                ] as const
-              ).map((f) => {
-                const active = logStatusFilter === f.key;
-                return (
-                  <Pressable
-                    key={f.key}
-                    onPress={() => {
-                      impactLight();
-                      setLogStatusFilter(f.key);
-                    }}
-                    style={[
-                      styles.chipBtn,
-                      {
-                        backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
-                        borderColor: active ? theme.brandPrimary : theme.border,
-                      },
-                    ]}
-                  >
-                    <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
-                      {f.label}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            {filteredLogs.length === 0 ? (
-              <EmptyState
-                illustration="shifts"
-                title="No Attendance Records"
-                message={
-                  logStatusFilter === 'ALL'
-                    ? 'Clock in from Attendance to record your first log.'
-                    : `No records matched status "${logStatusFilter.replace('_', ' ')}".`
-                }
-              />
-            ) : (
-              <GroupedSection header={`Attendance Logs (${filteredLogs.length})`}>
-                {filteredLogs.map((rec, idx) => {
-                  const dt = formatShortDate(rec.date || rec.attendanceDate, 'Log');
-                  const st = asStr(rec.status, 'PRESENT').toUpperCase();
-                  const hoursVal = asNum(rec.hours ?? rec.workHours, 0);
-                  const inTime = rec.checkIn ? String(rec.checkIn).slice(11, 16) : '';
-                  const outTime = rec.checkOut ? String(rec.checkOut).slice(11, 16) : '';
-                  const detail = [
-                    inTime ? `In ${inTime}` : null,
-                    outTime ? `Out ${outTime}` : null,
-                    hoursVal > 0 ? `${hoursVal.toFixed(1)}h` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ') || 'Recorded';
-                  return (
-                    <GroupedRow
-                      key={asStr(rec.id) || String(idx)}
-                      title={dt}
-                      subtitle={detail}
-                      leading={
-                        <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
-                          <AppSymbol name="clock" size={18} color={theme.accentInfo} weight="medium" />
-                        </View>
-                      }
-                      trailing={<AppBadge label={st} tone={statusTone(st)} />}
-                      isLast={idx === filteredLogs.length - 1}
-                    />
-                  );
-                })}
-              </GroupedSection>
-            )}
-          </>
+          <AttendanceHistoryList
+            records={logsQuery.data || []}
+            showStatusFilter
+            enableModeSwipe={false}
+            emptyTitle="No Attendance Records"
+            emptyMessage="Clock in from Attendance to record your first log."
+          />
         )
       ) : null}
 
@@ -640,6 +538,7 @@ export function EssTimesheetPanel() {
           </>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -886,6 +785,12 @@ export function EssLeavePanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['apply', 'history', 'calendar', 'compoff'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'apply' ? (
         <>
           {leaveBalanceQuery.isLoading ? (
@@ -1314,6 +1219,7 @@ export function EssLeavePanel() {
           </>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }

@@ -9,6 +9,7 @@ import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { ApprovalCardSkeleton, EmployeeRowSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -72,6 +73,12 @@ export function EssPerformancePanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['goals', 'reviews', 'cycles'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'goals' ? (
         okrsQuery.isLoading && perfGoalsQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
@@ -158,6 +165,7 @@ export function EssPerformancePanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -211,6 +219,12 @@ export function EssTrainingPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['my', 'sessions', 'certs'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'my' ? (
         trainingsQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
@@ -297,6 +311,7 @@ export function EssTrainingPanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -470,6 +485,12 @@ export function EssLifecyclePanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['awards', 'trips', 'warnings', 'transfers', 'resignation', 'complaints'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'awards' ? (
         awardsQuery.isLoading || promosQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
@@ -879,6 +900,7 @@ export function EssLifecyclePanel() {
           ) : null}
         </>
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -920,6 +942,12 @@ export function EssRecruitmentPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['jobs', 'interviews', 'onboarding', 'assessments'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'jobs' ? (
         jobsQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
@@ -1034,6 +1062,7 @@ export function EssRecruitmentPanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }

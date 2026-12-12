@@ -12,6 +12,7 @@ import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import {
   AttendanceLogSkeleton,
   EmployeeRowSkeleton,
@@ -617,6 +618,12 @@ export default function TalentoSectionScreen() {
                 { key: 'legal', label: 'Legal' },
               ]}
             />
+            <SwipeTabView
+              tabs={['faq', 'contact', 'legal'] as const}
+              value={helpTab}
+              onChange={setHelpTab}
+              style={{ gap: 14 }}
+            >
             {helpTab === 'faq' ? (
               <GroupedSection header="Frequently Asked Questions">
                 {FAQ_ITEMS.map((item, idx) => {
@@ -675,6 +682,7 @@ export default function TalentoSectionScreen() {
                 />
               </GroupedSection>
             ) : null}
+            </SwipeTabView>
           </>
         ) : null}
       </KeyboardAwareScrollView>

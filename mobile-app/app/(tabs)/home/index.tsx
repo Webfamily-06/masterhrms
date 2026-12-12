@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { DashboardKpiSkeleton } from '@/components/ui/skeletons';
 import { ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -376,16 +377,23 @@ export default function HomeTabScreen() {
                 />
               ) : null}
 
-              {widgetSuite === 'finance' && financeEnabled ? (
-                <NativeFinanceMasterHrmsDeck title="Live Finance & Treasury" />
-              ) : widgetSuite === 'sales' && salesCrmEnabled ? (
-                <NativeSalesCrmMasterHrmsDeck title="Live Sales & CRM Pulse" mode="all" />
-              ) : (
-                <NativeHrMasterHrmsDeck
-                  presentToday={asNum(headcount.presentToday, 0)}
-                  activeEmployees={asNum(headcount.active ?? headcount.total, 0)}
-                />
-              )}
+              <SwipeTabView
+                tabs={suiteTabs.map((t) => t.id)}
+                value={widgetSuite}
+                onChange={setWidgetSuite}
+                enabled={suiteTabs.length > 1}
+              >
+                {widgetSuite === 'finance' && financeEnabled ? (
+                  <NativeFinanceMasterHrmsDeck title="Live Finance & Treasury" />
+                ) : widgetSuite === 'sales' && salesCrmEnabled ? (
+                  <NativeSalesCrmMasterHrmsDeck title="Live Sales & CRM Pulse" mode="all" />
+                ) : (
+                  <NativeHrMasterHrmsDeck
+                    presentToday={asNum(headcount.presentToday, 0)}
+                    activeEmployees={asNum(headcount.active ?? headcount.total, 0)}
+                  />
+                )}
+              </SwipeTabView>
 
               {hrStatusBuckets.hasLiveRecords ? (
                 <View style={styles.grid2}>
@@ -723,13 +731,15 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   kpiGrid2x2: {
+    width: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: 10,
+    rowGap: 10,
   },
   kpiBox: {
     width: '48.4%',
+    minWidth: 0,
     gap: 4,
   },
   kpiBoxHead: {
@@ -755,9 +765,10 @@ const styles = StyleSheet.create({
   },
   quickTile: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     paddingVertical: 12,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -788,10 +799,11 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   grid2: {
+    width: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: 10,
+    rowGap: 10,
   },
   iconTile: {
     width: 34,

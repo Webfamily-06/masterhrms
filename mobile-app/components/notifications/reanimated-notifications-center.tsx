@@ -14,6 +14,7 @@ import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { UserAvatar } from '@/components/ui/user-avatar';
@@ -421,6 +422,12 @@ export function ReanimatedNotificationsCenter() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['notifications', 'insights'] as const}
+        value={mainTab}
+        onChange={setMainTab}
+        style={{ gap: 14 }}
+      >
       {mainTab === 'insights' ? (
         <View style={styles.insightsStack}>
           <View style={styles.kpiRow}>
@@ -562,6 +569,7 @@ export function ReanimatedNotificationsCenter() {
           )}
         </>
       )}
+      </SwipeTabView>
     </View>
   );
 }

@@ -36,6 +36,7 @@ import Svg, {
 } from 'react-native-svg';
 import { AnimatedCtaButton } from '@/components/ui/animated-cta-button';
 import { AppText } from '@/components/ui/app-text';
+import { ResponsiveSvg } from '@/components/ui/responsive-svg';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   checkAllPermissions,
@@ -656,9 +657,8 @@ export default function PermissionsScreen() {
               style={[styles.progressTrack, { backgroundColor: theme.bgSurfaceAlt }]}
             >
               <Animated.View style={[styles.progressFillWrap, progressFillStyle]}>
-                <Svg
-                  width="100%"
-                  height="100%"
+                <ResponsiveSvg
+                  height={7}
                   viewBox="0 0 100 7"
                   preserveAspectRatio="none"
                 >
@@ -670,7 +670,7 @@ export default function PermissionsScreen() {
                     </LinearGradient>
                   </Defs>
                   <Rect x={0} y={0} width={100} height={7} fill="url(#permBarGrad)" />
-                </Svg>
+                </ResponsiveSvg>
               </Animated.View>
             </View>
           </Animated.View>

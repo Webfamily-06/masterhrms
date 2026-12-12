@@ -26,6 +26,7 @@ import {
   generateWalletCardPdfBuffer,
 } from "../services/digital-id-wallet.service";
 import { getResolvedDigitalWalletConfig } from "../services/digital-id-wallet-config.service";
+import { resolveBranding } from "../services/branding/branding-resolver.service";
 
 export const employeeSelfServiceRouter = Router();
 
@@ -3107,8 +3108,9 @@ async function loadDigitalIdEmployeeData(req: EmployeeAuthRequest): Promise<Digi
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
   const tenantId = req.user!.tenantId!;
+  const authUserId = req.user?.userId || null;
 
-  const [emp, tenant] = await Promise.all([
+  const [emp, tenant, authUserProfile, branding] = await Promise.all([
     db.employee.findUnique({
       where: { id: employeeId },
       include: {
@@ -3123,6 +3125,13 @@ async function loadDigitalIdEmployeeData(req: EmployeeAuthRequest): Promise<Digi
       where: { id: tenantId },
       select: { name: true, logoUrl: true },
     }),
+    authUserId
+      ? db.profile.findUnique({
+          where: { userId: authUserId },
+          select: { avatarUrl: true },
+        }).catch(() => null)
+      : Promise.resolve(null),
+    resolveBranding({ scope: "TENANT", tenantId }).catch(() => null),
   ]);
 
   if (!emp) return null;
@@ -3135,17 +3144,30 @@ async function loadDigitalIdEmployeeData(req: EmployeeAuthRequest): Promise<Digi
   const managerName = emp.manager
     ? `${emp.manager.firstName || ""} ${emp.manager.lastName || ""}`.trim() || null
     : null;
-  const joinedRaw = (emp as any).joinDate || emp.createdAt;
+  const joinedRaw = emp.joinedAt || (emp as any).joinDate || emp.createdAt;
+  const resolvedAvatarUrl =
+    (emp as any).user?.profile?.avatarUrl ||
+    authUserProfile?.avatarUrl ||
+    null;
+  const tenantCustomPrimary =
+    branding?.sources?.["branding.primary_color"] === "TENANT" && branding?.primaryColor
+      ? branding.primaryColor
+      : "#6C61FE";
+  const resolvedLogoUrl =
+    tenant?.logoUrl ||
+    branding?.logoLightUrl ||
+    branding?.logoDarkUrl ||
+    null;
 
   return {
     tenantId,
     tenantName: tenant?.name || "Master HRMS",
-    tenantPrimaryColor: "#6C61FE",
-    tenantLogoUrl: tenant?.logoUrl || null,
+    tenantPrimaryColor: tenantCustomPrimary,
+    tenantLogoUrl: resolvedLogoUrl,
     employeeId: emp.id,
     employeeCode: emp.employeeCode || `EMP-${emp.id.slice(0, 6).toUpperCase()}`,
     fullName,
-    designation: emp.designation?.name || "Employee",
+    designation: emp.designation?.name || emp.position || "Employee",
     department: emp.department?.name || "General",
     email: emp.email || "",
     phone: emp.phone || null,
@@ -3153,8 +3175,11 @@ async function loadDigitalIdEmployeeData(req: EmployeeAuthRequest): Promise<Digi
     branchAddress: emp.branch?.address || null,
     managerName,
     joiningDate: joinedRaw instanceof Date ? joinedRaw.toISOString().slice(0, 10) : null,
+    bloodGroup: emp.bloodGroup || null,
+    emergencyContactName: emp.emergencyContactName || null,
+    emergencyContactPhone: emp.emergencyContactPhone || null,
     status: String(emp.status || "ACTIVE"),
-    avatarUrl: (emp as any).user?.profile?.avatarUrl || null,
+    avatarUrl: resolvedAvatarUrl,
     publicBaseUrl,
   };
 }
@@ -3185,6 +3210,7 @@ employeeSelfServiceRouter.get("/digital-id", async (req: EmployeeAuthRequest, re
         card: {
           tenantName: idData.tenantName,
           tenantPrimaryColor: idData.tenantPrimaryColor,
+          tenantLogoUrl: idData.tenantLogoUrl,
           employeeId: idData.employeeId,
           employeeCode: idData.employeeCode,
           fullName: idData.fullName,
@@ -3193,8 +3219,12 @@ employeeSelfServiceRouter.get("/digital-id", async (req: EmployeeAuthRequest, re
           email: idData.email,
           phone: idData.phone,
           branchName: idData.branchName,
+          branchAddress: idData.branchAddress,
           managerName: idData.managerName,
           joiningDate: idData.joiningDate,
+          bloodGroup: idData.bloodGroup,
+          emergencyContactName: idData.emergencyContactName,
+          emergencyContactPhone: idData.emergencyContactPhone,
           status: idData.status,
           avatarUrl: idData.avatarUrl,
         },

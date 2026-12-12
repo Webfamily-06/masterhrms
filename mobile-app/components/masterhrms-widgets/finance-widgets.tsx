@@ -737,13 +737,16 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   billsRow: {
+    width: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
+    justifyContent: 'space-between',
+    rowGap: 8,
     marginTop: 10,
   },
   billPill: {
-    width: '48%',
+    width: '48.5%',
+    minWidth: 0,
     borderRadius: 10,
     borderCurve: 'continuous',
     padding: 8,

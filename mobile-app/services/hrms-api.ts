@@ -634,6 +634,12 @@ export const hrmsApi = {
             id: typeof tenantRaw.id === 'string' ? tenantRaw.id : undefined,
             name: typeof tenantRaw.name === 'string' ? tenantRaw.name : undefined,
             slug: typeof tenantRaw.slug === 'string' ? tenantRaw.slug : undefined,
+            logoUrl:
+              typeof tenantRaw.logoUrl === 'string'
+                ? tenantRaw.logoUrl
+                : typeof tenantRaw.logo_url === 'string'
+                  ? tenantRaw.logo_url
+                  : undefined,
             primaryColor: typeof tenantRaw.primaryColor === 'string' ? tenantRaw.primaryColor : undefined,
             timezone: typeof tenantRaw.timezone === 'string' ? tenantRaw.timezone : undefined,
           }
@@ -703,14 +709,16 @@ export const hrmsApi = {
     return unwrapData<Record<string, unknown>>(res, {});
   },
 
-  async getAttendanceRecords(params?: { month?: number; year?: number }) {
+  async getAttendanceRecords(params?: { month?: number; year?: number; scope?: 'all' | 'month' | 'year'; limit?: number }) {
     const qs = buildQueryString(
       params
         ? {
             month: params.month !== undefined ? String(params.month) : undefined,
             year: params.year !== undefined ? String(params.year) : undefined,
+            scope: params.scope,
+            limit: params.limit !== undefined ? String(params.limit) : undefined,
           }
-        : undefined
+        : { scope: 'all', limit: '400' }
     );
     const res = await apiRequest<unknown>(`/api/v1/me/attendance/records${qs}`);
     return asArray<Record<string, unknown>>(res, ['records', 'items']);
@@ -2497,7 +2505,7 @@ export const hrmsApi = {
   },
 
   async getHrAttendanceRecords() {
-    const res = await apiRequest<unknown>('/api/v1/hr/attendance/records');
+    const res = await apiRequest<unknown>('/api/v1/hr/attendance/records?limit=200&sortBy=date&sortType=desc');
     return asArray<Record<string, unknown>>(res, ['records', 'items']);
   },
 
@@ -2886,6 +2894,7 @@ export const hrmsApi = {
     card: {
       tenantName: string;
       tenantPrimaryColor?: string | null;
+      tenantLogoUrl?: string | null;
       employeeId: string;
       employeeCode: string;
       fullName: string;

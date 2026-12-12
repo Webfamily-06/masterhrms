@@ -10,6 +10,7 @@ import Animated, {
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { ResponsiveSvg } from '@/components/ui/responsive-svg';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { DarkTheme, LightTheme } from '@/theme/tokens';
 import { impactLight } from '@/utils/haptics';
@@ -288,7 +289,7 @@ export function NativePipelineFunnelWidget({
       />
 
       <View style={styles.funnelSvgWrap}>
-        <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`}>
+        <ResponsiveSvg height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
           {counts.slice(1).map((_, i) => {
             const x0 = cx(i) + BAR / 2;
             const x1 = cx(i + 1) - BAR / 2;
@@ -312,7 +313,7 @@ export function NativePipelineFunnelWidget({
               />
             );
           })}
-        </Svg>
+        </ResponsiveSvg>
       </View>
 
       <View style={styles.funnelLabelsRow}>
@@ -514,7 +515,7 @@ export function NativeForecastWidget({
       </View>
 
       <View style={styles.forecastSvg}>
-        <Svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+        <ResponsiveSvg height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
           <Defs>
             <LinearGradient id="mh-fc-grad" x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0%" stopColor={c.blue} stopOpacity="0.32" />
@@ -534,7 +535,7 @@ export function NativeForecastWidget({
             stroke={theme.mode === 'dark' ? DarkTheme.bgSurface : LightTheme.bgSurface}
             strokeWidth={2}
           />
-        </Svg>
+        </ResponsiveSvg>
       </View>
     </MasterHrmsCard>
   );

@@ -195,25 +195,44 @@ meAttendanceRouter.post("/punch", enforceIdempotency, async (req: AuthRequest, r
   }
 });
 
-// GET /api/v1/me/attendance/records (Month calendar & list)
+// GET /api/v1/me/attendance/records (Full multi-month/yearly history or specific month, newest-first)
 meAttendanceRouter.get("/records", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
-    const now = new Date();
-    const month = parseInt(String(req.query.month || now.getUTCMonth() + 1), 10);
-    const year = parseInt(String(req.query.year || now.getUTCFullYear()), 10);
+    const hasMonth = req.query.month !== undefined && String(req.query.month).trim() !== "";
+    const hasYear = req.query.year !== undefined && String(req.query.year).trim() !== "";
+    const scope = String(req.query.scope || "").toLowerCase();
 
-    const start = new Date(Date.UTC(year, month - 1, 1));
-    const end = new Date(Date.UTC(year, month, 0, 23, 59, 59));
+    const where: any = {
+      tenantId,
+      employeeId: employee.id,
+    };
+
+    if (scope !== "all" && hasMonth && hasYear) {
+      const month = parseInt(String(req.query.month), 10);
+      const year = parseInt(String(req.query.year), 10);
+      if (!Number.isNaN(month) && !Number.isNaN(year) && month >= 1 && month <= 12) {
+        const start = new Date(Date.UTC(year, month - 1, 1));
+        const end = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+        where.date = { gte: start, lte: end };
+      }
+    } else if (scope !== "all" && hasYear && !hasMonth) {
+      const year = parseInt(String(req.query.year), 10);
+      if (!Number.isNaN(year)) {
+        const start = new Date(Date.UTC(year, 0, 1));
+        const end = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
+        where.date = { gte: start, lte: end };
+      }
+    }
+
+    const limitParam = parseInt(String(req.query.limit || "400"), 10);
+    const take = Number.isNaN(limitParam) ? 400 : Math.min(Math.max(limitParam, 1), 1000);
 
     const records = await rawPrisma.attendance.findMany({
-      where: {
-        tenantId,
-        employeeId: employee.id,
-        date: { gte: start, lte: end },
-      },
-      orderBy: { date: "asc" },
+      where,
+      orderBy: [{ date: "desc" }, { checkIn: "desc" }],
+      take,
     });
 
     // Summary calculation
@@ -221,9 +240,17 @@ meAttendanceRouter.get("/records", async (req: AuthRequest, res: Response) => {
     const halfDayCount = records.filter((r) => r.status === "half_day").length;
     const lateCount = records.filter((r) => r.status === "late").length;
     const leaveCount = records.filter((r) => r.status === "on_leave").length;
+    const availableYears = Array.from(
+      new Set(
+        records
+          .map((r) => (r.date instanceof Date ? r.date.getUTCFullYear() : new Date(r.date).getUTCFullYear()))
+          .filter((y) => !Number.isNaN(y))
+      )
+    ).sort((a, b) => b - a);
 
     return res.json({
       records,
+      availableYears,
       summary: {
         totalRecords: records.length,
         present: presentCount,

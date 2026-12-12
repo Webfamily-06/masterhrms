@@ -53,6 +53,7 @@ export interface TenantInfo {
   id?: string;
   name: string;
   slug: string;
+  logoUrl?: string | null;
   primaryColor?: string;
   timezone?: string;
 }
@@ -508,6 +509,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           id: payload.tenant.id || mergedUser.tenantId || currentTenant.id,
           name: payload.tenant.name || currentTenant.name,
           slug: payload.tenant.slug || currentTenant.slug,
+          logoUrl: payload.tenant.logoUrl !== undefined ? payload.tenant.logoUrl : currentTenant.logoUrl,
           primaryColor: payload.tenant.primaryColor || currentTenant.primaryColor,
           timezone: payload.tenant.timezone || currentTenant.timezone,
         }

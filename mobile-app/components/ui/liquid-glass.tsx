@@ -6,6 +6,7 @@ import {
   Pressable,
   type StyleProp,
   StyleSheet,
+  useWindowDimensions,
   View,
   type ViewProps,
   type ViewStyle,
@@ -276,14 +277,20 @@ export function getLiquidGlassStyle(
 export function LiquidGlassBackdrop() {
   const theme = useAppTheme();
   const isDark = theme.mode === 'dark';
+  const { width, height } = useWindowDimensions();
+  const svgW = Math.max(1, Math.ceil(width));
+  const svgH = Math.max(1, Math.ceil(height));
 
   return (
-    <View pointerEvents="none" style={styles.backdropWrap}>
+    <View
+      pointerEvents="none"
+      style={[styles.backdropWrap, { backgroundColor: isDark ? '#0C0D12' : '#F2F4F8' }]}
+    >
       <Svg
-        width="100%"
-        height="100%"
+        width={svgW}
+        height={svgH}
         viewBox="0 0 400 860"
-        preserveAspectRatio="xMidYMid slice"
+        preserveAspectRatio="none"
         style={StyleSheet.absoluteFill}
       >
         <Defs>

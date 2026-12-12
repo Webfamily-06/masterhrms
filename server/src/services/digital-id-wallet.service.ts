@@ -9,6 +9,7 @@ import jwt from "jsonwebtoken";
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import { type ResolvedDigitalWalletConfig } from "./digital-id-wallet-config.service";
+import { getUploadsRoot, MediaService } from "./media/media.service";
 
 export interface DigitalIdEmployeeData {
   tenantId: string;
@@ -26,6 +27,9 @@ export interface DigitalIdEmployeeData {
   branchAddress?: string | null;
   managerName?: string | null;
   joiningDate?: string | null;
+  bloodGroup?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
   status: string;
   avatarUrl?: string | null;
   publicBaseUrl: string;
@@ -88,6 +92,13 @@ function hexToRgbTuple(hex?: string | null): [number, number, number] {
 function normalizeHex(hex?: string | null): string {
   const clean = String(hex || "#6C61FE").replace(/^#/, "").trim();
   return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean.toUpperCase()}` : "#6C61FE";
+}
+
+function tintHexWithWhite(hex: string, whiteRatio: number): string {
+  const [r, g, b] = hexToRgbTuple(hex);
+  const mix = (c: number) => Math.round(c + (255 - c) * Math.min(1, Math.max(0, whiteRatio)));
+  const to2 = (n: number) => n.toString(16).padStart(2, "0").toUpperCase();
+  return `#${to2(mix(r))}${to2(mix(g))}${to2(mix(b))}`;
 }
 
 function sanitizeWalletId(input: string): string {
@@ -617,98 +628,828 @@ export async function generateApplePkpassBuffer(
   }
 }
 
-// ── Universal Wallet-Ready ID Card PDF (Works Everywhere Immediately) ────────
+// ── Universal Wallet-Ready ID Card PDF (2-Page Front & Back + Employee Photo) ─
+
+type SharpFn = (input: Buffer) => {
+  rotate: () => any;
+  resize: (w: number, h: number, opts?: Record<string, unknown>) => any;
+  flatten: (opts?: Record<string, unknown>) => any;
+  png: (opts?: Record<string, unknown>) => any;
+  toBuffer: () => Promise<Buffer>;
+};
+
+let cachedSharp: SharpFn | null | undefined;
+function loadSharpSafe(): SharpFn | null {
+  if (cachedSharp !== undefined) return cachedSharp;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require("sharp");
+    cachedSharp = typeof mod === "function" ? mod : typeof mod?.default === "function" ? mod.default : null;
+  } catch {
+    cachedSharp = null;
+  }
+  return cachedSharp;
+}
+
+function isPdfNativeImage(buf: Buffer): boolean {
+  if (!buf || buf.length < 8) return false;
+  // PNG magic: 89 50 4E 47
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+  // JPEG magic: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  return false;
+}
+
+function isSvgBuffer(buf: Buffer): boolean {
+  const sample = buf.toString("utf8", 0, Math.min(buf.length, 512)).trimStart().toLowerCase();
+  return sample.startsWith("<svg") || (sample.startsWith("<?xml") && sample.includes("<svg"));
+}
+
+async function normalizeBufferForPdf(
+  rawBuf: Buffer | null,
+  opts: { size: number; fit: "cover" | "contain"; backgroundHex?: string }
+): Promise<Buffer | null> {
+  if (!rawBuf || rawBuf.length < 16) return null;
+  // Guard against accidental HTML error pages returned with 200 OK
+  const headText = rawBuf.toString("utf8", 0, Math.min(rawBuf.length, 256)).trimStart().toLowerCase();
+  if (headText.startsWith("<!doctype html") || headText.startsWith("<html")) {
+    return null;
+  }
+
+  const sharpFn = loadSharpSafe();
+  if (sharpFn) {
+    try {
+      let pipeline = sharpFn(rawBuf);
+      // Auto-orient EXIF selfies/photos (skip rotate on SVGs where EXIF doesn't exist)
+      if (!isSvgBuffer(rawBuf)) {
+        pipeline = pipeline.rotate();
+      }
+      if (opts.fit === "cover") {
+        pipeline = pipeline.resize(opts.size, opts.size, {
+          fit: "cover",
+          position: "attention",
+        });
+      } else {
+        pipeline = pipeline.resize(opts.size, opts.size, {
+          fit: "contain",
+          background: { r: 255, g: 255, b: 255, alpha: 0 },
+        });
+      }
+      if (opts.backgroundHex) {
+        pipeline = pipeline.flatten({ background: opts.backgroundHex });
+      }
+      const pngBuf: Buffer = await pipeline.png({ compressionLevel: 6 }).toBuffer();
+      if (isPdfNativeImage(pngBuf)) return pngBuf;
+    } catch {
+      // Fall through to raw native PNG/JPEG passthrough if sharp couldn't decode
+    }
+  }
+
+  return isPdfNativeImage(rawBuf) ? rawBuf : null;
+}
+
+async function fetchImageBytes(url: string, timeoutMs = 6000): Promise<Buffer | null> {
+  try {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        Accept: "image/png,image/jpeg,image/webp,image/svg+xml,image/*;q=0.8",
+        "User-Agent": "MasterHRMS-DigitalID/1.0",
+      },
+    });
+    if (!res.ok) return null;
+    const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("text/html") || contentType.includes("application/json")) {
+      return null;
+    }
+    const arr = await res.arrayBuffer();
+    if (!arr || arr.byteLength < 16 || arr.byteLength > 15 * 1024 * 1024) return null;
+    return Buffer.from(arr);
+  } catch {
+    return null;
+  }
+}
+
+function safeReadLocalFile(candidatePath: string): Buffer | null {
+  try {
+    if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
+      const buf = fs.readFileSync(candidatePath);
+      return buf.length >= 16 ? buf : null;
+    }
+  } catch {
+    // ignore read failure
+  }
+  return null;
+}
+
+function extractRelativeUploadPath(pathname: string): string | null {
+  const clean = pathname.split("?")[0].split("#")[0];
+  const prefixes = ["/api/v1/uploads/", "/api/uploads/", "/uploads/"];
+  for (const prefix of prefixes) {
+    if (clean.startsWith(prefix)) {
+      const rel = decodeURIComponent(clean.slice(prefix.length)).replace(/^[/\\]+/, "");
+      if (!rel || rel.includes("..")) return null;
+      return rel;
+    }
+  }
+  return null;
+}
+
+async function resolveUploadBuffer(
+  relPath: string,
+  tenantId: string
+): Promise<Buffer | null> {
+  const diskCandidates = [
+    path.join(getUploadsRoot(), relPath),
+    path.resolve(__dirname, "../../../uploads", relPath),
+    path.resolve(process.cwd(), "uploads", relPath),
+    path.resolve(process.cwd(), "../uploads", relPath),
+  ];
+  for (const p of diskCandidates) {
+    const localBuf = safeReadLocalFile(p);
+    if (localBuf) return localBuf;
+  }
+  try {
+    const cloudBuf = await MediaService.fetchCloudMediaBuffer(tenantId, relPath);
+    if (cloudBuf && cloudBuf.length >= 16) return cloudBuf;
+  } catch {
+    // continue
+  }
+  try {
+    const blob = await MediaService.fetchMediaBlobByRelativePath(relPath);
+    if (blob?.buffer && blob.buffer.length >= 16) return blob.buffer;
+  } catch {
+    // continue
+  }
+  return null;
+}
+
+function resolveCmsStaticBuffer(pathname: string): Buffer | null {
+  const clean = pathname.split("?")[0].split("#")[0].replace(/^[/\\]+/, "");
+  if (!clean || clean.includes("..")) return null;
+  const candidates = [
+    path.resolve(__dirname, "../../../CMS/public", clean),
+    path.resolve(process.cwd(), "../CMS/public", clean),
+    path.resolve(process.cwd(), "CMS/public", clean),
+  ];
+  for (const p of candidates) {
+    const buf = safeReadLocalFile(p);
+    if (buf) return buf;
+  }
+  return null;
+}
+
+/**
+ * Resolves any employee avatar or tenant logo URL (Dicebear SVG, local `/uploads/*`,
+ * cloud R2/Supabase/Postgres blobs, CMS `/ui-assets/*`, `data:image/*`, or remote HTTPS)
+ * into a crisp, PDFKit-safe PNG/JPEG buffer. Returns `null` safely if unavailable.
+ */
+async function resolvePdfImageBuffer(
+  rawUrl: string | null | undefined,
+  tenantId: string,
+  publicBaseUrl: string,
+  opts: { size: number; fit: "cover" | "contain"; backgroundHex?: string }
+): Promise<Buffer | null> {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed || trimmed.startsWith("blob:")) return null;
+
+  // 1. Inline data URI (base64 or utf8 SVG)
+  if (trimmed.startsWith("data:image/")) {
+    const commaIdx = trimmed.indexOf(",");
+    if (commaIdx === -1) return null;
+    const header = trimmed.slice(0, commaIdx).toLowerCase();
+    const payload = trimmed.slice(commaIdx + 1);
+    try {
+      const rawBuf = header.includes(";base64")
+        ? Buffer.from(payload, "base64")
+        : Buffer.from(decodeURIComponent(payload), "utf8");
+      return await normalizeBufferForPdf(rawBuf, opts);
+    } catch {
+      return null;
+    }
+  }
+
+  // 2. Absolute HTTP(S) URLs
+  if (/^https?:\/\//i.test(trimmed)) {
+    // 2a. Fast-path: If URL points to `/uploads/*`, check local disk / R2 / Supabase / DB blobs first
+    try {
+      const parsed = new URL(trimmed);
+      const relUpload = extractRelativeUploadPath(parsed.pathname);
+      if (relUpload) {
+        const localOrCloud = await resolveUploadBuffer(relUpload, tenantId);
+        const normalized = await normalizeBufferForPdf(localOrCloud, opts);
+        if (normalized) return normalized;
+      }
+
+      // 2b. Fast-path: Dicebear `/svg` -> request `/png` directly for crisp raster output even without librsvg
+      if (/api\.dicebear\.com$/i.test(parsed.hostname) && /\/svg$/i.test(parsed.pathname)) {
+        const pngUrl = new URL(trimmed);
+        pngUrl.pathname = parsed.pathname.replace(/\/svg$/i, "/png");
+        if (!pngUrl.searchParams.has("size")) {
+          pngUrl.searchParams.set("size", String(Math.max(opts.size, 256)));
+        }
+        const dicePng = await fetchImageBytes(pngUrl.toString(), 6000);
+        const normalizedDice = await normalizeBufferForPdf(dicePng, opts);
+        if (normalizedDice) return normalizedDice;
+      }
+    } catch {
+      // continue to direct HTTP fetch
+    }
+
+    const remoteBuf = await fetchImageBytes(trimmed, 6000);
+    return await normalizeBufferForPdf(remoteBuf, opts);
+  }
+
+  // 3. Relative path (e.g. `/uploads/...`, `/ui-assets/...`, `/logo.webp`)
+  const normalizedPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+
+  // 3a. Local / cloud uploads
+  const relUpload = extractRelativeUploadPath(normalizedPath);
+  if (relUpload) {
+    const uploadBuf = await resolveUploadBuffer(relUpload, tenantId);
+    const normalized = await normalizeBufferForPdf(uploadBuf, opts);
+    if (normalized) return normalized;
+  }
+
+  // 3b. CMS static public assets (e.g. `/ui-assets/avatar-01.jpg`, `/logo.webp`)
+  const cmsBuf = resolveCmsStaticBuffer(normalizedPath);
+  if (cmsBuf) {
+    const normalized = await normalizeBufferForPdf(cmsBuf, opts);
+    if (normalized) return normalized;
+  }
+
+  // 3c. HTTP fallback against publicBaseUrl (and production origin if publicBaseUrl is localhost)
+  const baseClean = String(publicBaseUrl || "").replace(/\/+$/, "");
+  const httpCandidates: string[] = [];
+  if (baseClean) httpCandidates.push(`${baseClean}${normalizedPath}`);
+  if (/localhost|127\.0\.0\.1|^http:\/\/10\.|^http:\/\/192\.168\./i.test(baseClean)) {
+    httpCandidates.push(`http://127.0.0.1:3000${normalizedPath}`);
+    httpCandidates.push(`https://www.masterhrms.com${normalizedPath}`);
+  }
+  for (const url of httpCandidates) {
+    const fetched = await fetchImageBytes(url, 4000);
+    const normalized = await normalizeBufferForPdf(fetched, opts);
+    if (normalized) return normalized;
+  }
+
+  return null;
+}
+
+function getInitials(fullName: string): string {
+  return (
+    fullName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((s) => s[0]?.toUpperCase() || "")
+      .join("") || "EM"
+  );
+}
+
+function formatVerificationDisplay(verificationUrl: string): string {
+  try {
+    const u = new URL(verificationUrl);
+    const tail = u.pathname.length > 34 ? `${u.pathname.slice(0, 31)}...` : u.pathname;
+    return `${u.host}${tail}`;
+  } catch {
+    return verificationUrl.slice(0, 44);
+  }
+}
+
+/**
+ * Mathematically fits text to a single line within `maxWidth` using PDFKit's exact
+ * font metrics so long company names, emails, or addresses NEVER wrap or overlap.
+ */
+function fitSingleLine(doc: PDFKit.PDFDocument, raw: string, maxWidth: number): string {
+  const clean = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  if (doc.widthOfString(clean) <= maxWidth) return clean;
+  const suffix = "...";
+  const suffixW = doc.widthOfString(suffix);
+  const budget = Math.max(0, maxWidth - suffixW);
+  let lo = 0;
+  let hi = clean.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (doc.widthOfString(clean.slice(0, mid)) <= budget) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return `${clean.slice(0, lo).trimEnd()}${suffix}`;
+}
 
 export async function generateWalletCardPdfBuffer(
   data: DigitalIdEmployeeData,
   verificationUrl: string
 ): Promise<Buffer> {
-  const qrPng = await QRCode.toBuffer(verificationUrl, {
-    errorCorrectionLevel: "M",
-    margin: 1,
-    width: 240,
-    color: { dark: "#111827", light: "#FFFFFF" },
-  });
+  const [qrPng, avatarPng, primaryTenantLogoPng] = await Promise.all([
+    QRCode.toBuffer(verificationUrl, {
+      errorCorrectionLevel: "M",
+      margin: 1,
+      width: 320,
+      color: { dark: "#0F172A", light: "#FFFFFF" },
+    }),
+    resolvePdfImageBuffer(data.avatarUrl, data.tenantId, data.publicBaseUrl, {
+      size: 256,
+      fit: "cover",
+      backgroundHex: "#F4F6FB",
+    }),
+    resolvePdfImageBuffer(data.tenantLogoUrl, data.tenantId, data.publicBaseUrl, {
+      size: 128,
+      fit: "contain",
+    }),
+  ]);
+
+  // If tenant custom logo URL is unset or unreachable, fall back to the bundled platform logo mark
+  const tenantLogoPng =
+    primaryTenantLogoPng ||
+    (await resolvePdfImageBuffer("/favicon-96x96.png", data.tenantId, data.publicBaseUrl, {
+      size: 128,
+      fit: "contain",
+    })) ||
+    (await resolvePdfImageBuffer("/favicon.webp", data.tenantId, data.publicBaseUrl, {
+      size: 128,
+      fit: "contain",
+    }));
 
   const brandHex = normalizeHex(data.tenantPrimaryColor);
+  const brandSoftBg = tintHexWithWhite(brandHex, 0.91);
+  const brandSoftBorder = tintHexWithWhite(brandHex, 0.76);
+  const initials = getInitials(data.fullName);
+  const statusUpper = String(data.status || "ACTIVE").toUpperCase();
+  const isActiveStatus = statusUpper === "ACTIVE";
+  const statusDotColor = isActiveStatus ? "#34D399" : "#FBBF24";
+  const issuedDate = new Date().toISOString().slice(0, 10);
+
+  const drawCardChrome = (
+    doc: PDFKit.PDFDocument,
+    sideLabel: "FRONT SIDE" | "BACK SIDE",
+    pageLabel: string
+  ) => {
+    // Full-bleed branded outer frame
+    doc.rect(0, 0, 340, 520).fill(brandHex);
+
+    // Subtle geometric highlights on outer frame
+    doc.save();
+    doc.fillOpacity(0.1).fillColor("#FFFFFF");
+    doc.circle(322, 18, 56).fill();
+    doc.circle(16, 512, 48).fill();
+    doc.restore();
+
+    // Left company logo badge (white rounded container)
+    doc.roundedRect(18, 16, 34, 34, 9).fill("#FFFFFF");
+    if (tenantLogoPng) {
+      try {
+        doc.image(tenantLogoPng, 22, 20, {
+          fit: [26, 26],
+          align: "center",
+          valign: "center",
+        });
+      } catch {
+        doc
+          .fillColor(brandHex)
+          .font("Helvetica-Bold")
+          .fontSize(12)
+          .text(getInitials(data.tenantName), 18, 27, {
+            width: 34,
+            align: "center",
+            lineBreak: false,
+          });
+      }
+    } else {
+      doc
+        .fillColor(brandHex)
+        .font("Helvetica-Bold")
+        .fontSize(12)
+        .text(getInitials(data.tenantName), 18, 27, {
+          width: 34,
+          align: "center",
+          lineBreak: false,
+        });
+    }
+
+    // Organization title & side subtitle (auto-scaled & mathematically clamped to 1 line)
+    const orgFontSize =
+      data.tenantName.length > 30 ? 9.2 : data.tenantName.length > 21 ? 10.2 : 11.8;
+    const orgTitleY = orgFontSize <= 10.2 ? 21 : 19.5;
+    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(orgFontSize);
+    const fittedOrgName = fitSingleLine(doc, data.tenantName, 186);
+    doc.text(fittedOrgName, 60, orgTitleY, {
+      width: 188,
+      lineBreak: false,
+    });
+    doc.save();
+    doc.fillOpacity(0.86).fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(7.2);
+    doc.text(`EMPLOYEE ID CARD  ·  ${sideLabel}`, 60, 36.5, {
+      width: 188,
+      lineBreak: false,
+    });
+    doc.restore();
+
+    // Status pill (top-right)
+    doc.save();
+    doc.fillOpacity(0.18).roundedRect(252, 23, 70, 20, 10).fill("#FFFFFF");
+    doc.strokeOpacity(0.35).roundedRect(252, 23, 70, 20, 10).lineWidth(0.8).stroke("#FFFFFF");
+    doc.restore();
+    doc.circle(263, 33, 3).fill(statusDotColor);
+    doc
+      .fillColor("#FFFFFF")
+      .font("Helvetica-Bold")
+      .fontSize(7.2)
+      .text(statusUpper.slice(0, 10), 270, 29.5, {
+        width: 48,
+        lineBreak: false,
+        ellipsis: true,
+      });
+
+    // Crisp white elevated inner card
+    doc.roundedRect(16, 64, 308, 434, 16).fill("#FFFFFF");
+
+    // Bottom footer label inside outer margin
+    doc.save();
+    doc.fillOpacity(0.88).fillColor("#FFFFFF").font("Helvetica").fontSize(7);
+    doc.text(pageLabel, 16, 504, {
+      width: 308,
+      align: "center",
+      lineBreak: false,
+    });
+    doc.restore();
+  };
+
+  const drawAvatarCircle = (
+    doc: PDFKit.PDFDocument,
+    cx: number,
+    cy: number,
+    radius: number,
+    showOuterRing: boolean
+  ) => {
+    if (showOuterRing) {
+      doc.circle(cx, cy, radius + 5).fill(brandSoftBg);
+      doc.circle(cx, cy, radius + 5).lineWidth(2.2).strokeColor(brandHex).stroke();
+    }
+
+    if (avatarPng) {
+      try {
+        doc.save();
+        doc.circle(cx, cy, radius).clip();
+        doc.rect(cx - radius, cy - radius, radius * 2, radius * 2).fill("#F4F6FB");
+        doc.image(avatarPng, cx - radius, cy - radius, {
+          width: radius * 2,
+          height: radius * 2,
+          cover: [radius * 2, radius * 2],
+          align: "center",
+          valign: "center",
+        });
+        doc.restore();
+        doc.circle(cx, cy, radius).lineWidth(1.5).strokeColor("#FFFFFF").stroke();
+        return;
+      } catch {
+        // Fallback to monogram circle if PDFKit rejects buffer unexpectedly
+      }
+    }
+
+    doc.circle(cx, cy, radius).fill(brandHex);
+    const fontSize = Math.max(9, Math.round(radius * 0.58));
+    doc
+      .fillColor("#FFFFFF")
+      .font("Helvetica-Bold")
+      .fontSize(fontSize)
+      .text(initials, cx - radius, cy - fontSize * 0.36, {
+        width: radius * 2,
+        align: "center",
+        lineBreak: false,
+      });
+  };
+
+  const drawDetailTile = (
+    doc: PDFKit.PDFDocument,
+    opts: {
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      accent: string;
+      label: string;
+      value: string;
+      subValue?: string | null;
+      valueColor?: string;
+      monoValue?: boolean;
+    }
+  ) => {
+    doc.roundedRect(opts.x, opts.y, opts.w, opts.h, 9).fill("#F8FAFC");
+    doc.roundedRect(opts.x, opts.y, opts.w, opts.h, 9).lineWidth(0.75).strokeColor("#E2E8F0").stroke();
+    // Subtle left semantic accent strip
+    doc.roundedRect(opts.x + 5, opts.y + 7, 3, opts.h - 14, 1.5).fill(opts.accent);
+
+    const textX = opts.x + 15;
+    const textW = opts.w - 23;
+    doc.fillColor("#64748B").font("Helvetica-Bold").fontSize(6.6);
+    doc.text(fitSingleLine(doc, opts.label, textW), textX, opts.y + 8, {
+      width: textW,
+      lineBreak: false,
+    });
+
+    doc
+      .fillColor(opts.valueColor || "#0F172A")
+      .font(opts.monoValue ? "Courier-Bold" : "Helvetica-Bold")
+      .fontSize(opts.monoValue ? 7.8 : 9.4);
+    doc.text(fitSingleLine(doc, opts.value, textW), textX, opts.y + 19, {
+      width: textW,
+      lineBreak: false,
+    });
+
+    if (opts.subValue) {
+      doc.fillColor("#64748B").font("Helvetica").fontSize(7.4);
+      doc.text(fitSingleLine(doc, opts.subValue, textW), textX, opts.y + 32, {
+        width: textW,
+        lineBreak: false,
+      });
+    }
+  };
 
   return new Promise<Buffer>((resolve, reject) => {
-    const doc = new PDFDocument({ size: [340, 520], margin: 0 });
+    const doc = new PDFDocument({
+      size: [340, 520],
+      margin: 0,
+      info: {
+        Title: `${data.fullName} — Digital Employee ID (${data.employeeCode})`,
+        Author: data.tenantName,
+        Subject: "Verified Digital Employee ID Card (Front & Back)",
+      },
+    });
     const chunks: Buffer[] = [];
     doc.on("data", (chunk: Buffer) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
-    // Outer branded frame
-    doc.rect(0, 0, 340, 520).fill(brandHex);
+    // ════════════════════════════════════════════════════════════════════════
+    // PAGE 1 — FRONT SIDE (Photo, Identity, Code/Department Pill, Scannable QR)
+    // ════════════════════════════════════════════════════════════════════════
+    drawCardChrome(doc, "FRONT SIDE", `Master HRMS Verified Badge  ·  Front Side (Page 1 of 2)`);
 
-    // Header text
-    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(14).text(data.tenantName, 24, 24, {
-      width: 292,
-      align: "center",
-    });
-    doc.fillColor("#E0E7FF").font("Helvetica").fontSize(8.5).text("VERIFIED DIGITAL EMPLOYEE ID CARD", 24, 44, {
-      width: 292,
-      align: "center",
-    });
+    // Employee circular portrait photo (or monogram initials fallback)
+    drawAvatarCircle(doc, 170, 120, 38, true);
 
-    // Crisp white inner card
-    doc.roundedRect(18, 68, 304, 428, 16).fill("#FFFFFF");
-
-    // Monogram circle
-    const initials = data.fullName
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((s) => s[0]?.toUpperCase() || "")
-      .join("") || "EM";
-    doc.circle(170, 124, 34).fill(brandHex);
-    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(22).text(initials, 136, 113, {
-      width: 68,
+    // Employee Identity Block
+    const nameFontSize = data.fullName.length > 24 ? 14 : data.fullName.length > 18 ? 15.5 : 17;
+    doc.fillColor("#0F172A").font("Helvetica-Bold").fontSize(nameFontSize);
+    doc.text(fitSingleLine(doc, data.fullName, 282), 28, 172, {
+      width: 284,
       align: "center",
+      lineBreak: false,
     });
 
-    // Employee identity
-    doc.fillColor("#111827").font("Helvetica-Bold").fontSize(17).text(data.fullName, 32, 170, {
-      width: 276,
+    doc.fillColor(brandHex).font("Helvetica-Bold").fontSize(10.5);
+    doc.text(fitSingleLine(doc, data.designation, 282), 28, 195, {
+      width: 284,
       align: "center",
+      lineBreak: false,
     });
-    doc.fillColor(brandHex).font("Helvetica-Bold").fontSize(11).text(data.designation, 32, 193, {
-      width: 276,
-      align: "center",
-    });
+
+    // Code · Department badge pill
+    doc.font("Helvetica-Bold").fontSize(8.5);
+    const pillText = fitSingleLine(doc, `${data.employeeCode}  ·  ${data.department}`, 254);
+    const pillTextW = doc.widthOfString(pillText);
+    const pillW = Math.min(272, Math.max(126, pillTextW + 26));
+    const pillX = 170 - pillW / 2;
+    doc.roundedRect(pillX, 214, pillW, 22, 11).fill(brandSoftBg);
+    doc.roundedRect(pillX, 214, pillW, 22, 11).lineWidth(0.7).strokeColor(brandSoftBorder).stroke();
     doc
-      .fillColor("#4B5563")
-      .font("Helvetica")
-      .fontSize(9.5)
-      .text(`${data.employeeCode}  ·  ${data.department}`, 32, 210, {
-        width: 276,
+      .fillColor(brandHex)
+      .font("Helvetica-Bold")
+      .fontSize(8.5)
+      .text(pillText, pillX + 8, 220.5, {
+        width: pillW - 16,
         align: "center",
+        lineBreak: false,
       });
 
-    // Divider
-    doc.moveTo(36, 232).lineTo(304, 232).lineWidth(0.6).strokeColor("#E5E7EB").stroke();
+    // Subtle divider
+    doc.moveTo(32, 248).lineTo(308, 248).lineWidth(0.6).strokeColor("#E2E8F0").stroke();
 
-    // Details
-    doc.fillColor("#6B7280").font("Helvetica-Bold").fontSize(8).text("WORK EMAIL", 36, 244);
-    doc.fillColor("#111827").font("Helvetica").fontSize(10).text(data.email, 36, 256, { width: 268 });
-
-    if (data.phone) {
-      doc.fillColor("#6B7280").font("Helvetica-Bold").fontSize(8).text("PHONE", 36, 276);
-      doc.fillColor("#111827").font("Helvetica").fontSize(10).text(data.phone, 36, 288, { width: 268 });
-    }
-
-    // Scannable QR Code
-    doc.roundedRect(102, 314, 136, 136, 12).fill("#F9FAFB").strokeColor("#E5E7EB").stroke();
-    doc.image(qrPng, 110, 322, { width: 120, height: 120 });
+    // Quick workplace & joining strip
+    doc
+      .fillColor("#64748B")
+      .font("Helvetica-Bold")
+      .fontSize(6.6)
+      .text("WORKPLACE", 32, 258, { width: 132, lineBreak: false });
+    doc.fillColor("#1E293B").font("Helvetica-Bold").fontSize(8.6);
+    doc.text(fitSingleLine(doc, data.branchName || "Head Office", 132), 32, 269, {
+      width: 132,
+      lineBreak: false,
+    });
 
     doc
-      .fillColor("#6B7280")
-      .font("Helvetica")
+      .fillColor("#64748B")
+      .font("Helvetica-Bold")
+      .fontSize(6.6)
+      .text("JOINING DATE", 176, 258, { width: 132, align: "right", lineBreak: false });
+    doc.fillColor("#1E293B").font("Helvetica-Bold").fontSize(8.6);
+    doc.text(fitSingleLine(doc, data.joiningDate || "Verified", 132), 176, 269, {
+      width: 132,
+      align: "right",
+      lineBreak: false,
+    });
+
+    // Scannable Cryptographic Verification QR Code
+    doc.roundedRect(92, 294, 156, 156, 14).fill("#F8FAFC");
+    doc.roundedRect(92, 294, 156, 156, 14).lineWidth(1).strokeColor("#E2E8F0").stroke();
+    doc.image(qrPng, 102, 304, { width: 136, height: 136 });
+
+    doc
+      .fillColor("#475569")
+      .font("Helvetica-Bold")
       .fontSize(8)
-      .text("Scan QR at kiosk or security desk to verify active employment", 32, 462, {
-        width: 276,
+      .text("Scan QR at kiosk or security desk to verify employment", 28, 460, {
+        width: 284,
         align: "center",
+        lineBreak: false,
+        ellipsis: true,
+      });
+    doc
+      .fillColor("#94A3B8")
+      .font("Helvetica")
+      .fontSize(7.2)
+      .text("See Back Side (Page 2) for contact & official issuer details", 28, 474, {
+        width: 284,
+        align: "center",
+        lineBreak: false,
+        ellipsis: true,
+      });
+
+    // ════════════════════════════════════════════════════════════════════════
+    // PAGE 2 — BACK SIDE (Contact, Manager, Branch, Emergency & Issuer Notice)
+    // ════════════════════════════════════════════════════════════════════════
+    doc.addPage({ size: [340, 520], margin: 0 });
+    drawCardChrome(doc, "BACK SIDE", `Master HRMS Verified Badge  ·  Back Side (Page 2 of 2)`);
+
+    // Compact mini identity bar at top of back card
+    doc.roundedRect(28, 78, 284, 36, 10).fill("#F8FAFC");
+    doc.roundedRect(28, 78, 284, 36, 10).lineWidth(0.75).strokeColor("#E2E8F0").stroke();
+    drawAvatarCircle(doc, 48, 96, 12, false);
+    doc.fillColor("#0F172A").font("Helvetica-Bold").fontSize(9.5);
+    doc.text(fitSingleLine(doc, data.fullName, 156), 67, 85, {
+      width: 158,
+      lineBreak: false,
+    });
+    doc.fillColor("#64748B").font("Helvetica").fontSize(7.4);
+    doc.text(fitSingleLine(doc, `${data.designation} · ${data.department}`, 156), 67, 98, {
+      width: 158,
+      lineBreak: false,
+    });
+    doc.fillColor(brandHex).font("Helvetica-Bold").fontSize(8);
+    doc.text(fitSingleLine(doc, data.employeeCode, 74), 228, 92, {
+      width: 76,
+      align: "right",
+      lineBreak: false,
+    });
+
+    // Row 1: Employee Code + Employment Status
+    drawDetailTile(doc, {
+      x: 28,
+      y: 122,
+      w: 138,
+      h: 42,
+      accent: brandHex,
+      label: "EMPLOYEE CODE",
+      value: data.employeeCode,
+    });
+    drawDetailTile(doc, {
+      x: 174,
+      y: 122,
+      w: 138,
+      h: 42,
+      accent: isActiveStatus ? "#10B981" : "#F59E0B",
+      label: "EMPLOYMENT STATUS",
+      value: statusUpper,
+      valueColor: isActiveStatus ? "#059669" : "#D97706",
+    });
+
+    // Row 2: Work Email
+    drawDetailTile(doc, {
+      x: 28,
+      y: 172,
+      w: 284,
+      h: 40,
+      accent: "#6366F1",
+      label: "WORK EMAIL",
+      value: data.email || "Not provided",
+    });
+
+    // Row 3: Contact Phone + Blood Group
+    drawDetailTile(doc, {
+      x: 28,
+      y: 220,
+      w: 172,
+      h: 40,
+      accent: "#0EA5E9",
+      label: "CONTACT PHONE",
+      value: data.phone || "Not provided",
+    });
+    drawDetailTile(doc, {
+      x: 208,
+      y: 220,
+      w: 104,
+      h: 40,
+      accent: "#EF4444",
+      label: "BLOOD GROUP",
+      value: data.bloodGroup || "Not specified",
+    });
+
+    // Row 4: Department & Reporting Manager
+    drawDetailTile(doc, {
+      x: 28,
+      y: 268,
+      w: 284,
+      h: 40,
+      accent: "#F59E0B",
+      label: "DEPARTMENT & REPORTING MANAGER",
+      value: `${data.department}  ·  ${data.managerName || "HR Operations"}`,
+    });
+
+    // Row 5: Workplace / Branch (+ Address)
+    drawDetailTile(doc, {
+      x: 28,
+      y: 316,
+      w: 284,
+      h: 48,
+      accent: "#14B8A6",
+      label: "OFFICE / WORKPLACE",
+      value: data.branchName || "Head Office",
+      subValue: data.branchAddress || data.tenantName,
+    });
+
+    // Row 6: Emergency Contact (when present) OR Live Verification URL
+    const emergencyDisplay = [data.emergencyContactName, data.emergencyContactPhone]
+      .filter(Boolean)
+      .join("  ·  ");
+    if (emergencyDisplay) {
+      drawDetailTile(doc, {
+        x: 28,
+        y: 372,
+        w: 284,
+        h: 38,
+        accent: "#EC4899",
+        label: "EMERGENCY CONTACT",
+        value: emergencyDisplay,
+      });
+    } else {
+      drawDetailTile(doc, {
+        x: 28,
+        y: 372,
+        w: 284,
+        h: 38,
+        accent: "#8B5CF6",
+        label: "LIVE VERIFICATION URL",
+        value: formatVerificationDisplay(verificationUrl),
+        monoValue: true,
+      });
+    }
+
+    // Official Issuer & Security Notice Card
+    doc.roundedRect(28, 418, 284, 68, 10).fill(brandSoftBg);
+    doc.roundedRect(28, 418, 284, 68, 10).lineWidth(0.75).strokeColor(brandSoftBorder).stroke();
+    doc
+      .fillColor(brandHex)
+      .font("Helvetica-Bold")
+      .fontSize(7)
+      .text("OFFICIAL ISSUER & SECURITY NOTICE", 38, 426, {
+        width: 264,
+        lineBreak: false,
+      });
+    doc
+      .fillColor("#334155")
+      .font("Helvetica")
+      .fontSize(7.2)
+      .text(
+        `This digital badge is issued by ${data.tenantName} via Master HRMS. If found, please return to HR Operations or scan the QR code on the front side to verify live employment status.`,
+        38,
+        438,
+        {
+          width: 264,
+          height: 30,
+          lineGap: 1.3,
+          ellipsis: true,
+        }
+      );
+    doc
+      .fillColor("#64748B")
+      .font("Helvetica-Bold")
+      .fontSize(6.6)
+      .text(`Issued: ${issuedDate}`, 38, 472, {
+        width: 120,
+        lineBreak: false,
+      });
+    doc
+      .fillColor(brandHex)
+      .font("Helvetica-Bold")
+      .fontSize(6.6)
+      .text("Digitally Signed · Master HRMS", 160, 472, {
+        width: 142,
+        align: "right",
+        lineBreak: false,
       });
 
     doc.end();

@@ -1,5 +1,14 @@
-import React, { type ReactNode, useId } from 'react';
-import { type ColorValue, Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import React, { type ReactNode, useId, useState } from 'react';
+import {
+  type ColorValue,
+  Platform,
+  Pressable,
+  type StyleProp,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -40,28 +49,90 @@ export function BrandGradientCard({
   children,
 }: {
   colors: readonly [string, string];
-  style?: ViewStyle | (ViewStyle | null | false | undefined)[];
+  style?: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
   const gradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const [box, setBox] = useState({ width: 0, height: 0 });
+  const flatStyle = (StyleSheet.flatten(style) || {}) as ViewStyle;
+  const {
+    padding,
+    paddingHorizontal,
+    paddingVertical,
+    paddingTop,
+    paddingBottom,
+    paddingLeft,
+    paddingRight,
+    paddingStart,
+    paddingEnd,
+    gap,
+    rowGap,
+    columnGap,
+    alignItems,
+    justifyContent,
+    flexDirection,
+    ...outerStyle
+  } = flatStyle;
+
+  const innerStyle: ViewStyle = {
+    padding,
+    paddingHorizontal,
+    paddingVertical,
+    paddingTop,
+    paddingBottom,
+    paddingLeft,
+    paddingRight,
+    paddingStart,
+    paddingEnd,
+    gap,
+    rowGap,
+    columnGap,
+    alignItems,
+    justifyContent,
+    flexDirection,
+  };
+
   return (
-    <View style={[styles.gradCardRoot, style]}>
-      <Svg
-        pointerEvents="none"
-        style={StyleSheet.absoluteFill}
-        width="100%"
-        height="100%"
-        preserveAspectRatio="none"
-      >
-        <Defs>
-          <SvgLinearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <Stop offset="0%" stopColor={colors[0]} />
-            <Stop offset="100%" stopColor={colors[1]} />
-          </SvgLinearGradient>
-        </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradId})`} />
-      </Svg>
-      {children}
+    <View
+      onLayout={(e) => {
+        const w = Math.ceil(e.nativeEvent.layout.width);
+        const h = Math.ceil(e.nativeEvent.layout.height);
+        if (w > 0 && h > 0) {
+          setBox((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+        }
+      }}
+      style={[styles.gradCardRoot, { backgroundColor: colors[0] }, outerStyle]}
+    >
+      {Platform.OS === 'web' ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              // Web CSS linear-gradient covers 100% of the rounded border box cleanly
+              backgroundImage: `linear-gradient(135deg, ${colors[0]} 0%, ${colors[1]} 100%)`,
+            } as ViewStyle,
+          ]}
+        />
+      ) : box.width > 0 && box.height > 0 ? (
+        <View pointerEvents="none" style={styles.gradBackdropWrap}>
+          <Svg
+            width={box.width}
+            height={box.height}
+            viewBox={`0 0 ${box.width} ${box.height}`}
+            preserveAspectRatio="none"
+          >
+            <Defs>
+              <SvgLinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+                <Stop offset="0%" stopColor={colors[0]} />
+                <Stop offset="100%" stopColor={colors[1]} />
+              </SvgLinearGradient>
+            </Defs>
+            <Rect x={0} y={0} width={box.width} height={box.height} fill={`url(#${gradId})`} />
+          </Svg>
+        </View>
+      ) : null}
+      <View style={[styles.gradContent, innerStyle]}>{children}</View>
     </View>
   );
 }
@@ -226,7 +297,7 @@ export function MasterHrmsHeroBanner({
                   tabular
                   numberOfLines={1}
                   adjustsFontSizeToFit
-                  minimumFontScale={0.8}
+                  minimumFontScale={0.72}
                 >
                   {st.value}
                 </AppText>
@@ -300,7 +371,20 @@ export function MasterHrmsQuickActionRow({ actions }: { actions: MasterHrmsQuick
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   gradCardRoot: {
+    width: '100%',
     overflow: 'hidden',
+    position: 'relative',
+  },
+  gradBackdropWrap: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    overflow: 'hidden',
+  },
+  gradContent: {
+    width: '100%',
   },
   heroGradient: {
     borderRadius: Radius.xl,

@@ -13,9 +13,10 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { ResponsiveSvg } from '@/components/ui/responsive-svg';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { DarkTheme, LightTheme } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
@@ -1016,7 +1017,7 @@ export function NativeEnpsWidget({
       />
 
       <View style={styles.enpsGaugeWrap}>
-        <Svg width="100%" height={74} viewBox="0 0 136 74" style={styles.enpsSvg}>
+        <ResponsiveSvg height={74} viewBox="0 0 136 74" containerStyle={styles.enpsSvg}>
           <Path d={ENPS_ARC} fill="none" strokeWidth={9.5} strokeLinecap="round" stroke={c.fillTrack} />
           <AnimatedPath
             d={ENPS_ARC}
@@ -1037,7 +1038,7 @@ export function NativeEnpsWidget({
             strokeLinecap="round"
             stroke={theme.mode === 'dark' ? '#F9FAFB' : '#111827'}
           />
-        </Svg>
+        </ResponsiveSvg>
 
         <View style={styles.enpsCenter}>
           {g && total > 0 ? (
@@ -1202,7 +1203,7 @@ export function NativeAttritionWidget({
         }}
         style={styles.chartWrap}
       >
-        <Svg width="100%" height={82} viewBox="0 0 320 82" preserveAspectRatio="none">
+        <ResponsiveSvg height={82} viewBox="0 0 320 82" preserveAspectRatio="none">
           <Defs>
             <LinearGradient id="mob-attrition-grad" x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0%" stopColor={c.purple} stopOpacity="0.34" />
@@ -1230,7 +1231,7 @@ export function NativeAttritionWidget({
               strokeWidth={2}
             />
           ) : null}
-        </Svg>
+        </ResponsiveSvg>
       </Pressable>
     </MasterHrmsCard>
   );
@@ -1313,7 +1314,7 @@ export function NativeOrgChartWidget({
             </Pressable>
           ) : null}
 
-          <Svg width="100%" height={28} viewBox={`0 0 ${W} 28`} preserveAspectRatio="none">
+          <ResponsiveSvg height={28} viewBox={`0 0 ${W} 28`} preserveAspectRatio="none">
             <Path d={`M ${W / 2} 0 V 14`} stroke={c.fillTrack} strokeWidth={1.6} />
             {teamCount > 1 ? (
               <Path
@@ -1333,7 +1334,7 @@ export function NativeOrgChartWidget({
                 fill="none"
               />
             ) : null}
-          </Svg>
+          </ResponsiveSvg>
 
           <View style={styles.orgTeamsRow}>
             {teams.map((team, ti) => {

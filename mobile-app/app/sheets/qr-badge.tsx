@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -16,7 +16,9 @@ import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { BrandLogo } from '@/components/ui/brand-logo';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { SpringPressable, StaggerReveal } from '@/components/ui/motion-primitives';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { BrandGradientCard } from '@/components/ui/masterhrms-page-kit';
@@ -26,7 +28,7 @@ import { useAppStore } from '@/store/app-store';
 import { BrandColors, CallSurfaceTokens, Radius } from '@/theme/tokens';
 import { downloadAuthenticatedFile, downloadAuthenticatedPdf } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
-import { extractAvatarUrl } from '@/utils/media-url';
+import { extractAvatarUrl, resolveMediaUrl } from '@/utils/media-url';
 
 export default function QrBadgeSheet() {
   const theme = useAppTheme();
@@ -37,6 +39,7 @@ export default function QrBadgeSheet() {
   const tenant = useAppStore((s) => s.tenant);
 
   const [showBack, setShowBack] = useState(false);
+  const [logoLoadFailed, setLogoLoadFailed] = useState(false);
   const [busyAction, setBusyAction] = useState<'apple' | 'google' | 'pdf' | 'vcf' | null>(null);
   const [walletNotice, setWalletNotice] = useState<{
     tone: 'success' | 'info' | 'error';
@@ -59,7 +62,12 @@ export default function QrBadgeSheet() {
   const phone = liveCard?.phone || user?.phone || 'Not provided';
   const manager = liveCard?.managerName || user?.managerName || 'Assigned by HR';
   const companyName = liveCard?.tenantName || tenant.name || 'Master HRMS';
+  const companyLogoUri = resolveMediaUrl(liveCard?.tenantLogoUrl || tenant.logoUrl || null);
   const avatarUrl = liveCard?.avatarUrl ?? user?.avatarUrl ?? extractAvatarUrl(user);
+
+  useEffect(() => {
+    setLogoLoadFailed(false);
+  }, [companyLogoUri]);
   const qrDataUrl = digitalIdQuery.data?.qrDataUrl || null;
   const verificationUrl = digitalIdQuery.data?.verificationUrl || null;
 
@@ -184,7 +192,7 @@ export default function QrBadgeSheet() {
       const res = await downloadAuthenticatedPdf(pdfPath, `MasterHRMS-ID-${empCode}.pdf`);
       if (res.ok) {
         void notifySuccess();
-        setWalletNotice({ tone: 'success', text: `Saved ${res.fileName} with scannable QR code.` });
+        setWalletNotice({ tone: 'success', text: `Saved ${res.fileName} (Front & Back) with employee photo & QR code.` });
       } else {
         void notifyError();
         setWalletNotice({ tone: 'error', text: res.error || 'Unable to export ID card PDF.' });
@@ -251,8 +259,13 @@ export default function QrBadgeSheet() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {/* Cloned MasterHRMS Branded Digital ID Outer Gradient Shell */}
+        {/* Cloned MasterHRMS Branded Digital ID Outer Gradient Shell (swipe left/right to flip Front ↔ Back) */}
         <StaggerReveal index={0}>
+          <SwipeTabView
+            tabs={['front', 'back'] as const}
+            value={showBack ? 'back' : 'front'}
+            onChange={(side) => setShowBack(side === 'back')}
+          >
           <BrandGradientCard
             colors={gradientColors}
             style={[
@@ -263,13 +276,24 @@ export default function QrBadgeSheet() {
             {/* Company Branding Header */}
             <View style={styles.brandHeader}>
               <View style={styles.brandRow}>
-                <MasterHrmsAssetIcon
-                  name="shield"
-                  size={20}
-                  containerSize={34}
-                  backgroundColor={isDark ? theme.bgBrandSoft : CallSurfaceTokens.onDark}
-                  radius={Radius.sm}
-                />
+                <View
+                  style={[
+                    styles.companyLogoBadge,
+                    { backgroundColor: CallSurfaceTokens.onDark },
+                  ]}
+                >
+                  {companyLogoUri && !logoLoadFailed ? (
+                    <Image
+                      source={{ uri: companyLogoUri }}
+                      contentFit="contain"
+                      style={styles.companyLogoImg}
+                      onError={() => setLogoLoadFailed(true)}
+                      accessibilityLabel={`${companyName} logo`}
+                    />
+                  ) : (
+                    <BrandLogo size={28} />
+                  )}
+                </View>
                 <View style={styles.flex}>
                   <AppText variant="cardTitle" color={CallSurfaceTokens.onDark} numberOfLines={1}>
                     {companyName}
@@ -375,6 +399,7 @@ export default function QrBadgeSheet() {
               )}
             </View>
           </BrandGradientCard>
+          </SwipeTabView>
         </StaggerReveal>
 
         {/* Official Apple Wallet & Google Wallet Save Actions */}
@@ -553,6 +578,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  companyLogoBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 3,
+    overflow: 'hidden',
+  },
+  companyLogoImg: {
+    width: 30,
+    height: 30,
   },
   statusChip: {
     flexDirection: 'row',

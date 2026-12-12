@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
@@ -334,11 +334,16 @@ export function ApprovalStatusHero({
 
   const stageHeight = compact ? 174 : 212;
   const stageScale = compact ? 0.86 : 1;
+  const [stageWidth, setStageWidth] = useState(0);
 
   return (
     <View style={[styles.stageOuter, { height: stageHeight }]}>
       {/* Soft tonal inner stage matching the uploaded reference card */}
       <View
+        onLayout={(e) => {
+          const w = Math.ceil(e.nativeEvent.layout.width);
+          if (w > 0) setStageWidth((prev) => (prev === w ? prev : w));
+        }}
         style={[
           styles.stageBg,
           {
@@ -347,29 +352,31 @@ export function ApprovalStatusHero({
           },
         ]}
       >
-        <Svg
-          width="100%"
-          height="100%"
-          viewBox="0 0 340 212"
-          preserveAspectRatio="none"
-          style={StyleSheet.absoluteFill}
-        >
-          <Defs>
-            <LinearGradient id="heroStageFade" x1="0%" y1="0%" x2="0%" y2="100%">
-              <Stop
-                offset="0%"
-                stopColor={isDark ? '#1D2130' : '#F3F4F8'}
-                stopOpacity={isDark ? 0.72 : 0.92}
-              />
-              <Stop
-                offset="100%"
-                stopColor={isDark ? DarkTheme.bgSurface : LightTheme.bgSurface}
-                stopOpacity={isDark ? 0.15 : 0.04}
-              />
-            </LinearGradient>
-          </Defs>
-          <Rect x={0} y={0} width={340} height={212} fill="url(#heroStageFade)" />
-        </Svg>
+        {stageWidth > 0 ? (
+          <Svg
+            width={stageWidth}
+            height={stageHeight}
+            viewBox="0 0 340 212"
+            preserveAspectRatio="none"
+            style={StyleSheet.absoluteFill}
+          >
+            <Defs>
+              <LinearGradient id="heroStageFade" x1="0%" y1="0%" x2="0%" y2="100%">
+                <Stop
+                  offset="0%"
+                  stopColor={isDark ? '#1D2130' : '#F3F4F8'}
+                  stopOpacity={isDark ? 0.72 : 0.92}
+                />
+                <Stop
+                  offset="100%"
+                  stopColor={isDark ? DarkTheme.bgSurface : LightTheme.bgSurface}
+                  stopOpacity={isDark ? 0.15 : 0.04}
+                />
+              </LinearGradient>
+            </Defs>
+            <Rect x={0} y={0} width={340} height={212} fill="url(#heroStageFade)" />
+          </Svg>
+        ) : null}
       </View>
 
       {/* Carved Concave Corner Notch + Interactive Apple UIGlassEffect Close Button */}

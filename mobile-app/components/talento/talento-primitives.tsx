@@ -269,28 +269,42 @@ export function TalentoBalanceHeroCard({
   onToggleHidden?: () => void;
   actions: { key: string; label: string; symbol: AppSymbolName; onPress: () => void }[];
 }) {
+  const [box, setBox] = React.useState({ width: 0, height: 0 });
   return (
-    <View style={styles.heroCard}>
-      <Svg
-        pointerEvents="none"
-        style={StyleSheet.absoluteFill}
-        width="100%"
-        height="100%"
-        viewBox="0 0 360 176"
-        preserveAspectRatio="xMidYMid slice"
-      >
-        <Defs>
-          <LinearGradient id="talentoHeroGrad" x1="0" y1="0" x2="360" y2="176" gradientUnits="userSpaceOnUse">
-            <Stop offset="0%" stopColor="#141519" />
-            <Stop offset="100%" stopColor="#262934" />
-          </LinearGradient>
-        </Defs>
-        <Rect x={0} y={0} width={360} height={176} fill="url(#talentoHeroGrad)" />
-        {/* Subtle monochrome geometric facets matching HR Reference UI dark card */}
-        <Polygon points="210,12 275,48 210,84 145,48" fill={CallSurfaceTokens.onDark} fillOpacity={0.05} />
-        <Polygon points="275,48 275,124 210,160 210,84" fill={CallSurfaceTokens.onDark} fillOpacity={0.035} />
-        <Polygon points="60,82 120,115 60,150 0,115" fill={CallSurfaceTokens.onDark} fillOpacity={0.035} />
-      </Svg>
+    <View
+      onLayout={(e) => {
+        const w = Math.ceil(e.nativeEvent.layout.width);
+        const h = Math.ceil(e.nativeEvent.layout.height);
+        if (w > 0 && h > 0) {
+          setBox((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+        }
+      }}
+      style={styles.heroCard}
+    >
+      {box.width > 0 && box.height > 0 ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Svg
+            width={box.width}
+            height={box.height}
+            viewBox="0 0 360 176"
+            preserveAspectRatio="none"
+          >
+            <Defs>
+              <LinearGradient id="talentoHeroGrad" x1="0" y1="0" x2="360" y2="176" gradientUnits="userSpaceOnUse">
+                <Stop offset="0%" stopColor="#141519" />
+                <Stop offset="100%" stopColor="#262934" />
+              </LinearGradient>
+            </Defs>
+            <Rect x={0} y={0} width={360} height={176} fill="url(#talentoHeroGrad)" />
+            {/* Subtle monochrome geometric facets matching HR Reference UI dark card */}
+            <Polygon points="210,12 275,48 210,84 145,48" fill={CallSurfaceTokens.onDark} fillOpacity={0.05} />
+            <Polygon points="275,48 275,124 210,160 210,84" fill={CallSurfaceTokens.onDark} fillOpacity={0.035} />
+            <Polygon points="60,82 120,115 60,150 0,115" fill={CallSurfaceTokens.onDark} fillOpacity={0.035} />
+          </Svg>
+        </View>
+      ) : null}
+
+      <View style={styles.heroCardInner}>
 
       <View style={styles.heroTopRow}>
         <View style={styles.heroLabelRow}>
@@ -333,13 +347,15 @@ export function TalentoBalanceHeroCard({
           </Pressable>
         ))}
       </View>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   statusCard: {
-    width: '48.2%',
+    width: '48.4%',
+    minWidth: 0,
     minHeight: 112,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
@@ -354,7 +370,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sparkCard: {
-    width: '48.2%',
+    width: '48.4%',
+    minWidth: 0,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -428,9 +445,14 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
   },
   heroCard: {
+    width: '100%',
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
     overflow: 'hidden',
+    backgroundColor: '#141519',
+  },
+  heroCardInner: {
+    width: '100%',
     padding: 18,
     gap: 14,
   },

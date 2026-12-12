@@ -15,6 +15,7 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { MasterHrmsHeroBanner } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { EmptyState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
@@ -465,6 +466,12 @@ export function SmartPunchPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['punch', 'visits'] as const}
+        value={section}
+        onChange={setSection}
+        style={styles.stack}
+      >
       {section === 'visits' ? (
         <>
           {activeFieldVisit ? (
@@ -882,6 +889,7 @@ export function SmartPunchPanel() {
       ) : null}
       </>
       )}
+      </SwipeTabView>
     </View>
   );
 }

@@ -43,6 +43,8 @@ export function AppCard({
 
 const styles = StyleSheet.create({
   card: {
+    minWidth: 0,
+    maxWidth: '100%',
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
     overflow: 'hidden',

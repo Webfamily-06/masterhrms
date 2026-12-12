@@ -29,6 +29,7 @@ import { OfflineBanner } from '@/components/ui/offline-banner';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { MasterHrmsHeroBanner, MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { ApprovalCardSkeleton, PayrollSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -207,6 +208,12 @@ export default function PayrollAndRequestsTabScreen() {
           ]}
         />
 
+        <SwipeTabView
+          tabs={['mine', 'payslips', 'team'] as const}
+          value={scope}
+          onChange={setScope}
+          style={{ gap: 14 }}
+        >
         {/* ── MY REQUESTS ── */}
         {scope === 'mine' ? (
           <>
@@ -525,6 +532,7 @@ export default function PayrollAndRequestsTabScreen() {
             )}
           </>
         ) : null}
+        </SwipeTabView>
       </LiquidScrollView>
       <LiquidGlassBackdrop />
     </View>

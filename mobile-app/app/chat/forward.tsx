@@ -6,6 +6,7 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { GroupStackedAvatar, UserAvatar } from '@/components/ui/user-avatar';
@@ -200,7 +201,13 @@ export default function ForwardMessageScreen() {
         {err ? <AppText variant="micro" color={theme.danger}>{err}</AppText> : null}
       </View>
 
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.listPad}>
+      <SwipeTabView
+        tabs={['direct', 'group'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.flex}
+      >
+        <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.listPad}>
         {convQuery.isLoading && contactsQuery.isLoading ? (
           <EmployeeRowSkeleton count={5} />
         ) : convQuery.isError && contactsQuery.isError ? (
@@ -247,7 +254,8 @@ export default function ForwardMessageScreen() {
           );
         })
         )}
-      </ScrollView>
+        </ScrollView>
+      </SwipeTabView>
     </View>
   );
 }

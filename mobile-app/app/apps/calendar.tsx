@@ -18,6 +18,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { getLiquidGlassStyle, LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { CalendarSkeleton } from '@/components/ui/skeletons';
@@ -454,6 +455,15 @@ export default function CalendarAppScreen() {
         </View>
 
         {/* YEAR VIEW — Animated 12-Month Grid */}
+        <SwipeTabView
+          tabs={['day', 'month', 'year', 'all'] as const}
+          value={viewMode}
+          onChange={(next) => {
+            setViewMode(next);
+            setVisibleCount(PAGE_BATCH_SIZE);
+          }}
+          style={{ gap: 12 }}
+        >
         {viewMode === 'year' ? (
           <Animated.View
             key={`year-${visibleYear}`}
@@ -754,6 +764,7 @@ export default function CalendarAppScreen() {
             </View>
           </Animated.View>
         ) : null}
+        </SwipeTabView>
 
         {/* HORIZONTAL SCROLLABLE DAYS STRIP (Visible in Day, Month & All views for smooth day scrolling!) */}
         {viewMode !== 'year' ? (

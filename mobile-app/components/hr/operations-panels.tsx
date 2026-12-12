@@ -18,7 +18,9 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { getLiquidGlassStyle, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
+import { AttendanceHistoryList } from '@/components/ess/attendance-history-list';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import {
   ApprovalCardSkeleton,
   AttendanceLogSkeleton,
@@ -199,6 +201,15 @@ export function HrApprovalsPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['leaves', 'regs', 'profile', 'expenses'] as const}
+        value={tab}
+        onChange={(next) => {
+          setDecisionNotice(null);
+          setTab(next);
+        }}
+        style={styles.stack}
+      >
       {decisionNotice ? (
         <View
           style={[
@@ -456,6 +467,7 @@ export function HrApprovalsPanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -592,6 +604,12 @@ export function HrEmployeesPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['employees', 'departments'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'employees' ? (
         <>
           <View style={styles.searchToolbar}>
@@ -925,6 +943,7 @@ export function HrEmployeesPanel() {
           ))}
         </GroupedSection>
       )}
+      </SwipeTabView>
     </View>
   );
 }
@@ -965,6 +984,12 @@ export function HrAttendancePanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['live', 'records', 'overtime', 'shifts'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'live' ? (
         liveQuery.isLoading ? (
           <AttendanceLogSkeleton count={5} />
@@ -1012,20 +1037,15 @@ export function HrAttendancePanel() {
       {tab === 'records' ? (
         recordsQuery.isLoading ? (
           <AttendanceLogSkeleton count={5} />
-        ) : (recordsQuery.data || []).length === 0 ? (
-          <EmptyState title="No Records" message="Attendance logs will appear here." />
         ) : (
-          <GroupedSection header="Attendance Register">
-            {(recordsQuery.data || []).slice(0, 40).map((r, idx) => (
-              <GroupedRow
-                key={asStr(r.id) || String(idx)}
-                title={employeeDisplayName(r)}
-                subtitle={`${formatShortDate(r.date || r.attendanceDate)} · ${asNum(r.workHours, 0).toFixed(1)}h`}
-                trailing={<AppBadge label={asStr(r.status, 'PRESENT').toUpperCase()} tone={statusTone(r.status)} />}
-                isLast={idx === Math.min((recordsQuery.data || []).length, 40) - 1}
-              />
-            ))}
-          </GroupedSection>
+          <AttendanceHistoryList
+            records={recordsQuery.data || []}
+            showEmployeeName
+            showStatusFilter
+            enableModeSwipe={false}
+            emptyTitle="No Records"
+            emptyMessage="Attendance logs will appear here."
+          />
         )
       ) : null}
 
@@ -1082,6 +1102,7 @@ export function HrAttendancePanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -1115,6 +1136,12 @@ export function HrLeavePanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['apps', 'balances', 'types'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'apps' ? (
         appsQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
@@ -1188,6 +1215,7 @@ export function HrLeavePanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -1271,6 +1299,12 @@ export function HrPayrollPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['runs', 'claims', 'loans', 'ewa'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'runs' ? (
         runsQuery.isLoading ? (
           <PayrollSkeleton />
@@ -1392,6 +1426,7 @@ export function HrPayrollPanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }

@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { type LayoutChangeEvent, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type LayoutChangeEvent, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
   useAnimatedStyle,
@@ -7,6 +8,7 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { AppText } from '@/components/ui/app-text';
 import { getLiquidGlassStyle, LiquidGlassSurface } from '@/components/ui/liquid-glass';
 import { IOS26_MOTION, triggerLiquidStretch } from '@/components/ui/motion-primitives';
@@ -49,12 +51,46 @@ export function SegmentedControl<T extends string = string>({
 
   const [rects, setRects] = useState<Record<string, BoxRect>>({});
   const hasInitialized = useRef(false);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const scrollViewportW = useRef(0);
 
   const pillX = useSharedValue(0);
   const pillW = useSharedValue(0);
   const stretch = useSharedValue(0);
 
   const activeRect = rects[value];
+  const optionsRef = useRef(options);
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  optionsRef.current = options;
+  valueRef.current = value;
+  onChangeRef.current = onChange;
+
+  const commitBarSwipe = useCallback((delta: -1 | 1) => {
+    const opts = optionsRef.current;
+    const idx = opts.findIndex((o) => o.key === valueRef.current);
+    const nextIdx = (idx >= 0 ? idx : 0) + delta;
+    if (nextIdx < 0 || nextIdx >= opts.length) return;
+    void impactLight();
+    onChangeRef.current(opts[nextIdx].key);
+  }, []);
+
+  // Allow swiping directly left/right across non-scrollable segmented tab bars
+  const barSwipeGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!scrollable && options.length > 1)
+        .activeOffsetX([-14, 14])
+        .failOffsetY([-14, 14])
+        .onEnd((e) => {
+          if (e.translationX < -24 || (e.translationX < -12 && e.velocityX < -280)) {
+            scheduleOnRN(commitBarSwipe, 1);
+          } else if (e.translationX > 24 || (e.translationX > 12 && e.velocityX > 280)) {
+            scheduleOnRN(commitBarSwipe, -1);
+          }
+        }),
+    [commitBarSwipe, options.length, scrollable]
+  );
 
   useEffect(() => {
     if (!activeRect || activeRect.width <= 0) return;
@@ -62,12 +98,22 @@ export function SegmentedControl<T extends string = string>({
       hasInitialized.current = true;
       pillX.set(activeRect.x);
       pillW.set(activeRect.width);
-      return;
+    } else {
+      pillX.set(withSpring(activeRect.x, IOS26_MOTION.pillSpring));
+      pillW.set(withSpring(activeRect.width, IOS26_MOTION.pillSpring));
+      triggerLiquidStretch(stretch, reducedMotion);
     }
-    pillX.set(withSpring(activeRect.x, IOS26_MOTION.pillSpring));
-    pillW.set(withSpring(activeRect.width, IOS26_MOTION.pillSpring));
-    triggerLiquidStretch(stretch, reducedMotion);
-  }, [activeRect, pillW, pillX, reducedMotion, stretch]);
+
+    // Keep active tab pill smoothly centered when scrollable tabs change (e.g., via left/right page swipe)
+    if (scrollable && scrollRef.current) {
+      const vpW = scrollViewportW.current;
+      const targetX =
+        vpW > 0
+          ? Math.max(0, activeRect.x + activeRect.width / 2 - vpW / 2)
+          : Math.max(0, activeRect.x - 40);
+      scrollRef.current.scrollTo({ x: targetX, animated: !reducedMotion });
+    }
+  }, [activeRect, pillW, pillX, reducedMotion, scrollable, stretch]);
 
   const indicatorStyle = useAnimatedStyle(() => {
     const s = stretch.get();
@@ -139,8 +185,12 @@ export function SegmentedControl<T extends string = string>({
   if (scrollable) {
     return (
       <ScrollView
+        ref={scrollRef}
         horizontal
         showsHorizontalScrollIndicator={false}
+        onLayout={(e) => {
+          scrollViewportW.current = e.nativeEvent.layout.width;
+        }}
         contentContainerStyle={[styles.trackScroll, glassPill]}
       >
         {indicator}
@@ -150,10 +200,12 @@ export function SegmentedControl<T extends string = string>({
   }
 
   return (
-    <LiquidGlassSurface variant="pill" glassEffectStyle="regular" isInteractive style={styles.track}>
-      {indicator}
-      {content}
-    </LiquidGlassSurface>
+    <GestureDetector gesture={barSwipeGesture}>
+      <LiquidGlassSurface variant="pill" glassEffectStyle="regular" isInteractive style={styles.track}>
+        {indicator}
+        {content}
+      </LiquidGlassSurface>
+    </GestureDetector>
   );
 }
 

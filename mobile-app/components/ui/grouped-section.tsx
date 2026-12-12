@@ -333,10 +333,13 @@ export function GroupedRow({
 
 const styles = StyleSheet.create({
   wrap: {
+    width: '100%',
+    minWidth: 0,
     gap: 8,
   },
   flex: {
     flex: 1,
+    minWidth: 0,
   },
   headerRow: {
     flexDirection: 'row',
@@ -353,21 +356,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   surface: {
+    width: '100%',
+    minWidth: 0,
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
     overflow: 'hidden',
   },
   gridWrap: {
+    width: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
     rowGap: 10,
   },
   gridSlot: {
-    width: '48.3%',
+    width: '48.4%',
+    minWidth: 0,
   },
   gridCard: {
     flex: 1,
+    minWidth: 0,
     minHeight: 132,
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
@@ -399,6 +407,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   gridTextWrap: {
+    minWidth: 0,
     gap: 3,
   },
   gridTrailingWrap: {
@@ -427,11 +436,13 @@ const styles = StyleSheet.create({
   },
   textWrap: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   trailingWrap: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
     gap: 6,
   },
 });

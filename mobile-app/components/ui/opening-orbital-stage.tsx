@@ -22,6 +22,7 @@ import Svg, {
   Stop,
 } from 'react-native-svg';
 import { BrandLogo } from '@/components/ui/brand-logo';
+import { ResponsiveSvg } from '@/components/ui/responsive-svg';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Motion } from '@/theme/tokens';
 
@@ -348,13 +349,11 @@ export function OpeningOrbitalStage({
   return (
     <View style={styles.fullFitWrap}>
       {/* Edge-to-edge Dual-Color Aura filling full stage width & height */}
-      <Svg
+      <ResponsiveSvg
         pointerEvents="none"
-        style={StyleSheet.absoluteFill}
-        width="100%"
-        height="100%"
+        height="fill"
         viewBox="0 0 390 470"
-        preserveAspectRatio="xMidYMid slice"
+        preserveAspectRatio="none"
       >
         <Defs>
           <RadialGradient id="auraBlue" cx="22%" cy="42%" r="58%">
@@ -370,7 +369,7 @@ export function OpeningOrbitalStage({
         </Defs>
         <Rect x={0} y={0} width={390} height={470} fill="url(#auraBlue)" />
         <Rect x={0} y={0} width={390} height={470} fill="url(#auraOrange)" />
-      </Svg>
+      </ResponsiveSvg>
 
       <View style={[styles.stage, { transform: [{ scale: stageScale }] }]}>
         {/* Concentric Thin Rings */}

@@ -3,6 +3,7 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AttendanceHistoryList } from '@/components/ess/attendance-history-list';
 import { HrAttendancePanel, HrEmployeesPanel } from '@/components/hr/operations-panels';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
@@ -10,7 +11,6 @@ import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { CircularProgress } from '@/components/ui/circular-progress';
-import { DateTileBadge } from '@/components/ui/date-tile-badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { LiquidScrollView } from '@/components/ui/motion-primitives';
@@ -18,10 +18,11 @@ import { OfflineBanner } from '@/components/ui/offline-banner';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { MasterHrmsHeroBanner, MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { AttendanceLogSkeleton } from '@/components/ui/skeletons';
 import { SlideToPunch } from '@/components/ui/slide-to-punch';
-import { EmptyState, ErrorState } from '@/components/ui/state-view';
+import { ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -70,7 +71,7 @@ export default function AttendanceTabScreen() {
 
   const { data: records = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ['me-attendance-records'],
-    queryFn: () => hrmsApi.getAttendanceRecords(),
+    queryFn: () => hrmsApi.getAttendanceRecords({ scope: 'all', limit: 400 }),
     enabled: !isHrMode,
   });
 
@@ -99,7 +100,14 @@ export default function AttendanceTabScreen() {
               ]}
             />
           ) : null}
-          {hrView === 'rollcall' && canSeeRollCall ? <HrAttendancePanel /> : <HrEmployeesPanel />}
+          <SwipeTabView
+            tabs={['directory', 'rollcall'] as const}
+            value={hrView}
+            onChange={setHrView}
+            enabled={canSeeRollCall}
+          >
+            {hrView === 'rollcall' && canSeeRollCall ? <HrAttendancePanel /> : <HrEmployeesPanel />}
+          </SwipeTabView>
         </LiquidScrollView>
         <LiquidGlassBackdrop />
       </View>
@@ -343,7 +351,7 @@ export default function AttendanceTabScreen() {
           />
         </GroupedSection>
 
-        {/* Monthly Logs */}
+        {/* Monthly & Yearly Grouped Attendance History (Descending: This Month → Previous Months) */}
         {isLoading ? (
           <AttendanceLogSkeleton />
         ) : isError ? (
@@ -351,37 +359,13 @@ export default function AttendanceTabScreen() {
             message={error instanceof Error ? error.message : 'Unable to load attendance logs.'}
             onRetry={() => void refetch()}
           />
-        ) : records.length === 0 ? (
-          <EmptyState
-            illustration="shifts"
-            title="No Attendance Records Yet"
-            message="Your daily check-ins, shift hours, and overtime logs will appear here."
-          />
         ) : (
-          <GroupedSection header={`Attendance Logs (${records.length})`}>
-            {records.slice(0, 31).map((rec, idx, arr) => {
-              const r = rec as Record<string, unknown>;
-              const dateLabel = String(r.date || r.attendanceDate || r.createdAt || '').slice(0, 10) || 'Record';
-              const inTime = r.checkIn ? String(r.checkIn).slice(11, 16) : '—';
-              const outTime = r.checkOut ? String(r.checkOut).slice(11, 16) : '—';
-              const status = String(r.status || 'PRESENT').toUpperCase();
-              return (
-                <GroupedRow
-                  key={String(r.id || idx)}
-                  title={`In ${inTime}  ·  Out ${outTime}`}
-                  subtitle={dateLabel}
-                  leading={<DateTileBadge date={dateLabel} size={44} />}
-                  trailing={
-                    <AppBadge
-                      label={status}
-                      tone={status.includes('PRESENT') ? 'success' : status.includes('ABSENT') ? 'danger' : 'warning'}
-                    />
-                  }
-                  isLast={idx === arr.length - 1}
-                />
-              );
-            })}
-          </GroupedSection>
+          <AttendanceHistoryList
+            records={records}
+            showStatusFilter
+            emptyTitle="No Attendance Records Yet"
+            emptyMessage="Your daily check-ins, shift hours, and overtime logs will appear here."
+          />
         )}
       </LiquidScrollView>
       <LiquidGlassBackdrop />

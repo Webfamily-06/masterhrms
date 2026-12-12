@@ -14,6 +14,7 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { MasterHrmsHeroBanner } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { ProfileSkeleton } from '@/components/ui/skeletons';
 import { ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -234,6 +235,15 @@ export default function MyProfileSheet() {
           </View>
         ) : null}
 
+        <SwipeTabView
+          tabs={['personal', 'bank'] as const}
+          value={tab}
+          onChange={(next) => {
+            setSaveBanner(null);
+            setTab(next);
+          }}
+          style={{ gap: 14 }}
+        >
         {profileQuery.isLoading ? (
           <ProfileSkeleton />
         ) : profileQuery.isError ? (
@@ -493,6 +503,7 @@ export default function MyProfileSheet() {
             />
           </>
         )}
+        </SwipeTabView>
       </KeyboardAwareScrollView>
     </BottomSheetFrame>
   );

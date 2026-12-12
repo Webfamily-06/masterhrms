@@ -10,6 +10,7 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import {
   ApprovalCardSkeleton,
   DashboardKpiSkeleton,
@@ -44,6 +45,12 @@ export function HrRecruitmentPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['jobs', 'candidates', 'interviews', 'offers'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'jobs' ? (
         jobsQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
@@ -131,6 +138,7 @@ export function HrRecruitmentPanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -150,6 +158,12 @@ export function HrPerformancePanel() {
           { key: 'reviews', label: 'Reviews' },
         ]}
       />
+      <SwipeTabView
+        tabs={['cycles', 'reviews'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'cycles' ? (
         cyclesQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
@@ -189,6 +203,7 @@ export function HrPerformancePanel() {
           ))}
         </GroupedSection>
       )}
+      </SwipeTabView>
     </View>
   );
 }
@@ -208,6 +223,12 @@ export function HrTrainingPanel() {
           { key: 'sessions', label: 'Sessions' },
         ]}
       />
+      <SwipeTabView
+        tabs={['programs', 'sessions'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'programs' ? (
         progQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
@@ -247,6 +268,7 @@ export function HrTrainingPanel() {
           ))}
         </GroupedSection>
       )}
+      </SwipeTabView>
     </View>
   );
 }
@@ -302,6 +324,12 @@ export function HrLifecyclePanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['resignations', 'probation', 'trips', 'complaints'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'resignations' ? (
         resQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
@@ -442,6 +470,7 @@ export function HrLifecyclePanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -478,6 +507,12 @@ export function HrAssetsPanel() {
           { key: 'requests', label: 'Requests' },
         ]}
       />
+      <SwipeTabView
+        tabs={['inventory', 'requests'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'inventory' ? (
         assetsQuery.isLoading ? (
           <EmployeeRowSkeleton count={5} />
@@ -540,6 +575,7 @@ export function HrAssetsPanel() {
           })}
         </GroupedSection>
       )}
+      </SwipeTabView>
     </View>
   );
 }
@@ -561,6 +597,12 @@ export function HrDocumentsPanel() {
           { key: 'letters', label: 'Letters' },
         ]}
       />
+      <SwipeTabView
+        tabs={['docs', 'contracts', 'letters'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'docs' ? (
         docsQuery.isLoading ? (
           <EmployeeRowSkeleton count={5} />
@@ -626,6 +668,7 @@ export function HrDocumentsPanel() {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }

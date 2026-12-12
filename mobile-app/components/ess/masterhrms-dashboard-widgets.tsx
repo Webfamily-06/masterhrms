@@ -187,11 +187,11 @@ export function MasterHrmsAttendanceShiftStrip({
               backgroundColor={theme.bgInfoSoft}
               radius={Radius.sm}
             />
-            <View>
-              <AppText variant="bodySemiBold" color={theme.textPrimary}>
+            <View style={styles.flex}>
+              <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
                 Weekly Shift & Attendance
               </AppText>
-              <AppText variant="micro" color={theme.textSecondary}>
+              <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
                 {`In ${formatClockTime(att?.checkIn)} · Out ${formatClockTime(att?.checkOut)}`}
               </AppText>
             </View>
@@ -223,6 +223,9 @@ export function MasterHrmsAttendanceShiftStrip({
                 <AppText
                   variant="micro"
                   color={isToday ? theme.textOnBrand : isWeekend ? theme.textMuted : theme.textSecondary}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
                 >
                   {day}
                 </AppText>
@@ -256,7 +259,13 @@ export function MasterHrmsAttendanceShiftStrip({
             style={[styles.attActionBtn, { backgroundColor: theme.bgBrandSoft }]}
           >
             <MasterHrmsAssetIcon name="camera" size={16} />
-            <AppText variant="micro" color={theme.brandPrimary} numberOfLines={1}>
+            <AppText
+              variant="micro"
+              color={theme.brandPrimary}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.76}
+            >
               Selfie / Visit
             </AppText>
           </SpringPressable>
@@ -269,7 +278,13 @@ export function MasterHrmsAttendanceShiftStrip({
             style={[styles.attActionBtn, { backgroundColor: theme.bgInfoSoft }]}
           >
             <MasterHrmsAssetIcon name="history" size={16} />
-            <AppText variant="micro" color={theme.accentInfo} numberOfLines={1}>
+            <AppText
+              variant="micro"
+              color={theme.accentInfo}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.76}
+            >
               History
             </AppText>
           </SpringPressable>
@@ -282,7 +297,13 @@ export function MasterHrmsAttendanceShiftStrip({
             style={[styles.attActionBtn, { backgroundColor: theme.bgVioletSoft }]}
           >
             <MasterHrmsAssetIcon name="clipboard" size={16} />
-            <AppText variant="micro" color={theme.accentViolet} numberOfLines={1}>
+            <AppText
+              variant="micro"
+              color={theme.accentViolet}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.76}
+            >
               Regularize
             </AppText>
           </SpringPressable>
@@ -342,11 +363,11 @@ export function MasterHrmsMonthlyBreakdownCard({
                 backgroundColor={theme.bgSuccessSoft}
                 radius={Radius.sm}
               />
-              <View>
-                <AppText variant="bodySemiBold" color={theme.textPrimary}>
+              <View style={styles.flex}>
+                <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
                   Monthly Attendance Snapshot
                 </AppText>
-                <AppText variant="micro" color={theme.textSecondary}>
+                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
                   {`${monthHours.toFixed(1)}h logged · ${overtimeHours.toFixed(1)}h OT`}
                 </AppText>
               </View>
@@ -377,7 +398,13 @@ export function MasterHrmsMonthlyBreakdownCard({
             {metrics.map((m) => (
               <View key={m.label} style={[styles.distChip, { backgroundColor: m.bg }]}>
                 <AnimatedCounter value={m.value} variant="bodySemiBold" color={m.color} />
-                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                <AppText
+                  variant="micro"
+                  color={theme.textSecondary}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.72}
+                >
                   {m.label}
                 </AppText>
               </View>
@@ -502,6 +529,7 @@ export function MasterHrmsModulesQuickGrid() {
             </SpringPressable>
           </StaggerReveal>
         ))}
+        {visibleTiles.length % 3 === 2 ? <View style={styles.grid3Item} /> : null}
       </View>
     </View>
   );
@@ -564,9 +592,11 @@ const styles = StyleSheet.create({
   },
   dayPill: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 7,
+    paddingHorizontal: 2,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -579,16 +609,17 @@ const styles = StyleSheet.create({
   },
   attActionRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
   },
   attActionBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     paddingVertical: 8,
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
   },
@@ -605,18 +636,20 @@ const styles = StyleSheet.create({
   },
   distRow: {
     flexDirection: 'row',
-    gap: 6,
+    gap: 5,
   },
   distChip: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     paddingVertical: 8,
-    paddingHorizontal: 4,
+    paddingHorizontal: 3,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     gap: 2,
   },
   gridWrap: {
+    width: '100%',
     gap: 10,
   },
   expandPill: {
@@ -625,6 +658,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
   },
   grid3: {
+    width: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
@@ -632,12 +666,15 @@ const styles = StyleSheet.create({
   },
   grid3Item: {
     width: '31.5%',
+    minWidth: 0,
   },
   moduleTile: {
+    width: '100%',
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 13,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

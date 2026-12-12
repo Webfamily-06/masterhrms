@@ -264,13 +264,15 @@ const styles = StyleSheet.create({
   },
   gridCard: { gap: 10 },
   numGrid: {
+    width: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    justifyContent: 'space-between',
+    rowGap: 8,
   },
   numCell: {
-    width: '14.8%',
-    minWidth: 46,
+    width: '15.2%',
+    minWidth: 0,
     height: 40,
     borderRadius: Radius.md,
     borderCurve: 'continuous',

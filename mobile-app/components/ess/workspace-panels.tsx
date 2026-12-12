@@ -11,6 +11,7 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { resolveFileTypeAsset } from '@/constants/masterhrms-assets';
 import {
   ApprovalCardSkeleton,
@@ -133,6 +134,12 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
         ]}
       />
 
+      <SwipeTabView
+        tabs={['vault', 'requests', 'contracts', 'policies'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'vault' ? (
         docsQuery.isLoading ? (
           <EmployeeRowSkeleton count={4} />
@@ -388,6 +395,7 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
           ) : null}
         </>
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -465,6 +473,12 @@ export function EssAssetsPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['assigned', 'requests'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'assigned' ? (
         assetsQuery.isLoading ? (
           <EmployeeRowSkeleton count={4} />
@@ -641,6 +655,7 @@ export function EssAssetsPanel() {
           ) : null}
         </>
       )}
+      </SwipeTabView>
     </View>
   );
 }
@@ -724,6 +739,12 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['directory', 'announcements', 'holidays', 'kudos'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'directory' ? (
         <>
           <TextInput
@@ -891,6 +912,7 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
           </GroupedSection>
         )
       ) : null}
+      </SwipeTabView>
     </View>
   );
 }
@@ -964,6 +986,12 @@ export function EssSupportPanel() {
         ]}
       />
 
+      <SwipeTabView
+        tabs={['helpdesk', 'posh'] as const}
+        value={tab}
+        onChange={setTab}
+        style={styles.stack}
+      >
       {tab === 'helpdesk' ? (
         <>
           <AppCard padding={16} style={styles.formCard}>
@@ -1076,6 +1104,7 @@ export function EssSupportPanel() {
           ) : null}
         </>
       )}
+      </SwipeTabView>
     </View>
   );
 }

@@ -11,6 +11,7 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { LiquidGlassSurface } from '@/components/ui/liquid-glass';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { useAppStore } from '@/store/app-store';
@@ -148,10 +149,17 @@ export default function ChatHubScreen() {
         />
       </View>
 
-      {mode === 'chats' ? <ChatsListView search={search} /> : null}
-      {mode === 'groups' ? <GroupsListView search={search} /> : null}
-      {mode === 'contacts' ? <ContactsListView search={search} /> : null}
-      {mode === 'calls' ? <CallsListView search={search} /> : null}
+      <SwipeTabView
+        tabs={['chats', 'groups', 'contacts', 'calls'] as const}
+        value={mode}
+        onChange={setMode}
+        style={styles.flex}
+      >
+        {mode === 'chats' ? <ChatsListView search={search} /> : null}
+        {mode === 'groups' ? <GroupsListView search={search} /> : null}
+        {mode === 'contacts' ? <ContactsListView search={search} /> : null}
+        {mode === 'calls' ? <CallsListView search={search} /> : null}
+      </SwipeTabView>
     </View>
   );
 }
