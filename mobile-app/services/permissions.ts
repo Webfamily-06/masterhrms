@@ -51,9 +51,9 @@ export async function ensureAndroidNotificationChannels(): Promise<void> {
       enableLights: true,
     });
 
-    await setNotificationChannelAsync('ongoing_calls', {
+    await setNotificationChannelAsync('ongoing_calls_live', {
       name: 'Active Calls',
-      importance: AndroidImportance.LOW,
+      importance: AndroidImportance.DEFAULT,
       lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
       enableVibrate: false,
       enableLights: false,

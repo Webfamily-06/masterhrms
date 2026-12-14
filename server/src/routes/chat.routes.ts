@@ -5870,6 +5870,34 @@ chatRouter.post("/meetings/:callId/signal", async (req: AuthRequest, res: Respon
       signal,
     };
 
+    const db = rawPrisma || prisma;
+    const dbCall = await db.call
+      .findFirst({
+        where: {
+          tenantId,
+          OR: [{ id: callId }, { roomKey: `group_meeting:${callId}` }],
+        },
+        select: { id: true },
+      })
+      .catch(() => null);
+    if (dbCall?.id) {
+      await db.callEvent
+        .create({
+          data: {
+            callId: dbCall.id,
+            actorId: userId,
+            eventType: "WEBRTC_SIGNAL",
+            metadata: {
+              callId,
+              fromUserId: userId,
+              toUserId: targetUserId,
+              signal: signal as any,
+            } as any,
+          },
+        })
+        .catch(() => {});
+    }
+
     const io = getIO();
     io?.to(`user:${targetUserId}`).emit("group-call:signal", signalPayload);
     void PusherService.triggerUserEvent(tenantId, targetUserId, "group-call:signal", signalPayload).catch(() => {});
@@ -5915,6 +5943,33 @@ chatRouter.post("/meetings/:callId/media-state", async (req: AuthRequest, res: R
 
     const io = getIO();
     io?.to(`group_call_${callId}`).emit("group-call:media_state", statePayload);
+    const db = rawPrisma || prisma;
+    const dbCall = await db.call
+      .findFirst({
+        where: {
+          tenantId,
+          OR: [{ id: callId }, { roomKey: `group_meeting:${callId}` }],
+        },
+        select: { id: true },
+      })
+      .catch(() => null);
+    if (dbCall?.id && typeof isScreenSharing === "boolean") {
+      await db.callEvent
+        .create({
+          data: {
+            callId: dbCall.id,
+            actorId: userId,
+            eventType: "CALL_MEDIA_STATE",
+            metadata: {
+              callId,
+              type: "screen-share",
+              active: isScreenSharing,
+              fromUserId: userId,
+            } as any,
+          },
+        })
+        .catch(() => {});
+    }
     for (const pid of session.participants.keys()) {
       if (pid !== userId) {
         void PusherService.triggerUserEvent(tenantId, pid, "group-call:media_state", statePayload).catch(() => {});

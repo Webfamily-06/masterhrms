@@ -1010,19 +1010,24 @@ export default function OtpVerificationScreen({
     lastLength.current = code.length;
   }, [code]);
 
-  const padStyle = useAnimatedStyle(
-    () => ({ opacity: withTiming(busy ? 0.32 : 1, { duration: 220 }) }),
-    [busy]
-  );
-  const resendStyle = useAnimatedStyle(
-    () => ({
-      opacity: withDelay(
+  const padOpacity = useSharedValue(busy ? 0.32 : 1);
+  const resendOpacity = useSharedValue(verified ? 0 : 1);
+
+  useEffect(() => {
+    padOpacity.set(withTiming(busy ? 0.32 : 1, { duration: 220 }));
+  }, [busy, padOpacity]);
+
+  useEffect(() => {
+    resendOpacity.set(
+      withDelay(
         verified ? SUCCESS_BEAT : 0,
         withTiming(verified ? 0 : 1, { duration: 220 })
-      ),
-    }),
-    [verified]
-  );
+      )
+    );
+  }, [resendOpacity, verified]);
+
+  const padStyle = useAnimatedStyle(() => ({ opacity: padOpacity.get() }));
+  const resendStyle = useAnimatedStyle(() => ({ opacity: resendOpacity.get() }));
 
   const timer = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`;
 

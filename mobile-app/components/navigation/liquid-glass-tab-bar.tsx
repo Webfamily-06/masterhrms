@@ -116,6 +116,13 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
   const lensStretch = useSharedValue(0);
   const scrubbing = useSharedValue(0);
   const scrollMinimize = useSharedValue(0);
+  const closedWidthSv = useSharedValue(closedWidth);
+  const openWidthSv = useSharedValue(openWidth);
+
+  useEffect(() => {
+    closedWidthSv.set(closedWidth);
+    openWidthSv.set(openWidth);
+  }, [closedWidth, closedWidthSv, openWidth, openWidthSv]);
 
   // Always restore dock to full scale when switching tabs
   useEffect(() => {
@@ -332,12 +339,14 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
   // Animated styles driven by `morph` (0 = 4-tab pill, 1 = 4×3 quick-action grid)
   const morphContainerStyle = useAnimatedStyle(() => {
     const p = morph.get();
+    const cW = closedWidthSv.get();
+    const oW = openWidthSv.get();
     const height = interpolate(p, [0, 1], [CLOSED_HEIGHT, OPEN_HEIGHT]);
     // Signature subtle liquid squeeze dip around p=0.22 before expanding outward to openWidth
     const width = interpolate(
       p,
       [0, 0.22, 0.55, 1],
-      [closedWidth, closedWidth * 0.91, closedWidth * 0.97, openWidth]
+      [cW, cW * 0.91, cW * 0.97, oW]
     );
     const borderRadius = interpolate(p, [0, 1], [29, 28], Extrapolation.CLAMP);
     return {
@@ -345,7 +354,7 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
       height,
       borderRadius,
     };
-  }, [closedWidth, openWidth]);
+  });
 
   const tabRowAnimStyle = useAnimatedStyle(() => {
     const p = morph.get();

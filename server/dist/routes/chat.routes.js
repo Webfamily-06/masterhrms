@@ -5123,6 +5123,33 @@ exports.chatRouter.post("/meetings/:callId/signal", async (req, res) => {
             fromUserId: userId,
             signal,
         };
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const dbCall = await db.call
+            .findFirst({
+            where: {
+                tenantId,
+                OR: [{ id: callId }, { roomKey: `group_meeting:${callId}` }],
+            },
+            select: { id: true },
+        })
+            .catch(() => null);
+        if (dbCall?.id) {
+            await db.callEvent
+                .create({
+                data: {
+                    callId: dbCall.id,
+                    actorId: userId,
+                    eventType: "WEBRTC_SIGNAL",
+                    metadata: {
+                        callId,
+                        fromUserId: userId,
+                        toUserId: targetUserId,
+                        signal: signal,
+                    },
+                },
+            })
+                .catch(() => { });
+        }
         const io = (0, socket_1.getIO)();
         io?.to(`user:${targetUserId}`).emit("group-call:signal", signalPayload);
         void pusher_service_1.PusherService.triggerUserEvent(tenantId, targetUserId, "group-call:signal", signalPayload).catch(() => { });
@@ -5166,6 +5193,33 @@ exports.chatRouter.post("/meetings/:callId/media-state", async (req, res) => {
         };
         const io = (0, socket_1.getIO)();
         io?.to(`group_call_${callId}`).emit("group-call:media_state", statePayload);
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const dbCall = await db.call
+            .findFirst({
+            where: {
+                tenantId,
+                OR: [{ id: callId }, { roomKey: `group_meeting:${callId}` }],
+            },
+            select: { id: true },
+        })
+            .catch(() => null);
+        if (dbCall?.id && typeof isScreenSharing === "boolean") {
+            await db.callEvent
+                .create({
+                data: {
+                    callId: dbCall.id,
+                    actorId: userId,
+                    eventType: "CALL_MEDIA_STATE",
+                    metadata: {
+                        callId,
+                        type: "screen-share",
+                        active: isScreenSharing,
+                        fromUserId: userId,
+                    },
+                },
+            })
+                .catch(() => { });
+        }
         for (const pid of session.participants.keys()) {
             if (pid !== userId) {
                 void pusher_service_1.PusherService.triggerUserEvent(tenantId, pid, "group-call:media_state", statePayload).catch(() => { });

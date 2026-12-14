@@ -55,10 +55,10 @@ interface NativeWebRtcBindings {
 interface RTCPeerConnectionLike {
   addTrack?: (track: unknown, stream: unknown) => void;
   addStream?: (stream: unknown) => void;
-  getSenders?: () => Array<{
+  getSenders?: () => {
     track?: { id?: string; kind?: string } | null;
     replaceTrack?: (track: unknown) => Promise<void>;
-  }>;
+  }[];
   createOffer: (opts?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   createAnswer: (opts?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   setLocalDescription: (desc: unknown) => Promise<void>;
@@ -171,7 +171,7 @@ class WebRtcCallingEngine {
   private remoteStreams = new Map<string, WebRtcMediaStreamLike>();
   private remoteTracks = new Map<string, WebRtcMediaTrackLike[]>();
   private peers = new Map<string, RTCPeerConnectionLike>();
-  private pendingCandidates = new Map<string, Array<Record<string, unknown>>>();
+  private pendingCandidates = new Map<string, Record<string, unknown>[]>();
   private offeredPeers = new Set<string>();
   private answeredPeers = new Set<string>();
   private lastRemoteSdp = new Map<string, string>();
@@ -864,7 +864,7 @@ class WebRtcCallingEngine {
     const activeMeeting = useChatStore.getState().activeGroupMeeting;
     const callType: CallType = activeCall?.callType || activeMeeting?.callType || 'audio';
 
-    // Handle explicit callee-ready ping from remote peer so caller immediately sends/re-sends SDP offer
+    // Handle explicit callee-ready ping from remote peer so caller/host immediately sends/re-sends SDP offer
     if (signal.type === 'callee-ready') {
       if (activeCall && activeCall.callId === callId && activeCall.direction === 'outgoing' && !this.answeredPeers.has(peerUserId)) {
         if (this.ringingPollTimer) {
@@ -876,6 +876,8 @@ class WebRtcCallingEngine {
           startedAt: activeCall.startedAt || Date.now(),
         });
         await this.createOfferForPeer(callId, peerUserId, isGroup);
+      } else if (isGroup && activeMeeting && activeMeeting.callId === callId && !this.peers.has(peerUserId)) {
+        await this.createOfferForPeer(callId, peerUserId, true);
       }
       return;
     }
@@ -1021,9 +1023,9 @@ class WebRtcCallingEngine {
           return;
         }
 
-        const signals = Array.isArray(res.signals) ? (res.signals as Array<Record<string, unknown>>) : [];
-        const mediaStates = Array.isArray(res.mediaStates) ? (res.mediaStates as Array<Record<string, unknown>>) : [];
-        const chatMessages = Array.isArray(res.chatMessages) ? (res.chatMessages as Array<Record<string, unknown>>) : [];
+        const signals = Array.isArray(res.signals) ? (res.signals as Record<string, unknown>[]) : [];
+        const mediaStates = Array.isArray(res.mediaStates) ? (res.mediaStates as Record<string, unknown>[]) : [];
+        const chatMessages = Array.isArray(res.chatMessages) ? (res.chatMessages as Record<string, unknown>[]) : [];
         const isGroup = Boolean(curMeeting && !curCall);
         const myId = useAppStore.getState().user?.id || '';
 
@@ -1049,18 +1051,29 @@ class WebRtcCallingEngine {
             this.lastSignalCursor = ms.createdAt;
           }
           const active = useChatStore.getState().activeCall;
-          if (!active || active.callId !== callId) continue;
+          const meeting = useChatStore.getState().activeGroupMeeting;
           const mType = String(ms.type || '');
           const isActive = Boolean(ms.active);
-          if (mType === 'hold' || mType === 'call-hold') {
-            useChatStore.getState().patchActiveCall({ remoteOnHold: isActive });
-          } else if (mType === 'screen-share') {
-            useChatStore.getState().patchActiveCall({
-              remoteScreenSharing: isActive,
-              remoteScreenShareName: isActive
-                ? String(ms.fromUserName || active.targetName || 'Colleague')
-                : null,
-            });
+          if (active && active.callId === callId) {
+            if (mType === 'hold' || mType === 'call-hold') {
+              useChatStore.getState().patchActiveCall({ remoteOnHold: isActive });
+            } else if (mType === 'screen-share') {
+              useChatStore.getState().patchActiveCall({
+                remoteScreenSharing: isActive,
+                remoteScreenShareName: isActive
+                  ? String(ms.fromUserName || active.targetName || 'Colleague')
+                  : null,
+              });
+            }
+          } else if (meeting && meeting.callId === callId && mType === 'screen-share') {
+            const fromUid = String(ms.fromUserId || '');
+            const existing = meeting.participants.find((p) => p.userId === fromUid);
+            if (existing) {
+              useChatStore.getState().upsertGroupMeetingParticipant({
+                ...existing,
+                isScreenSharing: isActive,
+              });
+            }
           }
         }
 
@@ -1371,6 +1384,7 @@ class WebRtcCallingEngine {
     await this.acquireMedia(params.callType);
     getInCallManager()?.start({ media: params.callType });
     getInCallManager()?.setForceSpeakerphoneOn(true);
+    startNativeCallForegroundService(callId, params.groupName, params.callType);
 
     const myId = useAppStore.getState().user?.id || '';
     useChatStore.getState().setActiveGroupMeeting({
@@ -1391,6 +1405,7 @@ class WebRtcCallingEngine {
     });
 
     await chatApi.startGroupMeeting({ groupId: params.groupId, callId, callType: params.callType }).catch(() => {});
+    this.startCallLoops(callId);
     chatRealtime.emitCallEvent('group-call:start', { groupId: params.groupId, callId, callType: params.callType });
   }
 
@@ -1405,10 +1420,23 @@ class WebRtcCallingEngine {
     await this.acquireMedia(params.callType);
     getInCallManager()?.start({ media: params.callType });
     getInCallManager()?.setForceSpeakerphoneOn(true);
+    startNativeCallForegroundService(params.callId, params.groupName, params.callType);
 
     const res = await chatApi.joinGroupMeeting(params.callId, params.groupId).catch(() => ({} as Record<string, unknown>));
-    const participantsRaw = Array.isArray(res.participants) ? (res.participants as Array<Record<string, unknown>>) : [];
+    const participantsRaw = Array.isArray(res.participants) ? (res.participants as Record<string, unknown>[]) : [];
     const myId = useAppStore.getState().user?.id || '';
+
+    const otherParticipants = participantsRaw
+      .filter((p) => String(p.userId || p.id) !== myId)
+      .map((p) => ({
+        userId: String(p.userId || p.id),
+        name: String(p.name || 'Colleague'),
+        avatarUrl: extractAvatarUrl(p),
+        isMuted: Boolean(p.isMuted),
+        isCameraOff: Boolean(p.isCameraOff),
+        isScreenSharing: Boolean(p.isScreenSharing),
+        isSpeaking: Boolean(p.isSpeaking),
+      }));
 
     useChatStore.getState().setActiveGroupMeeting({
       callId: params.callId,
@@ -1424,19 +1452,13 @@ class WebRtcCallingEngine {
       isSpeakerOn: true,
       isFrontCamera: true,
       spotlightUserId: null,
-      participants: participantsRaw
-        .filter((p) => String(p.userId || p.id) !== myId)
-        .map((p) => ({
-          userId: String(p.userId || p.id),
-          name: String(p.name || 'Colleague'),
-          avatarUrl: extractAvatarUrl(p),
-          isMuted: Boolean(p.isMuted),
-          isCameraOff: Boolean(p.isCameraOff),
-          isScreenSharing: Boolean(p.isScreenSharing),
-          isSpeaking: Boolean(p.isSpeaking),
-        })),
+      participants: otherParticipants,
     });
 
+    this.startCallLoops(params.callId);
+    for (const peer of otherParticipants) {
+      this.sendSignalToPeer(params.callId, peer.userId, { type: 'callee-ready' }, true);
+    }
     chatRealtime.emitCallEvent('group-call:join', { callId: params.callId, groupId: params.groupId });
   }
 

@@ -127,11 +127,16 @@ export function subscribeNativeNotificationActions(
 
 const PUSH_DEVICE_ID_KEY = 'mhrms_push_device_id';
 const REGISTERED_PUSH_TOKEN_KEY = 'mhrms_registered_push_token';
+const REGISTERED_PUSH_SESSION_KEY = 'mhrms_registered_push_meta';
+
+let inFlightPushRegistration: Promise<RegisterDevicePushTokenResult> | null = null;
+let lastPushAttemptMs = 0;
 
 export type NativePushTokenType = 'expo' | 'fcm' | 'apns';
 
 export interface RegisterDevicePushTokenOptions {
   requestPermissions?: boolean;
+  force?: boolean;
 }
 
 export interface RegisterDevicePushTokenResult {
@@ -210,106 +215,159 @@ export async function registerDevicePushToken(
     return { registered: false, reason: 'expo-go-unsupported' };
   }
 
-  const authToken = await getSecureItem(STORAGE_KEYS.AUTH_TOKEN);
-  if (!authToken) {
-    return { registered: false, reason: 'unauthenticated' };
+  if (inFlightPushRegistration) {
+    return inFlightPushRegistration;
   }
 
-  try {
-    const Notifications = await import('expo-notifications');
+  const now = Date.now();
+  if (!options.requestPermissions && now - lastPushAttemptMs < 15000) {
+    return { registered: false, reason: 'debounced' };
+  }
+  lastPushAttemptMs = now;
 
-    if (Platform.OS === 'android') {
-      await ensureAndroidNotificationChannels();
+  const task = (async (): Promise<RegisterDevicePushTokenResult> => {
+    const authToken = await getSecureItem(STORAGE_KEYS.AUTH_TOKEN);
+    if (!authToken) {
+      return { registered: false, reason: 'unauthenticated' };
     }
 
-    let perms = await Notifications.getPermissionsAsync();
-    if (!isPermissionGranted(perms) && options.requestPermissions) {
-      perms = await Notifications.requestPermissionsAsync({
-        ios: {
-          allowAlert: true,
-          allowBadge: true,
-          allowSound: true,
+    try {
+      const Notifications = await import('expo-notifications');
+
+      if (Platform.OS === 'android') {
+        await ensureAndroidNotificationChannels();
+      }
+
+      let perms = await Notifications.getPermissionsAsync();
+      if (!isPermissionGranted(perms) && options.requestPermissions) {
+        perms = await Notifications.requestPermissionsAsync({
+          ios: {
+            allowAlert: true,
+            allowBadge: true,
+            allowSound: true,
+          },
+        });
+      }
+
+      if (!isPermissionGranted(perms)) {
+        return { registered: false, reason: 'permission-denied' };
+      }
+
+      let token: string | undefined;
+      let tokenType: NativePushTokenType | undefined;
+
+      const projectId = getEasProjectId();
+
+      if (projectId) {
+        try {
+          const expoToken = await Notifications.getExpoPushTokenAsync({ projectId });
+          if (expoToken?.data && typeof expoToken.data === 'string') {
+            token = expoToken.data;
+            tokenType = 'expo';
+          }
+        } catch {
+          // Fallback to native FCM/APNs token below
+        }
+      }
+
+      if (!token) {
+        try {
+          const deviceToken = await Notifications.getDevicePushTokenAsync();
+          if (deviceToken?.data && typeof deviceToken.data === 'string') {
+            token = deviceToken.data;
+            tokenType = Platform.OS === 'ios' ? 'apns' : 'fcm';
+          }
+        } catch {
+          // Simulators or unconfigured builds may not yield a device push token
+        }
+      }
+
+      if (!token && !projectId) {
+        try {
+          const expoToken = await Notifications.getExpoPushTokenAsync();
+          if (expoToken?.data && typeof expoToken.data === 'string') {
+            token = expoToken.data;
+            tokenType = 'expo';
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!token || !tokenType) {
+        return { registered: false, reason: 'token-unavailable' };
+      }
+
+      const deviceId = await getOrCreatePushDeviceId();
+      const platform: 'ios' | 'android' = Platform.OS === 'ios' ? 'ios' : 'android';
+      const appVersion = Constants.expoConfig?.version || '2.0.6';
+
+      // Avoid duplicate POST /api/notifications/push/device-token storms (Android getDevicePushTokenAsync
+      // re-emits addPushTokenListener on every read); only re-POST if token/device changed or >12h old.
+      const [prevToken, prevMetaRaw] = await Promise.all([
+        getSecureItem(REGISTERED_PUSH_TOKEN_KEY),
+        getSecureItem(REGISTERED_PUSH_SESSION_KEY),
+      ]);
+      if (prevToken === token && prevMetaRaw && !options.force) {
+        try {
+          const prevMeta = JSON.parse(prevMetaRaw) as { at?: number; deviceId?: string };
+          if (
+            prevMeta.deviceId === deviceId &&
+            typeof prevMeta.at === 'number' &&
+            Date.now() - prevMeta.at < 12 * 60 * 60 * 1000
+          ) {
+            return {
+              registered: true,
+              token,
+              tokenType,
+              deviceId,
+            };
+          }
+        } catch {
+          // re-register cleanly if stored metadata is malformed
+        }
+      }
+
+      await apiRequest('/api/notifications/push/device-token', {
+        method: 'POST',
+        body: {
+          token,
+          platform,
+          tokenType,
+          deviceId,
+          appVersion,
         },
       });
-    }
 
-    if (!isPermissionGranted(perms)) {
-      return { registered: false, reason: 'permission-denied' };
-    }
+      await Promise.all([
+        setSecureItem(REGISTERED_PUSH_TOKEN_KEY, token),
+        setSecureItem(
+          REGISTERED_PUSH_SESSION_KEY,
+          JSON.stringify({ at: Date.now(), deviceId })
+        ),
+      ]);
 
-    let token: string | undefined;
-    let tokenType: NativePushTokenType | undefined;
-
-    const projectId = getEasProjectId();
-
-    if (projectId) {
-      try {
-        const expoToken = await Notifications.getExpoPushTokenAsync({ projectId });
-        if (expoToken?.data && typeof expoToken.data === 'string') {
-          token = expoToken.data;
-          tokenType = 'expo';
-        }
-      } catch {
-        // Fallback to native FCM/APNs token below
-      }
-    }
-
-    if (!token) {
-      try {
-        const deviceToken = await Notifications.getDevicePushTokenAsync();
-        if (deviceToken?.data && typeof deviceToken.data === 'string') {
-          token = deviceToken.data;
-          tokenType = Platform.OS === 'ios' ? 'apns' : 'fcm';
-        }
-      } catch {
-        // Simulators or unconfigured builds may not yield a device push token
-      }
-    }
-
-    if (!token && !projectId) {
-      try {
-        const expoToken = await Notifications.getExpoPushTokenAsync();
-        if (expoToken?.data && typeof expoToken.data === 'string') {
-          token = expoToken.data;
-          tokenType = 'expo';
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    if (!token || !tokenType) {
-      return { registered: false, reason: 'token-unavailable' };
-    }
-
-    const deviceId = await getOrCreatePushDeviceId();
-    const platform: 'ios' | 'android' = Platform.OS === 'ios' ? 'ios' : 'android';
-    const appVersion = Constants.expoConfig?.version || '2.0.0';
-
-    await apiRequest('/api/notifications/push/device-token', {
-      method: 'POST',
-      body: {
+      return {
+        registered: true,
         token,
-        platform,
         tokenType,
         deviceId,
-        appVersion,
-      },
-    });
+      };
+    } catch (err: unknown) {
+      return {
+        registered: false,
+        reason: err instanceof Error ? err.message : 'push-registration-failed',
+      };
+    }
+  })();
 
-    await setSecureItem(REGISTERED_PUSH_TOKEN_KEY, token);
-
-    return {
-      registered: true,
-      token,
-      tokenType,
-      deviceId,
-    };
-  } catch (err: unknown) {
-    return {
-      registered: false,
-      reason: err instanceof Error ? err.message : 'push-registration-failed',
-    };
+  inFlightPushRegistration = task;
+  try {
+    return await task;
+  } finally {
+    if (inFlightPushRegistration === task) {
+      inFlightPushRegistration = null;
+    }
   }
 }
 
@@ -338,7 +396,10 @@ export async function revokeDevicePushToken(): Promise<{ revoked: boolean }> {
   } catch {
     return { revoked: false };
   } finally {
-    await deleteSecureItem(REGISTERED_PUSH_TOKEN_KEY);
+    await Promise.all([
+      deleteSecureItem(REGISTERED_PUSH_TOKEN_KEY),
+      deleteSecureItem(REGISTERED_PUSH_SESSION_KEY),
+    ]);
   }
 }
 
@@ -867,12 +928,16 @@ export function subscribePushNotificationTaps(
       });
       subscriptions.push(responseSub);
 
-      // Re-register automatically when OS rotates FCM/APNs push token
+      // Re-register ONLY when OS actually rotates to a new FCM/APNs push token string
       if (typeof Notifications.addPushTokenListener === 'function') {
-        const tokenSub = Notifications.addPushTokenListener(() => {
-          if (!disposed) {
-            void registerDevicePushToken({ requestPermissions: false }).catch(() => {});
-          }
+        const tokenSub = Notifications.addPushTokenListener((ev) => {
+          if (disposed) return;
+          const nextData = typeof ev?.data === 'string' ? ev.data : '';
+          void getSecureItem(REGISTERED_PUSH_TOKEN_KEY).then((prev) => {
+            if (!disposed && nextData && nextData !== prev) {
+              void registerDevicePushToken({ requestPermissions: false, force: true }).catch(() => {});
+            }
+          });
         });
         subscriptions.push(tokenSub);
       }

@@ -28,9 +28,11 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
   const token = useAppStore((s) => s.token);
   const user = useAppStore((s) => s.user);
   const queryClientRef = useRef(queryClient);
+  const routerRef = useRef(router);
   useEffect(() => {
     queryClientRef.current = queryClient;
-  }, [queryClient]);
+    routerRef.current = router;
+  }, [queryClient, router]);
 
   const canChat = Boolean(token && user?.id && canUseChatWorkspace(user));
   const tenantId = user?.tenantId || '';
@@ -236,7 +238,11 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
         })
         .catch(() => {});
     }, 5000);
-    const unsubPushTap = subscribePushNotificationTaps(router as never, {
+    const proxyRouter = {
+      push: (href: never) => routerRef.current.push(href),
+      replace: (href: never) => routerRef.current.replace?.(href),
+    };
+    const unsubPushTap = subscribePushNotificationTaps(proxyRouter, {
       onAcceptIncomingCall: () => {
         const inc = useChatStore.getState().incomingCall;
         if (inc) void webrtcEngine.acceptIncomingCall(inc);
@@ -586,7 +592,7 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
         }
       }
     };
-  }, [canChat, token, userId, tenantId, router]);
+  }, [canChat, token, userId, tenantId]);
 
   return <>{children}</>;
 }
