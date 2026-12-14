@@ -65,9 +65,10 @@ export function isHrUser(user?: UserSession | null): boolean {
   const wsName = normalizeRole(user.workspaceRole?.name || '');
   if (HR_ROLES.has(wsName) || ADMIN_ROLES.has(wsName)) return true;
   // Mirror server/src/middleware/hr-rbac.middleware.ts:71-80:
-  // Standard 'Employee' / 'Client' workspace roles carry self-service hrm.* permissions
-  // (e.g. hrm.leave.create, hrm.attendance.view) and must NEVER be elevated to HR access.
-  if (wsName && wsName !== 'employee' && wsName !== 'client') {
+  // Standard 'Employee', 'Client', and reporting 'Manager' workspace roles carry self-service or
+  // team-approval hrm.* permissions (e.g. hrm.leave.create, hrm.leave.approve) and must NEVER
+  // automatically escalate into full HR Admin portal access without explicit HR Admin/Payroll perms.
+  if (wsName && wsName !== 'employee' && wsName !== 'client' && !MANAGER_ROLES.has(wsName)) {
     if (
       Array.isArray(user.permissions) &&
       user.permissions.some((p) => {
@@ -94,4 +95,38 @@ export function isHrUser(user?: UserSession | null): boolean {
  */
 export function canSwitchWorkspaceMode(user?: UserSession | null): boolean {
   return isHrUser(user);
+}
+
+const MANAGER_ROLES = new Set([
+  'manager',
+  'teamlead',
+  'deptmanager',
+  'departmentmanager',
+  'reportingmanager',
+  'supervisor',
+]);
+
+/**
+ * Matches Web `dreams-sidebar.tsx` dynamic MANAGER ONLY eligibility without elevating
+ * standard Employees to HR Admin.
+ */
+export function isManagerUser(user?: UserSession | null): boolean {
+  if (!user || isSuperAdminUser(user)) return false;
+  if (isHrUser(user)) return true;
+  if (Array.isArray(user.roles) && user.roles.some((r) => MANAGER_ROLES.has(normalizeRole(r)))) {
+    return true;
+  }
+  const wsName = normalizeRole(user.workspaceRole?.name || '');
+  if (MANAGER_ROLES.has(wsName)) return true;
+  if (Array.isArray(user.permissions)) {
+    return user.permissions.some((p) => {
+      const low = String(p).toLowerCase().trim();
+      return (
+        low === 'manager.team.view' ||
+        low === 'hrm.leave.approve' ||
+        low === 'hrm.attendance.approve'
+      );
+    });
+  }
+  return false;
 }

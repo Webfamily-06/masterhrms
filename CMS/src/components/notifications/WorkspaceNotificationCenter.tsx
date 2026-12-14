@@ -232,8 +232,23 @@ export function WorkspaceNotificationCenter({
   });
 
   const markReadMut = useMutation({
-    mutationFn: async (id: string) => api.post(`/platform/notifications/${id}/read`),
-    onSuccess: () => {
+    mutationFn: async (id: string) => api.post(`/shared/notifications/${encodeURIComponent(id)}/read`),
+    onSuccess: (_data, id) => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hrms:notifications-sync", { detail: { action: "read", id } }));
+      }
+      qc.invalidateQueries({ queryKey: [queryPrefix] });
+      qc.invalidateQueries({ queryKey: ["platform-notification-detail"] });
+    },
+  });
+
+  const markUnreadMut = useMutation({
+    mutationFn: async (id: string) => api.post(`/shared/notifications/${encodeURIComponent(id)}/unread`),
+    onSuccess: (_data, id) => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hrms:notifications-sync", { detail: { action: "unread", id } }));
+      }
+      toast.success("Marked notification as unread");
       qc.invalidateQueries({ queryKey: [queryPrefix] });
       qc.invalidateQueries({ queryKey: ["platform-notification-detail"] });
     },
@@ -242,13 +257,16 @@ export function WorkspaceNotificationCenter({
   const markAllReadMut = useMutation({
     mutationFn: async () => api.post("/shared/notifications/read-all"),
     onSuccess: () => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hrms:notifications-sync", { detail: { action: "read-all" } }));
+      }
       toast.success("All notifications marked as read");
       qc.invalidateQueries({ queryKey: [queryPrefix] });
     },
   });
 
   const ackMut = useMutation({
-    mutationFn: async (id: string) => api.post(`/platform/notifications/${id}/acknowledge`),
+    mutationFn: async (id: string) => api.post(`/platform/notifications/${encodeURIComponent(id)}/acknowledge`),
     onSuccess: () => {
       toast.success("Notification acknowledged");
       qc.invalidateQueries({ queryKey: [queryPrefix] });
@@ -258,9 +276,36 @@ export function WorkspaceNotificationCenter({
   });
 
   const deleteMut = useMutation({
-    mutationFn: async (id: string) => api.delete(`/platform/notifications/${id}`),
-    onSuccess: () => {
+    mutationFn: async (id: string) => api.delete(`/shared/notifications/${encodeURIComponent(id)}`),
+    onSuccess: (_data, id) => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hrms:notifications-sync", { detail: { action: "delete", id } }));
+      }
       toast.success("Notification removed from your view");
+      setSelectedId((cur) => (cur === id ? null : cur));
+      qc.invalidateQueries({ queryKey: [queryPrefix] });
+    },
+  });
+
+  const clearReadMut = useMutation({
+    mutationFn: async () => api.delete("/shared/notifications/clear-read"),
+    onSuccess: () => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hrms:notifications-sync", { detail: { action: "clear-read" } }));
+      }
+      toast.success("Read notifications cleared");
+      setSelectedId(null);
+      qc.invalidateQueries({ queryKey: [queryPrefix] });
+    },
+  });
+
+  const clearAllMut = useMutation({
+    mutationFn: async () => api.delete("/shared/notifications/clear-all"),
+    onSuccess: () => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hrms:notifications-sync", { detail: { action: "clear-all" } }));
+      }
+      toast.success("All notifications cleared");
       setSelectedId(null);
       qc.invalidateQueries({ queryKey: [queryPrefix] });
     },
@@ -327,6 +372,29 @@ export function WorkspaceNotificationCenter({
               >
                 <i className="ph ph-checks mr-1.5" />
                 Mark All as Read
+              </Button>
+            )}
+            {total > unreadCount && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={clearReadMut.isPending}
+                onClick={() => clearReadMut.mutate()}
+              >
+                <i className="ph ph-broom mr-1.5" />
+                Clear Read
+              </Button>
+            )}
+            {total > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-rose-600 hover:text-rose-700 hover:bg-rose-500/10"
+                disabled={clearAllMut.isPending}
+                onClick={() => clearAllMut.mutate()}
+              >
+                <i className="ph ph-trash mr-1.5" />
+                Clear All
               </Button>
             )}
           </div>
@@ -517,6 +585,20 @@ export function WorkspaceNotificationCenter({
                                 className="h-12 w-16 rounded-md object-cover border border-border/60"
                               />
                             )}
+                            {item.readAt && (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  markUnreadMut.mutate(item.id);
+                                }}
+                                title="Mark as unread"
+                                aria-label="Mark as unread"
+                              >
+                                <i className="ph ph-envelope-simple text-muted-foreground hover:text-primary" />
+                              </Button>
+                            )}
                             <Button
                               size="xs"
                               variant="ghost"
@@ -524,6 +606,7 @@ export function WorkspaceNotificationCenter({
                                 e.stopPropagation();
                                 deleteMut.mutate(item.id);
                               }}
+                              title="Remove notification"
                               aria-label="Remove notification"
                             >
                               <i className="ph ph-trash text-muted-foreground hover:text-rose-600" />
@@ -624,6 +707,17 @@ export function WorkspaceNotificationCenter({
               </div>
 
               <DialogFooter className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    markUnreadMut.mutate(detail.id);
+                    setSelectedId(null);
+                  }}
+                  disabled={markUnreadMut.isPending}
+                >
+                  Mark Unread
+                </Button>
                 <Button
                   size="sm"
                   variant="ghost"

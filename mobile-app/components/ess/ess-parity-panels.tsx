@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
-import { EmptyState } from '@/components/ui/state-view';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -122,6 +122,8 @@ export function EssDailyReportPanel() {
 
       {reportsQuery.isLoading ? (
         <ApprovalCardSkeleton count={3} />
+      ) : reportsQuery.isError ? (
+        <ErrorState message="Unable to load daily work reports." onRetry={() => void reportsQuery.refetch()} />
       ) : (reportsQuery.data || []).length === 0 ? (
         <EmptyState
           illustration="hours-logged"
@@ -154,6 +156,9 @@ export function EssMeetingsPanel() {
   });
 
   if (meetingsQuery.isLoading) return <ApprovalCardSkeleton count={3} />;
+  if (meetingsQuery.isError) {
+    return <ErrorState message="Unable to load workspace meetings." onRetry={() => void meetingsQuery.refetch()} />;
+  }
   const rows = meetingsQuery.data || [];
 
   if (rows.length === 0) {
@@ -248,6 +253,8 @@ export function EssNotesPanel() {
 
       {notesQuery.isLoading ? (
         <ApprovalCardSkeleton count={3} />
+      ) : notesQuery.isError ? (
+        <ErrorState message="Unable to load synced notes." onRetry={() => void notesQuery.refetch()} />
       ) : notes.length === 0 ? (
         <EmptyState illustration="notes" title="No Notes Yet" message="Capture work notes and sync them seamlessly with Web ESS." />
       ) : (
@@ -306,6 +313,9 @@ export function EssFilesPanel() {
   });
 
   if (filesQuery.isLoading) return <ApprovalCardSkeleton count={4} />;
+  if (filesQuery.isError) {
+    return <ErrorState message="Unable to load personal files." onRetry={() => void filesQuery.refetch()} />;
+  }
   const files = filesQuery.data || [];
 
   if (files.length === 0) {

@@ -689,3 +689,38 @@ The route appendix below is the complete page-file inventory from the current re
 - `mobile-app/components/masterhrms-widgets/me-widgets.tsx`
 - `mobile-app/services/hrms-api.ts`
 
+---
+
+## 17. Phase 23 Forensic Audit Reconciliation Addendum (2026-12-14)
+
+The historical Section 1 (`e6e90435`) figures (`209` HR + `101` Employee = `310` web pages; `62` mobile screens) have been reconciled against the live Phase 23 repository audit and Stage 6–9 mobile expansion:
+
+- **Reconciled Web Inventory (`CMS/src/app/(workspace)/`):**
+  - Total Workspace `page.tsx` files: **624**
+  - Strict `/hr/**`: **222** + Shared HR workspace routes: **10** = **232 HR portal routes** (`33` top-level menus, `164` submenus, `180` leaf items + `12` Common App items)
+  - Strict `/me/**`: **102** + Shared Employee/Manager workspace routes: **4** = **106 Employee portal routes** (`32` top-level menus, `67` submenus, `87` ESS leaf items + `9` Common App items + `5` `MANAGER ONLY` items)
+  - Deduplicated unique HR + Employee URLs: **335**
+- **Reconciled Mobile Implementation (`mobile-app/`):**
+  - Mobile route files under `mobile-app/app/`: **110**
+  - Dynamic HR module panels (`hr/[module].tsx`): **28 modules** (adding `compensation`, `benefits`, `preboarding`, `succession-skills`, `workforce-planning`, `exit-intelligence`, `engagement`, `field-ops`, `plant-ops`, `meetings`, `whatsapp-bot`, `enterprise-integrations`, `people-ai`, `ai-agents`, plus CLRA/Statutory Calendar in `compliance` and Shift Swaps/Verification/Daily Reports in `attendance`)
+  - Dynamic ESS/Manager module panels (`ess/[module].tsx`): **28 modules** (adding `manager-hub`, `engagement`, `career-skills`, `whatsapp-assistant`, `permissions`, plus Salary Revisions E-sign in `payroll`)
+  - Shared Common Apps Registry (`utils/navigation-registry.ts`): Chat, Calendar, Checklist/Tasks, To-Do, **Mail (`app/apps/mail.tsx`)**, and Alerts/Reminders.
+  - Full forensic audit suite archived under `docs/mobile-audit/` (`MASTERHRMS_PHASE_23_FINAL_REPORT.md` & `web-to-mobile-mapping.json`).
+
+---
+
+## 18. Phase 24 Device QA & Certification Reconciliation (2026-12-14)
+
+Phase 24 forensic verification, defect remediation (`DEF-24-01`..`DEF-24-05`), and cross-runtime certification are archived under `docs/mobile-audit/phase-24/`:
+
+- **Forensic & Runtime Checks:** Audited `110` route files, `16` panel components, `487` mobile API call sites, and `5,394` server route declarations; compiled `2,085` Expo Web modules; executed Playwright multi-viewport QA across `5` screen sizes (`0` errors, `0` horizontal overflow) plus unauthenticated route-guard verification; launched `com.masterhrms.app` on Android `Pixel_10a` (`30` declared permissions verified, `0` app crashes).
+- **Security & UX Remediations (`DEF-24-01`..`DEF-24-05`):**
+  - `DEF-24-01 (P0)`: Fail-closed `STRICT_SECRET_KEYS` & `1800`-char SecureStore chunking in `mobile-app/services/storage.ts`.
+  - `DEF-24-02 (P1)`: Centralized `!token` + RBAC/add-on deep-link route guard in `mobile-app/utils/navigation-registry.ts` and `mobile-app/app/_layout.tsx` (including `apps/mail` registration).
+  - `DEF-24-03 (P2)`: Logout search-history wipe in `registerSignOutCleanup()` (`mobile-app/app/_layout.tsx`).
+  - `DEF-24-04 (P2)`: Added `<ErrorState onRetry />` across 7 ESS/HR operational query panels.
+  - `DEF-24-05 (P2)`: Responsive `useWindowDimensions()` clamp in `mobile-app/app/apps/projects/[id].tsx`.
+- **Verdict:** **CONDITIONALLY READY — DEVICE VALIDATION PENDING** (post-Phase 24 native APK rebuild & interactive multi-role physical-device + iOS Simulator runs required before production release sign-off).
+
+
+

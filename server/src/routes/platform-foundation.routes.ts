@@ -215,29 +215,89 @@ platformFoundationRouter.get(
   }
 );
 
+const handleMarkAllRead = async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) return res.status(403).json({ error: "Context required" });
+    await NotificationService.markAllAsRead(tenantId, userId);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+};
+
+const handleMarkRead = async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) return res.status(403).json({ error: "Context required" });
+    await NotificationService.markAsRead(tenantId, req.params.id, userId);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+};
+
+const handleMarkUnread = async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) return res.status(403).json({ error: "Context required" });
+    await NotificationService.markAsUnread(tenantId, req.params.id, userId);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+};
+
 platformFoundationRouter.post(
   ["/shared/notifications/read-all", "/notifications/read-all"],
   requireAuth,
-  async (req: AuthRequest, res: Response) => {
-    try {
-      const tenantId = req.user?.tenantId!;
-      const userId = req.user?.userId!;
-      await NotificationService.markAllAsRead(tenantId, userId);
-      return res.json({ success: true });
-    } catch (err: any) {
-      return res.status(500).json({ error: err.message });
-    }
-  }
+  handleMarkAllRead
+);
+platformFoundationRouter.put(
+  ["/shared/notifications/read-all", "/notifications/read-all"],
+  requireAuth,
+  handleMarkAllRead
 );
 
 platformFoundationRouter.post(
   ["/shared/notifications/:id/read", "/notifications/:id/read"],
   requireAuth,
+  handleMarkRead
+);
+platformFoundationRouter.put(
+  ["/shared/notifications/:id/read", "/notifications/:id/read"],
+  requireAuth,
+  handleMarkRead
+);
+
+platformFoundationRouter.post(
+  ["/shared/notifications/:id/unread", "/notifications/:id/unread"],
+  requireAuth,
+  handleMarkUnread
+);
+platformFoundationRouter.put(
+  ["/shared/notifications/:id/unread", "/notifications/:id/unread"],
+  requireAuth,
+  handleMarkUnread
+);
+platformFoundationRouter.patch(
+  ["/shared/notifications/:id/unread", "/notifications/:id/unread"],
+  requireAuth,
+  handleMarkUnread
+);
+
+platformFoundationRouter.delete(
+  ["/shared/notifications/clear-read", "/notifications/clear-read"],
+  requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
-      const tenantId = req.user?.tenantId!;
-      const userId = req.user?.userId!;
-      await NotificationService.markAsRead(tenantId, req.params.id, userId);
+      const tenantId = req.user?.tenantId;
+      const userId = req.user?.userId;
+      if (!tenantId || !userId) return res.status(403).json({ error: "Context required" });
+      await NotificationService.clearRead(tenantId, userId);
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -250,9 +310,26 @@ platformFoundationRouter.delete(
   requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
-      const tenantId = req.user?.tenantId!;
-      const userId = req.user?.userId!;
+      const tenantId = req.user?.tenantId;
+      const userId = req.user?.userId;
+      if (!tenantId || !userId) return res.status(403).json({ error: "Context required" });
       await NotificationService.clearAll(tenantId, userId);
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+);
+
+platformFoundationRouter.delete(
+  ["/shared/notifications/:id", "/notifications/:id"],
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId;
+      const userId = req.user?.userId;
+      if (!tenantId || !userId) return res.status(403).json({ error: "Context required" });
+      await NotificationService.deleteNotification(tenantId, req.params.id, userId);
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });

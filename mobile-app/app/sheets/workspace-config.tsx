@@ -13,7 +13,7 @@ import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { getApiBaseUrl, setRuntimeApiOrigin } from '@/services/env';
+import { getApiBaseUrl, isAllowedRuntimeApiOrigin, resolveEnvironment, setRuntimeApiOrigin } from '@/services/env';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
@@ -34,8 +34,12 @@ export default function WorkspaceConfigSheet() {
   const handleSaveAll = async () => {
     setErrorMsg(null);
     const cleanedUrl = apiServerUrl.trim();
-    if (!cleanedUrl || !/^https?:\/\//i.test(cleanedUrl)) {
-      setErrorMsg('Enter a valid http:// or https:// server URL.');
+    if (!cleanedUrl || !isAllowedRuntimeApiOrigin(cleanedUrl)) {
+      setErrorMsg(
+        resolveEnvironment() === 'production'
+          ? 'Production builds require a public https:// server URL.'
+          : 'Enter a valid http:// or https:// server URL.'
+      );
       notifyError();
       return;
     }

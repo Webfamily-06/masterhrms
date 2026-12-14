@@ -1304,11 +1304,15 @@ export function UnifiedChatApp({
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const activeCallIdRef = useRef<string>("");
+  const activeCallRoleRef = useRef<"caller" | "callee">("caller");
   const activeCallTargetIdRef = useRef<string>("");
   const activeCallTargetNameRef = useRef<string>("");
   const callStatusRef = useRef<"calling" | "ringing" | "connected" | "ended">("calling");
   const pendingCallSignalsRef = useRef<Map<string, any[]>>(new Map());
   const processedCallSignalIdsRef = useRef<Set<string>>(new Set());
+  const seenPollSignalIdsRef = useRef<Set<string>>(new Set());
+  const lastSignalCursorRef = useRef<string | undefined>(undefined);
+  const lastPolledCallIdRef = useRef<string | null>(null);
   const acceptedOfferSentForCallRef = useRef<string>("");
   const meshPeersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const meshCandidateQueuesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
@@ -1317,6 +1321,10 @@ export function UnifiedChatApp({
   useEffect(() => {
     activeCallIdRef.current = activeCallId;
   }, [activeCallId]);
+
+  useEffect(() => {
+    activeCallRoleRef.current = activeCallRole;
+  }, [activeCallRole]);
 
   useEffect(() => {
     activeCallTargetIdRef.current = activeCallTargetId;
@@ -2114,6 +2122,10 @@ export function UnifiedChatApp({
       }),
     [rawContacts, isUserOnline]
   );
+  const contactsRef = useRef<ContactItem[]>(contacts);
+  useEffect(() => {
+    contactsRef.current = contacts;
+  }, [contacts]);
 
   // Global Chat & File Search Query
   const {
@@ -3570,6 +3582,17 @@ export function UnifiedChatApp({
 
         if (signal.type === "callee-ready") {
           if (pc.signalingState === "stable" && (!pc.remoteDescription || !pc.remoteDescription.type)) {
+            if (callId && acceptedOfferSentForCallRef.current !== callId) {
+              acceptedOfferSentForCallRef.current = callId;
+            }
+            if (callTimeoutTimerRef.current) {
+              clearTimeout(callTimeoutTimerRef.current);
+              callTimeoutTimerRef.current = null;
+            }
+            if (callStatusRef.current === "calling" || callStatusRef.current === "ringing") {
+              callStatusRef.current = "connected";
+              setCallStatus("connected");
+            }
             const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
             await pc.setLocalDescription(offer);
             emitWebRtcSignal(senderId, callId, { type: "offer", sdp: offer });
@@ -3577,7 +3600,8 @@ export function UnifiedChatApp({
         } else if (signal.type === "offer" && signal.sdp) {
           const remoteDesc = normalizeSessionDesc(signal);
           if (!remoteDesc) return;
-          const isPolite = currentUserId < senderId;
+          // Match mobile webrtc-engine (`myId > peerUserId`) and group mesh (`currentUserId > senderId`)
+          const isPolite = String(currentUserId) > String(senderId);
           const offerCollision = pc.signalingState !== "stable";
           if (offerCollision) {
             if (!isPolite) {
@@ -4362,8 +4386,8 @@ export function UnifiedChatApp({
                 ...prev,
                 {
                   userId: pId,
-                  name: ap.name || contacts.find((c) => (c.userId || c.id) === pId)?.name || "Colleague",
-                  avatarUrl: ap.avatarUrl || contacts.find((c) => (c.userId || c.id) === pId)?.avatarUrl || null,
+                  name: ap.name || contactsRef.current.find((c) => (c.userId || c.id) === pId)?.name || "Colleague",
+                  avatarUrl: ap.avatarUrl || contactsRef.current.find((c) => (c.userId || c.id) === pId)?.avatarUrl || null,
                   state: "JOINED",
                   stream: existingStream,
                   isCameraOff: false,
@@ -4380,12 +4404,12 @@ export function UnifiedChatApp({
           const uId = data.userId;
           const joinedName =
             data.user?.name ||
-            contacts.find((c) => (c.userId || c.id) === uId)?.name ||
+            contactsRef.current.find((c) => (c.userId || c.id) === uId)?.name ||
             "Colleague";
           const joinedAvatar =
             data.user?.avatarUrl ||
             data.user?.avatar ||
-            contacts.find((c) => (c.userId || c.id) === uId)?.avatarUrl ||
+            contactsRef.current.find((c) => (c.userId || c.id) === uId)?.avatarUrl ||
             null;
 
           if (uId !== (activeCallTargetIdRef.current || activeCallTargetId)) {
@@ -4640,7 +4664,7 @@ export function UnifiedChatApp({
       const primaryPeerId = activeCallTargetIdRef.current || activeCallTargetId;
       const isAdditionalPeer = Boolean(senderId && primaryPeerId && senderId !== primaryPeerId);
       const peerLabel = isAdditionalPeer
-        ? contacts.find((c) => (c.userId || c.id) === senderId)?.name || "Colleague"
+        ? contactsRef.current.find((c) => (c.userId || c.id) === senderId)?.name || "Colleague"
         : activeCallTargetNameRef.current || activeCallTargetName || "Colleague";
 
       if (isAdditionalPeer) {
@@ -4674,6 +4698,8 @@ export function UnifiedChatApp({
         setRemoteIsScreenSharing(sharing);
         if (sharing) {
           setRemoteIsVideoOff(false);
+          // Auto-upgrade voice calls to video presentation layout when remote peer shares screen
+          setActiveCallType((prev) => (prev === "audio" ? "video" : prev));
           // If local side was sharing earlier, yield the stage to the newly presenting remote peer
           if (screenStreamRef.current) {
             try {
@@ -4776,61 +4802,73 @@ export function UnifiedChatApp({
     window.addEventListener("hrms:pusher", handlePusherEvent);
 
     // Serverless-safe WebRTC signal & media-state polling fallback (active only while a call is running)
-    const seenSignalIds = new Set<string>();
-    let lastSignalCursor: string | undefined = undefined;
-    let lastPolledCallId: string | null = null;
     let signalPollBusy = false;
     const signalPollTimer = window.setInterval(async () => {
       const cId = activeCallIdRef.current;
       if (!cId) {
-        if (lastPolledCallId) {
-          lastPolledCallId = null;
-          lastSignalCursor = undefined;
-          seenSignalIds.clear();
+        if (lastPolledCallIdRef.current) {
+          lastPolledCallIdRef.current = null;
+          lastSignalCursorRef.current = undefined;
+          seenPollSignalIdsRef.current.clear();
         }
         return;
       }
-      if (cId !== lastPolledCallId) {
-        lastPolledCallId = cId;
-        lastSignalCursor = undefined;
-        seenSignalIds.clear();
+      if (cId !== lastPolledCallIdRef.current) {
+        lastPolledCallIdRef.current = cId;
+        lastSignalCursorRef.current = undefined;
+        seenPollSignalIdsRef.current.clear();
       }
       if (signalPollBusy) return;
       signalPollBusy = true;
       try {
-        const qs = lastSignalCursor ? `?after=${encodeURIComponent(lastSignalCursor)}` : "";
+        const qs = lastSignalCursorRef.current
+          ? `?after=${encodeURIComponent(lastSignalCursorRef.current)}`
+          : "";
         const res: any = await api.get(`/api/calls/${encodeURIComponent(cId)}/signals${qs}`);
 
-        // Authoritative serverless call-termination detection (if Pusher drops `call:ended`)
+        // Authoritative serverless call-termination & acceptance detection (if Pusher drops events)
         const remoteStatus = String(res?.callStatus || "").toUpperCase();
         if (["ENDED", "CANCELLED", "REJECTED", "MISSED"].includes(remoteStatus)) {
           handleCallEnded({
             callId: cId,
             reason: res?.endReason || remoteStatus.toLowerCase(),
-            endedByName: activeCallTargetNameRef.current || activeCallTargetName || "Colleague",
+            endedByName: activeCallTargetNameRef.current || "Colleague",
           });
           return;
+        }
+        if (
+          (remoteStatus === "ACTIVE" || remoteStatus === "CONNECTED") &&
+          activeCallRoleRef.current === "caller" &&
+          (callStatusRef.current === "calling" || callStatusRef.current === "ringing")
+        ) {
+          await handleCallAccepted({
+            callId: cId,
+            acceptedBy: activeCallTargetIdRef.current,
+          });
         }
 
         const sigs: any[] = Array.isArray(res?.signals) ? res.signals : [];
         const states: any[] = Array.isArray(res?.mediaStates) ? res.mediaStates : [];
         const chats: any[] = Array.isArray(res?.chatMessages) ? res.chatMessages : [];
         for (const ev of sigs) {
-          if (ev.id && seenSignalIds.has(ev.id)) continue;
-          if (ev.id) seenSignalIds.add(ev.id);
-          if (ev.createdAt) lastSignalCursor = ev.createdAt;
+          if (ev.id && seenPollSignalIdsRef.current.has(ev.id)) continue;
+          if (ev.id) seenPollSignalIdsRef.current.add(ev.id);
+          if (ev.createdAt) lastSignalCursorRef.current = ev.createdAt;
+          if (ev.id && ev.signal && !ev.signal._sid) {
+            ev.signal._sid = `poll_${ev.id}`;
+          }
           await handleCallSignal(ev);
         }
         for (const ms of states) {
-          if (ms.id && seenSignalIds.has(ms.id)) continue;
-          if (ms.id) seenSignalIds.add(ms.id);
-          if (ms.createdAt) lastSignalCursor = ms.createdAt;
+          if (ms.id && seenPollSignalIdsRef.current.has(ms.id)) continue;
+          if (ms.id) seenPollSignalIdsRef.current.add(ms.id);
+          if (ms.createdAt) lastSignalCursorRef.current = ms.createdAt;
           handleMediaState(ms);
         }
         for (const cm of chats) {
-          if (cm.id && seenSignalIds.has(`chat:${cm.id}`)) continue;
-          if (cm.id) seenSignalIds.add(`chat:${cm.id}`);
-          if (cm.createdAt) lastSignalCursor = cm.createdAt;
+          if (cm.id && seenPollSignalIdsRef.current.has(`chat:${cm.id}`)) continue;
+          if (cm.id) seenPollSignalIdsRef.current.add(`chat:${cm.id}`);
+          if (cm.createdAt) lastSignalCursorRef.current = cm.createdAt;
           handleInCallChatMessage(cm);
         }
       } catch {
@@ -4904,11 +4942,7 @@ export function UnifiedChatApp({
     currentUserId,
     queryClient,
     cleanUpMedia,
-    activeCallTargetId,
-    activeCallId,
     startRingtone,
-    activeCallTargetName,
-    contacts,
     emitWebRtcSignal,
     processWebRtcSignalForPeer,
     ensureMeshPeerConnection,
@@ -5938,13 +5972,17 @@ export function UnifiedChatApp({
 
           if (videoSender) {
             await videoSender.replaceTrack(nextTrack);
-            if (nextTrack && videoTransceiver && videoTransceiver.direction === "recvonly") {
+            if (videoTransceiver && nextTrack && videoTransceiver.direction === "recvonly") {
               videoTransceiver.direction = "sendrecv";
-              if (cId && conn.signalingState === "stable") {
-                const offer = await conn.createOffer();
-                await conn.setLocalDescription(offer);
-                emitWebRtcSignal(peerId, cId, { type: "offer", sdp: offer });
-              }
+            }
+            // Always renegotiate when switching camera <-> screen share so native mobile WebRTC decoders switch cleanly
+            if (cId && conn.signalingState === "stable") {
+              const offer = await conn.createOffer({
+                offerToReceiveAudio: true,
+                offerToReceiveVideo: true,
+              });
+              await conn.setLocalDescription(offer);
+              emitWebRtcSignal(peerId, cId, { type: "offer", sdp: offer });
             }
           } else if (nextTrack && streamForNewSender && cId) {
             conn.addTrack(nextTrack, streamForNewSender);
@@ -6385,6 +6423,7 @@ export function UnifiedChatApp({
         api
           .post(`/api/calls/${encodeURIComponent(targetCall.callId)}/accept`, {})
           .catch(() => {});
+        emitWebRtcSignal(targetCall.fromUserId, targetCall.callId, { type: "callee-ready" });
       }
 
       setIncomingCall(null);

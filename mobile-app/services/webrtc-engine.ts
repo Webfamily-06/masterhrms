@@ -68,6 +68,7 @@ interface RTCPeerConnectionLike {
   close: () => void;
   onicecandidate: ((ev: { candidate?: Record<string, unknown> | null }) => void) | null;
   ontrack?: ((ev: { track?: WebRtcMediaTrackLike; streams?: WebRtcMediaStreamLike[] }) => void) | null;
+  onremovetrack?: ((ev: { track?: WebRtcMediaTrackLike }) => void) | null;
   onaddstream?: ((ev: { stream?: WebRtcMediaStreamLike }) => void) | null;
   onconnectionstatechange?: (() => void) | null;
   oniceconnectionstatechange?: (() => void) | null;
@@ -195,19 +196,26 @@ class WebRtcCallingEngine {
     signal: Record<string, unknown>,
     isGroup: boolean
   ) {
+    const enrichedSignal =
+      typeof signal._sid === 'string' && signal._sid
+        ? signal
+        : {
+            ...signal,
+            _sid: `mob_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          };
     // Use Socket.IO only when a live WebSocket is actually open; otherwise relay via REST + Pusher (Vercel serverless)
     if (chatRealtime.isSocketConnected()) {
       if (isGroup) {
-        chatRealtime.emitCallEvent('group-call:signal', { callId, targetUserId: peerUserId, signal });
+        chatRealtime.emitCallEvent('group-call:signal', { callId, targetUserId: peerUserId, signal: enrichedSignal });
       } else {
-        chatRealtime.emitCallEvent('call:signal', { callId, targetUserId: peerUserId, signal });
+        chatRealtime.emitCallEvent('call:signal', { callId, targetUserId: peerUserId, signal: enrichedSignal });
       }
       return;
     }
     if (isGroup) {
-      void chatApi.signalGroupMeeting(callId, peerUserId, signal).catch(() => {});
+      void chatApi.signalGroupMeeting(callId, peerUserId, enrichedSignal).catch(() => {});
     } else {
-      void chatApi.sendCallSignal(callId, peerUserId, signal).catch(() => {});
+      void chatApi.sendCallSignal(callId, peerUserId, enrichedSignal).catch(() => {});
     }
   }
 
@@ -783,6 +791,16 @@ class WebRtcCallingEngine {
 
     pc.ontrack = (ev) => mergeRemoteTracks(ev.streams?.[0], ev.track);
     pc.onaddstream = (ev) => mergeRemoteTracks(ev.stream, undefined);
+    pc.onremovetrack = (ev) => {
+      const removed = (ev as unknown as { track?: WebRtcMediaTrackLike })?.track;
+      if (!removed) return;
+      const current = this.remoteTracks.get(peerUserId) || [];
+      this.remoteTracks.set(
+        peerUserId,
+        current.filter((t) => t !== removed && (!removed.id || t.id !== removed.id))
+      );
+      this.notifyStreams();
+    };
 
     const markConnectedIfReady = () => {
       const state = pc.connectionState || pc.iceConnectionState;

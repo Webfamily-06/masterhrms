@@ -402,7 +402,29 @@ export function useRealtimeSocket() {
     };
     subscribers.add(handler);
     handler(memoryNotifications);
+    window.addEventListener("hrms:notifications-sync" as any, onExternalSync as EventListener);
+
+    function onExternalSync(ev: Event) {
+      const detail = (ev as CustomEvent)?.detail || {};
+      const action = detail.action;
+      const id = detail.id;
+      if (action === "read" && id) {
+        broadcastNotifications(memoryNotifications.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      } else if (action === "unread" && id) {
+        broadcastNotifications(memoryNotifications.map((n) => (n.id === id ? { ...n, read: false } : n)));
+      } else if (action === "read-all") {
+        broadcastNotifications(memoryNotifications.map((n) => ({ ...n, read: true })));
+      } else if (action === "delete" && id) {
+        broadcastNotifications(memoryNotifications.filter((n) => n.id !== id));
+      } else if (action === "clear-read") {
+        broadcastNotifications(memoryNotifications.filter((n) => !n.read));
+      } else if (action === "clear-all") {
+        broadcastNotifications([]);
+      }
+    }
+
     return () => {
+      window.removeEventListener("hrms:notifications-sync" as any, onExternalSync as EventListener);
       subscribers.delete(handler);
     };
   }, []);
@@ -832,7 +854,29 @@ export function useRealtimeSocket() {
         .catch(() => {});
     }
 
+    window.addEventListener("hrms:notifications-sync" as any, onExternalSync as EventListener);
+
+    function onExternalSync(ev: Event) {
+      const detail = (ev as CustomEvent)?.detail || {};
+      const action = detail.action;
+      const id = detail.id;
+      if (action === "read" && id) {
+        broadcastNotifications(memoryNotifications.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      } else if (action === "unread" && id) {
+        broadcastNotifications(memoryNotifications.map((n) => (n.id === id ? { ...n, read: false } : n)));
+      } else if (action === "read-all") {
+        broadcastNotifications(memoryNotifications.map((n) => ({ ...n, read: true })));
+      } else if (action === "delete" && id) {
+        broadcastNotifications(memoryNotifications.filter((n) => n.id !== id));
+      } else if (action === "clear-read") {
+        broadcastNotifications(memoryNotifications.filter((n) => !n.read));
+      } else if (action === "clear-all") {
+        broadcastNotifications([]);
+      }
+    }
+
     return () => {
+      window.removeEventListener("hrms:notifications-sync" as any, onExternalSync as EventListener);
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
       socket.off("punch:new", onNewPunch);
@@ -857,10 +901,20 @@ export function useRealtimeSocket() {
     };
   }, [tenantId, user?.id, qc]);
 
+  const invalidateInboxQueries = () => {
+    qc.invalidateQueries({ queryKey: ["hr-notifications-list"] });
+    qc.invalidateQueries({ queryKey: ["me-notifications-list"] });
+    qc.invalidateQueries({ queryKey: ["platform-notification-detail"] });
+    qc.invalidateQueries({ queryKey: ["platform-active-broadcasts"] });
+  };
+
   const markAllAsRead = () => {
     const updated = memoryNotifications.map((n) => ({ ...n, read: true }));
     broadcastNotifications(updated);
-    api.post("/shared/notifications/read-all").catch(() => {});
+    api
+      .post("/shared/notifications/read-all")
+      .then(invalidateInboxQueries)
+      .catch(() => {});
   };
 
   const markAsRead = (id: string) => {
@@ -868,12 +922,45 @@ export function useRealtimeSocket() {
       n.id === id ? { ...n, read: true } : n
     );
     broadcastNotifications(updated);
-    api.post(`/shared/notifications/${id}/read`).catch(() => {});
+    api
+      .post(`/shared/notifications/${encodeURIComponent(id)}/read`)
+      .then(invalidateInboxQueries)
+      .catch(() => {});
+  };
+
+  const markAsUnread = (id: string) => {
+    const updated = memoryNotifications.map((n) =>
+      n.id === id ? { ...n, read: false } : n
+    );
+    broadcastNotifications(updated);
+    api
+      .post(`/shared/notifications/${encodeURIComponent(id)}/unread`)
+      .then(invalidateInboxQueries)
+      .catch(() => {});
+  };
+
+  const removeNotification = (id: string) => {
+    broadcastNotifications(memoryNotifications.filter((n) => n.id !== id));
+    api
+      .delete(`/shared/notifications/${encodeURIComponent(id)}`)
+      .then(invalidateInboxQueries)
+      .catch(() => {});
+  };
+
+  const clearReadNotifications = () => {
+    broadcastNotifications(memoryNotifications.filter((n) => !n.read));
+    api
+      .delete("/shared/notifications/clear-read")
+      .then(invalidateInboxQueries)
+      .catch(() => {});
   };
 
   const clearAllNotifications = () => {
     broadcastNotifications([]);
-    api.delete("/notifications/clear-all").catch(() => {});
+    api
+      .delete("/shared/notifications/clear-all")
+      .then(invalidateInboxQueries)
+      .catch(() => {});
   };
 
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -884,6 +971,9 @@ export function useRealtimeSocket() {
     unreadCount,
     markAllAsRead,
     markAsRead,
+    markAsUnread,
+    removeNotification,
+    clearReadNotifications,
     clearAllNotifications,
   };
 }

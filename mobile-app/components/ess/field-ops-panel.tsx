@@ -11,7 +11,7 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
-import { EmptyState } from '@/components/ui/state-view';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -237,6 +237,8 @@ export function EssFieldOpsPanel({ initialTab }: { initialTab?: string } = {}) {
         {tab === 'tasks' ? (
           tasksQuery.isLoading ? (
             <ApprovalCardSkeleton count={3} />
+          ) : tasksQuery.isError ? (
+            <ErrorState message="Unable to load field tasks." onRetry={() => void tasksQuery.refetch()} />
           ) : (tasksQuery.data || []).length === 0 ? (
             <EmptyState
               illustration="assignments"
@@ -294,6 +296,8 @@ export function EssFieldOpsPanel({ initialTab }: { initialTab?: string } = {}) {
         {tab === 'routes' ? (
           routesQuery.isLoading ? (
             <ApprovalCardSkeleton count={3} />
+          ) : routesQuery.isError ? (
+            <ErrorState message="Unable to load journey plans." onRetry={() => void routesQuery.refetch()} />
           ) : (routesQuery.data || []).length === 0 ? (
             <EmptyState
               illustration="pipelines"
@@ -406,6 +410,8 @@ export function EssFieldOpsPanel({ initialTab }: { initialTab?: string } = {}) {
         {tab === 'targets' ? (
           targetsQuery.isLoading ? (
             <ApprovalCardSkeleton count={3} />
+          ) : targetsQuery.isError ? (
+            <ErrorState message="Unable to load sales targets." onRetry={() => void targetsQuery.refetch()} />
           ) : (targetsQuery.data || []).length === 0 ? (
             <EmptyState
               illustration="achievements"

@@ -17,6 +17,7 @@ const media_service_1 = require("../services/media/media.service");
 const audience_resolver_service_1 = require("../services/global-notifications/audience-resolver.service");
 const global_notification_queue_service_1 = require("../services/global-notifications/global-notification-queue.service");
 const global_notification_service_1 = require("../services/global-notifications/global-notification.service");
+const notification_service_1 = require("../services/notification.service");
 const types_1 = require("../services/global-notifications/types");
 exports.superGlobalNotificationsRouter = (0, express_1.Router)();
 exports.platformGlobalNotificationsRouter = (0, express_1.Router)();
@@ -645,6 +646,32 @@ exports.platformGlobalNotificationsRouter.get("/inbox", async (req, res) => {
         return res.status(500).json({ success: false, error: "Failed to load inbox" });
     }
 });
+// DELETE /clear-read — Remove all read notifications from user's inbox
+exports.platformGlobalNotificationsRouter.delete("/clear-read", async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ success: false, error: "Tenant context required" });
+        await notification_service_1.NotificationService.clearRead(tenantId, req.user.userId);
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(400).json({ success: false, error: err?.message || "Failed to clear read notifications" });
+    }
+});
+// DELETE /clear-all — Remove all notifications from user's inbox
+exports.platformGlobalNotificationsRouter.delete("/clear-all", async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ success: false, error: "Tenant context required" });
+        await notification_service_1.NotificationService.clearAll(tenantId, req.user.userId);
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(400).json({ success: false, error: err?.message || "Failed to clear notifications" });
+    }
+});
 // GET /:id — Authenticated detail lookup (zero cross-tenant IDOR)
 exports.platformGlobalNotificationsRouter.get("/:id", async (req, res) => {
     try {
@@ -663,7 +690,7 @@ exports.platformGlobalNotificationsRouter.get("/:id", async (req, res) => {
     }
 });
 // POST /:id/read
-exports.platformGlobalNotificationsRouter.post("/:id/read", async (req, res) => {
+const handlePlatformMarkRead = async (req, res) => {
     try {
         if (!req.user.tenantId)
             return res.status(403).json({ success: false, error: "Tenant context required" });
@@ -678,7 +705,29 @@ exports.platformGlobalNotificationsRouter.post("/:id/read", async (req, res) => 
     catch (err) {
         return res.status(400).json({ success: false, error: err?.message || "Failed to mark read" });
     }
-});
+};
+exports.platformGlobalNotificationsRouter.post("/:id/read", handlePlatformMarkRead);
+exports.platformGlobalNotificationsRouter.put("/:id/read", handlePlatformMarkRead);
+// POST/PUT/PATCH /:id/unread
+const handlePlatformMarkUnread = async (req, res) => {
+    try {
+        if (!req.user.tenantId)
+            return res.status(403).json({ success: false, error: "Tenant context required" });
+        const data = await global_notification_service_1.GlobalNotificationService.recordRecipientAction({
+            notificationId: req.params.id,
+            userId: req.user.userId,
+            tenantId: req.user.tenantId,
+            action: "unread",
+        });
+        return res.json({ success: true, data });
+    }
+    catch (err) {
+        return res.status(400).json({ success: false, error: err?.message || "Failed to mark unread" });
+    }
+};
+exports.platformGlobalNotificationsRouter.post("/:id/unread", handlePlatformMarkUnread);
+exports.platformGlobalNotificationsRouter.put("/:id/unread", handlePlatformMarkUnread);
+exports.platformGlobalNotificationsRouter.patch("/:id/unread", handlePlatformMarkUnread);
 // POST /:id/acknowledge
 exports.platformGlobalNotificationsRouter.post("/:id/acknowledge", async (req, res) => {
     try {

@@ -585,6 +585,88 @@ export function HrApprovalsPanel() {
           )}
         </SkeletonCrossfade>
       ) : null}
+
+      {tab === 'swaps' ? (
+        swapsQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (swapsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Shift Swaps" message="Shift swap requests pending HR/manager review appear here." />
+        ) : (
+          <GroupedSection header={`Shift Swap Requests (${(swapsQuery.data || []).length})`}>
+            {(swapsQuery.data || []).map((sw, idx) => (
+              <AppCard key={asStr(sw.id, `sw-${idx}`)} padding={12} style={{ marginBottom: 8, gap: 8 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <AppText variant="bodySemiBold">{employeeDisplayName(sw)}</AppText>
+                  <AppBadge label={asStr(sw.status, 'PENDING').toUpperCase()} tone={statusTone(sw.status)} />
+                </View>
+                <AppText variant="caption" color={theme.textSecondary}>{formatShortDate(sw.swapDate || sw.date)} · {asStr(sw.reason, 'Shift Swap')}</AppText>
+                <ActionButtons
+                  disabled={swapMut.isPending}
+                  onApprove={() => swapMut.mutate({ id: asStr(sw.id), action: 'approve' })}
+                  onReject={() => swapMut.mutate({ id: asStr(sw.id), action: 'reject' })}
+                />
+              </AppCard>
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'daily-reports' ? (
+        dailyReportsQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (dailyReportsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Daily Work Reports" message="Submitted employee daily work reports appear here." />
+        ) : (
+          <GroupedSection header={`Daily Reports (${(dailyReportsQuery.data || []).length})`}>
+            {(dailyReportsQuery.data || []).map((dr, idx) => (
+              <GroupedRow
+                key={asStr(dr.id, `dr-${idx}`)}
+                icon="doc"
+                iconBg={theme.bgInfoSoft}
+                iconColor={theme.accentInfo}
+                title={employeeDisplayName(dr)}
+                subtitle={`${formatShortDate(dr.date)} · ${asNum(dr.hours, 0)}h · ${asStr(dr.summary, 'Daily Report')}`}
+                isLast={idx === (dailyReportsQuery.data || []).length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'verification' ? (
+        verificationQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (
+          <View style={styles.stack}>
+            <GroupedSection header={`Geofences (${verificationQuery.data?.geofences.length ?? 0}) · Office Sites (${verificationQuery.data?.sites.length ?? 0})`}>
+              {[...(verificationQuery.data?.geofences || []), ...(verificationQuery.data?.sites || [])].slice(0, 15).map((g, idx, arr) => (
+                <GroupedRow
+                  key={asStr(g.id, `gf-${idx}`)}
+                  icon="mappin.and.ellipse"
+                  iconBg={theme.bgBrandSoft}
+                  iconColor={theme.brandPrimary}
+                  title={asStr(g.name || g.siteName, 'Work Zone')}
+                  subtitle={`Radius: ${asNum(g.radiusMeters ?? g.radius, 150)}m`}
+                  isLast={idx === arr.length - 1}
+                />
+              ))}
+            </GroupedSection>
+            <GroupedSection header={`IP Groups (${verificationQuery.data?.ipGroups.length ?? 0}) · QR Checkpoints (${verificationQuery.data?.qrGroups.length ?? 0})`}>
+              {[...(verificationQuery.data?.ipGroups || []), ...(verificationQuery.data?.qrGroups || [])].slice(0, 15).map((q, idx, arr) => (
+                <GroupedRow
+                  key={asStr(q.id, `qr-${idx}`)}
+                  icon="qrcode"
+                  iconBg={theme.bgSuccessSoft}
+                  iconColor={theme.success}
+                  title={asStr(q.name || q.label, 'Checkpoint Rule')}
+                  subtitle={asStr(q.cidr || q.ipRange || q.code || 'Verified Group')}
+                  isLast={idx === arr.length - 1}
+                />
+              ))}
+            </GroupedSection>
+          </View>
+        )
+      ) : null}
       </SwipeTabView>
     </MotionLayoutView>
   );
@@ -1091,7 +1173,7 @@ export function HrAttendancePanel() {
   const queryClient = useQueryClient();
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
   const now = new Date();
-  const [tab, setTab] = useState<'live' | 'records' | 'overtime' | 'shifts' | 'heatmap'>('live');
+  const [tab, setTab] = useState<'live' | 'records' | 'overtime' | 'shifts' | 'heatmap' | 'swaps' | 'daily-reports' | 'verification'>('live');
   const [heatmapMonth, setHeatmapMonth] = useState<number>(now.getMonth() + 1);
   const [heatmapYear, setHeatmapYear] = useState<number>(now.getFullYear());
 
@@ -1104,6 +1186,18 @@ export function HrAttendancePanel() {
     queryFn: () => paydeskApi.getAttendanceHeatmap(heatmapMonth, heatmapYear),
     enabled: tab === 'heatmap',
     staleTime: 30_000,
+  });
+  const swapsQuery = useQuery({ queryKey: ['hr-att-swaps'], queryFn: () => hrmsApi.getMyShiftSwaps(), enabled: tab === 'swaps' });
+  const dailyReportsQuery = useQuery({ queryKey: ['hr-att-daily-reports'], queryFn: () => hrmsApi.getHrDailyReports(), enabled: tab === 'daily-reports' });
+  const verificationQuery = useQuery({ queryKey: ['hr-att-verification'], queryFn: () => hrmsApi.getHrAttendanceVerification(), enabled: tab === 'verification' });
+
+  const swapMut = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) => hrmsApi.managerActShiftSwap(id, action),
+    onSuccess: async () => {
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['hr-att-swaps'] });
+    },
+    onError: () => void notifyError(),
   });
 
   const otMut = useMutation({
@@ -1198,11 +1292,14 @@ export function HrAttendancePanel() {
           { key: 'overtime', label: 'Overtime' },
           { key: 'shifts', label: 'Shifts' },
           { key: 'heatmap', label: 'OT Heatmap' },
+          { key: 'swaps', label: 'Shift Swaps' },
+          { key: 'daily-reports', label: 'Daily Reports' },
+          { key: 'verification', label: 'Geo / QR Rules' },
         ]}
       />
 
       <SwipeTabView
-        tabs={['live', 'records', 'overtime', 'shifts', 'heatmap'] as const}
+        tabs={['live', 'records', 'overtime', 'shifts', 'heatmap', 'swaps', 'daily-reports', 'verification'] as const}
         value={tab}
         onChange={setTab}
         style={styles.stack}
@@ -1432,6 +1529,88 @@ export function HrAttendancePanel() {
           </View>
         )
       ) : null}
+
+      {tab === 'swaps' ? (
+        swapsQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (swapsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Shift Swaps" message="Shift swap requests pending HR/manager review appear here." />
+        ) : (
+          <GroupedSection header={`Shift Swap Requests (${(swapsQuery.data || []).length})`}>
+            {(swapsQuery.data || []).map((sw, idx) => (
+              <AppCard key={asStr(sw.id, `sw-${idx}`)} padding={12} style={{ marginBottom: 8, gap: 8 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <AppText variant="bodySemiBold">{employeeDisplayName(sw)}</AppText>
+                  <AppBadge label={asStr(sw.status, 'PENDING').toUpperCase()} tone={statusTone(sw.status)} />
+                </View>
+                <AppText variant="caption" color={theme.textSecondary}>{formatShortDate(sw.swapDate || sw.date)} · {asStr(sw.reason, 'Shift Swap')}</AppText>
+                <ActionButtons
+                  disabled={swapMut.isPending}
+                  onApprove={() => swapMut.mutate({ id: asStr(sw.id), action: 'approve' })}
+                  onReject={() => swapMut.mutate({ id: asStr(sw.id), action: 'reject' })}
+                />
+              </AppCard>
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'daily-reports' ? (
+        dailyReportsQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (dailyReportsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Daily Work Reports" message="Submitted employee daily work reports appear here." />
+        ) : (
+          <GroupedSection header={`Daily Reports (${(dailyReportsQuery.data || []).length})`}>
+            {(dailyReportsQuery.data || []).map((dr, idx) => (
+              <GroupedRow
+                key={asStr(dr.id, `dr-${idx}`)}
+                icon="doc"
+                iconBg={theme.bgInfoSoft}
+                iconColor={theme.accentInfo}
+                title={employeeDisplayName(dr)}
+                subtitle={`${formatShortDate(dr.date)} · ${asNum(dr.hours, 0)}h · ${asStr(dr.summary, 'Daily Report')}`}
+                isLast={idx === (dailyReportsQuery.data || []).length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'verification' ? (
+        verificationQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (
+          <View style={styles.stack}>
+            <GroupedSection header={`Geofences (${verificationQuery.data?.geofences.length ?? 0}) · Office Sites (${verificationQuery.data?.sites.length ?? 0})`}>
+              {[...(verificationQuery.data?.geofences || []), ...(verificationQuery.data?.sites || [])].slice(0, 15).map((g, idx, arr) => (
+                <GroupedRow
+                  key={asStr(g.id, `gf-${idx}`)}
+                  icon="mappin.and.ellipse"
+                  iconBg={theme.bgBrandSoft}
+                  iconColor={theme.brandPrimary}
+                  title={asStr(g.name || g.siteName, 'Work Zone')}
+                  subtitle={`Radius: ${asNum(g.radiusMeters ?? g.radius, 150)}m`}
+                  isLast={idx === arr.length - 1}
+                />
+              ))}
+            </GroupedSection>
+            <GroupedSection header={`IP Groups (${verificationQuery.data?.ipGroups.length ?? 0}) · QR Checkpoints (${verificationQuery.data?.qrGroups.length ?? 0})`}>
+              {[...(verificationQuery.data?.ipGroups || []), ...(verificationQuery.data?.qrGroups || [])].slice(0, 15).map((q, idx, arr) => (
+                <GroupedRow
+                  key={asStr(q.id, `qr-${idx}`)}
+                  icon="qrcode"
+                  iconBg={theme.bgSuccessSoft}
+                  iconColor={theme.success}
+                  title={asStr(q.name || q.label, 'Checkpoint Rule')}
+                  subtitle={asStr(q.cidr || q.ipRange || q.code || 'Verified Group')}
+                  isLast={idx === arr.length - 1}
+                />
+              ))}
+            </GroupedSection>
+          </View>
+        )
+      ) : null}
       </SwipeTabView>
     </View>
   );
@@ -1543,6 +1722,88 @@ export function HrLeavePanel() {
               />
             ))}
           </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'swaps' ? (
+        swapsQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (swapsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Shift Swaps" message="Shift swap requests pending HR/manager review appear here." />
+        ) : (
+          <GroupedSection header={`Shift Swap Requests (${(swapsQuery.data || []).length})`}>
+            {(swapsQuery.data || []).map((sw, idx) => (
+              <AppCard key={asStr(sw.id, `sw-${idx}`)} padding={12} style={{ marginBottom: 8, gap: 8 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <AppText variant="bodySemiBold">{employeeDisplayName(sw)}</AppText>
+                  <AppBadge label={asStr(sw.status, 'PENDING').toUpperCase()} tone={statusTone(sw.status)} />
+                </View>
+                <AppText variant="caption" color={theme.textSecondary}>{formatShortDate(sw.swapDate || sw.date)} · {asStr(sw.reason, 'Shift Swap')}</AppText>
+                <ActionButtons
+                  disabled={swapMut.isPending}
+                  onApprove={() => swapMut.mutate({ id: asStr(sw.id), action: 'approve' })}
+                  onReject={() => swapMut.mutate({ id: asStr(sw.id), action: 'reject' })}
+                />
+              </AppCard>
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'daily-reports' ? (
+        dailyReportsQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (dailyReportsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Daily Work Reports" message="Submitted employee daily work reports appear here." />
+        ) : (
+          <GroupedSection header={`Daily Reports (${(dailyReportsQuery.data || []).length})`}>
+            {(dailyReportsQuery.data || []).map((dr, idx) => (
+              <GroupedRow
+                key={asStr(dr.id, `dr-${idx}`)}
+                icon="doc"
+                iconBg={theme.bgInfoSoft}
+                iconColor={theme.accentInfo}
+                title={employeeDisplayName(dr)}
+                subtitle={`${formatShortDate(dr.date)} · ${asNum(dr.hours, 0)}h · ${asStr(dr.summary, 'Daily Report')}`}
+                isLast={idx === (dailyReportsQuery.data || []).length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'verification' ? (
+        verificationQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (
+          <View style={styles.stack}>
+            <GroupedSection header={`Geofences (${verificationQuery.data?.geofences.length ?? 0}) · Office Sites (${verificationQuery.data?.sites.length ?? 0})`}>
+              {[...(verificationQuery.data?.geofences || []), ...(verificationQuery.data?.sites || [])].slice(0, 15).map((g, idx, arr) => (
+                <GroupedRow
+                  key={asStr(g.id, `gf-${idx}`)}
+                  icon="mappin.and.ellipse"
+                  iconBg={theme.bgBrandSoft}
+                  iconColor={theme.brandPrimary}
+                  title={asStr(g.name || g.siteName, 'Work Zone')}
+                  subtitle={`Radius: ${asNum(g.radiusMeters ?? g.radius, 150)}m`}
+                  isLast={idx === arr.length - 1}
+                />
+              ))}
+            </GroupedSection>
+            <GroupedSection header={`IP Groups (${verificationQuery.data?.ipGroups.length ?? 0}) · QR Checkpoints (${verificationQuery.data?.qrGroups.length ?? 0})`}>
+              {[...(verificationQuery.data?.ipGroups || []), ...(verificationQuery.data?.qrGroups || [])].slice(0, 15).map((q, idx, arr) => (
+                <GroupedRow
+                  key={asStr(q.id, `qr-${idx}`)}
+                  icon="qrcode"
+                  iconBg={theme.bgSuccessSoft}
+                  iconColor={theme.success}
+                  title={asStr(q.name || q.label, 'Checkpoint Rule')}
+                  subtitle={asStr(q.cidr || q.ipRange || q.code || 'Verified Group')}
+                  isLast={idx === arr.length - 1}
+                />
+              ))}
+            </GroupedSection>
+          </View>
         )
       ) : null}
       </SwipeTabView>
@@ -2442,6 +2703,88 @@ export function HrPayrollPanel() {
             </PaydeskSectionCard>
           )
         ) : null}
+
+      {tab === 'swaps' ? (
+        swapsQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (swapsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Shift Swaps" message="Shift swap requests pending HR/manager review appear here." />
+        ) : (
+          <GroupedSection header={`Shift Swap Requests (${(swapsQuery.data || []).length})`}>
+            {(swapsQuery.data || []).map((sw, idx) => (
+              <AppCard key={asStr(sw.id, `sw-${idx}`)} padding={12} style={{ marginBottom: 8, gap: 8 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <AppText variant="bodySemiBold">{employeeDisplayName(sw)}</AppText>
+                  <AppBadge label={asStr(sw.status, 'PENDING').toUpperCase()} tone={statusTone(sw.status)} />
+                </View>
+                <AppText variant="caption" color={theme.textSecondary}>{formatShortDate(sw.swapDate || sw.date)} · {asStr(sw.reason, 'Shift Swap')}</AppText>
+                <ActionButtons
+                  disabled={swapMut.isPending}
+                  onApprove={() => swapMut.mutate({ id: asStr(sw.id), action: 'approve' })}
+                  onReject={() => swapMut.mutate({ id: asStr(sw.id), action: 'reject' })}
+                />
+              </AppCard>
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'daily-reports' ? (
+        dailyReportsQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (dailyReportsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Daily Work Reports" message="Submitted employee daily work reports appear here." />
+        ) : (
+          <GroupedSection header={`Daily Reports (${(dailyReportsQuery.data || []).length})`}>
+            {(dailyReportsQuery.data || []).map((dr, idx) => (
+              <GroupedRow
+                key={asStr(dr.id, `dr-${idx}`)}
+                icon="doc"
+                iconBg={theme.bgInfoSoft}
+                iconColor={theme.accentInfo}
+                title={employeeDisplayName(dr)}
+                subtitle={`${formatShortDate(dr.date)} · ${asNum(dr.hours, 0)}h · ${asStr(dr.summary, 'Daily Report')}`}
+                isLast={idx === (dailyReportsQuery.data || []).length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'verification' ? (
+        verificationQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : (
+          <View style={styles.stack}>
+            <GroupedSection header={`Geofences (${verificationQuery.data?.geofences.length ?? 0}) · Office Sites (${verificationQuery.data?.sites.length ?? 0})`}>
+              {[...(verificationQuery.data?.geofences || []), ...(verificationQuery.data?.sites || [])].slice(0, 15).map((g, idx, arr) => (
+                <GroupedRow
+                  key={asStr(g.id, `gf-${idx}`)}
+                  icon="mappin.and.ellipse"
+                  iconBg={theme.bgBrandSoft}
+                  iconColor={theme.brandPrimary}
+                  title={asStr(g.name || g.siteName, 'Work Zone')}
+                  subtitle={`Radius: ${asNum(g.radiusMeters ?? g.radius, 150)}m`}
+                  isLast={idx === arr.length - 1}
+                />
+              ))}
+            </GroupedSection>
+            <GroupedSection header={`IP Groups (${verificationQuery.data?.ipGroups.length ?? 0}) · QR Checkpoints (${verificationQuery.data?.qrGroups.length ?? 0})`}>
+              {[...(verificationQuery.data?.ipGroups || []), ...(verificationQuery.data?.qrGroups || [])].slice(0, 15).map((q, idx, arr) => (
+                <GroupedRow
+                  key={asStr(q.id, `qr-${idx}`)}
+                  icon="qrcode"
+                  iconBg={theme.bgSuccessSoft}
+                  iconColor={theme.success}
+                  title={asStr(q.name || q.label, 'Checkpoint Rule')}
+                  subtitle={asStr(q.cidr || q.ipRange || q.code || 'Verified Group')}
+                  isLast={idx === arr.length - 1}
+                />
+              ))}
+            </GroupedSection>
+          </View>
+        )
+      ) : null}
       </SwipeTabView>
     </View>
   );

@@ -54,7 +54,7 @@ export function EssPayrollPanel() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'payslips' | 'salary' | 'tax' | 'forms'>('payslips');
+  const [tab, setTab] = useState<'payslips' | 'salary' | 'revisions' | 'tax' | 'forms'>('payslips');
   const [salaryVisible, setSalaryVisible] = useState(false);
   const [askPayrollInput, setAskPayrollInput] = useState('');
   const [askPayrollStatus, setAskPayrollStatus] = useState<string | null>(null);
@@ -104,6 +104,27 @@ export function EssPayrollPanel() {
     enabled: tab === 'forms',
     staleTime: 0,
     gcTime: 60_000,
+  });
+
+  const revisionsQuery = useQuery({
+    queryKey: ['ess-salary-revisions'],
+    queryFn: () => hrmsApi.getMySalaryRevisions(),
+    enabled: tab === 'revisions',
+    staleTime: 0,
+    gcTime: 60_000,
+  });
+
+  const esignMutation = useMutation({
+    mutationFn: (proposalId: string) => hrmsApi.esignSalaryRevision(proposalId),
+    onSuccess: async () => {
+      void notifySuccess();
+      setDownloadMsg({ tone: 'success', text: 'Revision letter e-signed.' });
+      await queryClient.invalidateQueries({ queryKey: ['ess-salary-revisions'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setDownloadMsg({ tone: 'error', text: err instanceof Error ? err.message : 'Unable to e-sign revision letter.' });
+    },
   });
 
   const existingDeclaration = useMemo(() => {
@@ -259,20 +280,21 @@ export function EssPayrollPanel() {
         ]}
       />
 
-      <MorphSegmentedControl<'payslips' | 'salary' | 'tax' | 'forms'>
+      <MorphSegmentedControl<'payslips' | 'salary' | 'revisions' | 'tax' | 'forms'>
         testID="ess-payroll-segmented"
         value={tab}
         onChange={setTab}
         options={[
           { value: 'payslips', label: 'Payslips' },
           { value: 'salary', label: 'Salary' },
+          { value: 'revisions', label: 'Revisions' },
           { value: 'tax', label: 'Tax' },
           { value: 'forms', label: 'Form 16' },
         ]}
       />
 
       <SwipeTabView
-        tabs={['payslips', 'salary', 'tax', 'forms'] as const}
+        tabs={['payslips', 'salary', 'revisions', 'tax', 'forms'] as const}
         value={tab}
         onChange={setTab}
         style={styles.stack}
@@ -664,6 +686,39 @@ export function EssPayrollPanel() {
               onPress={() => taxMutation.mutate()}
             />
           </AppCard>
+        )
+      ) : null}
+
+      {tab === 'revisions' ? (
+        revisionsQuery.isLoading ? (
+          <PayrollSkeleton />
+        ) : (revisionsQuery.data || []).length === 0 ? (
+          <EmptyState title="No Salary Revisions" message="Approved compensation increments and revision letters will appear here." />
+        ) : (
+          <GroupedSection header="Compensation Revisions & Letters">
+            {(revisionsQuery.data || []).map((rev, idx) => {
+              const id = asStr(rev.id, `rev-${idx}`);
+              const signed = Boolean(rev.employeeSignedAt || rev.esignedAt);
+              return (
+                <AppCard key={id} padding={14} style={{ marginBottom: 8, gap: 8 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <AppText variant="bodySemiBold">{asStr(rev.cycleName || rev.title, 'Compensation Revision')}</AppText>
+                    <AppBadge label={signed ? 'SIGNED' : asStr(rev.status, 'ISSUED').toUpperCase()} tone={signed ? 'success' : 'brand'} />
+                  </View>
+                  <AppText variant="caption" color={theme.textSecondary}>
+                    Proposed CTC: {salaryVisible ? formatCurrency(asNum(rev.proposedCtc ?? rev.newSalary, 0)) : '₹ ••••••'} · Increment: {String(asNum(rev.incrementPct, 0))}%
+                  </AppText>
+                  {!signed ? (
+                    <AppButton
+                      label={esignMutation.isPending ? 'Signing...' : 'Accept & E-Sign Revision'}
+                      variant="primary"
+                      onPress={() => esignMutation.mutate(id)}
+                    />
+                  ) : null}
+                </AppCard>
+              );
+            })}
+          </GroupedSection>
         )
       ) : null}
 

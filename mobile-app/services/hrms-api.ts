@@ -1346,9 +1346,33 @@ export const hrmsApi = {
     });
   },
 
+  async markNotificationUnread(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/shared/notifications/${encodeURIComponent(id)}/unread`, {
+      method: 'PUT',
+    });
+  },
+
   async markAllNotificationsRead() {
     return apiRequest<Record<string, unknown>>('/api/v1/shared/notifications/read-all', {
       method: 'PUT',
+    });
+  },
+
+  async deleteNotification(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/shared/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async clearReadNotifications() {
+    return apiRequest<Record<string, unknown>>('/api/v1/shared/notifications/clear-read', {
+      method: 'DELETE',
+    });
+  },
+
+  async clearAllNotifications() {
+    return apiRequest<Record<string, unknown>>('/api/v1/shared/notifications/clear-all', {
+      method: 'DELETE',
     });
   },
 
@@ -3544,6 +3568,491 @@ export const hrmsApi = {
       method: 'POST',
       body: {},
     });
+  },
+
+  // ── Phase 23 Stage 9: Common App Mail ──────────────────────────────────────
+  async getEmailAccounts() {
+    const res = await apiRequest<Record<string, unknown>>('/api/user/email-accounts');
+    return asArray<Record<string, unknown>>(res, ['accounts', 'data', 'items']);
+  },
+
+  async getEmailMessages(accountId: string, folder = 'INBOX') {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages?folder=${encodeURIComponent(folder)}`
+    );
+    return asArray<Record<string, unknown>>(res, ['messages', 'data', 'items']);
+  },
+
+  async sendEmailMessage(
+    accountId: string,
+    payload: { to: string; subject: string; body?: string; html?: string; cc?: string }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/send`,
+      { method: 'POST', body: payload }
+    );
+  },
+
+  async createEmailAccount(payload: {
+    label: string;
+    emailAddress: string;
+    provider?: string;
+    imapHost?: string;
+    imapPort?: number;
+    smtpHost?: string;
+    smtpPort?: number;
+    password?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/user/email-accounts', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async setDefaultEmailAccount(accountId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/set-default`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async testIncomingEmailAccount(accountId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/test-incoming`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async deleteEmailAccount(accountId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  // ── Manager Hub & Employee Web-Parity Endpoints ────────────────────────────
+  async getMyTeamMembers() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/team');
+    return asArray<Record<string, unknown>>(res, ['data', 'members', 'employees', 'items']);
+  },
+
+  async getPlatformApprovals() {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/approvals');
+  },
+
+  async actSharedApproval(id: string, action: 'approve' | 'reject', comment?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/shared/approvals/${encodeURIComponent(id)}/${action}`,
+      { method: 'POST', body: { comments: comment, remarks: comment } }
+    );
+  },
+
+  async getMyCareerSkillsProfile() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/me/career-skills/my-profile')
+    );
+  },
+
+  async postMyEngagementWall(content: string) {
+    return apiRequest<Record<string, unknown>>('/api/me/engagement/wall', {
+      method: 'POST',
+      body: { content },
+    });
+  },
+
+  async likeMyEngagementWall(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/me/engagement/wall/${encodeURIComponent(id)}/like`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async voteMyEngagementPoll(pollId: string, optionId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/me/engagement/polls/${encodeURIComponent(pollId)}/vote`,
+      { method: 'POST', body: { optionId } }
+    );
+  },
+
+  async respondMyEngagementSurvey(
+    surveyId: string,
+    payload: { enpsScore: number; answers?: Record<string, unknown>; comment?: string }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/me/engagement/surveys/${encodeURIComponent(surveyId)}/respond`,
+      { method: 'POST', body: payload }
+    );
+  },
+
+  async redeemMyEngagementReward(itemId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/me/engagement/rewards/${encodeURIComponent(itemId)}/redeem`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getMyWhatsappChat() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/me/whatsapp-bot/my-chat')
+    );
+  },
+
+  async sendMyWhatsappMessage(message: string) {
+    return apiRequest<Record<string, unknown>>('/api/me/whatsapp-bot/send', {
+      method: 'POST',
+      body: { message },
+    });
+  },
+
+  async getMyWfhRequests() {
+    const res = await apiRequest<Record<string, unknown>>('/api/wfh');
+    return asArray<Record<string, unknown>>(res, ['requests', 'data', 'items']);
+  },
+
+  async createMyWfhRequest(payload: {
+    startDate: string;
+    endDate: string;
+    reason: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/wfh', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getMyShiftSwaps() {
+    const res = await apiRequest<Record<string, unknown>>('/api/shifts/swaps');
+    return asArray<Record<string, unknown>>(res, ['swaps', 'data', 'items']);
+  },
+
+  async createMyShiftSwap(payload: {
+    targetEmployeeId?: string;
+    swapDate: string;
+    reason: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/shifts/swaps', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async peerActShiftSwap(id: string, action: 'accept' | 'decline') {
+    return apiRequest<Record<string, unknown>>(
+      `/api/shifts/swaps/${encodeURIComponent(id)}/peer-action`,
+      { method: 'PUT', body: { action } }
+    );
+  },
+
+  async getMySalaryRevisions() {
+    const res = await apiRequest<Record<string, unknown>>('/api/me/compensation/my-revisions');
+    return asArray<Record<string, unknown>>(res, ['revisions', 'proposals', 'data', 'items']);
+  },
+
+  async esignSalaryRevision(proposalId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/me/compensation/my-revisions/${encodeURIComponent(proposalId)}/esign`,
+      { method: 'POST', body: {} }
+    ).catch(() =>
+      apiRequest<Record<string, unknown>>(
+        `/api/me/compensation/revisions/${encodeURIComponent(proposalId)}/esign`,
+        { method: 'POST', body: {} }
+      )
+    );
+  },
+
+  // ── HR Enterprise & Add-on Modules (Stage 7 & 9) ───────────────────────────
+  async getHrMeetingsList() {
+    const res = await apiRequest<Record<string, unknown>>('/api/hr-meetings');
+    return asArray<Record<string, unknown>>(res, ['meetings', 'data', 'items']);
+  },
+
+  async createHrMeeting(payload: {
+    title: string;
+    scheduledAt?: string;
+    startTime?: string;
+    location?: string;
+    meetingUrl?: string;
+    agenda?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/hr-meetings', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getHrEngagementOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/engagement/overview')
+    );
+  },
+
+  async createHrSurvey(payload: { title: string; description?: string; surveyType?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/hr/engagement/surveys', {
+      method: 'POST',
+      body: { ...payload, isAnonymous: true, minAnonymityCount: 3 },
+    });
+  },
+
+  async toggleHrSurveyStatus(id: string, status: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/engagement/surveys/${encodeURIComponent(id)}/status`,
+      { method: 'PATCH', body: { status } }
+    );
+  },
+
+  async fulfillHrRedemption(id: string, status: 'fulfilled' | 'rejected') {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/engagement/redemptions/${encodeURIComponent(id)}/fulfill`,
+      { method: 'POST', body: { status } }
+    );
+  },
+
+  async getHrPeopleAnalyticsOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/people-analytics-ai/overview')
+    );
+  },
+
+  async askHrPeopleAnalytics(question: string) {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/people-analytics-ai/ask', {
+        method: 'POST',
+        body: { question },
+      })
+    );
+  },
+
+  async getHrAiAgentsOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/v1/figma-suite/agents/overview')
+    );
+  },
+
+  async toggleHrAiAgent(agentKey: string, enabled: boolean) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/figma-suite/agents/${encodeURIComponent(agentKey)}/config`,
+      { method: 'PUT', body: { enabled } }
+    );
+  },
+
+  async undoHrAiAgentAction(actionId: string, reason: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/figma-suite/agents/actions/${encodeURIComponent(actionId)}/undo`,
+      { method: 'POST', body: { reason } }
+    );
+  },
+
+  async getHrWorkforcePlanningOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/workforce-planning/overview')
+    );
+  },
+
+  async decideHrRequisition(id: string, decision: 'approved' | 'rejected', autoCreateJob = false) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/workforce-planning/requisitions/${encodeURIComponent(id)}/approve`,
+      { method: 'POST', body: { decision, autoCreateJob } }
+    );
+  },
+
+  async getHrSuccessionOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/succession-skills/overview')
+    );
+  },
+
+  async getHrCompensationCycles() {
+    const res = await apiRequest<Record<string, unknown>>('/api/hr/compensation/cycles');
+    return asArray<Record<string, unknown>>(res, ['cycles', 'data', 'items']);
+  },
+
+  async getHrCompensationWorkbench(cycleId: string) {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>(
+        `/api/hr/compensation/cycles/${encodeURIComponent(cycleId)}/workbench`
+      )
+    );
+  },
+
+  async approveAllCompensationProposals(cycleId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/compensation/cycles/${encodeURIComponent(cycleId)}/approve-all`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getHrBenefitsOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/benefits/overview')
+    );
+  },
+
+  async reviewHrBenefitClaim(id: string, status: 'approved' | 'rejected', approvedAmount?: number) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/benefits/claims/${encodeURIComponent(id)}/review`,
+      { method: 'POST', body: { status, approvedAmount } }
+    );
+  },
+
+  async getHrExitIntelligenceOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/exit-intelligence/overview')
+    );
+  },
+
+  async updateHrBoomerangStatus(id: string, boomerangStatus: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/exit-intelligence/records/${encodeURIComponent(id)}/boomerang`,
+      { method: 'PATCH', body: { boomerangStatus } }
+    );
+  },
+
+  async getHrPreboardingCases() {
+    const res = await apiRequest<Record<string, unknown>>('/api/hr/preboarding/cases');
+    return asArray<Record<string, unknown>>(res, ['cases', 'data', 'items']);
+  },
+
+  async verifyHrPreboardingKyc(caseId: string, checkType: string, payload: Record<string, unknown>) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/preboarding/cases/${encodeURIComponent(caseId)}/verify-kyc`,
+      { method: 'POST', body: { checkType, payload } }
+    );
+  },
+
+  async orderHrPreboardingBgv(caseId: string, vendor: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/preboarding/cases/${encodeURIComponent(caseId)}/order-bgv`,
+      { method: 'POST', body: { vendor } }
+    );
+  },
+
+  async convertHrPreboardingEmployee(caseId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/preboarding/cases/${encodeURIComponent(caseId)}/convert-to-employee`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getHrFieldMonitoringLive() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/v1/field-ops/monitoring/live')
+    );
+  },
+
+  async getHrFieldSosAlerts() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/field-ops/sos');
+    return asArray<Record<string, unknown>>(res, ['alerts', 'sos', 'data', 'items']);
+  },
+
+  async resolveHrFieldSos(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/field-ops/sos/${encodeURIComponent(id)}/resolve`,
+      { method: 'PATCH', body: {} }
+    );
+  },
+
+  async getHrFieldDevices() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/field-ops/devices');
+    return asArray<Record<string, unknown>>(res, ['devices', 'data', 'items']);
+  },
+
+  async getHrPlantOpsOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/plant-ops/overview')
+    );
+  },
+
+  async checkinHrVisitor(payload: { visitorName: string; companyName?: string; phone?: string; purpose?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/hr/plant-ops/visitors', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async checkoutHrVisitor(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/plant-ops/visitors/${encodeURIComponent(id)}/checkout`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getHrClraOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/clra/overview')
+    );
+  },
+
+  async getHrPoshCalendarOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/posh-compliance/overview')
+    );
+  },
+
+  async markHrStatutoryFiled(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr/posh-compliance/calendar/${encodeURIComponent(id)}/mark-filed`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getHrWhatsappBotOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/whatsapp-bot/overview')
+    );
+  },
+
+  async simulateHrWhatsappBot(employeeId: string, message: string) {
+    return apiRequest<Record<string, unknown>>('/api/hr/whatsapp-bot/simulate', {
+      method: 'POST',
+      body: { employeeId, message },
+    });
+  },
+
+  async getHrEnterpriseIntegrationsOverview() {
+    return unwrapData<Record<string, unknown>>(
+      await apiRequest<Record<string, unknown>>('/api/hr/enterprise-integrations/overview')
+    );
+  },
+
+  async triggerHrEnterpriseExport(exportType: string) {
+    return apiRequest<Record<string, unknown>>('/api/hr/enterprise-integrations/export', {
+      method: 'POST',
+      body: { exportType },
+    });
+  },
+
+  async getHrAttendanceVerification() {
+    const [geofences, ipGroups, qrGroups, sites] = await Promise.all([
+      apiRequest<Record<string, unknown>>('/api/v1/attendance-verification/geofences').catch(() => ({})),
+      apiRequest<Record<string, unknown>>('/api/v1/attendance-verification/ip-groups').catch(() => ({})),
+      apiRequest<Record<string, unknown>>('/api/v1/attendance-verification/qr-groups').catch(() => ({})),
+      apiRequest<Record<string, unknown>>('/api/v1/attendance-verification/sites').catch(() => ({})),
+    ]);
+    return {
+      geofences: asArray<Record<string, unknown>>(geofences, ['geofences', 'data', 'items']),
+      ipGroups: asArray<Record<string, unknown>>(ipGroups, ['ipGroups', 'groups', 'data', 'items']),
+      qrGroups: asArray<Record<string, unknown>>(qrGroups, ['qrGroups', 'groups', 'data', 'items']),
+      sites: asArray<Record<string, unknown>>(sites, ['sites', 'data', 'items']),
+    };
+  },
+
+  async getHrDailyReports() {
+    const res = await apiRequest<Record<string, unknown>>('/api/attendance/daily-report');
+    return asArray<Record<string, unknown>>(res, ['reports', 'data', 'items']);
+  },
+
+  async managerActShiftSwap(id: string, action: 'approve' | 'reject') {
+    return apiRequest<Record<string, unknown>>(
+      `/api/shifts/swaps/${encodeURIComponent(id)}/manager-action`,
+      { method: 'PUT', body: { action } }
+    );
+  },
+
+  async reviewHrWfhRequest(id: string, status: 'approved' | 'rejected', reviewRemarks?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/wfh/${encodeURIComponent(id)}/review`,
+      { method: 'PUT', body: { status, reviewRemarks } }
+    );
   },
 
   mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {

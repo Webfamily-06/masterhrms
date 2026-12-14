@@ -40,6 +40,8 @@ import {
   CheckCircle2,
   Landmark,
   AtSign,
+  Mail,
+  X,
 } from "lucide-react";
 
 type PaydeskNotifTab = "all" | "approvals" | "payroll" | "mentions" | "system";
@@ -216,8 +218,16 @@ function resolveContextualActions(n: RealtimeNotification, isEmployeeOnly: boole
 export function RealtimeNotificationDrawer() {
   const router = useRouter();
   const { data: profile } = useCurrentProfile();
-  const { notifications, unreadCount, markAllAsRead, markAsRead, clearAllNotifications } =
-    useRealtimeSocket();
+  const {
+    notifications,
+    unreadCount,
+    markAllAsRead,
+    markAsRead,
+    markAsUnread,
+    removeNotification,
+    clearReadNotifications,
+    clearAllNotifications,
+  } = useRealtimeSocket();
   const { isPushSupported, pushPermission, isSubscribedToPush, enablePushNotifications } =
     useIncomingCall();
 
@@ -345,6 +355,11 @@ export function RealtimeNotificationDrawer() {
   const highPriorityCount = useMemo(
     () => filteredNotifications.filter(isHighPriorityNotification).length,
     [filteredNotifications]
+  );
+
+  const hasReadNotifications = useMemo(
+    () => notifications.some((n) => n.read),
+    [notifications]
   );
 
   const insightsStats = useMemo(() => {
@@ -497,9 +512,37 @@ export function RealtimeNotificationDrawer() {
                   </Badge>
                 )}
               </div>
-              <span className="text-[10px] text-muted-foreground shrink-0 whitespace-nowrap tabular-nums">
-                {formatRelativeTime(n.timestamp)}
-              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="text-[10px] text-muted-foreground whitespace-nowrap tabular-nums">
+                  {formatRelativeTime(n.timestamp)}
+                </span>
+                {n.read && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      markAsUnread(n.id);
+                    }}
+                    title="Mark as unread"
+                    aria-label="Mark notification as unread"
+                    className="size-5 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                  >
+                    <Mail className="size-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeNotification(n.id);
+                  }}
+                  title="Remove notification"
+                  aria-label="Remove notification"
+                  className="size-5 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
             </div>
 
             {n.description ? (
@@ -605,6 +648,17 @@ export function RealtimeNotificationDrawer() {
                   className="h-7 text-[10px] gap-1 px-2 font-semibold text-primary"
                 >
                   <CheckCheck className="size-3" /> Mark read
+                </Button>
+              )}
+              {hasReadNotifications && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearReadNotifications}
+                  className="h-7 text-[10px] px-2 font-semibold text-muted-foreground hover:text-foreground"
+                  title="Clear read notifications"
+                >
+                  Clear read
                 </Button>
               )}
               {notifications.length > 0 && (

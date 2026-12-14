@@ -40,7 +40,8 @@ import {
   type EssMobileModuleKey,
   type HrMobileModuleKey,
 } from '@/utils/permissions';
-import { isHrUser } from '@/utils/roles';
+import { resolveMobileCommonApps } from '@/utils/navigation-registry';
+import { isHrUser, isManagerUser } from '@/utils/roles';
 
 // Safe least-privilege default when bootstrap manifest has not yet hydrated:
 // restricted employee roles never see unauthorized Projects, Field Sales, or CRM Leads flash.
@@ -107,17 +108,26 @@ export default function AppsHubScreen() {
     return map;
   }, [effectiveBootstrap]);
 
-  // 5 Required Quick Productivity Buttons inside Footer -> Apps (using cloned MasterHRMS assets)
-  const quickFiveApps = useMemo(
-    (): Array<{ key: string; label: string; route: string; asset: MasterHrmsAssetKey; bg: ColorValue }> => [
-      { key: 'chat', label: 'Chat', route: '/apps/chat', asset: 'chat', bg: theme.bgInfoSoft },
-      { key: 'calendar', label: 'Calendar', route: '/apps/calendar', asset: 'calendar', bg: theme.bgBrandSoft },
-      { key: 'task', label: 'Checklist', route: '/apps/tasks', asset: 'checklist', bg: theme.bgVioletSoft },
-      { key: 'reminder', label: 'Alerts', route: '/apps/reminders', asset: 'notification', bg: theme.bgWarningSoft },
-      { key: 'todo', label: 'To-Do', route: '/apps/todo', asset: 'clipboard', bg: theme.bgSuccessSoft },
-    ],
-    [theme]
-  );
+  // Common Productivity Apps resolved from centralized Registry (Chat, Calendar, Tasks, To-Do, Mail, Alerts)
+  const quickFiveApps = useMemo(() => {
+    const portalScope = isHrMode ? 'hr' : isManagerUser(user) ? 'manager' : 'me';
+    const resolved = resolveMobileCommonApps(user, portalScope);
+    const bgMap: Record<string, ColorValue> = {
+      chat: theme.bgInfoSoft,
+      calendar: theme.bgBrandSoft,
+      tasks: theme.bgVioletSoft,
+      todo: theme.bgSuccessSoft,
+      mail: theme.bgBrandSoft,
+      reminders: theme.bgWarningSoft,
+    };
+    return resolved.map((app) => ({
+      key: app.id,
+      label: app.id === 'mail' ? 'Mail' : app.name,
+      route: app.route,
+      asset: app.asset,
+      bg: bgMap[app.id] || theme.bgInfoSoft,
+    }));
+  }, [isHrMode, theme, user]);
 
   // 5 Consolidated WorkDo Enterprise Super-App Suites gated dynamically by tenant RBAC bootstrap
   const enterpriseSuites = useMemo(
@@ -189,15 +199,41 @@ export default function AppsHubScreen() {
       { moduleKey: 'assets', label: 'HR Assets', subtitle: 'Inventory & issues', route: '/hr/assets', asset: 'boxes', bg: theme.bgInfoSoft },
       { moduleKey: 'documents', label: 'HR Documents', subtitle: 'Vault & compliance', route: '/hr/documents', asset: 'file_doc', bg: theme.bgWarningSoft },
       { moduleKey: 'organization', label: 'Broadcast News', subtitle: 'Notice board alerts', route: '/hr/organization', asset: 'signboard', bg: theme.bgVioletSoft },
-      { moduleKey: 'compliance', label: 'POSH & Compliance', subtitle: 'Policy & ICC cases', route: '/hr/compliance', asset: 'shield', bg: theme.bgDangerSoft },
+      { moduleKey: 'compliance', label: 'POSH & Compliance', subtitle: 'Policy, ICC & CLRA', route: '/hr/compliance', asset: 'shield', bg: theme.bgDangerSoft },
+      { moduleKey: 'compensation', label: 'Compensation', subtitle: 'Increment cycles & arrears', route: '/hr/compensation', asset: 'money', bg: theme.bgSuccessSoft },
+      { moduleKey: 'benefits', label: 'HR Benefits', subtitle: 'Plans, ESOP & claims', route: '/hr/benefits', asset: 'shield', bg: theme.bgInfoSoft },
+      { moduleKey: 'preboarding', label: 'Preboarding KYC', subtitle: 'BGV & candidate convert', route: '/hr/preboarding', asset: 'profile', bg: theme.bgBrandSoft },
+      { moduleKey: 'workforce-planning', label: 'Workforce Plan', subtitle: 'Positions & requisitions', route: '/hr/workforce-planning', asset: 'team', bg: theme.bgVioletSoft },
+      { moduleKey: 'succession-skills', label: 'Succession', subtitle: 'Bench & skills matrix', route: '/hr/succession-skills', asset: 'rate', bg: theme.bgBrandSoft },
+      { moduleKey: 'exit-intelligence', label: 'Exit 2.0 Alumni', subtitle: 'Boomerang & insights', route: '/hr/exit-intelligence', asset: 'route_marker', bg: theme.bgWarningSoft },
+      { moduleKey: 'engagement', label: 'HR Engagement', subtitle: 'Surveys & redemptions', route: '/hr/engagement', asset: 'chat', bg: theme.bgDangerSoft },
+      { moduleKey: 'field-ops', label: 'Field Monitor', subtitle: 'Live agents & SOS', route: '/hr/field-ops', asset: 'location_routes', bg: theme.bgDangerSoft },
+      { moduleKey: 'plant-ops', label: 'Plant Ops', subtitle: 'Gate visitors & PPE', route: '/hr/plant-ops', asset: 'business_building', bg: theme.bgInfoSoft },
+      { moduleKey: 'meetings', label: 'HR Meetings', subtitle: 'HR & Zoom schedules', route: '/hr/meetings', asset: 'calendar', bg: theme.bgBrandSoft },
+      { moduleKey: 'whatsapp-bot', label: 'WhatsApp Bot', subtitle: 'ESS bot & simulator', route: '/hr/whatsapp-bot', asset: 'chat', bg: theme.bgSuccessSoft },
+      { moduleKey: 'enterprise-integrations', label: 'Integrations', subtitle: 'Bank H2H & Tally', route: '/hr/enterprise-integrations', asset: 'boxes', bg: theme.bgInfoSoft },
+      { moduleKey: 'people-ai', label: 'People AI', subtitle: 'Flight risk & copilot', route: '/hr/people-ai', asset: 'chart', bg: theme.bgVioletSoft },
+      { moduleKey: 'ai-agents', label: 'AI Agents', subtitle: 'Governance & undo', route: '/hr/ai-agents', asset: 'checklist', bg: theme.bgWarningSoft },
       { moduleKey: 'reports', label: 'Analytics', subtitle: 'Workforce KPIs', route: '/hr/reports', asset: 'chart', bg: theme.bgSuccessSoft },
     ];
     return all.filter((item) => !item.moduleKey || canAccessHrModule(user, item.moduleKey));
   }, [theme, user]);
 
-  // MasterHRMS 2.0 4-Group Employee Work Hub merged cleanly with MasterHRMS live routes
+  // MasterHRMS 2.0 4-Group Employee Work Hub + Manager Section merged cleanly with live routes
   const categories = useMemo(() => {
     const raw: Array<{ title: string; items: HubTileItem[] }> = [
+      ...(isManagerUser(user)
+        ? [
+            {
+              title: 'Manager Self-Service',
+              items: [
+                { essKey: 'manager-hub' as EssMobileModuleKey, label: 'Manager Hub & Team', subtitle: 'Direct reports & team approvals', route: '/ess/manager-hub', asset: 'team' as MasterHrmsAssetKey, bg: theme.bgBrandSoft },
+                { essKey: 'manager-hub' as EssMobileModuleKey, label: 'Team Approvals', subtitle: 'Leaves, regularizations & requests', route: '/ess/manager-hub?tab=approvals', asset: 'checklist' as MasterHrmsAssetKey, bg: theme.bgSuccessSoft },
+                { label: 'Team Timesheets', subtitle: 'Approve team logged hours', route: '/hr/timesheets', asset: 'history' as MasterHrmsAssetKey, bg: theme.bgVioletSoft },
+              ],
+            },
+          ]
+        : []),
       {
         title: 'Workday & Attendance',
         items: [
@@ -233,6 +269,7 @@ export default function AppsHubScreen() {
           { essKey: 'assets', label: 'My Assets & Repairs', subtitle: 'Assigned gear & IT issues', route: '/ess/assets', asset: 'boxes', bg: theme.bgInfoSoft },
           { essKey: 'lifecycle', label: 'Warnings & Lifecycle', subtitle: 'Appeals, awards & exit', route: '/ess/lifecycle', asset: 'mobile_security_lock', bg: theme.bgDangerSoft },
           { essKey: 'performance', label: 'OKRs & Appraisals', subtitle: 'Goals & review cycles', route: '/ess/performance', asset: 'chart', bg: theme.bgBrandSoft },
+          { essKey: 'career-skills', label: 'Career & Skills', subtitle: 'Competency & progression', route: '/ess/career-skills', asset: 'rate', bg: theme.bgSuccessSoft },
           { essKey: 'training', label: 'Training & LMS', subtitle: 'Courses & certificates', route: '/ess/training', asset: 'translate', bg: theme.bgInfoSoft },
           { essKey: 'recruitment', label: 'Internal Careers', subtitle: 'Open roles & onboarding', route: '/ess/recruitment', asset: 'business_building', bg: theme.bgWarningSoft },
         ],
@@ -241,11 +278,14 @@ export default function AppsHubScreen() {
         title: 'Connect, News & Support',
         items: [
           { essKey: 'meetings', label: 'My Meetings', subtitle: 'Scheduled reviews & video calls', route: '/ess/meetings', asset: 'calendar', bg: theme.bgInfoSoft },
+          { essKey: 'engagement', label: 'Engagement Suite', subtitle: 'Wall, polls, surveys & rewards', route: '/ess/engagement', asset: 'rate', bg: theme.bgDangerSoft },
+          { essKey: 'whatsapp-assistant', label: 'WhatsApp Bot', subtitle: 'Quick ESS chat assistant', route: '/ess/whatsapp-assistant', asset: 'chat', bg: theme.bgSuccessSoft },
           { essKey: 'feedback', label: 'Suggestions & Feedback', subtitle: 'Ideas & workplace polls', route: '/ess/feedback', asset: 'chat', bg: theme.bgSuccessSoft },
           { essKey: 'people', label: 'Notice Board', subtitle: 'Company broadcasts', route: '/ess/people?tab=announcements', asset: 'signboard', bg: theme.bgBrandSoft },
           { essKey: 'people', label: 'People & Kudos', subtitle: 'Directory & recognition', route: '/ess/people', asset: 'clients', bg: theme.bgVioletSoft },
           { essKey: 'support', label: 'Helpdesk & POSH', subtitle: 'Support tickets & ICC', route: '/ess/support', asset: 'info', bg: theme.bgDangerSoft },
           { essKey: 'profile-requests', label: 'Profile Requests', subtitle: 'HR-verified changes', route: '/ess/profile-requests', asset: 'clipboard', bg: theme.bgInfoSoft },
+          { essKey: 'permissions', label: 'My Permissions', subtitle: 'Active role, add-ons & scopes', route: '/ess/permissions', asset: 'shield', bg: theme.bgInfoSoft },
           { label: 'Change Password', subtitle: '2-step OTP security', route: '/sheets/change-password', asset: 'mobile_security_lock', bg: theme.bgWarningSoft },
         ],
       },

@@ -32,6 +32,13 @@ import {
   EssProfileRequestsPanel,
   EssSupportPanel,
 } from '@/components/ess/workspace-panels';
+import {
+  EssCareerSkillsPanel,
+  EssEngagementPanel,
+  EssManagerHubPanel,
+  EssPermissionsPanel,
+  EssWhatsappAssistantPanel,
+} from '@/components/ess/manager-and-parity-panels';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
@@ -79,6 +86,11 @@ const MODULE_META: Record<
   lifecycle: { title: 'Career & Lifecycle', subtitle: 'Awards · Trips · Warnings · Separation', asset: 'mobile_security_lock', tone: 'violet' },
   recruitment: { title: 'Internal Careers & Onboarding', subtitle: 'Jobs · Interviews · Onboarding', asset: 'business_building', tone: 'info' },
   'profile-requests': { title: 'Profile Change Requests', subtitle: 'Update Personal & Bank Info', asset: 'clipboard', tone: 'brand' },
+  'manager-hub': { title: 'Manager Hub & Team', subtitle: 'Direct Reports · Team Approvals · Timesheets', asset: 'team', tone: 'brand' },
+  engagement: { title: 'Engagement Suite', subtitle: 'Social Wall · Polls · Surveys · Rewards', asset: 'rate', tone: 'violet' },
+  'career-skills': { title: 'Career & Skills', subtitle: 'Competency Matrix & Role Progression', asset: 'chart', tone: 'info' },
+  'whatsapp-assistant': { title: 'WhatsApp ESS Assistant', subtitle: 'Quick Self-Service Queries', asset: 'chat', tone: 'success' },
+  permissions: { title: 'My Access & Permissions', subtitle: 'Roles, Add-ons & Security Context', asset: 'shield', tone: 'info' },
   notifications: { title: 'Notifications Center', subtitle: 'Workspace Alerts & Updates', asset: 'notification', hasOwnHero: true },
 };
 
@@ -194,6 +206,11 @@ export default function EssModuleScreen() {
         {key === 'people' ? <EssPeoplePanel initialTab={initialTab} /> : null}
         {key === 'support' ? <EssSupportPanel /> : null}
         {key === 'profile-requests' ? <EssProfileRequestsPanel /> : null}
+        {key === 'manager-hub' ? <EssManagerHubPanel initialTab={initialTab} /> : null}
+        {key === 'engagement' ? <EssEngagementPanel /> : null}
+        {key === 'career-skills' ? <EssCareerSkillsPanel /> : null}
+        {key === 'whatsapp-assistant' ? <EssWhatsappAssistantPanel /> : null}
+        {key === 'permissions' ? <EssPermissionsPanel /> : null}
 
         {key === 'ewa' ? (
           ewaQuery.isLoading ? (

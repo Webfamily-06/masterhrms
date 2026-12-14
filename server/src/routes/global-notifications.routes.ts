@@ -11,6 +11,7 @@ import { getUploadsRoot, MediaService } from "../services/media/media.service";
 import { AudienceResolverService } from "../services/global-notifications/audience-resolver.service";
 import { GlobalNotificationQueueService } from "../services/global-notifications/global-notification-queue.service";
 import { GlobalNotificationService } from "../services/global-notifications/global-notification.service";
+import { NotificationService } from "../services/notification.service";
 import {
   audienceSelectionSchema,
   createGlobalNotificationSchema,
@@ -683,6 +684,30 @@ platformGlobalNotificationsRouter.get("/inbox", async (req: AuthRequest, res: Re
   }
 });
 
+// DELETE /clear-read — Remove all read notifications from user's inbox
+platformGlobalNotificationsRouter.delete("/clear-read", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId;
+    if (!tenantId) return res.status(403).json({ success: false, error: "Tenant context required" });
+    await NotificationService.clearRead(tenantId, req.user!.userId);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, error: err?.message || "Failed to clear read notifications" });
+  }
+});
+
+// DELETE /clear-all — Remove all notifications from user's inbox
+platformGlobalNotificationsRouter.delete("/clear-all", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId;
+    if (!tenantId) return res.status(403).json({ success: false, error: "Tenant context required" });
+    await NotificationService.clearAll(tenantId, req.user!.userId);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, error: err?.message || "Failed to clear notifications" });
+  }
+});
+
 // GET /:id — Authenticated detail lookup (zero cross-tenant IDOR)
 platformGlobalNotificationsRouter.get("/:id", async (req: AuthRequest, res: Response) => {
   try {
@@ -705,7 +730,7 @@ platformGlobalNotificationsRouter.get("/:id", async (req: AuthRequest, res: Resp
 });
 
 // POST /:id/read
-platformGlobalNotificationsRouter.post("/:id/read", async (req: AuthRequest, res: Response) => {
+const handlePlatformMarkRead = async (req: AuthRequest, res: Response) => {
   try {
     if (!req.user!.tenantId) return res.status(403).json({ success: false, error: "Tenant context required" });
     const data = await GlobalNotificationService.recordRecipientAction({
@@ -718,7 +743,28 @@ platformGlobalNotificationsRouter.post("/:id/read", async (req: AuthRequest, res
   } catch (err: any) {
     return res.status(400).json({ success: false, error: err?.message || "Failed to mark read" });
   }
-});
+};
+platformGlobalNotificationsRouter.post("/:id/read", handlePlatformMarkRead);
+platformGlobalNotificationsRouter.put("/:id/read", handlePlatformMarkRead);
+
+// POST/PUT/PATCH /:id/unread
+const handlePlatformMarkUnread = async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.user!.tenantId) return res.status(403).json({ success: false, error: "Tenant context required" });
+    const data = await GlobalNotificationService.recordRecipientAction({
+      notificationId: req.params.id,
+      userId: req.user!.userId,
+      tenantId: req.user!.tenantId,
+      action: "unread",
+    });
+    return res.json({ success: true, data });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, error: err?.message || "Failed to mark unread" });
+  }
+};
+platformGlobalNotificationsRouter.post("/:id/unread", handlePlatformMarkUnread);
+platformGlobalNotificationsRouter.put("/:id/unread", handlePlatformMarkUnread);
+platformGlobalNotificationsRouter.patch("/:id/unread", handlePlatformMarkUnread);
 
 // POST /:id/acknowledge
 platformGlobalNotificationsRouter.post("/:id/acknowledge", async (req: AuthRequest, res: Response) => {

@@ -589,15 +589,32 @@ export function MultiParticipantMeetingDialog({
       const pc = getOrCreatePeerConnection(senderId);
 
       try {
-        if (signal.type === "offer" && signal.sdp) {
+        const normalizeMeshSdp = (sig: any): RTCSessionDescriptionInit | null => {
+          if (!sig) return null;
+          if (typeof sig.sdp === "string") {
+            return { type: sig.type, sdp: sig.sdp };
+          }
+          if (sig.sdp && typeof sig.sdp === "object" && typeof sig.sdp.sdp === "string") {
+            return { type: sig.sdp.type || sig.type, sdp: sig.sdp.sdp };
+          }
+          return null;
+        };
+
+        if (signal.type === "callee-ready") {
+          if (pc.signalingState === "stable" && (!pc.remoteDescription || !pc.remoteDescription.type)) {
+            const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+            await pc.setLocalDescription(offer);
+            sendMeshSignal(senderId, { type: "offer", sdp: offer.sdp });
+          }
+        } else if (signal.type === "offer" && signal.sdp) {
+          const remoteDesc = normalizeMeshSdp(signal);
+          if (!remoteDesc) return;
           const isPolite = String(currentUserId) > String(senderId);
           if (pc.signalingState !== "stable") {
             if (!isPolite) return;
             await pc.setLocalDescription({ type: "rollback" } as any).catch(() => {});
           }
-          await pc.setRemoteDescription(
-            new RTCSessionDescription({ type: "offer", sdp: signal.sdp })
-          );
+          await pc.setRemoteDescription(new RTCSessionDescription(remoteDesc));
           const queued = pendingCandidatesRef.current.get(senderId) || [];
           pendingCandidatesRef.current.delete(senderId);
           for (const c of queued) {
@@ -608,10 +625,9 @@ export function MultiParticipantMeetingDialog({
           sendMeshSignal(senderId, { type: "answer", sdp: answer.sdp });
           setMeshConnectionState("connected");
         } else if (signal.type === "answer" && signal.sdp) {
-          if (pc.signalingState === "have-local-offer") {
-            await pc.setRemoteDescription(
-              new RTCSessionDescription({ type: "answer", sdp: signal.sdp })
-            );
+          const remoteDesc = normalizeMeshSdp(signal);
+          if (remoteDesc && pc.signalingState === "have-local-offer") {
+            await pc.setRemoteDescription(new RTCSessionDescription(remoteDesc));
             const queued = pendingCandidatesRef.current.get(senderId) || [];
             pendingCandidatesRef.current.delete(senderId);
             for (const c of queued) {
@@ -799,8 +815,49 @@ export function MultiParticipantMeetingDialog({
 
     void bootstrapMeshJoin();
 
+    // Serverless-safe group WebRTC signal polling fallback (survives Pusher drops & >10KB SDPs)
+    const seenPollIds = new Set<string>();
+    let pollCursor: string | undefined = undefined;
+    let pollBusy = false;
+    const meshSignalPollTimer = window.setInterval(async () => {
+      if (cancelled || pollBusy || !meeting?.callId) return;
+      pollBusy = true;
+      try {
+        const qs = pollCursor ? `?after=${encodeURIComponent(pollCursor)}` : "";
+        const res: any = await api.get(`/api/calls/${encodeURIComponent(meeting.callId)}/signals${qs}`);
+        const sigs: any[] = Array.isArray(res?.signals) ? res.signals : [];
+        const states: any[] = Array.isArray(res?.mediaStates) ? res.mediaStates : [];
+        for (const ev of sigs) {
+          if (ev.id && seenPollIds.has(ev.id)) continue;
+          if (ev.id) seenPollIds.add(ev.id);
+          if (ev.createdAt) pollCursor = ev.createdAt;
+          if (ev.id && ev.signal && !ev.signal._sid) {
+            ev.signal._sid = `gpoll_${ev.id}`;
+          }
+          await handleIncomingMeshSignal(ev);
+        }
+        for (const ms of states) {
+          if (ms.id && seenPollIds.has(ms.id)) continue;
+          if (ms.id) seenPollIds.add(ms.id);
+          if (ms.createdAt) pollCursor = ms.createdAt;
+          if (ms.type === "screen-share") {
+            handleRemoteMediaState({
+              callId: meeting.callId,
+              userId: ms.fromUserId,
+              isScreenSharing: Boolean(ms.active),
+            });
+          }
+        }
+      } catch {
+        // ignore transient poll error
+      } finally {
+        pollBusy = false;
+      }
+    }, 1000);
+
     return () => {
       cancelled = true;
+      window.clearInterval(meshSignalPollTimer);
       if (socket) {
         socket.off("group-call:signal", handleIncomingMeshSignal);
         socket.off("group-call:user_joined", handleUserJoined);
@@ -848,11 +905,14 @@ export function MultiParticipantMeetingDialog({
               transceiver.direction !== "sendonly"
             ) {
               transceiver.direction = "sendrecv";
-              if (pc.signalingState === "stable") {
-                const offer = await pc.createOffer();
-                await pc.setLocalDescription(offer);
-                sendMeshSignal(peerId, { type: "offer", sdp: offer.sdp });
-              }
+            }
+            if (pc.signalingState === "stable") {
+              const offer = await pc.createOffer({
+                offerToReceiveAudio: true,
+                offerToReceiveVideo: true,
+              });
+              await pc.setLocalDescription(offer);
+              sendMeshSignal(peerId, { type: "offer", sdp: offer.sdp });
             }
           } else if (desiredVideoTrack) {
             const ownerStream =

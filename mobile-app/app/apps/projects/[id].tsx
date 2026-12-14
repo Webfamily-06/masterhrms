@@ -6,6 +6,7 @@ import {
   Share,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -71,6 +72,8 @@ function nextWorkflowStatus(status?: string): string | null {
 }
 
 export default function ProjectWorkspaceDetailScreen() {
+  const { width: windowWidth } = useWindowDimensions();
+  const compactMinSegWidth = Math.min(356, Math.max(280, windowWidth - 48));
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -429,7 +432,7 @@ export default function ProjectWorkspaceDetailScreen() {
                   setInlineMsg(null);
                   setTab(val);
                 }}
-                style={{ minWidth: 356 }}
+                style={{ minWidth: compactMinSegWidth }}
               />
             </ScrollView>
 

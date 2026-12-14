@@ -19,6 +19,22 @@ import {
   HrReportsPanel,
   HrTrainingPanel,
 } from '@/components/hr/talent-org-panels';
+import {
+  HrAiAgentsPanel,
+  HrBenefitsPanel,
+  HrCompensationPanel,
+  HrEngagementPanel,
+  HrEnterpriseIntegrationsPanel,
+  HrExitIntelligencePanel,
+  HrFieldOpsPanel,
+  HrMeetingsPanel,
+  HrPeopleAiPanel,
+  HrPlantOpsPanel,
+  HrPreboardingPanel,
+  HrSuccessionSkillsPanel,
+  HrWhatsappBotPanel,
+  HrWorkforcePlanningPanel,
+} from '@/components/hr/enterprise-addon-panels';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { EmptyState } from '@/components/ui/state-view';
@@ -33,14 +49,28 @@ const HR_TITLES: Record<string, string> = {
   attendance: 'HR Attendance & Shifts',
   leave: 'HR Leave Management',
   payroll: 'HR Payroll & EWA',
+  compensation: 'Compensation Planning',
+  benefits: 'Benefits & ESOPs',
   recruitment: 'Recruitment & ATS',
+  preboarding: 'Pre-boarding & KYC/BGV',
   performance: 'Performance & Appraisals',
+  'succession-skills': 'Succession & Skills',
+  'workforce-planning': 'Workforce Planning',
   training: 'Training & LMS',
   lifecycle: 'Lifecycle & Exits',
+  'exit-intelligence': 'Exit 2.0 & Alumni',
   assets: 'HR Assets & Requests',
   documents: 'Documents & Contracts',
   organization: 'Organization & News',
-  compliance: 'POSH & Compliance',
+  engagement: 'Engagement Suite',
+  compliance: 'POSH, Statutory & CLRA',
+  'field-ops': 'Field Ops Monitoring',
+  'plant-ops': 'Plant Operations',
+  meetings: 'HR & Zoom Meetings',
+  'whatsapp-bot': 'WhatsApp ESS Bot',
+  'enterprise-integrations': 'Enterprise Integrations',
+  'people-ai': 'People Analytics & AI',
+  'ai-agents': 'AI Agent Governance',
   reports: 'Workforce Analytics',
 };
 
@@ -90,6 +120,20 @@ export default function HrModuleScreen() {
         {key === 'documents' ? <HrDocumentsPanel /> : null}
         {key === 'organization' ? <HrOrganizationPanel /> : null}
         {key === 'compliance' ? <HrCompliancePanel /> : null}
+        {key === 'compensation' ? <HrCompensationPanel /> : null}
+        {key === 'benefits' ? <HrBenefitsPanel /> : null}
+        {key === 'preboarding' ? <HrPreboardingPanel /> : null}
+        {key === 'succession-skills' ? <HrSuccessionSkillsPanel /> : null}
+        {key === 'workforce-planning' ? <HrWorkforcePlanningPanel /> : null}
+        {key === 'exit-intelligence' ? <HrExitIntelligencePanel /> : null}
+        {key === 'engagement' ? <HrEngagementPanel /> : null}
+        {key === 'field-ops' ? <HrFieldOpsPanel /> : null}
+        {key === 'plant-ops' ? <HrPlantOpsPanel /> : null}
+        {key === 'meetings' ? <HrMeetingsPanel /> : null}
+        {key === 'whatsapp-bot' ? <HrWhatsappBotPanel /> : null}
+        {key === 'enterprise-integrations' ? <HrEnterpriseIntegrationsPanel /> : null}
+        {key === 'people-ai' ? <HrPeopleAiPanel /> : null}
+        {key === 'ai-agents' ? <HrAiAgentsPanel /> : null}
         {key === 'reports' ? <HrReportsPanel /> : null}
       </KeyboardAwareScrollView>
     </View>

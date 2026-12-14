@@ -316,44 +316,158 @@ class NotificationService {
      */
     static async markAsRead(tenantId, notificationId, userId) {
         const db = (0, tenant_context_1.getTenantDb)();
-        return await db.notification.updateMany({
+        const now = new Date();
+        const res = await db.notification.updateMany({
             where: {
                 id: notificationId,
                 tenantId,
                 userId,
             },
             data: {
-                readAt: new Date(),
+                readAt: now,
             },
         });
+        await prisma_1.rawPrisma.globalNotificationRecipient
+            ?.updateMany?.({
+            where: {
+                tenantId,
+                userId,
+                OR: [{ notificationId }, { inAppNotificationId: notificationId }],
+            },
+            data: { readAt: now },
+        })
+            .catch(() => { });
+        return res;
+    }
+    /**
+     * Marks a specific notification as unread.
+     */
+    static async markAsUnread(tenantId, notificationId, userId) {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const res = await db.notification.updateMany({
+            where: {
+                id: notificationId,
+                tenantId,
+                userId,
+            },
+            data: {
+                readAt: null,
+            },
+        });
+        await prisma_1.rawPrisma.globalNotificationRecipient
+            ?.updateMany?.({
+            where: {
+                tenantId,
+                userId,
+                OR: [{ notificationId }, { inAppNotificationId: notificationId }],
+            },
+            data: { readAt: null },
+        })
+            .catch(() => { });
+        return res;
     }
     /**
      * Marks all notifications as read for a user.
      */
     static async markAllAsRead(tenantId, userId) {
         const db = (0, tenant_context_1.getTenantDb)();
-        return await db.notification.updateMany({
+        const now = new Date();
+        const res = await db.notification.updateMany({
             where: {
                 tenantId,
                 userId,
                 readAt: null,
             },
             data: {
-                readAt: new Date(),
+                readAt: now,
             },
         });
+        await prisma_1.rawPrisma.globalNotificationRecipient
+            ?.updateMany?.({
+            where: {
+                tenantId,
+                userId,
+                readAt: null,
+            },
+            data: { readAt: now },
+        })
+            .catch(() => { });
+        return res;
+    }
+    /**
+     * Deletes a single notification for an authenticated user in their tenant.
+     */
+    static async deleteNotification(tenantId, notificationId, userId) {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const now = new Date();
+        const res = await db.notification.deleteMany({
+            where: {
+                id: notificationId,
+                tenantId,
+                userId,
+            },
+        });
+        await prisma_1.rawPrisma.globalNotificationRecipient
+            ?.updateMany?.({
+            where: {
+                tenantId,
+                userId,
+                OR: [{ notificationId }, { inAppNotificationId: notificationId }],
+            },
+            data: { deletedAt: now, dismissedAt: now },
+        })
+            .catch(() => { });
+        return res;
+    }
+    /**
+     * Clears (deletes) all READ notifications for an authenticated user in their tenant.
+     */
+    static async clearRead(tenantId, userId) {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const now = new Date();
+        const res = await db.notification.deleteMany({
+            where: {
+                tenantId,
+                userId,
+                readAt: { not: null },
+            },
+        });
+        await prisma_1.rawPrisma.globalNotificationRecipient
+            ?.updateMany?.({
+            where: {
+                tenantId,
+                userId,
+                readAt: { not: null },
+                deletedAt: null,
+            },
+            data: { deletedAt: now, dismissedAt: now },
+        })
+            .catch(() => { });
+        return res;
     }
     /**
      * Clears (deletes) all notifications for an authenticated user in their tenant.
      */
     static async clearAll(tenantId, userId) {
         const db = (0, tenant_context_1.getTenantDb)();
-        return await db.notification.deleteMany({
+        const now = new Date();
+        const res = await db.notification.deleteMany({
             where: {
                 tenantId,
                 userId,
             },
         });
+        await prisma_1.rawPrisma.globalNotificationRecipient
+            ?.updateMany?.({
+            where: {
+                tenantId,
+                userId,
+                deletedAt: null,
+            },
+            data: { deletedAt: now, dismissedAt: now },
+        })
+            .catch(() => { });
+        return res;
     }
 }
 exports.NotificationService = NotificationService;

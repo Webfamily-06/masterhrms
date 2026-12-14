@@ -43,7 +43,7 @@ import {
   readBiometricCredentials,
   saveBiometricCredentials,
 } from '@/services/biometric';
-import { getApiBaseUrl, setRuntimeApiOrigin } from '@/services/env';
+import { getApiBaseUrl, isAllowedRuntimeApiOrigin, resolveEnvironment, setRuntimeApiOrigin } from '@/services/env';
 import { hrmsApi } from '@/services/hrms-api';
 import { setSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { useAppStore } from '@/store/app-store';
@@ -589,7 +589,18 @@ export default function LoginScreen() {
   };
 
   const handleSaveServerUrl = () => {
-    setRuntimeApiOrigin(apiServerUrl.trim() || null);
+    const trimmed = apiServerUrl.trim();
+    if (trimmed && !isAllowedRuntimeApiOrigin(trimmed)) {
+      setOrgModalFeedback({
+        tone: 'error',
+        text:
+          resolveEnvironment() === 'production'
+            ? 'Production builds require a public https:// server URL.'
+            : 'Enter a valid http:// or https:// server URL.',
+      });
+      return;
+    }
+    setRuntimeApiOrigin(trimmed || null);
     setOrgModalFeedback({
       tone: 'success',
       text: `API endpoint set to ${getApiBaseUrl()}`,

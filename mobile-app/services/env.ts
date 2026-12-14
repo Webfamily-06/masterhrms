@@ -66,8 +66,23 @@ export function normalizeApiOrigin(url: string): string {
   return cleaned.replace(/\/+$/, '');
 }
 
+export function isAllowedRuntimeApiOrigin(url: string): boolean {
+  const normalized = normalizeApiOrigin(url);
+  if (!normalized) return false;
+  if (resolveEnvironment() === 'production') {
+    return /^https:\/\//i.test(normalized) && !LOCAL_LOOPBACK_PATTERN.test(normalized) && !PRIVATE_LAN_PATTERN.test(normalized);
+  }
+  return /^https?:\/\//i.test(normalized);
+}
+
 export function setRuntimeApiOrigin(url: string | null): void {
-  runtimeApiOriginOverride = url ? normalizeApiOrigin(url) : null;
+  const cleaned = url ? normalizeApiOrigin(url) : null;
+  if (cleaned && !isAllowedRuntimeApiOrigin(cleaned)) {
+    runtimeApiOriginOverride = null;
+    void AsyncStorage.removeItem(STORAGE_KEYS.API_ORIGIN_OVERRIDE).catch(() => {});
+    return;
+  }
+  runtimeApiOriginOverride = cleaned;
   if (runtimeApiOriginOverride) {
     void AsyncStorage.setItem(STORAGE_KEYS.API_ORIGIN_OVERRIDE, runtimeApiOriginOverride).catch(() => {});
   } else {
@@ -86,11 +101,11 @@ export async function hydrateRuntimeApiOrigin(): Promise<void> {
         PRIVATE_LAN_PATTERN.test(normalized) &&
         Boolean(liveDevIp) &&
         !normalized.includes(`//${liveDevIp}`);
-      // Clear any stale localhost/emulator override, stale DHCP LAN IP, or private LAN IP in production builds
+      // Clear any stale localhost/emulator override, stale DHCP LAN IP, or non-HTTPS/private LAN IP in production builds
       const isStaleDevOrigin =
+        !isAllowedRuntimeApiOrigin(normalized) ||
         LOCAL_LOOPBACK_PATTERN.test(normalized) ||
-        isMismatchedDevLan ||
-        (resolveEnvironment() === 'production' && PRIVATE_LAN_PATTERN.test(normalized));
+        isMismatchedDevLan;
       if (isStaleDevOrigin) {
         runtimeApiOriginOverride = null;
         await AsyncStorage.removeItem(STORAGE_KEYS.API_ORIGIN_OVERRIDE).catch(() => {});

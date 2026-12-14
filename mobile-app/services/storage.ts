@@ -23,18 +23,66 @@ export const STORAGE_KEYS = {
   WORKSPACE_MODE: 'mhrms_workspace_mode',
 } as const;
 
+/**
+ * Secrets & session credentials that MUST NEVER downgrade to unencrypted AsyncStorage on native iOS/Android.
+ */
+const STRICT_SECRET_KEYS = new Set<string>([
+  STORAGE_KEYS.AUTH_TOKEN,
+  STORAGE_KEYS.REFRESH_TOKEN,
+  STORAGE_KEYS.SESSION_ID,
+  STORAGE_KEYS.BIOMETRIC_CREDENTIALS,
+]);
+
+const SECURE_CHUNK_SIZE = 1800;
+const CHUNK_META_PREFIX = '__mhrms_chunks__:';
+
+async function clearSecureChunks(key: string): Promise<void> {
+  try {
+    const raw = await SecureStore.getItemAsync(key);
+    if (raw && raw.startsWith(CHUNK_META_PREFIX)) {
+      const count = Number(raw.slice(CHUNK_META_PREFIX.length)) || 0;
+      await Promise.all(
+        Array.from({ length: count }, (_, idx) =>
+          SecureStore.deleteItemAsync(`${key}__chunk_${idx}`).catch(() => {})
+        )
+      );
+    }
+  } catch {
+    // ignore cleanup read errors
+  }
+}
+
 export async function setSecureItem(key: string, value: string): Promise<void> {
   if (Platform.OS === 'web') {
     await AsyncStorage.setItem(key, value);
     return;
   }
+
   try {
-    await SecureStore.setItemAsync(key, value, {
-      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    });
+    await clearSecureChunks(key);
+    if (value.length <= SECURE_CHUNK_SIZE) {
+      await SecureStore.setItemAsync(key, value, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+    } else {
+      const totalChunks = Math.ceil(value.length / SECURE_CHUNK_SIZE);
+      for (let idx = 0; idx < totalChunks; idx += 1) {
+        const slice = value.slice(idx * SECURE_CHUNK_SIZE, (idx + 1) * SECURE_CHUNK_SIZE);
+        await SecureStore.setItemAsync(`${key}__chunk_${idx}`, slice, {
+          keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+        });
+      }
+      await SecureStore.setItemAsync(key, `${CHUNK_META_PREFIX}${totalChunks}`, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+    }
     await AsyncStorage.removeItem(key).catch(() => {});
-  } catch {
-    // Fallback to AsyncStorage when Android KeyStore fails or value exceeds 2048 bytes
+  } catch (err) {
+    // Never downgrade credentials or auth tokens to plain AsyncStorage on native devices.
+    if (STRICT_SECRET_KEYS.has(key)) {
+      await AsyncStorage.removeItem(key).catch(() => {});
+      throw err instanceof Error ? err : new Error('Secure enclave storage unavailable');
+    }
     await AsyncStorage.setItem(key, value);
   }
 }
@@ -45,10 +93,29 @@ export async function getSecureItem(key: string): Promise<string | null> {
   }
   try {
     const secureVal = await SecureStore.getItemAsync(key);
-    if (secureVal !== null) return secureVal;
+    if (secureVal !== null) {
+      if (secureVal.startsWith(CHUNK_META_PREFIX)) {
+        const count = Number(secureVal.slice(CHUNK_META_PREFIX.length)) || 0;
+        const parts = await Promise.all(
+          Array.from({ length: count }, (_, idx) =>
+            SecureStore.getItemAsync(`${key}__chunk_${idx}`)
+          )
+        );
+        if (parts.some((p) => p === null)) return null;
+        return parts.join('');
+      }
+      return secureVal;
+    }
   } catch {
-    // fall through to AsyncStorage fallback
+    // Do not fall back to unencrypted AsyncStorage for strict secret keys
   }
+
+  if (STRICT_SECRET_KEYS.has(key)) {
+    // Clean up any legacy insecure copy if present from older builds
+    await AsyncStorage.removeItem(key).catch(() => {});
+    return null;
+  }
+
   try {
     return await AsyncStorage.getItem(key);
   } catch {
@@ -62,7 +129,7 @@ export async function deleteSecureItem(key: string): Promise<void> {
     return;
   }
   await Promise.all([
-    SecureStore.deleteItemAsync(key).catch(() => {}),
+    clearSecureChunks(key).then(() => SecureStore.deleteItemAsync(key).catch(() => {})),
     AsyncStorage.removeItem(key).catch(() => {}),
   ]);
 }

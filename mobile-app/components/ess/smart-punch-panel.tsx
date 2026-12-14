@@ -17,7 +17,7 @@ import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { MasterHrmsHeroBanner } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
-import { EmptyState } from '@/components/ui/state-view';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
@@ -581,6 +581,13 @@ export function SmartPunchPanel() {
           { key: 'visits', label: 'Field Visits', count: fieldVisits.length },
         ]}
       />
+
+      {statusQuery.isError ? (
+        <ErrorState
+          message="Unable to load smart attendance status from server."
+          onRetry={() => void statusQuery.refetch()}
+        />
+      ) : null}
 
       <SwipeTabView
         tabs={['punch', 'visits'] as const}

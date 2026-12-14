@@ -1121,7 +1121,7 @@ export class GlobalNotificationService {
     notificationId: string;
     userId: string;
     tenantId: string;
-    action: "read" | "acknowledge" | "dismiss" | "popup_shown" | "delete";
+    action: "read" | "unread" | "acknowledge" | "dismiss" | "popup_shown" | "delete";
   }) {
     const now = new Date();
     const rec = await prisma.globalNotificationRecipient.findFirst({
@@ -1142,6 +1142,13 @@ export class GlobalNotificationService {
         });
         return { updated: true };
       }
+      if (params.action === "unread") {
+        await prisma.notification.updateMany({
+          where: { id: params.notificationId, userId: params.userId, tenantId: params.tenantId },
+          data: { readAt: null },
+        });
+        return { updated: true };
+      }
       if (params.action === "delete" || params.action === "dismiss") {
         await prisma.notification.deleteMany({
           where: { id: params.notificationId, userId: params.userId, tenantId: params.tenantId },
@@ -1159,6 +1166,8 @@ export class GlobalNotificationService {
     const updateData: any = {};
     if (params.action === "read") {
       updateData.readAt = rec.readAt || now;
+    } else if (params.action === "unread") {
+      updateData.readAt = null;
     } else if (params.action === "acknowledge") {
       updateData.readAt = rec.readAt || now;
       updateData.acknowledgedAt = rec.acknowledgedAt || now;
@@ -1186,6 +1195,13 @@ export class GlobalNotificationService {
           .updateMany({
             where: { id: rec.inAppNotificationId, userId: params.userId, tenantId: params.tenantId },
             data: { readAt: now },
+          })
+          .catch(() => {});
+      } else if (params.action === "unread") {
+        await prisma.notification
+          .updateMany({
+            where: { id: rec.inAppNotificationId, userId: params.userId, tenantId: params.tenantId },
+            data: { readAt: null },
           })
           .catch(() => {});
       } else if (params.action === "delete") {

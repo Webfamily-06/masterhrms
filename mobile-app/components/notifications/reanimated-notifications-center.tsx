@@ -403,10 +403,11 @@ export function ReanimatedNotificationsCenter() {
   const [optimisticDailySummary, setOptimisticDailySummary] = useState<boolean | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
   const [optimisticReadIds, setOptimisticReadIds] = useState<string[]>([]);
+  const [optimisticUnreadIds, setOptimisticUnreadIds] = useState<string[]>([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [swipeBanner, setSwipeBanner] = useState<{
     id: string;
-    kind: 'read' | 'dismissed';
+    kind: 'read' | 'unread' | 'dismissed';
     title: string;
   } | null>(null);
 
@@ -434,11 +435,62 @@ export function ReanimatedNotificationsCenter() {
     },
   });
 
+  const markUnreadMutation = useMutation({
+    mutationFn: (id: string) => hrmsApi.markNotificationUnread(id),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['ess-notifications'] });
+    },
+  });
+
   const markAllMutation = useMutation({
     mutationFn: () => hrmsApi.markAllNotificationsRead(),
     onSuccess: async () => {
       void notifySuccess();
+      setOptimisticUnreadIds([]);
       await queryClient.invalidateQueries({ queryKey: ['ess-notifications'] });
+    },
+  });
+
+  const deleteNotificationMutation = useMutation({
+    mutationFn: async (card: UnifiedNotificationCard) => {
+      if (card.id.startsWith('broadcast:')) {
+        const bid = card.id.replace(/^broadcast:/, '');
+        return hrmsApi.dismissPlatformNotification(bid);
+      }
+      return hrmsApi.deleteNotification(card.id);
+    },
+    onSuccess: async (_data, card) => {
+      await queryClient.invalidateQueries({ queryKey: ['ess-notifications'] });
+      if (card.isBroadcast) {
+        await queryClient.invalidateQueries({ queryKey: ['platform-active-broadcasts'] });
+      }
+    },
+  });
+
+  const clearReadMutation = useMutation({
+    mutationFn: () => hrmsApi.clearReadNotifications(),
+    onSuccess: async () => {
+      void notifySuccess();
+      setOptimisticReadIds([]);
+      await queryClient.invalidateQueries({ queryKey: ['ess-notifications'] });
+    },
+  });
+
+  const clearAllMutation = useMutation({
+    mutationFn: async () => {
+      const broadcastCards = unifiedCards.filter((c) => c.id.startsWith('broadcast:') && c.dismissible !== false);
+      await Promise.allSettled([
+        hrmsApi.clearAllNotifications(),
+        ...broadcastCards.map((c) => hrmsApi.dismissPlatformNotification(c.id.replace(/^broadcast:/, ''))),
+      ]);
+    },
+    onSuccess: async () => {
+      void notifySuccess();
+      setDismissedIds([]);
+      setOptimisticReadIds([]);
+      setOptimisticUnreadIds([]);
+      await queryClient.invalidateQueries({ queryKey: ['ess-notifications'] });
+      await queryClient.invalidateQueries({ queryKey: ['platform-active-broadcasts'] });
     },
   });
 
@@ -559,11 +611,13 @@ export function ReanimatedNotificationsCenter() {
 
     return out
       .filter((item) => !dismissedIds.includes(item.id))
-      .map((item) =>
-        optimisticReadIds.includes(item.id) ? { ...item, read: true } : item
-      )
+      .map((item) => {
+        if (optimisticUnreadIds.includes(item.id)) return { ...item, read: false };
+        if (optimisticReadIds.includes(item.id)) return { ...item, read: true };
+        return item;
+      })
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  }, [broadcastsQuery.data, dismissedIds, notificationsQuery.data, optimisticReadIds]);
+  }, [broadcastsQuery.data, dismissedIds, notificationsQuery.data, optimisticReadIds, optimisticUnreadIds]);
 
   const filteredCards = useMemo(() => {
     return unifiedCards.filter((c) => {
@@ -595,6 +649,11 @@ export function ReanimatedNotificationsCenter() {
 
   const unreadCount = useMemo(
     () => unifiedCards.filter((c) => !c.read).length,
+    [unifiedCards]
+  );
+
+  const readCount = useMemo(
+    () => unifiedCards.filter((c) => c.read).length,
     [unifiedCards]
   );
 
@@ -636,11 +695,22 @@ export function ReanimatedNotificationsCenter() {
 
   const markCardReadIfNeeded = (card: UnifiedNotificationCard) => {
     if (!card.read) {
+      setOptimisticUnreadIds((prev) => prev.filter((id) => id !== card.id));
       setOptimisticReadIds((prev) => (prev.includes(card.id) ? prev : [...prev, card.id]));
       if (!card.id.startsWith('broadcast:')) {
         markReadMutation.mutate(card.id);
       }
     }
+  };
+
+  const handleMarkCardUnread = (card: UnifiedNotificationCard) => {
+    void impactLight();
+    setOptimisticReadIds((prev) => prev.filter((id) => id !== card.id));
+    setOptimisticUnreadIds((prev) => (prev.includes(card.id) ? prev : [...prev, card.id]));
+    if (!card.id.startsWith('broadcast:')) {
+      markUnreadMutation.mutate(card.id);
+    }
+    setSwipeBanner({ id: card.id, kind: 'unread', title: card.title });
   };
 
   const handleSwipeMarkRead = (card: UnifiedNotificationCard) => {
@@ -649,18 +719,32 @@ export function ReanimatedNotificationsCenter() {
     setSwipeBanner({ id: card.id, kind: 'read', title: card.title });
   };
 
-  const handleSwipeDismiss = (card: UnifiedNotificationCard) => {
+  const handleRemoveCard = (card: UnifiedNotificationCard) => {
+    void impactLight();
     setDismissedIds((prev) => (prev.includes(card.id) ? prev : [...prev, card.id]));
+    deleteNotificationMutation.mutate(card);
     setSwipeBanner({ id: card.id, kind: 'dismissed', title: card.title });
+  };
+
+  const handleSwipeDismiss = (card: UnifiedNotificationCard) => {
+    handleRemoveCard(card);
   };
 
   const handleUndoSwipe = () => {
     if (!swipeBanner) return;
     void impactLight();
-    if (swipeBanner.kind === 'dismissed') {
-      setDismissedIds((prev) => prev.filter((id) => id !== swipeBanner.id));
-    } else {
+    if (swipeBanner.kind === 'read') {
       setOptimisticReadIds((prev) => prev.filter((id) => id !== swipeBanner.id));
+      setOptimisticUnreadIds((prev) => (prev.includes(swipeBanner.id) ? prev : [...prev, swipeBanner.id]));
+      if (!swipeBanner.id.startsWith('broadcast:')) {
+        markUnreadMutation.mutate(swipeBanner.id);
+      }
+    } else if (swipeBanner.kind === 'unread') {
+      setOptimisticUnreadIds((prev) => prev.filter((id) => id !== swipeBanner.id));
+      setOptimisticReadIds((prev) => (prev.includes(swipeBanner.id) ? prev : [...prev, swipeBanner.id]));
+      if (!swipeBanner.id.startsWith('broadcast:')) {
+        markReadMutation.mutate(swipeBanner.id);
+      }
     }
     setSwipeBanner(null);
   };
@@ -784,7 +868,7 @@ export function ReanimatedNotificationsCenter() {
                   </View>
                 ) : null}
 
-                {/* Contextual Deep-Link Action Pill */}
+                {/* Contextual Deep-Link Action Pill + Unread / Remove Controls */}
                 <View style={styles.cardActionFooter}>
                   <Pressable
                     accessibilityRole="button"
@@ -811,11 +895,52 @@ export function ReanimatedNotificationsCenter() {
                       weight="semibold"
                     />
                   </Pressable>
-                  {!card.read ? (
-                    <AppText variant="micro" color={theme.textMuted} style={styles.swipeHint}>
-                      Swipe → Read
-                    </AppText>
-                  ) : null}
+                  <View style={styles.cardUtilityActions}>
+                    {card.read && !card.id.startsWith('broadcast:') ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Mark ${card.title} as unread`}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          handleMarkCardUnread(card);
+                        }}
+                        style={({ pressed }) => [
+                          styles.iconActionBtn,
+                          {
+                            backgroundColor: pressed ? highlightColor : theme.bgSurface,
+                            borderColor: theme.border,
+                          },
+                        ]}
+                      >
+                        <AppSymbol name="envelope" size={12} color={theme.accentInfo} weight="semibold" />
+                        <AppText variant="micro" color={theme.accentInfo}>
+                          Unread
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                    {card.dismissible !== false ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${card.title}`}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          handleRemoveCard(card);
+                        }}
+                        style={({ pressed }) => [
+                          styles.iconActionBtn,
+                          {
+                            backgroundColor: pressed ? highlightColor : theme.bgSurface,
+                            borderColor: theme.border,
+                          },
+                        ]}
+                      >
+                        <AppSymbol name="trash" size={12} color={theme.danger} weight="semibold" />
+                        <AppText variant="micro" color={theme.danger}>
+                          Remove
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 </View>
               </View>
             </View>
@@ -878,28 +1003,46 @@ export function ReanimatedNotificationsCenter() {
           ]}
         >
           <AppSymbol
-            name={swipeBanner?.kind === 'read' ? 'checkmark.circle' : 'archivebox'}
-            filled
+            name={
+              swipeBanner?.kind === 'read'
+                ? 'checkmark.circle'
+                : swipeBanner?.kind === 'unread'
+                  ? 'envelope'
+                  : 'trash'
+            }
+            filled={swipeBanner?.kind === 'read'}
             size={16}
-            color={swipeBanner?.kind === 'read' ? theme.success : theme.accentInfo}
+            color={
+              swipeBanner?.kind === 'read'
+                ? theme.success
+                : swipeBanner?.kind === 'unread'
+                  ? theme.accentInfo
+                  : theme.danger
+            }
           />
           <AppText variant="caption" color={theme.textPrimary} numberOfLines={1} style={styles.titleShrink}>
-            {swipeBanner?.kind === 'read' ? 'Marked read: ' : 'Dismissed: '}
+            {swipeBanner?.kind === 'read'
+              ? 'Marked read: '
+              : swipeBanner?.kind === 'unread'
+                ? 'Marked unread: '
+                : 'Removed: '}
             {swipeBanner?.title || ''}
           </AppText>
           <View style={styles.undoActions}>
-            <SpringPressable
-              accessibilityRole="button"
-              accessibilityLabel="Undo notification action"
-              onPress={handleUndoSwipe}
-              pressScale={0.94}
-              style={[styles.undoBtn, { backgroundColor: theme.bgBrandSoft }]}
-            >
-              <AppSymbol name="arrow.uturn.backward" size={12} color={theme.brandPrimary} weight="semibold" />
-              <AppText variant="micro" color={theme.brandPrimary}>
-                Undo
-              </AppText>
-            </SpringPressable>
+            {swipeBanner?.kind !== 'dismissed' ? (
+              <SpringPressable
+                accessibilityRole="button"
+                accessibilityLabel="Undo notification action"
+                onPress={handleUndoSwipe}
+                pressScale={0.94}
+                style={[styles.undoBtn, { backgroundColor: theme.bgBrandSoft }]}
+              >
+                <AppSymbol name="arrow.uturn.backward" size={12} color={theme.brandPrimary} weight="semibold" />
+                <AppText variant="micro" color={theme.brandPrimary}>
+                  Undo
+                </AppText>
+              </SpringPressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Dismiss notice"
@@ -1065,6 +1208,52 @@ export function ReanimatedNotificationsCenter() {
                   Unread{unreadCount > 0 ? ` (${unreadCount})` : ''}
                 </AppText>
               </Pressable>
+
+              {readCount > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear read notifications"
+                  disabled={clearReadMutation.isPending}
+                  onPress={() => {
+                    void impactLight();
+                    clearReadMutation.mutate();
+                  }}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    {
+                      backgroundColor: pressed ? highlightColor : theme.bgSurface,
+                      borderColor: theme.border,
+                    },
+                  ]}
+                >
+                  <AppText variant="micro" color={theme.textSecondary} tabular>
+                    Clear read ({readCount})
+                  </AppText>
+                </Pressable>
+              ) : null}
+
+              {unifiedCards.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear all notifications"
+                  disabled={clearAllMutation.isPending}
+                  onPress={() => {
+                    void impactLight();
+                    clearAllMutation.mutate();
+                  }}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    {
+                      backgroundColor: pressed ? highlightColor : theme.bgDangerSoft,
+                      borderColor: theme.danger,
+                    },
+                  ]}
+                >
+                  <AppText variant="micro" color={theme.danger}>
+                    Clear all
+                  </AppText>
+                </Pressable>
+              ) : null}
             </View>
 
             <SkeletonCrossfade
@@ -1341,7 +1530,22 @@ const styles = StyleSheet.create({
   filterToolbarRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
+  },
+  cardUtilityActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  iconActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   kpiFlex: {
     flex: 1,

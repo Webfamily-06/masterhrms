@@ -1007,6 +1007,13 @@ class GlobalNotificationService {
                 });
                 return { updated: true };
             }
+            if (params.action === "unread") {
+                await prisma_1.rawPrisma.notification.updateMany({
+                    where: { id: params.notificationId, userId: params.userId, tenantId: params.tenantId },
+                    data: { readAt: null },
+                });
+                return { updated: true };
+            }
             if (params.action === "delete" || params.action === "dismiss") {
                 await prisma_1.rawPrisma.notification.deleteMany({
                     where: { id: params.notificationId, userId: params.userId, tenantId: params.tenantId },
@@ -1022,6 +1029,9 @@ class GlobalNotificationService {
         const updateData = {};
         if (params.action === "read") {
             updateData.readAt = rec.readAt || now;
+        }
+        else if (params.action === "unread") {
+            updateData.readAt = null;
         }
         else if (params.action === "acknowledge") {
             updateData.readAt = rec.readAt || now;
@@ -1051,6 +1061,14 @@ class GlobalNotificationService {
                     .updateMany({
                     where: { id: rec.inAppNotificationId, userId: params.userId, tenantId: params.tenantId },
                     data: { readAt: now },
+                })
+                    .catch(() => { });
+            }
+            else if (params.action === "unread") {
+                await prisma_1.rawPrisma.notification
+                    .updateMany({
+                    where: { id: rec.inAppNotificationId, userId: params.userId, tenantId: params.tenantId },
+                    data: { readAt: null },
                 })
                     .catch(() => { });
             }

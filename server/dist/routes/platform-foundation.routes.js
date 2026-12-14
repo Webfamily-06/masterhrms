@@ -178,22 +178,59 @@ exports.platformFoundationRouter.get(["/shared/notifications", "/notifications"]
         return res.status(500).json({ error: err.message });
     }
 });
-exports.platformFoundationRouter.post(["/shared/notifications/read-all", "/notifications/read-all"], auth_1.requireAuth, async (req, res) => {
+const handleMarkAllRead = async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const userId = req.user?.userId;
+        if (!tenantId || !userId)
+            return res.status(403).json({ error: "Context required" });
         await notification_service_1.NotificationService.markAllAsRead(tenantId, userId);
         return res.json({ success: true });
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
     }
-});
-exports.platformFoundationRouter.post(["/shared/notifications/:id/read", "/notifications/:id/read"], auth_1.requireAuth, async (req, res) => {
+};
+const handleMarkRead = async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const userId = req.user?.userId;
+        if (!tenantId || !userId)
+            return res.status(403).json({ error: "Context required" });
         await notification_service_1.NotificationService.markAsRead(tenantId, req.params.id, userId);
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+};
+const handleMarkUnread = async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const userId = req.user?.userId;
+        if (!tenantId || !userId)
+            return res.status(403).json({ error: "Context required" });
+        await notification_service_1.NotificationService.markAsUnread(tenantId, req.params.id, userId);
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+};
+exports.platformFoundationRouter.post(["/shared/notifications/read-all", "/notifications/read-all"], auth_1.requireAuth, handleMarkAllRead);
+exports.platformFoundationRouter.put(["/shared/notifications/read-all", "/notifications/read-all"], auth_1.requireAuth, handleMarkAllRead);
+exports.platformFoundationRouter.post(["/shared/notifications/:id/read", "/notifications/:id/read"], auth_1.requireAuth, handleMarkRead);
+exports.platformFoundationRouter.put(["/shared/notifications/:id/read", "/notifications/:id/read"], auth_1.requireAuth, handleMarkRead);
+exports.platformFoundationRouter.post(["/shared/notifications/:id/unread", "/notifications/:id/unread"], auth_1.requireAuth, handleMarkUnread);
+exports.platformFoundationRouter.put(["/shared/notifications/:id/unread", "/notifications/:id/unread"], auth_1.requireAuth, handleMarkUnread);
+exports.platformFoundationRouter.patch(["/shared/notifications/:id/unread", "/notifications/:id/unread"], auth_1.requireAuth, handleMarkUnread);
+exports.platformFoundationRouter.delete(["/shared/notifications/clear-read", "/notifications/clear-read"], auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const userId = req.user?.userId;
+        if (!tenantId || !userId)
+            return res.status(403).json({ error: "Context required" });
+        await notification_service_1.NotificationService.clearRead(tenantId, userId);
         return res.json({ success: true });
     }
     catch (err) {
@@ -204,7 +241,22 @@ exports.platformFoundationRouter.delete(["/shared/notifications/clear-all", "/no
     try {
         const tenantId = req.user?.tenantId;
         const userId = req.user?.userId;
+        if (!tenantId || !userId)
+            return res.status(403).json({ error: "Context required" });
         await notification_service_1.NotificationService.clearAll(tenantId, userId);
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+exports.platformFoundationRouter.delete(["/shared/notifications/:id", "/notifications/:id"], auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const userId = req.user?.userId;
+        if (!tenantId || !userId)
+            return res.status(403).json({ error: "Context required" });
+        await notification_service_1.NotificationService.deleteNotification(tenantId, req.params.id, userId);
         return res.json({ success: true });
     }
     catch (err) {

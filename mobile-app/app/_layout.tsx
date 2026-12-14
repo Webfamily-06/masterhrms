@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { AppState, Appearance, Platform, StyleSheet, useColorScheme } from 'react-native';
-import { Href, Stack, useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Href, Stack, usePathname, useRouter } from 'expo-router';
+import { evaluateMobileRouteAccess } from '@/utils/navigation-registry';
 import { DarkTheme as NavDarkTheme, DefaultTheme as NavDefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import * as SplashScreen from 'expo-splash-screen';
 import NetInfo from '@react-native-community/netinfo';
@@ -38,6 +40,10 @@ registerSignOutCleanup(() => {
   useChatStore.getState().resetChatState();
   useDynamicIslandStore.getState().resetDynamicIslandState();
   endNativeLiveActivities();
+  void AsyncStorage.multiRemove([
+    '@masterhrms:paydesk_recent_searches_v1',
+    '@masterhrms:paydesk_recently_visited_v1',
+  ]).catch(() => {});
 });
 
 export default function RootLayout() {
@@ -50,9 +56,12 @@ export default function RootLayout() {
   });
 
   const router = useRouter();
+  const pathname = usePathname();
   const hydrate = useAppStore((s) => s.hydrate);
   const hydrated = useAppStore((s) => s.hydrated);
   const token = useAppStore((s) => s.token);
+  const user = useAppStore((s) => s.user);
+  const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
   const isOnline = useAppStore((s) => s.isOnline);
   const setOnline = useAppStore((s) => s.setOnline);
   const setMobileBootstrap = useAppStore((s) => s.setMobileBootstrap);
@@ -63,6 +72,40 @@ export default function RootLayout() {
   const themeMode = useAppStore((s) => s.themeMode);
   const systemScheme = useColorScheme();
   const backgroundedAtRef = useRef<number | null>(null);
+
+  // Centralized Deep-Link & Route Authentication / RBAC / Add-on Enforcement
+  useEffect(() => {
+    if (!hydrated || !pathname) return;
+    const isProtectedPrefix =
+      pathname.startsWith('/hr') ||
+      pathname.startsWith('/ess') ||
+      pathname.startsWith('/apps') ||
+      pathname.startsWith('/chat') ||
+      pathname.startsWith('/talento') ||
+      pathname.startsWith('/home') ||
+      pathname.startsWith('/workspace') ||
+      pathname.startsWith('/(tabs)');
+
+    if (!isProtectedPrefix) return;
+
+    if (!token) {
+      router.replace('/auth/login');
+      return;
+    }
+
+    if (!user?.authContextHydrated) return;
+
+    if (
+      pathname.startsWith('/hr') ||
+      pathname.startsWith('/ess') ||
+      pathname.startsWith('/apps')
+    ) {
+      const verdict = evaluateMobileRouteAccess(pathname, user, mobileBootstrap);
+      if (!verdict.allowed) {
+        router.replace('/(tabs)/home');
+      }
+    }
+  }, [hydrated, token, user, mobileBootstrap, pathname, router]);
 
   useEffect(() => {
     void hydrate();
@@ -243,6 +286,7 @@ export default function RootLayout() {
               <Stack.Header hidden />
             </Stack.Screen>
             <Stack.Screen name="apps/chat" options={{ title: 'Team Chat' }} />
+            <Stack.Screen name="apps/mail" options={{ title: 'Mail' }} />
             <Stack.Screen name="chat/index" options={{ title: 'Chat' }} />
             <Stack.Screen name="chat/[threadId]" options={{ title: 'Conversation' }} />
             <Stack.Screen name="chat/info/[threadId]" options={{ title: 'Info' }} />

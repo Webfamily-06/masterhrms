@@ -937,53 +937,149 @@ export function HrOrganizationPanel() {
 
 export function HrCompliancePanel() {
   const theme = useAppTheme();
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<'posh' | 'calendar' | 'clra'>('posh');
+
   const poshQuery = useQuery({
     queryKey: ['hr-posh-overview'],
     queryFn: () => hrmsApi.getHrPoshOverview(),
     staleTime: 0,
     gcTime: 60_000,
+    enabled: tab === 'posh' || tab === 'calendar',
   });
 
-  if (poshQuery.isLoading) return <DashboardKpiSkeleton />;
-  if (poshQuery.isError) {
-    return (
-      <ErrorState
-        message="Unable to load POSH & compliance overview."
-        onRetry={() => void poshQuery.refetch()}
-      />
-    );
-  }
+  const clraQuery = useQuery({
+    queryKey: ['hr-clra-overview'],
+    queryFn: () => hrmsApi.getHrClraOverview(),
+    enabled: tab === 'clra',
+  });
+
+  const markFiledMut = useMutation({
+    mutationFn: (id: string) => hrmsApi.markHrStatutoryFiled(id),
+    onSuccess: async () => {
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['hr-posh-overview'] });
+    },
+    onError: () => void notifyError(),
+  });
+
   const raw = poshQuery.data || {};
   const cases = Array.isArray(raw.cases) ? (raw.cases as Record<string, unknown>[]) : [];
   const calendar = Array.isArray(raw.calendar) ? (raw.calendar as Record<string, unknown>[]) : [];
+  const clraRaw = (clraQuery.data || {}) as Record<string, unknown>;
+  const agencies = Array.isArray(clraRaw.agencies) ? (clraRaw.agencies as Record<string, unknown>[]) : [];
+  const workers = Array.isArray(clraRaw.workers) ? (clraRaw.workers as Record<string, unknown>[]) : [];
 
   return (
     <View style={styles.stack}>
-      <View style={styles.kpiRow}>
-        <AppCard padding={14} style={styles.kpiCard}>
-          <AppText variant="h1" color={theme.danger} tabular>{cases.length}</AppText>
-          <AppText variant="caption" color={theme.textSecondary}>POSH Cases</AppText>
-        </AppCard>
-        <AppCard padding={14} style={styles.kpiCard}>
-          <AppText variant="h1" color={theme.accentInfo} tabular>{calendar.length}</AppText>
-          <AppText variant="caption" color={theme.textSecondary}>Filings</AppText>
-        </AppCard>
-      </View>
+      <SegmentedControl
+        value={tab}
+        onChange={setTab}
+        options={[
+          { key: 'posh', label: `POSH (${cases.length})` },
+          { key: 'calendar', label: `Statutory (${calendar.length})` },
+          { key: 'clra', label: 'CLRA' },
+        ]}
+      />
 
-      {cases.length > 0 ? (
-        <GroupedSection header="ICC / POSH Cases">
-          {cases.map((c, idx) => (
-            <GroupedRow
-              key={asStr(c.id) || String(idx)}
-              title={asStr(c.caseNumber || c.caseCode, 'ICC Case')}
-              subtitle={formatShortDate(c.incidentDate || c.createdAt)}
-              trailing={<AppBadge label={asStr(c.status, 'OPEN').toUpperCase()} tone={statusTone(c.status)} />}
-              isLast={idx === cases.length - 1}
-            />
-          ))}
-        </GroupedSection>
+      {tab === 'posh' ? (
+        poshQuery.isLoading ? (
+          <DashboardKpiSkeleton />
+        ) : poshQuery.isError ? (
+          <ErrorState message="Unable to load POSH & compliance overview." onRetry={() => void poshQuery.refetch()} />
+        ) : (
+          <View style={styles.stack}>
+            <View style={styles.kpiRow}>
+              <AppCard padding={14} style={styles.kpiCard}>
+                <AppText variant="h1" color={theme.danger} tabular>{cases.length}</AppText>
+                <AppText variant="caption" color={theme.textSecondary}>POSH Cases</AppText>
+              </AppCard>
+              <AppCard padding={14} style={styles.kpiCard}>
+                <AppText variant="h1" color={theme.accentInfo} tabular>{calendar.length}</AppText>
+                <AppText variant="caption" color={theme.textSecondary}>Filings</AppText>
+              </AppCard>
+            </View>
+            {cases.length > 0 ? (
+              <GroupedSection header="ICC / POSH Cases">
+                {cases.map((c, idx) => (
+                  <GroupedRow
+                    key={asStr(c.id) || String(idx)}
+                    title={asStr(c.caseNumber || c.caseCode, 'ICC Case')}
+                    subtitle={formatShortDate(c.incidentDate || c.createdAt)}
+                    trailing={<AppBadge label={asStr(c.status, 'OPEN').toUpperCase()} tone={statusTone(c.status)} />}
+                    isLast={idx === cases.length - 1}
+                  />
+                ))}
+              </GroupedSection>
+            ) : (
+              <EmptyState title="Zero Open POSH Cases" message="Your workplace compliance ledger is currently clear." />
+            )}
+          </View>
+        )
+      ) : tab === 'calendar' ? (
+        poshQuery.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : calendar.length === 0 ? (
+          <EmptyState title="No Statutory Filings" message="Statutory compliance calendar filings appear here." />
+        ) : (
+          <View style={styles.stack}>
+            {calendar.map((item, idx) => {
+              const id = asStr(item.id, `cal-${idx}`);
+              const filed = asStr(item.status).toLowerCase() === 'filed';
+              return (
+                <AppCard key={id} padding={12} style={styles.stack}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <AppText variant="bodySemiBold">{asStr(item.title || item.filingName, 'Statutory Filing')}</AppText>
+                    <AppBadge label={asStr(item.status, 'DUE').toUpperCase()} tone={filed ? 'success' : 'warning'} />
+                  </View>
+                  <AppText variant="caption" color={theme.textSecondary}>Due: {formatShortDate(item.dueDate)}</AppText>
+                  {!filed ? (
+                    <AppButton label="Mark Filed" variant="success" onPress={() => markFiledMut.mutate(id)} />
+                  ) : null}
+                </AppCard>
+              );
+            })}
+          </View>
+        )
+      ) : clraQuery.isLoading ? (
+        <ApprovalCardSkeleton />
+      ) : clraQuery.isError ? (
+        <ErrorState message="Unable to load CLRA contractors & workers." onRetry={() => void clraQuery.refetch()} />
       ) : (
-        <EmptyState title="Zero Open POSH Cases" message="Your workplace compliance ledger is currently clear." />
+        <View style={styles.stack}>
+          <GroupedSection header={`Contract Labour Agencies (${agencies.length})`}>
+            {agencies.length === 0 ? (
+              <EmptyState title="No CLRA Agencies" message="Contract labour agencies appear here once registered." />
+            ) : (
+              agencies.map((ag, idx) => (
+                <GroupedRow
+                  key={asStr(ag.id, `ag-${idx}`)}
+                  icon="building"
+                  iconBg={theme.bgInfoSoft}
+                  iconColor={theme.accentInfo}
+                  title={asStr(ag.name || ag.agencyName, 'Agency')}
+                  subtitle={`License: ${asStr(ag.licenseNumber, 'Pending')}`}
+                  isLast={idx === agencies.length - 1}
+                />
+              ))
+            )}
+          </GroupedSection>
+          {workers.length > 0 ? (
+            <GroupedSection header={`Deployed Contract Workers (${workers.length})`}>
+              {workers.slice(0, 20).map((wk, idx) => (
+                <GroupedRow
+                  key={asStr(wk.id, `wk-${idx}`)}
+                  icon="person"
+                  iconBg={theme.bgBrandSoft}
+                  iconColor={theme.brandPrimary}
+                  title={asStr(wk.fullName || wk.name, 'Worker')}
+                  subtitle={`${asStr(wk.trade || wk.role, 'Contract')} · ${asStr(wk.status, 'ACTIVE')}`}
+                  isLast={idx === Math.min(workers.length, 20) - 1}
+                />
+              ))}
+            </GroupedSection>
+          ) : null}
+        </View>
       )}
     </View>
   );

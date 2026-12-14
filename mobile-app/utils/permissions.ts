@@ -1,5 +1,5 @@
 import { MobileBootstrapManifest, UserSession } from '@/store/app-store';
-import { isHrUser, isSuperAdminUser, isTenantAdminRoles, normalizeRole } from '@/utils/roles';
+import { isHrUser, isManagerUser, isSuperAdminUser, isTenantAdminRoles, normalizeRole } from '@/utils/roles';
 
 export type CanonicalCoreModuleKey =
   | 'hrms'
@@ -17,17 +17,32 @@ export type HrMobileModuleKey =
   | 'projects'
   | 'leave'
   | 'payroll'
+  | 'compensation'
+  | 'benefits'
   | 'recruitment'
+  | 'preboarding'
   | 'performance'
+  | 'succession-skills'
+  | 'workforce-planning'
   | 'training'
   | 'lifecycle'
+  | 'exit-intelligence'
   | 'assets'
   | 'documents'
   | 'organization'
+  | 'engagement'
   | 'compliance'
+  | 'field-ops'
+  | 'plant-ops'
+  | 'meetings'
+  | 'whatsapp-bot'
+  | 'enterprise-integrations'
+  | 'people-ai'
+  | 'ai-agents'
   | 'reports';
 
 export type EssMobileModuleKey =
+  | 'manager-hub'
   | 'smart-punch'
   | 'field-ops'
   | 'daily-report'
@@ -38,18 +53,22 @@ export type EssMobileModuleKey =
   | 'expenses'
   | 'benefits'
   | 'performance'
+  | 'career-skills'
   | 'training'
   | 'documents'
   | 'files'
   | 'meetings'
   | 'notes'
   | 'feedback'
+  | 'engagement'
+  | 'whatsapp-assistant'
   | 'assets'
   | 'people'
   | 'support'
   | 'lifecycle'
   | 'recruitment'
   | 'profile-requests'
+  | 'permissions'
   | 'notifications';
 
 function isWorkspaceAdmin(user?: UserSession | null): boolean {
@@ -178,16 +197,69 @@ const HR_MODULE_PERMS: Record<HrMobileModuleKey, { perms: string[]; addon?: stri
   projects: { perms: ['project.projects.view', 'project.dashboard.view', 'hrm.manage'] },
   leave: { perms: ['hrm.leave', 'hr.leave', 'hrm.manage'] },
   payroll: { perms: ['payroll', 'hrm.payroll', 'hr.payroll'] },
+  compensation: {
+    perms: ['hrm.payroll', 'hrm.compensation', 'hr.payroll', 'hrm.manage'],
+    addon: 'compensation-planning',
+  },
+  benefits: {
+    perms: ['hrm.benefits', 'hrm.payroll', 'hrm.manage'],
+    addon: 'benefits-admin',
+  },
   recruitment: { perms: ['hrm.recruitment', 'hr.recruitment', 'recruitment', 'hrm.manage'] },
+  preboarding: {
+    perms: ['hrm.recruitment', 'hr.recruitment', 'hrm.manage'],
+    addon: 'preboarding-bgv',
+  },
   performance: { perms: ['hrm.performance', 'hr.performance', 'hrm.manage'] },
+  'succession-skills': {
+    perms: ['hrm.performance', 'hrm.talent', 'hrm.manage'],
+    addon: 'succession-skills',
+  },
+  'workforce-planning': {
+    perms: ['hrm.workforce', 'hrm.recruitment', 'hrm.employees', 'hrm.manage'],
+    addon: 'workforce-planning',
+  },
   training: { perms: ['hrm.training', 'hr.training', 'hrm.manage'] },
   lifecycle: { perms: ['hrm.lifecycle', 'hr.lifecycle', 'hrm.employees', 'hrm.manage'] },
+  'exit-intelligence': {
+    perms: ['hrm.lifecycle', 'hrm.employees', 'hrm.manage'],
+    addon: 'exit-intelligence',
+  },
   assets: { perms: ['hrm.assets', 'hr.assets', 'assets', 'hrm.manage'] },
   documents: { perms: ['hrm.documents', 'hr.documents', 'documents', 'hrm.manage'] },
   organization: { perms: ['hrm.organization', 'company.manage', 'hrm.settings', 'hrm.manage'] },
+  engagement: {
+    perms: ['hrm.engagement', 'hrm.employees', 'hrm.manage'],
+    addon: 'engagement-suite',
+  },
   compliance: {
     perms: ['hrm.compliance', 'hr.compliance', 'hrm.posh', 'hrm.manage'],
     addon: 'posh-compliance',
+  },
+  'field-ops': {
+    perms: ['hrm.attendance', 'hrm.field', 'hrm.manage'],
+    addon: 'smart-attendance',
+  },
+  'plant-ops': {
+    perms: ['hrm.operations', 'hrm.employees', 'hrm.manage'],
+    addon: 'plant-operations',
+  },
+  meetings: { perms: ['hrm.meetings', 'hr.meetings', 'hrm.employees', 'hrm.manage'] },
+  'whatsapp-bot': {
+    perms: ['hrm.communications', 'hrm.settings', 'hrm.manage'],
+    addon: 'whatsapp-ess-bot',
+  },
+  'enterprise-integrations': {
+    perms: ['hrm.integrations', 'hrm.settings', 'hrm.manage'],
+    addon: 'enterprise-integrations',
+  },
+  'people-ai': {
+    perms: ['hrm.analytics', 'hrm.reports', 'hrm.manage'],
+    addon: 'people-analytics-ai',
+  },
+  'ai-agents': {
+    perms: ['ai.assistant', 'hrm.settings', 'hrm.manage'],
+    addon: 'ai-assistant',
   },
   reports: { perms: ['hrm.reports', 'reports', 'hrm.analytics', 'hrm.dashboard', 'hrm.manage'] },
 };
@@ -211,6 +283,8 @@ const ESS_MODULE_ADDONS: Partial<Record<EssMobileModuleKey, string>> = {
   'smart-punch': 'smart-attendance',
   ewa: 'earned-wage-access',
   benefits: 'benefits-admin',
+  engagement: 'engagement-suite',
+  'whatsapp-assistant': 'whatsapp-ess-bot',
 };
 
 export function isEssSubTabEnabled(
@@ -226,6 +300,9 @@ export function canAccessEssModule(
   moduleKey: EssMobileModuleKey
 ): boolean {
   if (!user || isSuperAdminUser(user)) return false;
+  if (moduleKey === 'manager-hub') {
+    return isManagerUser(user);
+  }
   const requiredAddon = ESS_MODULE_ADDONS[moduleKey];
   if (requiredAddon) {
     return isAddonEnabled(user, requiredAddon);
