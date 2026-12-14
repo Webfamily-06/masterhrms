@@ -228,6 +228,7 @@ exports.DIRECT_TENANT_MODELS = new Set([
     "ChatPushSubscription",
     "WorkspaceRole",
     "UserRoleAssignment",
+    "UserPermissionOverride",
     "TenantModule",
     "CrmLead",
     "CrmProposal",

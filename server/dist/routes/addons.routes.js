@@ -181,31 +181,79 @@ exports.addonsRouter.get("/entitlements", async (req, res) => {
         if (!tenantId) {
             return res.status(400).json({ error: "Tenant context required." });
         }
-        const entitlements = await db.tenantAddon.findMany({
-            where: { tenantId },
-        });
+        const [entitlements, platformAddons] = await Promise.all([
+            db.tenantAddon.findMany({ where: { tenantId } }),
+            db.addon.findMany({ select: { slug: true, status: true } }),
+        ]);
+        const platformDisabledSet = new Set(platformAddons
+            .filter((a) => String(a.status || "").toLowerCase() !== "active")
+            .map((a) => a.slug.toLowerCase()));
+        const superAdminDisabledSet = new Set();
         const entitlementMap = {};
         entitlements.forEach((e) => {
+            const slugLower = e.addonSlug.toLowerCase();
             let isExpired = false;
             if (e.status === "trial" && e.trialEndsAt && new Date() > new Date(e.trialEndsAt)) {
                 isExpired = true;
             }
+            const override = e.superAdminOverride || "inherit";
+            const isPlatformDisabled = platformDisabledSet.has(slugLower) ||
+                getRelatedSlugs(slugLower).some((r) => platformDisabledSet.has(r));
+            const isSuperAdminDisabled = override === "force_disabled";
+            const isSuperAdminForcedOn = !isPlatformDisabled && override === "force_enabled";
+            if (isSuperAdminDisabled) {
+                getRelatedSlugs(slugLower).forEach((r) => superAdminDisabledSet.add(r));
+            }
             const isInstalled = true;
-            const isEnabled = !isExpired && e.status !== "disabled";
-            const isActive = !isExpired && (e.status === "active" || e.status === "trial");
+            const isEnabled = !isPlatformDisabled &&
+                !isSuperAdminDisabled &&
+                (isSuperAdminForcedOn || (!isExpired && e.status !== "disabled"));
+            const isActive = !isPlatformDisabled &&
+                !isSuperAdminDisabled &&
+                (isSuperAdminForcedOn || (!isExpired && (e.status === "active" || e.status === "trial")));
+            const resolvedStatus = isPlatformDisabled
+                ? "platform_disabled"
+                : isSuperAdminDisabled
+                    ? "super_admin_disabled"
+                    : isExpired
+                        ? "expired"
+                        : e.status;
             entitlementMap[e.addonSlug] = {
                 id: e.id,
                 addonSlug: e.addonSlug,
-                status: isExpired ? "expired" : e.status,
+                status: resolvedStatus,
                 plan: e.plan,
                 trialEndsAt: e.trialEndsAt,
                 renewsAt: e.renewsAt,
                 features: e.features,
+                superAdminOverride: override,
+                superAdminDisabled: isSuperAdminDisabled,
+                platformDisabled: isPlatformDisabled,
+                reason: isPlatformDisabled
+                    ? "Disabled platform-wide by Platform Super Admin"
+                    : isSuperAdminDisabled
+                        ? e.superAdminOverrideReason || "Disabled for this organization by Platform Super Admin"
+                        : undefined,
                 isInstalled,
                 isEnabled,
                 isActive,
             };
         });
+        // Ensure every platform-disabled slug explicitly resolves as disabled
+        for (const pSlug of platformDisabledSet) {
+            if (!entitlementMap[pSlug]) {
+                entitlementMap[pSlug] = {
+                    id: `platform-disabled-${pSlug}`,
+                    addonSlug: pSlug,
+                    status: "platform_disabled",
+                    platformDisabled: true,
+                    isInstalled: false,
+                    isEnabled: false,
+                    isActive: false,
+                    reason: "Disabled platform-wide by Platform Super Admin",
+                };
+            }
+        }
         // Check tenant active subscription for included add-ons
         const activeSub = await db.tenantSubscription.findFirst({
             where: {
@@ -259,7 +307,13 @@ exports.addonsRouter.get("/entitlements", async (req, res) => {
                 ];
                 for (const slug of ALL_INTEGRATIONS) {
                     const related = getRelatedSlugs(slug);
-                    const isExplicitlyDisabled = related.some((r) => entitlementMap[r]?.status === "disabled");
+                    const isExplicitlyDisabled = platformDisabledSet.has(slug) ||
+                        superAdminDisabledSet.has(slug) ||
+                        related.some((r) => platformDisabledSet.has(r) ||
+                            superAdminDisabledSet.has(r) ||
+                            entitlementMap[r]?.status === "disabled" ||
+                            entitlementMap[r]?.status === "super_admin_disabled" ||
+                            entitlementMap[r]?.status === "platform_disabled");
                     if (!entitlementMap[slug]) {
                         if (!isExplicitlyDisabled) {
                             entitlementMap[slug] = {
@@ -280,7 +334,13 @@ exports.addonsRouter.get("/entitlements", async (req, res) => {
                 for (const addonId of activeSub.plan.includedAddonIds) {
                     const slug = String(addonId).toLowerCase();
                     const related = getRelatedSlugs(slug);
-                    const isExplicitlyDisabled = related.some((r) => entitlementMap[r]?.status === "disabled");
+                    const isExplicitlyDisabled = platformDisabledSet.has(slug) ||
+                        superAdminDisabledSet.has(slug) ||
+                        related.some((r) => platformDisabledSet.has(r) ||
+                            superAdminDisabledSet.has(r) ||
+                            entitlementMap[r]?.status === "disabled" ||
+                            entitlementMap[r]?.status === "super_admin_disabled" ||
+                            entitlementMap[r]?.status === "platform_disabled");
                     if (!entitlementMap[slug]) {
                         if (!isExplicitlyDisabled) {
                             entitlementMap[slug] = {
@@ -309,7 +369,13 @@ exports.addonsRouter.get("/entitlements", async (req, res) => {
         ];
         for (const slug of FREE_SYSTEM_ADDONS) {
             const related = getRelatedSlugs(slug);
-            const isExplicitlyDisabled = related.some((r) => entitlementMap[r]?.status === "disabled");
+            const isExplicitlyDisabled = platformDisabledSet.has(slug) ||
+                superAdminDisabledSet.has(slug) ||
+                related.some((r) => platformDisabledSet.has(r) ||
+                    superAdminDisabledSet.has(r) ||
+                    entitlementMap[r]?.status === "disabled" ||
+                    entitlementMap[r]?.status === "super_admin_disabled" ||
+                    entitlementMap[r]?.status === "platform_disabled");
             if (!entitlementMap[slug] && !isExplicitlyDisabled) {
                 entitlementMap[slug] = {
                     id: `free-${slug}`,
@@ -660,6 +726,13 @@ exports.addonsRouter.post("/:addonSlug/install", super_audit_1.requireTenantAdmi
             (matchedUnifiedSuite?.installableSlug
                 ? await db.addon.findUnique({ where: { slug: matchedUnifiedSuite.installableSlug } })
                 : null);
+        if (catalogItem && String(catalogItem.status || "").toLowerCase() !== "active") {
+            return res.status(403).json({
+                success: false,
+                error: `Add-on "${cleanSlug}" is currently disabled platform-wide by the Platform Administrator.`,
+                code: "PLATFORM_ADDON_DISABLED",
+            });
+        }
         // Check price (2FA and core-included foundation suite are completely free, otherwise check catalog)
         const isAlwaysFree = cleanSlug === "two-factor-auth" ||
             cleanSlug === "2fa" ||
@@ -1455,6 +1528,25 @@ exports.addonsRouter.post("/:addonSlug/enable", super_audit_1.requireTenantAdmin
             (await db.tenantAddon.findFirst({
                 where: { tenantId, addonSlug: { in: relatedSlugs } },
             }));
+        const catalogPlatformRow = await db.addon.findFirst({
+            where: { slug: { in: [cleanSlug, ...relatedSlugs] } },
+            select: { slug: true, status: true },
+        });
+        if (catalogPlatformRow && String(catalogPlatformRow.status || "").toLowerCase() !== "active") {
+            return res.status(403).json({
+                success: false,
+                error: `Add-on "${cleanSlug}" has been disabled platform-wide by Platform Super Admin.`,
+                code: "PLATFORM_ADDON_DISABLED",
+            });
+        }
+        if (existingEntitlement && existingEntitlement.superAdminOverride === "force_disabled") {
+            return res.status(403).json({
+                success: false,
+                error: existingEntitlement.superAdminOverrideReason ||
+                    `Add-on "${cleanSlug}" is disabled for your organization by Platform Super Admin.`,
+                code: "SUPER_ADMIN_DISABLED",
+            });
+        }
         if (!existingEntitlement) {
             return res.status(402).json({
                 success: false,
@@ -1493,6 +1585,7 @@ exports.addonsRouter.post("/:addonSlug/enable", super_audit_1.requireTenantAdmin
                 });
             }
         });
+        (0, auth_1.invalidateAuthCache)(undefined, tenantId);
         await audit_service_1.AuditService.logMutation({
             tenantId,
             actorId: userId || "SYSTEM",

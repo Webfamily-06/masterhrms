@@ -144,6 +144,10 @@ vi.mock("../../middleware/tenant-context.middleware", () => ({
   },
 }));
 
+vi.mock("../../middleware/entitlements", () => ({
+  requireAddon: () => (_req: any, _res: any, next: any) => next(),
+}));
+
 import {
   EsignatureEnvelopeError,
   EsignatureEnvelopeService,

@@ -1516,6 +1516,7 @@ export class UnifiedCatalogService {
     let tenantDisabledModules: Set<string> = new Set();
     let tenantActiveAddons: Set<string> = new Set();
     let tenantDisabledAddons: Set<string> = new Set();
+    let tenantSuperAdminDisabledAddons: Set<string> = new Set();
 
     if (options?.tenantId) {
       try {
@@ -1530,7 +1531,7 @@ export class UnifiedCatalogService {
           }),
           db.tenantAddon.findMany({
             where: { tenantId: options.tenantId },
-            select: { addonSlug: true, status: true },
+            select: { addonSlug: true, status: true, superAdminOverride: true },
           }),
         ]);
         tenantSub = sub;
@@ -1544,7 +1545,10 @@ export class UnifiedCatalogService {
         });
         addons.forEach((a: any) => {
           const key = a.addonSlug.toLowerCase();
-          if (a.status === "active" || a.status === "trial") {
+          if (a.superAdminOverride === "force_disabled") {
+            tenantSuperAdminDisabledAddons.add(key);
+            tenantDisabledAddons.add(key);
+          } else if (a.superAdminOverride === "force_enabled" || a.status === "active" || a.status === "trial") {
             tenantActiveAddons.add(key);
           } else if (a.status === "disabled") {
             tenantDisabledAddons.add(key);
@@ -1628,14 +1632,18 @@ export class UnifiedCatalogService {
       // Non-fatal, table may be unmigrated in edge environments
     }
 
-    // Load CMS Addon marketing records to bridge persisted metadata (icon, tagline, screenshots, category)
+    // Load CMS Addon marketing records to bridge persisted metadata AND platform availability status
     const addonMarketingMap = new Map<string, any>();
+    const platformDisabledAddonSlugs = new Set<string>();
     try {
-      const dbAddons = await db.addon.findMany({
-        where: { status: "active" },
-      });
+      const dbAddons = await db.addon.findMany({});
       for (const a of dbAddons) {
-        addonMarketingMap.set(a.slug.toLowerCase(), a);
+        const slugKey = a.slug.toLowerCase();
+        if (String(a.status || "").toLowerCase() === "active") {
+          addonMarketingMap.set(slugKey, a);
+        } else {
+          platformDisabledAddonSlugs.add(slugKey);
+        }
       }
     } catch {
       // Non-fatal, proceed with template defaults
@@ -1672,6 +1680,10 @@ export class UnifiedCatalogService {
     const result: CatalogProductDefinition[] = [];
 
     for (const template of combinedTemplates) {
+      if (platformDisabledAddonSlugs.has(template.slug.toLowerCase())) {
+        continue;
+      }
+
       // Filter by public status
       if (options?.isPublicOnly && !template.isPublic) {
         continue;
@@ -1829,7 +1841,12 @@ export class UnifiedCatalogService {
             ...(tSlug.includes("ai-business-advisor") || tSlug.includes("business-advisor") ? ["ai-business-advisor", "business-advisor"] : []),
           ];
 
-          if (checkSlugs.some((s) => tenantDisabledAddons.has(s) || tenantDisabledModules.has(s))) {
+          if (checkSlugs.some((s) => tenantSuperAdminDisabledAddons.has(s))) {
+            isExplicitlyDisabled = true;
+            alreadyOwned = true;
+            eligible = false;
+            reason = "Disabled for this organization by Platform Super Admin";
+          } else if (checkSlugs.some((s) => tenantDisabledAddons.has(s) || tenantDisabledModules.has(s))) {
             isExplicitlyDisabled = true;
             alreadyOwned = true;
             reason = "Add-on is installed but disabled for this workspace";
@@ -1848,10 +1865,14 @@ export class UnifiedCatalogService {
         }
       }
 
+      const isSuperAdminLocked =
+        options?.tenantId &&
+        template.targetEngine === "addon" &&
+        tenantSuperAdminDisabledAddons.has(template.slug.toLowerCase());
       const isInstalled = alreadyOwned;
       const isEnabled = isInstalled && !isExplicitlyDisabled;
       const canDisable = isEnabled && !isCoreProduct;
-      const canEnable = isInstalled && isExplicitlyDisabled && !isCoreProduct;
+      const canEnable = isInstalled && isExplicitlyDisabled && !isCoreProduct && !isSuperAdminLocked;
       const isEntitled = isEnabled;
 
       const lifecycleStatus: "installed" | "enabled" | "disabled" | "available" | "pending_payment" | "plan_restricted" =

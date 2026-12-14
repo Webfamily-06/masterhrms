@@ -44,8 +44,6 @@ export interface HRRouteInventoryItem {
 }
 
 import { matchesPermissionCode } from "@/lib/permissions";
-import { HR_TODO_NAV_GROUP } from "./todo-navigation";
-import { HR_CHAT_NAV_GROUP } from "./chat-navigation";
 
 export const hrSidebar: HRMenuItem[] = [
   // ─── 01. Overview ──────────────────────────────────────────────────────────
@@ -55,9 +53,6 @@ export const hrSidebar: HRMenuItem[] = [
     children: [
       { label: "HR Dashboard", path: "/hr/dashboard", icon: "ph-squares-four", permission: "hrm.dashboard.view" },
       { label: "Approvals Center", path: "/hr/approvals", icon: "ph-check-circle", permission: "hrm.approvals.view" },
-      { label: "Calendar", path: "/hr/calendar", icon: "ph-calendar-blank", permission: "hrm.events.view", tenantSkip: true },
-      { ...(HR_TODO_NAV_GROUP as unknown as HRMenuItem), tenantSkip: true },
-      { ...(HR_CHAT_NAV_GROUP as unknown as HRMenuItem), tenantSkip: true },
       { label: "Notifications", path: "/hr/notifications", icon: "ph-bell-ringing", permission: "hrm.dashboard.view", tenantSkip: true },
       { label: "Profile Change Requests", path: "/hr/requests/profile-changes", icon: "ph-user-switch", permission: "hrm.employees.edit" },
     ],

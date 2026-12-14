@@ -100,6 +100,14 @@ vi.mock("../../middleware/auth", () => ({
     }
     return next();
   },
+  requireRole: (...allowedRoles: string[]) => (req: any, res: any, next: any) => {
+    const roles: string[] = Array.isArray(req.user?.roles) ? req.user.roles : [];
+    const normalizedAllowed = allowedRoles.map((r) => r.toLowerCase());
+    if (!roles.some((r) => normalizedAllowed.includes(String(r).toLowerCase()))) {
+      return res.status(403).json({ error: "Forbidden", code: "ROLE_REQUIRED" });
+    }
+    return next();
+  },
 }));
 
 vi.mock("../../middleware/tenant-context.middleware", () => ({

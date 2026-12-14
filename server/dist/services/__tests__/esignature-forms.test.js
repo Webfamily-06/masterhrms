@@ -148,6 +148,9 @@ vitest_1.vi.mock("../../middleware/tenant-context.middleware", () => ({
         return next();
     },
 }));
+vitest_1.vi.mock("../../middleware/entitlements", () => ({
+    requireAddon: () => (_req, _res, next) => next(),
+}));
 const esignature_envelope_service_1 = require("../esignature-envelope.service");
 const esignature_routes_1 = require("../../routes/esignature.routes");
 const forms_routes_1 = require("../../routes/forms.routes");

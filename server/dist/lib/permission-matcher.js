@@ -5,9 +5,13 @@
  * with route/module permission checks (e.g. `hrm.attendance.view`, `hrm.dashboard.view`).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.ROLE_PERMISSION_TEMPLATES = void 0;
 exports.getEquivalentResources = getEquivalentResources;
 exports.matchesPermissionCode = matchesPermissionCode;
 exports.hasAnyMappedPermission = hasAnyMappedPermission;
+exports.normalizeScopeLevel = normalizeScopeLevel;
+exports.resolveEffectivePermissions = resolveEffectivePermissions;
+exports.isEffectivePermissionGranted = isEffectivePermissionGranted;
 const RESOURCE_ALIAS_GROUPS = [
     ["dashboard", "hrm"],
     ["attendance", "attendances", "timesheets", "attendance-regularizations", "overtimes"],
@@ -115,3 +119,159 @@ function matchesPermissionCode(requiredCode, grantedCodes = []) {
 function hasAnyMappedPermission(requiredCodes, grantedCodes = []) {
     return requiredCodes.some((code) => matchesPermissionCode(code, grantedCodes));
 }
+const VALID_SCOPES = new Set([
+    "own",
+    "assigned",
+    "team",
+    "department",
+    "branch",
+    "tenant",
+]);
+function normalizeScopeLevel(raw) {
+    const s = String(raw || "tenant").toLowerCase().trim();
+    return VALID_SCOPES.has(s) ? s : "tenant";
+}
+/**
+ * Resolves effective permissions for a user in a tenant using:
+ *   effective = (rolePermissions ∪ active ALLOW overrides) \ active DENY overrides
+ * Explicit DENY always takes precedence over role inheritance and explicit ALLOW.
+ */
+function resolveEffectivePermissions(params) {
+    const now = params.now || new Date();
+    const deniedSet = new Set();
+    const allowSet = new Set();
+    const scopes = {};
+    if (params.roleScopes && typeof params.roleScopes === "object") {
+        for (const [code, sc] of Object.entries(params.roleScopes)) {
+            scopes[code] = normalizeScopeLevel(sc);
+        }
+    }
+    for (const ov of params.overrides || []) {
+        if (ov.expiresAt && new Date(ov.expiresAt) <= now) {
+            continue;
+        }
+        const code = String(ov.code || "").trim();
+        if (!code)
+            continue;
+        const effect = String(ov.effect || "").toUpperCase();
+        if (effect === "DENY") {
+            deniedSet.add(code.toLowerCase());
+        }
+        else if (effect === "ALLOW") {
+            allowSet.add(code);
+            if (ov.scope) {
+                scopes[code] = normalizeScopeLevel(ov.scope);
+            }
+        }
+    }
+    const combined = new Set();
+    for (const rp of params.rolePermissions || []) {
+        const code = String(rp || "").trim();
+        if (code && !deniedSet.has(code.toLowerCase())) {
+            combined.add(code);
+        }
+    }
+    for (const al of allowSet) {
+        if (!deniedSet.has(al.toLowerCase())) {
+            combined.add(al);
+        }
+    }
+    return {
+        grantedPermissions: Array.from(combined),
+        deniedPermissions: Array.from(deniedSet),
+        permissionScopes: scopes,
+    };
+}
+/**
+ * Checks whether `requiredCode` is permitted given effective grants AND explicit denies.
+ */
+function isEffectivePermissionGranted(requiredCode, grantedCodes = [], deniedCodes = []) {
+    if (deniedCodes.length > 0 && matchesPermissionCode(requiredCode, deniedCodes)) {
+        return false;
+    }
+    return matchesPermissionCode(requiredCode, grantedCodes);
+}
+exports.ROLE_PERMISSION_TEMPLATES = [
+    {
+        key: "project_manager",
+        name: "Project Manager",
+        description: "Manage workspace projects, tasks, sprints, timesheet approvals, and delivery.",
+        defaultScope: "department",
+        permissionPrefixes: ["project.", "projects.", "analytics.view"],
+        recommendedPermissions: [
+            "project.dashboard.view",
+            "project.projects.manage_all",
+            "project.tasks.manage_all",
+            "project.timesheets.approve",
+            "project.milestones.manage_all",
+        ],
+    },
+    {
+        key: "sales_manager",
+        name: "Sales & CRM Manager",
+        description: "Manage CRM leads, deals, proposals, pipeline stages, and sales analytics.",
+        defaultScope: "team",
+        permissionPrefixes: ["crm.", "sales.", "invoices."],
+        recommendedPermissions: [
+            "crm.dashboard.view",
+            "crm.leads.manage_all",
+            "crm.deals.manage_all",
+            "crm.contacts.manage_all",
+            "crm.proposals.manage_all",
+        ],
+    },
+    {
+        key: "hr_admin",
+        name: "HR Administrator",
+        description: "Full HR & People operations across directory, attendance, leave, recruitment, and payroll.",
+        defaultScope: "tenant",
+        permissionPrefixes: ["hrm.", "hr.", "payroll.", "recruitment."],
+        recommendedPermissions: [
+            "hrm.dashboard.view",
+            "hrm.employees.manage_all",
+            "hrm.attendances.manage_all",
+            "hrm.leaves.approve",
+            "hrm.payroll.manage_all",
+            "hrm.recruitment.manage_all",
+        ],
+    },
+    {
+        key: "finance_manager",
+        name: "Finance & Accounting Manager",
+        description: "Manage ledger accounts, invoices, payments, taxes, budgets, and fiscal compliance.",
+        defaultScope: "tenant",
+        permissionPrefixes: ["finance.", "accounting.", "taxes.", "budgets."],
+        recommendedPermissions: [
+            "finance.dashboard.view",
+            "finance.invoices.manage_all",
+            "finance.expenses.approve",
+            "finance.accounting.manage_all",
+            "finance.reports.view",
+        ],
+    },
+    {
+        key: "support_manager",
+        name: "Support Desk Lead",
+        description: "Handle customer/internal helpdesk tickets, SLA queues, and knowledge base.",
+        defaultScope: "team",
+        permissionPrefixes: ["support.", "helpdesk.", "tickets."],
+        recommendedPermissions: [
+            "support.dashboard.view",
+            "support.tickets.manage_all",
+            "support.knowledge_base.manage_all",
+        ],
+    },
+    {
+        key: "employee_standard",
+        name: "Employee Self-Service",
+        description: "Standard self-service portal access for attendance, leave, payslips, and personal tasks.",
+        defaultScope: "own",
+        permissionPrefixes: ["me."],
+        recommendedPermissions: [
+            "me.dashboard.view",
+            "me.attendance.view_own",
+            "me.leave.view_own",
+            "me.payroll.view_own",
+        ],
+    },
+];

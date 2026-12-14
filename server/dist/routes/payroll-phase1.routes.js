@@ -37,13 +37,18 @@ exports.payrollPhase1Router = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const formula_engine_1 = require("../services/formula-engine");
 const payroll_batch_service_1 = require("../services/payroll-batch.service");
 const payroll_export_service_1 = require("../services/payroll-export.service");
 exports.payrollPhase1Router = (0, express_1.Router)();
-// Enforce authentication & tenant isolation
-exports.payrollPhase1Router.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+// Enforce authentication, tenant isolation & Payroll/HR RBAC (while preserving public/user GET /states master lookup)
+exports.payrollPhase1Router.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
+    allowedPermissions: ['hrm.payroll', 'payroll.manage', 'hrm.manage'],
+    deniedMessage: 'Forbidden: Payroll statutory, batch calculation, and export operations require HR or Admin access.',
+    allowSelfService: [{ method: 'GET', pattern: /^\/states$/ }],
+}));
 /**
  * 1. GET /api/payroll/states
  * Returns all 36 Indian States and Union Territories with TIN codes, capitals, and statutory flags

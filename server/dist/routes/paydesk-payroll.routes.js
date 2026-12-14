@@ -3,10 +3,37 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.paydeskNotificationPreferencesRouter = exports.paydeskSearchRouter = exports.paydeskPayrollRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const prisma_1 = require("../prisma");
 const paydesk_payroll_service_1 = require("../services/paydesk-payroll.service");
+const PAYROLL_RBAC_PERMISSIONS = ["hrm.payroll", "payroll.manage", "hrm.manage"];
 exports.paydeskPayrollRouter = (0, express_1.Router)();
-exports.paydeskPayrollRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.paydeskPayrollRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
+    allowedPermissions: PAYROLL_RBAC_PERMISSIONS,
+    deniedMessage: "Forbidden: Payroll administration access is required.",
+    allowSelfService: [
+        { method: "GET", pattern: /^\/payslips\/[^/]+\/detail$/ },
+        { method: "POST", pattern: /^\/payslips\/[^/]+\/track-open$/ },
+        { method: "GET", pattern: /^\/notifications\/preferences$/ },
+        { method: "PUT", pattern: /^\/notifications\/preferences$/ },
+    ],
+}));
+async function assertPayslipAccess(req, tenantId, payslipId) {
+    if ((0, hr_rbac_middleware_1.isHrOrAdminUser)(req, PAYROLL_RBAC_PERMISSIONS))
+        return;
+    const actorUserId = req.user?.userId || req.user?.id;
+    if (!actorUserId) {
+        throw Object.assign(new Error("Forbidden: Valid user context required"), { status: 403 });
+    }
+    const slip = await prisma_1.prisma.payslip.findFirst({
+        where: { id: payslipId, tenantId },
+        select: { employee: { select: { userId: true } } },
+    });
+    if (!slip || slip.employee?.userId !== actorUserId) {
+        throw Object.assign(new Error("Forbidden: You may only access your own payslips."), { status: 403 });
+    }
+}
 function getTenantId(req) {
     const tenantId = req.tenantId || req.user?.tenantId;
     if (!tenantId) {
@@ -137,8 +164,16 @@ exports.paydeskPayrollRouter.post("/contractor-batches/:id/pay", handle(async (r
 // ---------------------------------------------------------------------------
 exports.paydeskPayrollRouter.get("/payslip-templates", handle(async (req) => paydesk_payroll_service_1.PaydeskPayrollService.getPayslipTemplate(getTenantId(req))));
 exports.paydeskPayrollRouter.put("/payslip-templates", handle(async (req) => paydesk_payroll_service_1.PaydeskPayrollService.updatePayslipTemplate(getTenantId(req), req.body || {}, getActor(req).name)));
-exports.paydeskPayrollRouter.get("/payslips/:id/detail", handle(async (req) => paydesk_payroll_service_1.PaydeskPayrollService.getPayslipDetail(getTenantId(req), req.params.id)));
-exports.paydeskPayrollRouter.post("/payslips/:id/track-open", handle(async (req) => paydesk_payroll_service_1.PaydeskPayrollService.trackPayslipOpen(getTenantId(req), req.params.id, String(req.body?.action || "open"))));
+exports.paydeskPayrollRouter.get("/payslips/:id/detail", handle(async (req) => {
+    const tenantId = getTenantId(req);
+    await assertPayslipAccess(req, tenantId, req.params.id);
+    return paydesk_payroll_service_1.PaydeskPayrollService.getPayslipDetail(tenantId, req.params.id);
+}));
+exports.paydeskPayrollRouter.post("/payslips/:id/track-open", handle(async (req) => {
+    const tenantId = getTenantId(req);
+    await assertPayslipAccess(req, tenantId, req.params.id);
+    return paydesk_payroll_service_1.PaydeskPayrollService.trackPayslipOpen(tenantId, req.params.id, String(req.body?.action || "open"));
+}));
 exports.paydeskPayrollRouter.post("/payslips/:id/remind", handle(async (req) => paydesk_payroll_service_1.PaydeskPayrollService.remindPayslip(getTenantId(req), req.params.id, String(req.body?.channel || "email"))));
 // ---------------------------------------------------------------------------
 // People Payroll Extensions & Final Pay (08 - 10b)

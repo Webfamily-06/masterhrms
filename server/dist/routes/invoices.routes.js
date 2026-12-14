@@ -1564,7 +1564,7 @@ exports.invoicesRouter.get("/:id/payments", auth_1.requireAuth, (0, auth_1.requi
     }
 });
 // POST /api/invoices/:id/payments - Record customer payment for invoice
-exports.invoicesRouter.post("/:id/payments", auth_1.requireAuth, async (req, res) => {
+exports.invoicesRouter.post("/:id/payments", auth_1.requireAuth, (0, auth_1.requirePermission)("finance.invoices.edit"), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const { id } = req.params;

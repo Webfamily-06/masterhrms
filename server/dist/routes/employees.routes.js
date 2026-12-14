@@ -917,7 +917,7 @@ exports.employeesRouter.post("/:id/reset-2fa", auth_1.requireAuth, requireHrEmpl
     }
 });
 // GET /api/employees/:id/login-account (Fetch employee login account status & roles)
-exports.employeesRouter.get("/:id/login-account", auth_1.requireAuth, async (req, res) => {
+exports.employeesRouter.get("/:id/login-account", auth_1.requireAuth, requireHrEmployeeAdmin, async (req, res) => {
     try {
         const { id } = req.params;
         const tenantId = req.user?.tenantId;

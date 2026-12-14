@@ -5,6 +5,7 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
 const socket_1 = require("../socket");
 const workflow_dag_service_1 = require("../services/workflow-dag.service");
@@ -261,8 +262,9 @@ exports.workflowsRouter.post("/rules/:id/trigger", auth_1.requireAuth, tenant_co
     }
 });
 // ═════════════════════════════════════════════════════════════════════
-// VISUAL WORKFLOW DAG ENGINE (/api/workflows/dags/*)
+// VISUAL WORKFLOW DAG ENGINE (/api/workflows/dags/* & /api/workflows/ipaas/*)
 // ═════════════════════════════════════════════════════════════════════
+exports.workflowsRouter.use(["/dags", "/dags/*", "/ipaas", "/ipaas/*"], auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireAddon)("workflows"));
 // GET /api/workflows/dags - List tenant DAG definitions
 exports.workflowsRouter.get("/dags", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
     try {

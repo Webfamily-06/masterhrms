@@ -1,6 +1,8 @@
 import { Router, Response } from "express";
 import { SmsGatewayService } from "./sms-gateway.service";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
+import { requireTenantAdmin } from "../../lib/super-audit";
+import { requireEntitlement } from "../../middleware/entitlements";
 import {
   OmnichannelBrokerError,
   OmnichannelBrokerService,
@@ -9,7 +11,7 @@ import {
 
 export const smsGatewayRouter = Router();
 
-smsGatewayRouter.use(requireAuth as any);
+smsGatewayRouter.use(requireAuth as any, requireEntitlement("sms-gateway") as any);
 
 function resolveTenantContext(req: AuthRequest): { tenantId?: string; userId?: string } {
   const tenantId = req.tenantId || req.user?.tenantId || undefined;
@@ -36,7 +38,7 @@ function handleOmnichannelError(res: Response, err: unknown, fallbackMessage: st
 }
 
 // 1. Get SMS configuration (credentials masked)
-smsGatewayRouter.get("/config", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.get("/config", requireTenantAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId || req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
@@ -49,7 +51,7 @@ smsGatewayRouter.get("/config", async (req: AuthRequest, res: Response) => {
 });
 
 // 2. Update SMS configuration
-smsGatewayRouter.put("/config", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.put("/config", requireTenantAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId || req.user?.tenantId;
     const userId = req.user?.userId;
@@ -78,7 +80,7 @@ smsGatewayRouter.put("/config", async (req: AuthRequest, res: Response) => {
 });
 
 // 3. Test SMS provider connection
-smsGatewayRouter.post("/test", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.post("/test", requireTenantAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId || req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
@@ -169,6 +171,7 @@ smsGatewayRouter.get("/omnichannel/providers", async (req: AuthRequest, res: Res
 // 6. Save omnichannel provider config (Vault AES-256-GCM encryption + SSRF validation)
 smsGatewayRouter.put(
   "/omnichannel/providers/:providerKey",
+  requireTenantAdmin as any,
   async (req: AuthRequest, res: Response) => {
     try {
       const { tenantId, userId } = resolveTenantContext(req);

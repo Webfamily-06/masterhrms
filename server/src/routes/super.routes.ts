@@ -3341,6 +3341,22 @@ superRouter.put("/addons/:id", requireAuth, requireAdminOrSuper, async (req: Aut
     };
 
     invalidateCmsAddonsCache(existing.slug);
+    invalidateAuthCache();
+    if (status !== undefined && status !== existing.status) {
+      await prisma.auditLog.create({
+        data: {
+          tenantId: null,
+          actorId: req.user?.userId || null,
+          actorEmail: req.user?.email || "super_admin",
+          action: "SUPER_ADMIN_PLATFORM_ADDON_STATUS_CHANGED",
+          entityType: "Addon",
+          entityId: updated.id,
+          ipAddress: req.ip || null,
+          beforeJson: { slug: existing.slug, status: existing.status },
+          afterJson: { slug: updated.slug, status: updated.status },
+        },
+      }).catch(() => {});
+    }
     return res.json(formatted);
   } catch (err: any) {
     console.error("[super/addons update error]:", err);
@@ -3618,10 +3634,15 @@ superRouter.get("/tenants/:id/addons", requireAuth, requireSuperAdmin, async (re
         icon: catalogItem?.icon || null,
         route: catalogItem?.installUrl || `/addons/${e.addonSlug}`,
         status: e.status,
+        platformStatus: catalogItem?.status || "active",
+        superAdminOverride: (e as any).superAdminOverride || "inherit",
+        superAdminOverrideReason: (e as any).superAdminOverrideReason || null,
+        superAdminUpdatedAt: (e as any).superAdminUpdatedAt || null,
         plan: e.plan,
         source,
         isManual,
         canRevoke,
+        canOverride: true,
         assignedBy: feat.assignedBy || null,
         assignedAt: feat.assignedAt || e.createdAt,
         trialEndsAt: e.trialEndsAt,
@@ -3718,6 +3739,7 @@ superRouter.post("/tenants/:id/addons/:addonSlug/assign", requireAuth, requireSu
           addonSlug,
           status: "active",
           plan: plan || "manual_assignment",
+          superAdminOverride: "inherit",
           features: {
             ...existingFeat,
             source: "MANUAL_ASSIGNMENT",
@@ -3729,6 +3751,8 @@ superRouter.post("/tenants/:id/addons/:addonSlug/assign", requireAuth, requireSu
         update: {
           status: "active",
           plan: plan || "manual_assignment",
+          superAdminOverride: "inherit",
+          superAdminOverrideReason: null,
           features: {
             ...existingFeat,
             source: "MANUAL_ASSIGNMENT",
@@ -3760,6 +3784,10 @@ superRouter.post("/tenants/:id/addons/:addonSlug/assign", requireAuth, requireSu
       }),
     ]);
 
+    invalidateAuthCache(undefined, id);
+    invalidateCmsAddonsCache(addonSlug);
+    broadcastToTenant(id, "addon:entitlement_updated", { addonSlug, action: "assigned" });
+
     return res.status(200).json({
       success: true,
       message: `Add-on '${addon.name}' successfully assigned to workspace '${tenant.name}'.`,
@@ -3768,6 +3796,119 @@ superRouter.post("/tenants/:id/addons/:addonSlug/assign", requireAuth, requireSu
   } catch (err: any) {
     console.error("[super/tenants/:id/addons/:addonSlug/assign error]:", err);
     return res.status(500).json({ error: err.message || "Failed to assign add-on" });
+  }
+});
+
+// PUT /api/super/tenants/:id/addons/:addonSlug/override (Non-destructive Org-level Add-on Control)
+// Disables or restores ANY add-on (including PURCHASED and PLAN_INCLUDED) without deleting
+// subscription records, purchase history, config, or audit logs.
+superRouter.put("/tenants/:id/addons/:addonSlug/override", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id, addonSlug } = req.params;
+    const { override, reason } = req.body as {
+      override?: "inherit" | "force_disabled" | "force_enabled";
+      reason?: string;
+    };
+
+    if (!override || !["inherit", "force_disabled", "force_enabled"].includes(override)) {
+      return res.status(400).json({
+        error: "override must be one of 'inherit', 'force_disabled', or 'force_enabled'",
+        code: "INVALID_OVERRIDE",
+      });
+    }
+
+    const tenant = await prisma.tenant.findUnique({ where: { id } });
+    if (!tenant) {
+      return res.status(404).json({ error: "Tenant workspace not found.", code: "NOT_FOUND" });
+    }
+
+    const existing = await prisma.tenantAddon.findUnique({
+      where: { tenantId_addonSlug: { tenantId: id, addonSlug } },
+    });
+
+    const now = new Date();
+    const actorEmail = req.user?.email || "super_admin";
+    const actorId = req.user?.userId || null;
+    const prevOverride = (existing as any)?.superAdminOverride || "inherit";
+
+    const updated = existing
+      ? await prisma.tenantAddon.update({
+          where: { tenantId_addonSlug: { tenantId: id, addonSlug } },
+          data: {
+            superAdminOverride: override,
+            superAdminOverrideReason: reason ?? (override === "inherit" ? null : (existing as any).superAdminOverrideReason),
+            superAdminUpdatedBy: actorId,
+            superAdminUpdatedAt: now,
+          },
+        })
+      : await prisma.tenantAddon.create({
+          data: {
+            tenantId: id,
+            addonSlug,
+            status: override === "force_enabled" ? "active" : "active",
+            plan: "plan_included",
+            superAdminOverride: override,
+            superAdminOverrideReason: reason || null,
+            superAdminUpdatedBy: actorId,
+            superAdminUpdatedAt: now,
+            features: {
+              source: "PLAN_INCLUDED",
+              overrideInitializedBy: actorEmail,
+              overrideInitializedAt: now.toISOString(),
+            },
+          },
+        });
+
+    await prisma.auditLog.create({
+      data: {
+        tenantId: id,
+        actorId,
+        actorEmail,
+        action:
+          override === "force_disabled"
+            ? "SUPER_ADMIN_ORG_ADDON_DISABLED"
+            : override === "force_enabled"
+              ? "SUPER_ADMIN_ORG_ADDON_ENABLED"
+              : "SUPER_ADMIN_ORG_ADDON_RESTORED",
+        entityType: "TenantAddon",
+        entityId: updated.id,
+        ipAddress: req.ip || null,
+        beforeJson: {
+          addonSlug,
+          superAdminOverride: prevOverride,
+          status: existing?.status || null,
+          plan: existing?.plan || null,
+        },
+        afterJson: {
+          addonSlug,
+          superAdminOverride: override,
+          status: updated.status,
+          plan: updated.plan,
+          reason: reason || null,
+        },
+      },
+    }).catch(() => {});
+
+    invalidateAuthCache(undefined, id);
+    invalidateCmsAddonsCache(addonSlug);
+    broadcastToTenant(id, "addon:entitlement_updated", {
+      addonSlug,
+      superAdminOverride: override,
+    });
+
+    return res.json({
+      success: true,
+      message:
+        override === "force_disabled"
+          ? `Add-on '${addonSlug}' non-destructively disabled for '${tenant.name}'.`
+          : override === "force_enabled"
+            ? `Add-on '${addonSlug}' enabled for '${tenant.name}'.`
+            : `Add-on '${addonSlug}' restored to subscription/plan entitlement for '${tenant.name}'.`,
+      entitlement: updated,
+    });
+  } catch (err: any) {
+    console.error("[super/tenants/:id/addons/:addonSlug/override error]:", err);
+    return res.status(500).json({ error: err.message || "Failed to update organization add-on override" });
   }
 });
 
@@ -3869,6 +4010,10 @@ superRouter.post("/tenants/:id/addons/:addonSlug/revoke", requireAuth, requireSu
         },
       }),
     ]);
+
+    invalidateAuthCache(undefined, id);
+    invalidateCmsAddonsCache(addonSlug);
+    broadcastToTenant(id, "addon:entitlement_updated", { addonSlug, action: "revoked" });
 
     return res.status(200).json({
       success: true,

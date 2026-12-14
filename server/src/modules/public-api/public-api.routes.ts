@@ -1,6 +1,8 @@
 import { Router, Request, Response } from "express";
 import { PublicApiService } from "./public-api.service";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
+import { requireTenantAdmin } from "../../lib/super-audit";
+import { requireEntitlement } from "../../middleware/entitlements";
 import {
   SsrfGuardError,
   ZeroTrustSsoError,
@@ -49,8 +51,8 @@ publicApiRouter.post("/verify", async (req: Request, res: Response) => {
   return res.json(result);
 });
 
-// --- Management Endpoints (Require User Authentication) ---
-publicApiRouter.use(requireAuth as any);
+// --- Management Endpoints (Require User Authentication, Tenant Admin & Public API entitlement) ---
+publicApiRouter.use(requireAuth as any, requireTenantAdmin as any, requireEntitlement("public-api") as any);
 
 // 3. List tenant API keys
 publicApiRouter.get("/keys", async (req: AuthRequest, res: Response) => {

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useCurrentProfile, ProfileWithRoles } from "@/lib/session";
+import { matchesPermissionCode } from "@/lib/permissions";
 import type { NavigationItem } from "./navigation-registry";
 
 /**
@@ -158,9 +159,11 @@ export const ROUTE_ENTITLEMENT_MAP: Record<string, string> = {
   "/public-api": "public-api",
   "/notice-board": "notice-board",
   "/outbound-webhooks": "outbound-webhooks",
-  "/addons/webhook/endpoints": "outbound-webhooks",
-  "/addons/webhook/events": "outbound-webhooks",
-  "/addons/webhook/settings": "outbound-webhooks",
+  "/addons/webhook": "webhook",
+  "/addons/webhook/endpoints": "webhook",
+  "/addons/webhook/events": "webhook",
+  "/addons/webhook/settings": "webhook",
+  "/addons/planning": "planning",
   "/addons/planning/dashboard": "planning",
   "/addons/planning/challenges": "planning",
   "/addons/planning/charters": "planning",
@@ -170,11 +173,16 @@ export const ROUTE_ENTITLEMENT_MAP: Record<string, string> = {
   "/projects/settings/notifications": "projects",
   "/me/projects": "projects",
   "/me/projects/settings/notifications": "projects",
-  "/projects": "projects",
-  "/tasks": "projects",
-  "/task-board": "projects",
+  "/tenant/biometric-sync": "biometric-sync",
+  "/addons/ai-assistant": "ai-assistant",
   "/addons/ai-assistant/usage": "ai-assistant",
+  "/addons/ai-document": "ai-document",
   "/addons/ai-document/generate": "ai-document",
+  "/esignature": "signature",
+  "/workflows": "workflows",
+  "/okr": "okr-performance",
+  "/learning-analytics": "learning-lms",
+  "/currencies": "multi-currency",
   "/sms-gateway": "sms-gateway",
   "/custom-fields": "custom-fields",
   "/documents": "documents",
@@ -184,12 +192,94 @@ export const ROUTE_ENTITLEMENT_MAP: Record<string, string> = {
   "/ai": "ai-assistant",
 };
 
+export interface AddonRouteMetadata {
+  addonSlug: string;
+  addonName: string;
+  category: string;
+}
+
+const ADDON_DISPLAY_META: Record<string, { name: string; category: string }> = {
+  "woocommerce-sync": { name: "WooCommerce Sync", category: "E-Commerce" },
+  "shopify-sync": { name: "Shopify Sync", category: "E-Commerce" },
+  "google-workspace-integration": { name: "Google Workspace Integration", category: "Integrations" },
+  "tally-importer": { name: "Tally Prime Importer", category: "Finance" },
+  "whatsapp-alerts": { name: "WhatsApp Business Alerts", category: "Communications" },
+  "razorpay-gateway": { name: "Razorpay Payment Gateway", category: "Payments" },
+  "biometric-sync": { name: "Biometric Hardware Cloud Sync", category: "Attendance & Hardware" },
+  swot: { name: "Strategy Studio", category: "Strategy" },
+  pestel: { name: "Strategy Studio", category: "Strategy" },
+  "ai-ocr": { name: "AI Invoice OCR", category: "AI & Automation" },
+  "ai-document": { name: "AI Document Studio", category: "AI & Automation" },
+  "ai-assistant": { name: "AI Copilot Assistant", category: "AI & Automation" },
+  "ai-business-advisor": { name: "AI Business Advisor", category: "AI & Automation" },
+  "smart-reports": { name: "Executive Smart Reports", category: "Analytics" },
+  "smart-dashboard": { name: "Smart Dashboard Analytics", category: "Analytics" },
+  planning: { name: "Planning Studio", category: "Work Management" },
+  webhook: { name: "Outbound Webhooks", category: "Integrations" },
+  "outbound-webhooks": { name: "Outbound Webhooks", category: "Integrations" },
+  signature: { name: "E-Signature Studio", category: "Documents" },
+  workflows: { name: "Workflow DAG & iPaaS Studio", category: "AI & Automation" },
+  "smart-attendance": { name: "Smart Attendance & Selfie", category: "HR & People" },
+  "appraisal-cycles": { name: "Appraisal Cycles & 360°", category: "HR & People" },
+  "compensation-planning": { name: "Compensation Planning", category: "HR & People" },
+  "preboarding-bgv": { name: "Pre-boarding & KYC/BGV", category: "HR & People" },
+  "whatsapp-ess-bot": { name: "WhatsApp ESS Bot", category: "HR & People" },
+  "engagement-suite": { name: "Engagement Suite", category: "HR & People" },
+  "benefits-admin": { name: "Benefits, NPS & ESOP", category: "HR & People" },
+  "posh-compliance": { name: "POSH & Statutory Compliance", category: "HR & People" },
+  "workforce-planning": { name: "Workforce Planning", category: "HR & People" },
+  "exit-intelligence": { name: "Exit 2.0 & Alumni", category: "HR & People" },
+  "clra-management": { name: "Contract Labour (CLRA)", category: "HR & People" },
+  "succession-skills": { name: "Succession & Skills", category: "HR & People" },
+  "earned-wage-access": { name: "Earned Wage Access (EWA)", category: "HR & People" },
+  "people-analytics-ai": { name: "People Analytics & AI", category: "HR & People" },
+  "enterprise-integrations": { name: "Enterprise Integrations", category: "Integrations" },
+  "plant-operations": { name: "Plant Operations", category: "Operations" },
+  "okr-performance": { name: "Strategic OKRs & Goals", category: "HR & People" },
+  "custom-fields": { name: "Dynamic Custom Fields", category: "Administration" },
+  "notice-board": { name: "Corporate Notice Board", category: "Communications" },
+  "suggestion-box": { name: "Suggestion Box", category: "Communications" },
+  "sms-gateway": { name: "SMS Gateway", category: "Communications" },
+  "public-api": { name: "Public REST API & Keys", category: "Integrations" },
+  "backup-restore": { name: "Backup & Restore", category: "Administration" },
+  "activity-logs": { name: "Activity & Security Logs", category: "Administration" },
+  "multi-currency": { name: "Currencies & FX", category: "Finance" },
+};
+
+/**
+ * Resolves the required add-on slug and display metadata for a given route path
+ * using ROUTE_ENTITLEMENT_MAP (longest prefix wins). Returns null if no add-on gates the path.
+ */
+export function resolveRouteAddonRequirement(pathname: string): AddonRouteMetadata | null {
+  const clean = String(pathname || "").split("?")[0].replace(/\/+$/, "") || "/";
+  // Core /me, /projects, /training, /support routes are guarded by their dedicated core guards
+  const entries = Object.entries(ROUTE_ENTITLEMENT_MAP)
+    .filter(([, slug]) => !["projects", "support", "training", "documents"].includes(slug))
+    .sort((a, b) => b[0].length - a[0].length);
+
+  for (const [prefix, addonSlug] of entries) {
+    if (clean === prefix || clean.startsWith(prefix + "/")) {
+      const meta = ADDON_DISPLAY_META[addonSlug] || {
+        name: addonSlug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        category: "Add-ons",
+      };
+      return {
+        addonSlug,
+        addonName: meta.name,
+        category: meta.category,
+      };
+    }
+  }
+  return null;
+}
+
 export interface EntitlementResolverContext {
   tenantId: string | null;
   isSuperAdmin: boolean;
   isWorkspaceAdmin: boolean;
   roles: string[];
   permissions: string[];
+  deniedPermissions: string[];
   enabledModules: string[];
   activeAddons: string[];
   serverEntitlements: Record<string, any>;
@@ -247,7 +337,11 @@ export function checkEntitlementByKey(
         ent.isActive === false ||
         ent.isEnabled === false ||
         ent.isInstalled === false ||
+        ent.platformDisabled === true ||
+        ent.superAdminDisabled === true ||
         ent.status === "disabled" ||
+        ent.status === "platform_disabled" ||
+        ent.status === "super_admin_disabled" ||
         ent.status === "available_in_plan" ||
         ent.status === "not_installed" ||
         ent.status === "expired" ||
@@ -327,9 +421,12 @@ export function isAccessPermitted(
     }
   }
 
-  // 4. Permission Restriction Check
+  // 4. Permission Restriction Check (explicit DENY takes precedence)
   if (rule.permission) {
-    const hasPerm = context.permissions.includes(rule.permission);
+    if (context.deniedPermissions.length > 0 && matchesPermissionCode(rule.permission, context.deniedPermissions)) {
+      return false;
+    }
+    const hasPerm = matchesPermissionCode(rule.permission, context.permissions);
     if (!hasPerm && !context.isWorkspaceAdmin) {
       return false;
     }
@@ -354,11 +451,10 @@ export function useNavigationResolver() {
   const isWorkspaceAdmin = Boolean(
     profile?.roles?.includes("admin") ||
     profile?.roles?.includes("tenant_admin") ||
-    profile?.roles?.includes("hr_admin") ||
-    profile?.roles?.includes("hr") ||
-    profile?.roles?.includes("hr-admin") ||
+    profile?.roles?.includes("workspace_admin") ||
+    profile?.roles?.includes("owner") ||
     profile?.workspaceRole?.name === "Workspace Admin" ||
-    profile?.workspaceRole?.name === "HR Admin" ||
+    profile?.workspaceRole?.name === "Tenant Admin" ||
     profile?.workspaceRole?.name === "Admin"
   );
 
@@ -390,6 +486,7 @@ export function useNavigationResolver() {
       isWorkspaceAdmin,
       roles: profile?.roles || [],
       permissions: profile?.permissions || [],
+      deniedPermissions: profile?.deniedPermissions || [],
       enabledModules: (profile?.enabledModules || []).map((m) => m.toLowerCase()),
       activeAddons: (profile?.activeAddons || []).map((a) => a.toLowerCase()),
       serverEntitlements,

@@ -293,8 +293,37 @@ export async function checkTenantEntitlement(
     candidateAddonSlugs.add("strategic-planning");
     candidateAddonSlugs.add("addon_planning");
   }
+  if (normalized === "workflows" || normalized === "workflow" || normalized === "workflow-studio") {
+    candidateAddonSlugs.add("workflows");
+    candidateAddonSlugs.add("workflow");
+    candidateAddonSlugs.add("workflow-studio");
+    candidateAddonSlugs.add("workflow-dag");
+  }
+  if (normalized === "signature" || normalized === "esignature" || normalized === "e-signature") {
+    candidateAddonSlugs.add("signature");
+    candidateAddonSlugs.add("esignature");
+    candidateAddonSlugs.add("e-signature");
+  }
 
   try {
+    // 3a. Platform-level Add-on availability check (Super Admin Master Control)
+    const platformCatalogRecords = await db.addon.findMany({
+      where: { slug: { in: Array.from(candidateAddonSlugs) } },
+      select: { slug: true, status: true, name: true },
+    });
+    if (
+      platformCatalogRecords.length > 0 &&
+      !platformCatalogRecords.some((a) => String(a.status || "").toLowerCase() === "active")
+    ) {
+      return {
+        entitled: false,
+        type: "addon",
+        key,
+        source: "addon",
+        status: "platform_disabled",
+        reason: `Add-on '${key}' has been disabled platform-wide by Platform Super Admin`,
+      };
+    }
 
     const addonRecord = await db.tenantAddon.findFirst({
       where: {
@@ -304,6 +333,30 @@ export async function checkTenantEntitlement(
     });
 
     if (addonRecord) {
+      // 3b. Organization-level Super Admin Override (non-destructive lock/grant)
+      const override = (addonRecord as any).superAdminOverride || "inherit";
+      if (override === "force_disabled") {
+        return {
+          entitled: false,
+          type: "addon",
+          key,
+          source: "addon",
+          status: "super_admin_disabled",
+          reason:
+            (addonRecord as any).superAdminOverrideReason ||
+            `Add-on '${key}' has been disabled for this organization by Platform Super Admin`,
+        };
+      }
+      if (override === "force_enabled") {
+        return {
+          entitled: true,
+          type: "addon",
+          key,
+          source: "addon",
+          status: "active",
+        };
+      }
+
       if (addonRecord.status === "active") {
         return {
           entitled: true,

@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireTenantAdmin } from "../lib/super-audit";
 import { prisma } from "../prisma";
 import { resolveTenantId } from "../lib/tenant";
 import { broadcastToTenant } from "../socket";
@@ -21,13 +22,13 @@ import {
 
 export const alertsRouter = Router();
 
-// GET /api/alerts/config - Retrieve notification settings
-alertsRouter.get("/config", requireAuth, async (req: AuthRequest, res: Response) => {
+// GET /api/alerts/config - Retrieve notification settings (Tenant Admin only)
+alertsRouter.get("/config", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
   res.json({ success: true, config: getAlertConfig() });
 });
 
-// POST /api/alerts/config - Update Slack & Telegram settings
-alertsRouter.post("/config", requireAuth, async (req: AuthRequest, res: Response) => {
+// POST /api/alerts/config - Update Slack & Telegram settings (Tenant Admin only)
+alertsRouter.post("/config", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const updated = updateAlertConfig(req.body);
     res.json({ success: true, message: "Notification settings updated.", config: updated });
@@ -36,13 +37,13 @@ alertsRouter.post("/config", requireAuth, async (req: AuthRequest, res: Response
   }
 });
 
-// GET /api/alerts/history - Retrieve recent notification history
-alertsRouter.get("/history", requireAuth, async (req: AuthRequest, res: Response) => {
+// GET /api/alerts/history - Retrieve recent notification history (Tenant Admin only)
+alertsRouter.get("/history", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
   res.json({ success: true, history: getAlertHistory() });
 });
 
-// POST /api/alerts/test - Dispatch a test notification
-alertsRouter.post("/test", requireAuth, async (req: AuthRequest, res: Response) => {
+// POST /api/alerts/test - Dispatch a test notification (Tenant Admin only)
+alertsRouter.post("/test", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
   const { channel } = req.body;
   const testMsg = `[TEST ALERT] Stocky real-time notification engine test dispatch at ${new Date().toLocaleTimeString()}!`;
   try {
@@ -410,7 +411,7 @@ import { MessagingGatewayService } from "../services/messaging-gateway.service";
  * GET /api/alerts/gateway/config
  * Get tenant messaging gateway configuration
  */
-alertsRouter.get("/gateway/config", requireAuth, async (req: AuthRequest, res: Response) => {
+alertsRouter.get("/gateway/config", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -426,7 +427,7 @@ alertsRouter.get("/gateway/config", requireAuth, async (req: AuthRequest, res: R
  * POST /api/alerts/gateway/config
  * Save tenant messaging gateway configuration
  */
-alertsRouter.post("/gateway/config", requireAuth, async (req: AuthRequest, res: Response) => {
+alertsRouter.post("/gateway/config", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -442,7 +443,7 @@ alertsRouter.post("/gateway/config", requireAuth, async (req: AuthRequest, res: 
  * POST /api/alerts/gateway/test
  * Test messaging provider in sandbox mode
  */
-alertsRouter.post("/gateway/test", requireAuth, async (req: AuthRequest, res: Response) => {
+alertsRouter.post("/gateway/test", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

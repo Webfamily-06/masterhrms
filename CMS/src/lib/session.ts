@@ -26,6 +26,9 @@ export type ProfileWithRoles = {
   roles: string[];
   workspaceRole: WorkspaceRoleInfo | null;
   permissions: string[];
+  deniedPermissions?: string[];
+  permissionScopes?: Record<string, string>;
+  permissionVersion?: number;
   enabledModules: string[];
   coreModules?: any[];
   activeAddons?: string[];

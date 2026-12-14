@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireAddon } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
 import { broadcastToTenant } from "../socket";
 import {
@@ -278,8 +279,14 @@ workflowsRouter.post("/rules/:id/trigger", requireAuth, resolveTenantContext, as
 });
 
 // ═════════════════════════════════════════════════════════════════════
-// VISUAL WORKFLOW DAG ENGINE (/api/workflows/dags/*)
+// VISUAL WORKFLOW DAG ENGINE (/api/workflows/dags/* & /api/workflows/ipaas/*)
 // ═════════════════════════════════════════════════════════════════════
+workflowsRouter.use(
+  ["/dags", "/dags/*", "/ipaas", "/ipaas/*"],
+  requireAuth,
+  resolveTenantContext,
+  requireAddon("workflows")
+);
 
 // GET /api/workflows/dags - List tenant DAG definitions
 workflowsRouter.get("/dags", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {

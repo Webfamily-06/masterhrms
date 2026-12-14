@@ -183,7 +183,17 @@ export function hasPermission(
   profile: ProfileWithRoles | null | undefined
 ): boolean {
   if (!profile) return false;
-  if (isSuperAdminUser(profile) || isWorkspaceAdminUser(profile)) return true;
+  if (isSuperAdminUser(profile)) return true;
+
+  // Explicit user-level DENY always takes precedence over roles and grants
+  const denied = Array.isArray((profile as any)?.deniedPermissions)
+    ? ((profile as any).deniedPermissions as string[])
+    : [];
+  if (denied.length > 0 && matchesPermissionCode(code, denied)) {
+    return false;
+  }
+
+  if (isWorkspaceAdminUser(profile)) return true;
 
   // Check if parent module is disabled in workspace (skip platform-wide general/tenant/analytics buckets)
   const moduleKey = code.split(".")[0]?.toLowerCase();

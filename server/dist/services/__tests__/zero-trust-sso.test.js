@@ -140,6 +140,10 @@ vitest_1.vi.mock("../../middleware/auth", () => ({
         return next();
     },
 }));
+vitest_1.vi.mock("../../middleware/entitlements", () => ({
+    requireEntitlement: () => (_req, _res, next) => next(),
+    requireAddon: () => (_req, _res, next) => next(),
+}));
 const zero_trust_sso_service_1 = require("../zero-trust-sso.service");
 const public_api_routes_1 = require("../../modules/public-api/public-api.routes");
 const public_api_service_1 = require("../../modules/public-api/public-api.service");

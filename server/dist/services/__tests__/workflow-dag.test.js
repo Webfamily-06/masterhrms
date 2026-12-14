@@ -109,6 +109,9 @@ vitest_1.vi.mock("../../middleware/auth", () => ({
 vitest_1.vi.mock("../../middleware/tenant-context.middleware", () => ({
     resolveTenantContext: (_req, _res, next) => next(),
 }));
+vitest_1.vi.mock("../../middleware/entitlements", () => ({
+    requireAddon: () => (_req, _res, next) => next(),
+}));
 vitest_1.vi.mock("../../socket", () => ({
     broadcastToTenant: vitest_1.vi.fn(),
 }));

@@ -34,14 +34,20 @@ const ERP_KNOWLEDGE_BASE = {
 // -------------------------------------------------------------
 // 1. TENANT AI API KEY & MODEL SETTINGS
 // -------------------------------------------------------------
-exports.aiRouter.get("/settings", auth_1.requireAuth, async (req, res) => {
+function maskSecretField(val) {
+    if (typeof val !== "string" || !val.trim())
+        return "";
+    const s = val.trim();
+    return s.length <= 6 ? "***" : `${s.slice(0, 3)}••••${s.slice(-3)}`;
+}
+exports.aiRouter.get("/settings", auth_1.requireAuth, requireAiGatewayAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
         const slug = `tenant-${tenantId}-ai-settings`;
         const page = await prisma_1.prisma.cmsPage.findUnique({ where: { slug } });
-        const settings = page?.content || {
+        const rawSettings = page?.content || {
             provider: "openai",
             openaiKey: "",
             openaiModel: "gpt-4o",
@@ -52,13 +58,20 @@ exports.aiRouter.get("/settings", auth_1.requireAuth, async (req, res) => {
             groqKey: "",
             groqModel: "llama3-70b-8192",
         };
+        const settings = {
+            ...rawSettings,
+            openaiKey: maskSecretField(rawSettings.openaiKey),
+            geminiKey: maskSecretField(rawSettings.geminiKey),
+            claudeKey: maskSecretField(rawSettings.claudeKey),
+            groqKey: maskSecretField(rawSettings.groqKey),
+        };
         return res.json({ success: true, data: settings });
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to fetch AI settings" });
     }
 });
-exports.aiRouter.post("/settings", auth_1.requireAuth, async (req, res) => {
+exports.aiRouter.post("/settings", auth_1.requireAuth, requireAiGatewayAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -804,7 +817,8 @@ exports.aiRouter.post("/ocr/save", auth_1.requireAuth, (0, entitlements_1.requir
 // -------------------------------------------------------------
 // 10. AI HIRING FORECAST & WORKFORCE PREDICTIVE ANALYTICS
 // -------------------------------------------------------------
-exports.aiRouter.get("/hiring-forecast", auth_1.requireAuth, async (req, res) => {
+const requireHrOrAdminAi = (0, auth_1.requireRole)("super_admin", "tenant_admin", "workspace_admin", "admin", "owner", "hr_admin", "hr_manager", "hr");
+exports.aiRouter.get("/hiring-forecast", auth_1.requireAuth, requireHrOrAdminAi, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -907,7 +921,7 @@ exports.aiRouter.get("/hiring-forecast", auth_1.requireAuth, async (req, res) =>
  * GET /api/ai/engine/config
  * Get tenant AI service configuration
  */
-exports.aiRouter.get("/engine/config", auth_1.requireAuth, async (req, res) => {
+exports.aiRouter.get("/engine/config", auth_1.requireAuth, requireAiGatewayAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -923,7 +937,7 @@ exports.aiRouter.get("/engine/config", auth_1.requireAuth, async (req, res) => {
  * POST /api/ai/engine/config
  * Save tenant AI service configuration
  */
-exports.aiRouter.post("/engine/config", auth_1.requireAuth, async (req, res) => {
+exports.aiRouter.post("/engine/config", auth_1.requireAuth, requireAiGatewayAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -980,7 +994,7 @@ exports.aiRouter.get("/ocr/jobs", auth_1.requireAuth, (0, entitlements_1.require
  * GET /api/ai/attendance/anomalies
  * Detect dynamic attendance and clock-in irregularities from tenant database
  */
-exports.aiRouter.get("/attendance/anomalies", auth_1.requireAuth, async (req, res) => {
+exports.aiRouter.get("/attendance/anomalies", auth_1.requireAuth, requireHrOrAdminAi, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -1086,7 +1100,7 @@ exports.aiRouter.get("/attendance/anomalies", auth_1.requireAuth, async (req, re
  * POST /api/ai/attendance/scan
  * Trigger an on-demand workforce anomaly scan
  */
-exports.aiRouter.post("/attendance/scan", auth_1.requireAuth, async (req, res) => {
+exports.aiRouter.post("/attendance/scan", auth_1.requireAuth, requireHrOrAdminAi, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)

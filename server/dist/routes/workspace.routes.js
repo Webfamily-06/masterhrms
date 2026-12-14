@@ -57,6 +57,8 @@ const jwt_1 = require("../lib/jwt");
 const device_session_service_1 = require("../services/device-session.service");
 const tenant_ip_restriction_service_1 = require("../services/tenant-ip-restriction.service");
 const hrm_permissions_catalog_1 = require("../lib/hrm-permissions-catalog");
+const permission_matcher_1 = require("../lib/permission-matcher");
+const audit_service_1 = require("../services/audit.service");
 const entitlements_1 = require("../middleware/entitlements");
 const media_service_1 = require("../services/media/media.service");
 const email_1 = require("../lib/email");
@@ -402,6 +404,8 @@ exports.workspaceRouter.get("/roles", requireWorkspaceAdminGuard, async (req, re
             description: r.description,
             isActive: r.isActive,
             isSystem: r.isSystem,
+            templateKey: r.templateKey || null,
+            permissionScopes: r.permissionScopes || {},
             usersCount: r._count.userAssignments,
             users: r.userAssignments.map((ua) => ({
                 id: ua.user.id,
@@ -418,6 +422,65 @@ exports.workspaceRouter.get("/roles", requireWorkspaceAdminGuard, async (req, re
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to fetch workspace roles" });
+    }
+});
+// -------------------------------------------------------------
+// 1b. GET /api/workspace/roles/templates - Enterprise Role Templates
+// -------------------------------------------------------------
+exports.workspaceRouter.get("/roles/templates", requireWorkspaceAdminGuard, async (_req, res) => {
+    return res.json({ templates: permission_matcher_1.ROLE_PERMISSION_TEMPLATES });
+});
+// -------------------------------------------------------------
+// 1c. GET /api/workspace/users-directory - Users list for RBAC assignment & overrides
+// -------------------------------------------------------------
+exports.workspaceRouter.get("/rbac/users", requireWorkspaceAdminGuard, async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const members = await prisma_1.prisma.userRole.findMany({
+            where: { tenantId },
+            include: {
+                user: {
+                    select: {
+                        id: true,
+                        email: true,
+                        permissionVersion: true,
+                        profile: { select: { fullName: true, avatarUrl: true } },
+                        workspaceRoleAssignments: {
+                            where: { tenantId },
+                            include: { role: { select: { id: true, name: true, isSystem: true } } },
+                        },
+                        permissionOverrides: {
+                            where: { tenantId },
+                            include: { permission: { select: { code: true } } },
+                        },
+                    },
+                },
+            },
+            orderBy: { createdAt: "asc" },
+        });
+        const seen = new Set();
+        const users = [];
+        for (const m of members) {
+            if (!m.user || seen.has(m.user.id))
+                continue;
+            seen.add(m.user.id);
+            const assignment = m.user.workspaceRoleAssignments?.[0];
+            users.push({
+                id: m.user.id,
+                email: m.user.email,
+                fullName: m.user.profile?.fullName || m.user.email,
+                avatarUrl: m.user.profile?.avatarUrl || null,
+                baseRole: m.role,
+                workspaceRoleId: assignment?.role?.id || null,
+                workspaceRoleName: assignment?.role?.name || null,
+                overridesCount: m.user.permissionOverrides?.length || 0,
+                permissionVersion: m.user.permissionVersion ?? 1,
+            });
+        }
+        return res.json({ users });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to list workspace RBAC users" });
     }
 });
 // -------------------------------------------------------------
@@ -447,6 +510,8 @@ exports.workspaceRouter.get("/roles/:id", requireWorkspaceAdminGuard, async (req
             description: role.description,
             isActive: role.isActive,
             isSystem: role.isSystem,
+            templateKey: role.templateKey || null,
+            permissionScopes: role.permissionScopes || {},
             usersCount: role._count.userAssignments,
             permissionCodes: role.permissions.map((p) => p.permission.code),
         });
@@ -461,7 +526,7 @@ exports.workspaceRouter.get("/roles/:id", requireWorkspaceAdminGuard, async (req
 exports.workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
-        const { name, description, permissionCodes, isActive } = req.body;
+        const { name, description, permissionCodes, permissionScopes, templateKey, isActive } = req.body;
         if (!name || typeof name !== "string" || !name.trim()) {
             return res.status(400).json({ error: "Role name is required" });
         }
@@ -477,6 +542,12 @@ exports.workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req, r
         if (existing) {
             return res.status(400).json({ error: "A role with this name already exists in your workspace" });
         }
+        const sanitizedScopes = {};
+        if (permissionScopes && typeof permissionScopes === "object" && !Array.isArray(permissionScopes)) {
+            for (const [k, v] of Object.entries(permissionScopes)) {
+                sanitizedScopes[String(k)] = (0, permission_matcher_1.normalizeScopeLevel)(String(v));
+            }
+        }
         const role = await prisma_1.prisma.workspaceRole.create({
             data: {
                 tenantId,
@@ -484,6 +555,8 @@ exports.workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req, r
                 description: description?.trim() || null,
                 isActive: isActive !== false,
                 isSystem: false,
+                templateKey: templateKey ? String(templateKey).slice(0, 100) : null,
+                permissionScopes: Object.keys(sanitizedScopes).length > 0 ? sanitizedScopes : undefined,
             },
         });
         if (Array.isArray(permissionCodes) && permissionCodes.length > 0) {
@@ -500,6 +573,15 @@ exports.workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req, r
                 });
             }
         }
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "SYSTEM",
+            actorEmail: req.user?.email || null,
+            action: "rbac.role_created",
+            entityType: "WorkspaceRole",
+            entityId: role.id,
+            newState: { name: role.name, permissionsCount: Array.isArray(permissionCodes) ? permissionCodes.length : 0 },
+        }).catch(() => { });
         return res.status(201).json({
             message: "Role created successfully",
             id: role.id,
@@ -517,14 +599,20 @@ exports.workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req
     try {
         const tenantId = req.user.tenantId;
         const { id } = req.params;
-        const { name, description, isActive, permissionCodes } = req.body;
+        const { name, description, isActive, permissionCodes, permissionScopes } = req.body;
         const existingRole = await prisma_1.prisma.workspaceRole.findFirst({
             where: { id, tenantId },
         });
         if (!existingRole) {
             return res.status(404).json({ error: "Role not found in this workspace" });
         }
+        if (existingRole.isSystem && existingRole.name === "Workspace Admin" && isActive === false) {
+            return res.status(400).json({ error: "Protected system role Workspace Admin cannot be deactivated" });
+        }
         if (name && name.trim() !== existingRole.name) {
+            if (existingRole.isSystem) {
+                return res.status(400).json({ error: "Protected system roles cannot be renamed" });
+            }
             const dup = await prisma_1.prisma.workspaceRole.findUnique({
                 where: {
                     tenantId_name: {
@@ -537,6 +625,9 @@ exports.workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req
                 return res.status(400).json({ error: "Another role with this name already exists" });
             }
         }
+        const sanitizedScopes = permissionScopes && typeof permissionScopes === "object" && !Array.isArray(permissionScopes)
+            ? Object.fromEntries(Object.entries(permissionScopes).map(([k, v]) => [String(k), (0, permission_matcher_1.normalizeScopeLevel)(String(v))]))
+            : undefined;
         // Update metadata
         await prisma_1.prisma.workspaceRole.update({
             where: { id },
@@ -544,6 +635,7 @@ exports.workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req
                 name: name ? name.trim() : existingRole.name,
                 description: description !== undefined ? (description?.trim() || null) : existingRole.description,
                 isActive: isActive !== undefined ? !!isActive : existingRole.isActive,
+                ...(sanitizedScopes !== undefined ? { permissionScopes: sanitizedScopes } : {}),
             },
         });
         // Update permissions if provided
@@ -564,12 +656,333 @@ exports.workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req
                 });
             }
         }
+        // Bump permissionVersion for all assigned users in this role and invalidate auth cache
+        const assignedUsers = await prisma_1.prisma.userRoleAssignment.findMany({
+            where: { roleId: id, tenantId },
+            select: { userId: true },
+        });
+        if (assignedUsers.length > 0) {
+            await prisma_1.prisma.user.updateMany({
+                where: { id: { in: assignedUsers.map((u) => u.userId) } },
+                data: { permissionVersion: { increment: 1 } },
+            }).catch(() => { });
+        }
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "SYSTEM",
+            actorEmail: req.user?.email || null,
+            action: "rbac.role_updated",
+            entityType: "WorkspaceRole",
+            entityId: id,
+            newState: {
+                name: name || existingRole.name,
+                isActive: isActive !== undefined ? !!isActive : existingRole.isActive,
+                permissionsCount: Array.isArray(permissionCodes) ? permissionCodes.length : undefined,
+            },
+        }).catch(() => { });
         // Invalidate auth cache for this workspace so updated permissions take effect immediately
         (0, auth_1.invalidateAuthCache)(undefined, tenantId);
         return res.json({ message: "Role updated successfully" });
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to update role" });
+    }
+});
+// -------------------------------------------------------------
+// 4b. POST /api/workspace/roles/:id/users - Assign workspace user(s) to role
+// -------------------------------------------------------------
+exports.workspaceRouter.post("/roles/:id/users", requireWorkspaceAdminGuard, async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const { id } = req.params;
+        const { userId, userIds } = req.body;
+        const targetIds = Array.from(new Set([
+            ...(typeof userId === "string" && userId.trim() ? [userId.trim()] : []),
+            ...(Array.isArray(userIds) ? userIds.map((u) => String(u).trim()).filter(Boolean) : []),
+        ]));
+        if (targetIds.length === 0) {
+            return res.status(400).json({ error: "Provide userId or userIds array." });
+        }
+        const role = await prisma_1.prisma.workspaceRole.findFirst({ where: { id, tenantId } });
+        if (!role) {
+            return res.status(404).json({ error: "Role not found in this workspace" });
+        }
+        // Ensure every target user actually belongs to this tenant (prevents cross-tenant assignment)
+        const tenantMemberships = await prisma_1.prisma.userRole.findMany({
+            where: { tenantId, userId: { in: targetIds } },
+            select: { userId: true },
+        });
+        const validMemberSet = new Set(tenantMemberships.map((m) => m.userId));
+        const validUserIds = targetIds.filter((uid) => validMemberSet.has(uid));
+        if (validUserIds.length === 0) {
+            return res.status(403).json({
+                error: "No target users belong to this tenant workspace.",
+                code: "CROSS_TENANT_USER_FORBIDDEN",
+            });
+        }
+        await prisma_1.prisma.$transaction(async (tx) => {
+            for (const uid of validUserIds) {
+                await tx.userRoleAssignment.upsert({
+                    where: { userId_tenantId: { userId: uid, tenantId } },
+                    create: { userId: uid, tenantId, roleId: role.id },
+                    update: { roleId: role.id },
+                });
+            }
+            await tx.user.updateMany({
+                where: { id: { in: validUserIds } },
+                data: { permissionVersion: { increment: 1 } },
+            });
+        });
+        validUserIds.forEach((uid) => (0, auth_1.invalidateAuthCache)(uid, tenantId));
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "SYSTEM",
+            actorEmail: req.user?.email || null,
+            action: "rbac.role_users_assigned",
+            entityType: "WorkspaceRole",
+            entityId: role.id,
+            newState: { roleName: role.name, userIds: validUserIds },
+        }).catch(() => { });
+        return res.json({
+            success: true,
+            message: `Assigned ${validUserIds.length} user(s) to '${role.name}'.`,
+            assignedUserIds: validUserIds,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to assign users to role" });
+    }
+});
+// -------------------------------------------------------------
+// 4c. DELETE /api/workspace/roles/:id/users/:userId - Remove user from role
+// -------------------------------------------------------------
+exports.workspaceRouter.delete("/roles/:id/users/:userId", requireWorkspaceAdminGuard, async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const { id, userId } = req.params;
+        const role = await prisma_1.prisma.workspaceRole.findFirst({ where: { id, tenantId } });
+        if (!role) {
+            return res.status(404).json({ error: "Role not found in this workspace" });
+        }
+        if (role.name === "Workspace Admin") {
+            const adminCount = await prisma_1.prisma.userRoleAssignment.count({
+                where: { roleId: role.id, tenantId },
+            });
+            if (adminCount <= 1) {
+                return res.status(400).json({
+                    error: "Cannot remove the last Workspace Administrator from this workspace.",
+                });
+            }
+        }
+        const fallbackEmployeeRole = await prisma_1.prisma.workspaceRole.findUnique({
+            where: { tenantId_name: { tenantId, name: "Employee" } },
+            select: { id: true },
+        });
+        if (fallbackEmployeeRole && fallbackEmployeeRole.id !== role.id) {
+            await prisma_1.prisma.userRoleAssignment.updateMany({
+                where: { userId, tenantId, roleId: role.id },
+                data: { roleId: fallbackEmployeeRole.id },
+            });
+        }
+        else {
+            await prisma_1.prisma.userRoleAssignment.deleteMany({
+                where: { userId, tenantId, roleId: role.id },
+            });
+        }
+        await prisma_1.prisma.user.update({
+            where: { id: userId },
+            data: { permissionVersion: { increment: 1 } },
+        }).catch(() => { });
+        (0, auth_1.invalidateAuthCache)(userId, tenantId);
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "SYSTEM",
+            actorEmail: req.user?.email || null,
+            action: "rbac.role_user_removed",
+            entityType: "WorkspaceRole",
+            entityId: role.id,
+            newState: { roleName: role.name, removedUserId: userId },
+        }).catch(() => { });
+        return res.json({ success: true, message: "User removed from role." });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to remove user from role" });
+    }
+});
+// -------------------------------------------------------------
+// 4d. GET /api/workspace/users/:userId/permission-overrides
+// -------------------------------------------------------------
+exports.workspaceRouter.get("/users/:userId/permission-overrides", requireWorkspaceAdminGuard, async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const { userId } = req.params;
+        const membership = await prisma_1.prisma.userRole.findFirst({
+            where: { tenantId, userId },
+        });
+        if (!membership) {
+            return res.status(404).json({ error: "User is not a member of this tenant workspace." });
+        }
+        const [assignment, overrides] = await Promise.all([
+            prisma_1.prisma.userRoleAssignment.findUnique({
+                where: { userId_tenantId: { userId, tenantId } },
+                include: {
+                    role: {
+                        include: { permissions: { include: { permission: true } } },
+                    },
+                },
+            }),
+            prisma_1.prisma.userPermissionOverride.findMany({
+                where: { tenantId, userId },
+                include: { permission: true },
+                orderBy: { createdAt: "desc" },
+            }),
+        ]);
+        const rolePerms = assignment?.role?.permissions?.map((rp) => rp.permission.code) || [];
+        const effective = (0, permission_matcher_1.resolveEffectivePermissions)({
+            rolePermissions: rolePerms,
+            roleScopes: assignment?.role?.permissionScopes || undefined,
+            overrides: overrides.map((ov) => ({
+                code: ov.permission.code,
+                effect: ov.effect,
+                scope: ov.scope,
+                expiresAt: ov.expiresAt,
+            })),
+        });
+        return res.json({
+            userId,
+            role: assignment?.role
+                ? { id: assignment.role.id, name: assignment.role.name, isSystem: assignment.role.isSystem }
+                : null,
+            rolePermissions: rolePerms,
+            overrides: overrides.map((ov) => ({
+                id: ov.id,
+                permissionId: ov.permissionId,
+                permissionCode: ov.permission.code,
+                permissionName: ov.permission.name,
+                module: ov.permission.module,
+                effect: ov.effect,
+                scope: ov.scope,
+                reason: ov.reason,
+                expiresAt: ov.expiresAt,
+                updatedAt: ov.updatedAt,
+            })),
+            effectivePermissions: effective.grantedPermissions,
+            deniedPermissions: effective.deniedPermissions,
+            permissionScopes: effective.permissionScopes,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load user permission overrides" });
+    }
+});
+// -------------------------------------------------------------
+// 4e. PUT /api/workspace/users/:userId/permission-overrides
+// -------------------------------------------------------------
+exports.workspaceRouter.put("/users/:userId/permission-overrides", requireWorkspaceAdminGuard, async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const { userId } = req.params;
+        const { overrides } = req.body;
+        if (!Array.isArray(overrides)) {
+            return res.status(400).json({ error: "overrides array is required." });
+        }
+        const membership = await prisma_1.prisma.userRole.findFirst({
+            where: { tenantId, userId },
+        });
+        if (!membership) {
+            return res.status(404).json({ error: "User is not a member of this tenant workspace." });
+        }
+        // Privilege escalation guard: caller cannot grant platform-only permissions or permissions above caller's authority
+        const isCallerSuper = Boolean(req.user?.roles?.includes("super_admin"));
+        const isCallerWorkspaceAdmin = await checkIsWorkspaceAdmin(req, tenantId);
+        const callerPerms = new Set(req.user?.permissions || []);
+        const requestedCodes = Array.from(new Set(overrides.map((o) => String(o.permissionCode || "").trim()).filter(Boolean)));
+        const catalogPerms = await prisma_1.prisma.permission.findMany({
+            where: { code: { in: requestedCodes } },
+        });
+        const permByCode = new Map(catalogPerms.map((p) => [p.code, p]));
+        for (const item of overrides) {
+            const code = String(item.permissionCode || "").trim();
+            if (!code || !permByCode.has(code)) {
+                return res.status(400).json({ error: `Unknown permission code: '${code}'` });
+            }
+            if (!isCallerSuper && code.startsWith("super.")) {
+                return res.status(403).json({
+                    error: `Privilege escalation blocked: cannot manage platform permission '${code}'.`,
+                    code: "PRIVILEGE_ESCALATION_BLOCKED",
+                });
+            }
+            if (item.effect === "ALLOW" &&
+                !isCallerSuper &&
+                !isCallerWorkspaceAdmin &&
+                !callerPerms.has(code)) {
+                return res.status(403).json({
+                    error: `Privilege escalation blocked: cannot grant '${code}' beyond caller's delegated authority.`,
+                    code: "PRIVILEGE_ESCALATION_BLOCKED",
+                });
+            }
+        }
+        const actorId = req.user?.userId || null;
+        await prisma_1.prisma.$transaction(async (tx) => {
+            for (const item of overrides) {
+                const perm = permByCode.get(String(item.permissionCode).trim());
+                if (item.effect === "INHERIT") {
+                    await tx.userPermissionOverride.deleteMany({
+                        where: { tenantId, userId, permissionId: perm.id },
+                    });
+                }
+                else {
+                    const parsedExpiry = item.expiresAt ? new Date(item.expiresAt) : null;
+                    await tx.userPermissionOverride.upsert({
+                        where: {
+                            tenantId_userId_permissionId: {
+                                tenantId,
+                                userId,
+                                permissionId: perm.id,
+                            },
+                        },
+                        create: {
+                            tenantId,
+                            userId,
+                            permissionId: perm.id,
+                            effect: item.effect === "DENY" ? "DENY" : "ALLOW",
+                            scope: (0, permission_matcher_1.normalizeScopeLevel)(item.scope),
+                            reason: item.reason?.slice(0, 255) || null,
+                            expiresAt: parsedExpiry && !Number.isNaN(parsedExpiry.getTime()) ? parsedExpiry : null,
+                            grantedBy: actorId,
+                        },
+                        update: {
+                            effect: item.effect === "DENY" ? "DENY" : "ALLOW",
+                            scope: (0, permission_matcher_1.normalizeScopeLevel)(item.scope),
+                            reason: item.reason?.slice(0, 255) || null,
+                            expiresAt: parsedExpiry && !Number.isNaN(parsedExpiry.getTime()) ? parsedExpiry : null,
+                            grantedBy: actorId,
+                        },
+                    });
+                }
+            }
+            await tx.user.update({
+                where: { id: userId },
+                data: { permissionVersion: { increment: 1 } },
+            });
+        });
+        (0, auth_1.invalidateAuthCache)(userId, tenantId);
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: actorId || "SYSTEM",
+            actorEmail: req.user?.email || null,
+            action: "rbac.user_overrides_updated",
+            entityType: "UserPermissionOverride",
+            entityId: userId,
+            newState: { overrides },
+        }).catch(() => { });
+        return res.json({
+            success: true,
+            message: "User permission overrides updated and session cache invalidated.",
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to update user permission overrides" });
     }
 });
 // -------------------------------------------------------------

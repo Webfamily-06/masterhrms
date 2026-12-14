@@ -52,11 +52,11 @@ export const TENANT_EXTRA_EXTENSION_ITEMS: TenantAddonNavItem[] = [
   { id: "ext-call-history", label: "Call History", path: "/call-history", icon: "ph-phone-call", addonSlug: "twilio-sms" },
   { id: "ext-tally", label: "TallyPrime XML Bridge", path: "/tally-importer", icon: "ph-arrows-left-right", addonSlug: "tally-importer" },
   { id: "ext-currencies", label: "Currencies & FX", path: "/currencies", icon: "ph-coins", addonSlug: "multi-currency" },
-  { id: "ext-biometric-sync", label: "Biometric Sync", path: "/biometric-sync", icon: "ph-fingerprint", addonSlug: "biometric-sync" },
+  { id: "ext-biometric-sync", label: "Biometric Sync", path: "/tenant/biometric-sync", icon: "ph-fingerprint", addonSlug: "biometric-sync" },
   { id: "ext-custom-fields", label: "Dynamic Custom Fields", path: "/custom-fields", icon: "ph-sliders-horizontal", addonSlug: "custom-fields" },
   { id: "ext-workflow-studio", label: "Workflow DAG & iPaaS Studio", path: "/workflows", icon: "ph-flow-arrow", addonSlug: "workflows" },
   { id: "ext-esignature", label: "E-Signature Studio", path: "/esignature", icon: "ph-signature", addonSlug: "signature" },
-  { id: "ext-performance-indicator", label: "Performance Indicators & XP", path: "/performance-indicator", icon: "ph-chart-line-up", addonSlug: "okr-performance" },
+  { id: "ext-performance-indicator", label: "Performance Indicators & XP", path: "/hr/performance/indicators", icon: "ph-chart-line-up", addonSlug: "okr-performance" },
 ];
 
 /**

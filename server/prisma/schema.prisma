@@ -17,6 +17,7 @@ model User {
   twoFactorSecret          String?              @map("two_factor_secret") @db.VarChar(255)
   twoFactorBackupCodes     String?              @map("two_factor_backup_codes")
   twoFactorConfirmedAt     DateTime?            @map("two_factor_confirmed_at")
+  permissionVersion        Int                  @default(1) @map("permission_version")
   createdAt                DateTime             @default(now()) @map("created_at")
   updatedAt                DateTime             @updatedAt @map("updated_at")
   calendarEvents           CalendarEvent[]
@@ -28,6 +29,7 @@ model User {
   profile                  Profile?
   twoFactorOtps            TwoFactorOtp[]
   workspaceRoleAssignments UserRoleAssignment[]
+  permissionOverrides      UserPermissionOverride[]
   roles                    UserRole[]
   workspaceNotes           WorkspaceNote[]
   workspaceTodos           WorkspaceTodo[]
@@ -286,6 +288,7 @@ model Tenant {
   tripExpenseItems             TripExpenseItem[]
   units                        Unit[]
   userRoleAssignments          UserRoleAssignment[]
+  permissionOverrides          UserPermissionOverride[]
   userRoles                    UserRole[]
   userEmailAccounts            UserEmailAccount[]
   warehouses                   Warehouse[]
@@ -1576,17 +1579,21 @@ model Addon {
 }
 
 model TenantAddon {
-  id          String    @id @default(uuid()) @db.VarChar(36)
-  tenantId    String    @map("tenant_id") @db.VarChar(36)
-  addonSlug   String    @map("addon_slug") @db.VarChar(100)
-  status      String    @default("active") @db.VarChar(50)
-  plan        String    @default("standard") @db.VarChar(50)
-  trialEndsAt DateTime? @map("trial_ends_at")
-  renewsAt    DateTime? @map("renews_at")
-  features    Json?
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
-  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id                       String    @id @default(uuid()) @db.VarChar(36)
+  tenantId                 String    @map("tenant_id") @db.VarChar(36)
+  addonSlug                String    @map("addon_slug") @db.VarChar(100)
+  status                   String    @default("active") @db.VarChar(50)
+  plan                     String    @default("standard") @db.VarChar(50)
+  trialEndsAt              DateTime? @map("trial_ends_at")
+  renewsAt                 DateTime? @map("renews_at")
+  features                 Json?
+  superAdminOverride       String    @default("inherit") @map("super_admin_override") @db.VarChar(30)
+  superAdminOverrideReason String?   @map("super_admin_override_reason") @db.VarChar(500)
+  superAdminUpdatedBy      String?   @map("super_admin_updated_by") @db.VarChar(36)
+  superAdminUpdatedAt      DateTime? @map("super_admin_updated_at")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+  tenant                   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, addonSlug])
   @@index([tenantId, status])
@@ -3831,35 +3838,59 @@ model ChatUserPresence {
 }
 
 model WorkspaceRole {
-  id              String               @id @default(uuid()) @db.VarChar(36)
-  tenantId        String               @map("tenant_id") @db.VarChar(36)
-  name            String               @db.VarChar(100)
-  description     String?              @db.VarChar(255)
-  isSystem        Boolean              @default(false) @map("is_system")
-  isActive        Boolean              @default(true) @map("is_active")
-  createdAt       DateTime             @default(now()) @map("created_at")
-  updatedAt       DateTime             @updatedAt @map("updated_at")
-  permissions     RolePermission[]
-  userAssignments UserRoleAssignment[]
-  tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id               String               @id @default(uuid()) @db.VarChar(36)
+  tenantId         String               @map("tenant_id") @db.VarChar(36)
+  name             String               @db.VarChar(100)
+  description      String?              @db.VarChar(255)
+  isSystem         Boolean              @default(false) @map("is_system")
+  isActive         Boolean              @default(true) @map("is_active")
+  permissionScopes Json?                @map("permission_scopes")
+  templateKey      String?              @map("template_key") @db.VarChar(100)
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+  permissions      RolePermission[]
+  userAssignments  UserRoleAssignment[]
+  tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, name])
   @@map("workspace_roles")
 }
 
 model Permission {
-  id              String           @id @default(uuid()) @db.VarChar(36)
-  code            String           @unique @db.VarChar(100)
-  module          String           @db.VarChar(50)
-  resource        String           @db.VarChar(50)
-  action          String           @db.VarChar(50)
-  name            String           @db.VarChar(150)
-  description     String?          @db.VarChar(255)
-  createdAt       DateTime         @default(now()) @map("created_at")
+  id              String                   @id @default(uuid()) @db.VarChar(36)
+  code            String                   @unique @db.VarChar(100)
+  module          String                   @db.VarChar(50)
+  resource        String                   @db.VarChar(50)
+  action          String                   @db.VarChar(50)
+  name            String                   @db.VarChar(150)
+  description     String?                  @db.VarChar(255)
+  createdAt       DateTime                 @default(now()) @map("created_at")
   rolePermissions RolePermission[]
+  userOverrides   UserPermissionOverride[]
 
   @@index([module, resource])
   @@map("permissions")
+}
+
+model UserPermissionOverride {
+  id           String     @id @default(uuid()) @db.VarChar(36)
+  tenantId     String     @map("tenant_id") @db.VarChar(36)
+  userId       String     @map("user_id") @db.VarChar(36)
+  permissionId String     @map("permission_id") @db.VarChar(36)
+  effect       String     @db.VarChar(10) // "ALLOW" | "DENY"
+  scope        String     @default("tenant") @db.VarChar(30) // own | assigned | team | department | branch | tenant
+  reason       String?    @db.VarChar(255)
+  grantedBy    String?    @map("granted_by") @db.VarChar(36)
+  expiresAt    DateTime?  @map("expires_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  tenant       Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, permissionId])
+  @@index([tenantId, userId])
+  @@map("user_permission_overrides")
 }
 
 model RolePermission {

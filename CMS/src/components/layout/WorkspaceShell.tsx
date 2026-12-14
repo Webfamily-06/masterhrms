@@ -68,7 +68,8 @@ import { ProductNotSubscribed } from "@/components/product-not-subscribed";
 import { AddonNotInstalled } from "@/components/addon-not-installed";
 import { CoreModuleLockedView } from "@/components/core-module-guard";
 import { type ResolvedCoreModuleState } from "@/lib/core-modules";
-import { useNavigationResolver } from "@/lib/navigation-resolver";
+import { useNavigationResolver, resolveRouteAddonRequirement } from "@/lib/navigation-resolver";
+import { CommonAppRouteGuard } from "@/components/navigation/common-apps-navigation";
 import { PlatformBroadcastBanner } from "@/components/layout/PlatformBroadcastBanner";
 import { CommonFlowHost } from "@/common-flows/CommonFlowHost";
 
@@ -528,19 +529,36 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const isSupportRoute = isPathMatchingPrefixes(path, SUPPORT_ROUTE_PREFIXES);
 
   const { isEntitled, filterSearchItems } = useNavigationResolver();
-  const isWooRoute = isPathMatchingPrefixes(path, ["/integrations"]);
-  const isShopifyRoute = isPathMatchingPrefixes(path, ["/shopify"]);
-  const isGoogleRoute = isPathMatchingPrefixes(path, ["/google-workspace"]);
-  const isTallyRoute = isPathMatchingPrefixes(path, ["/tally-importer"]);
-  const isWhatsappRoute = isPathMatchingPrefixes(path, ["/whatsapp-alerts"]);
-  const isRazorpayRoute = isPathMatchingPrefixes(path, ["/razorpay-gateway"]);
-  const isBiometricRoute = isPathMatchingPrefixes(path, ["/biometric", "/biometric-sync"]);
-  const isStrategyRoute = isPathMatchingPrefixes(path, ["/strategy-studio"]);
-  const isAiOcrRoute = isPathMatchingPrefixes(path, ["/ai-ocr"]);
-  const isSmartReportsRoute = isPathMatchingPrefixes(path, ["/smart-reports"]);
-  const isSmartDashboardRoute = isPathMatchingPrefixes(path, ["/smart-dashboard"]);
-  const isAiAdvisorRoute = isPathMatchingPrefixes(path, ["/ai-business-advisor"]);
-  const isIntegrationConfigRoute = isWooRoute || isShopifyRoute || isGoogleRoute || isTallyRoute || isWhatsappRoute || isRazorpayRoute;
+  const routeAddonRequirement = resolveRouteAddonRequirement(path);
+  const isIntegrationConfigRoute = isPathMatchingPrefixes(path, [
+    "/integrations",
+    "/shopify",
+    "/google-workspace",
+    "/tally-importer",
+    "/whatsapp-alerts",
+    "/razorpay-gateway",
+  ]);
+  const isTenantAdminOnlyRoute = isPathMatchingPrefixes(path, [
+    "/tenant/roles",
+    "/tenant/users",
+    "/tenant/settings",
+    "/tenant/billing",
+    "/tenant/subscription",
+    "/tenant/plan",
+    "/tenant/domains",
+    "/tenant/audit-logs",
+    "/tenant/activity-logs",
+    "/tenant/backups",
+    "/tenant/security",
+    "/tenant/sso",
+    "/tenant/api-keys",
+    "/tenant/addon",
+    "/tenant/dashboard",
+  ]);
+  const isTenantAdminAuthorized =
+    isTenantAdmin ||
+    isSuperAdmin ||
+    (path.startsWith("/tenant/roles") && hasPermission("tenant.roles.view", profile));
 
   const homeRoute = isSuperAdmin
     ? "/super"
@@ -610,6 +628,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     "/helpdesk",
     "/chat",
     "/todo",
+    "/calendar",
+    "/email",
+    "/settings/email-accounts",
     "/apps",
     "/profile",
     "/manager-hub",
@@ -1638,82 +1659,17 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               moduleName="Integration Management"
               message="Your current user role does not have administrative permissions to configure workspace connectors."
             />
-          ) : isWooRoute && !isEntitled("woocommerce-sync") && !isEntitled("woocommerce-hub") ? (
+          ) : isTenantAdminOnlyRoute && !isTenantAdminAuthorized ? (
+            <AccessDenied
+              moduleName="Workspace Administration"
+              message="Only Workspace Owners and authorized Tenant Administrators can access workspace administration controls."
+            />
+          ) : routeAddonRequirement && !isEntitled(routeAddonRequirement.addonSlug) ? (
             <AddonNotInstalled
-              addonName="WooCommerce Sync"
-              addonSlug="woocommerce-sync"
-              category="E-Commerce"
-              description="Your workspace does not have an active installation of the WooCommerce integration add-on. Please install or enable it from the Add-ons Marketplace."
-            />
-          ) : isShopifyRoute && !isEntitled("shopify-sync") ? (
-            <AddonNotInstalled
-              addonName="Shopify Sync"
-              addonSlug="shopify-sync"
-              category="E-Commerce"
-              description="Your workspace does not have an active installation of the Shopify Sync add-on. Please install or enable it from the Add-ons Marketplace."
-            />
-          ) : isGoogleRoute && !isEntitled("google-workspace-integration") ? (
-            <ProductNotSubscribed
-              productName="Google Workspace Integration"
-              moduleKey="google-workspace-integration"
-              description="Your workspace does not have an active entitlement for the Google Workspace integration add-on. Please install or assign it from the Add-ons Marketplace."
-            />
-          ) : isTallyRoute && !isEntitled("tally-importer") ? (
-            <ProductNotSubscribed
-              productName="Tally Prime Importer"
-              moduleKey="tally-importer"
-              description="Your workspace does not have an active entitlement for the Tally Prime Importer integration add-on. Please install or assign it from the Add-ons Marketplace."
-            />
-          ) : isWhatsappRoute && !isEntitled("whatsapp-alerts") ? (
-            <ProductNotSubscribed
-              productName="WhatsApp Business Alerts"
-              moduleKey="whatsapp-alerts"
-              description="Your workspace does not have an active entitlement for the WhatsApp Alerts integration add-on. Please install or assign it from the Add-ons Marketplace."
-            />
-          ) : isRazorpayRoute && !isEntitled("razorpay-gateway") ? (
-            <ProductNotSubscribed
-              productName="Razorpay Payment Gateway"
-              moduleKey="razorpay-gateway"
-              description="Your workspace does not have an active entitlement for the Razorpay Gateway integration add-on. Please install or assign it from the Add-ons Marketplace."
-            />
-          ) : isBiometricRoute && !isEntitled("biometric-sync") ? (
-            <ProductNotSubscribed
-              productName="Biometric Hardware Cloud Sync"
-              moduleKey="biometric-sync"
-              description="Your workspace does not have an active entitlement for the Biometric Sync integration add-on. Please install or assign it from the Add-ons Marketplace."
-            />
-          ) : isStrategyRoute && !isEntitled("swot") && !isEntitled("pestel") ? (
-            <ProductNotSubscribed
-              productName="Strategy Studio"
-              moduleKey="swot"
-              description="Your workspace does not have an active entitlement for Strategy Studio (SWOT & PESTEL). Please install or assign it from the Add-ons Marketplace."
-            />
-          ) : isAiOcrRoute && !isEntitled("ai-ocr") ? (
-            <ProductNotSubscribed
-              productName="AI Invoice OCR"
-              moduleKey="ai-ocr"
-              description="Your workspace does not have an active entitlement for the AI Invoice OCR reader. Please install or assign it from the Add-ons Marketplace."
-            />
-          ) : isSmartReportsRoute && !isEntitled("smart-reports") ? (
-            <AddonNotInstalled
-              addonName="Executive Smart Reports"
-              addonSlug="smart-reports"
-              category="Analytics"
-              description="Your workspace does not have an active installation of Executive Smart Reports. Please install or enable it from the Add-ons Marketplace."
-            />
-          ) : isSmartDashboardRoute && !isEntitled("smart-dashboard") ? (
-            <AddonNotInstalled
-              addonName="Smart Dashboard Analytics"
-              addonSlug="smart-dashboard"
-              category="Analytics"
-              description="Your workspace does not have an active installation of Smart Dashboard Analytics. Please install or enable it from the Add-ons Marketplace."
-            />
-          ) : isAiAdvisorRoute && !isEntitled("ai-business-advisor") ? (
-            <AddonNotInstalled
-              addonName="AI Business Advisor"
-              addonSlug="ai-business-advisor"
-              category="AI"
-              description="Your workspace does not have an active installation of AI Business Advisor. Please install or enable it from the Add-ons Marketplace."
+              addonName={routeAddonRequirement.addonName}
+              addonSlug={routeAddonRequirement.addonSlug}
+              category={routeAddonRequirement.category}
+              description={`Your workspace does not have active access to ${routeAddonRequirement.addonName}. It may be disabled by the Platform Super Admin or require installation from the Add-ons Marketplace.`}
             />
           ) : isCrmRoute && !isCrmEntitled ? (
             <CoreModuleLockedView moduleKey="crm" state={coreModuleMap.get("crm")} />
@@ -1728,7 +1684,21 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           ) : isHrmsAdminRoute && !isHrmsEntitled ? (
             <CoreModuleLockedView moduleKey="hrms" state={coreModuleMap.get("hrms")} />
           ) : (
-            children
+            <CommonAppRouteGuard
+              pathname={path}
+              context={{
+                portal: isEmployeeOnly ? (isManager ? "manager" : "me") : isHrAdmin && !isTenantAdmin ? "hr" : "tenant",
+                tenantId: profile?.tenant_id || null,
+                isWorkspaceAdmin: isTenantAdmin || isSuperAdmin,
+                isHrAdmin,
+                isManager,
+                permissions: profile?.permissions || [],
+                deniedPermissions: profile?.deniedPermissions || [],
+                isAddonActive: (slug: string) => isSuperAdmin || isEntitled(slug),
+              }}
+            >
+              {children}
+            </CommonAppRouteGuard>
           )}
         </main>
         {!isChatRoute && (

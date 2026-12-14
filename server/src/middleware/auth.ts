@@ -3,6 +3,9 @@ export const authAccountCache = new Map<
   {
     account: any;
     userPermissions: string[];
+    deniedPermissions?: string[];
+    permissionScopes?: Record<string, string>;
+    permissionVersion?: number;
     roleAssignment?: any;
     roleAssignmentLoaded?: boolean;
     expiresAt: number;
@@ -36,7 +39,11 @@ import { prisma, rawPrisma } from "../prisma";
 import { getWorkspacePolicy, assertWorkspaceActive } from "../services/workspace-policy.service";
 import { touchSession } from "../services/device-session.service";
 import { checkTenantIpAccess } from "../services/tenant-ip-restriction.service";
-import { matchesPermissionCode } from "../lib/permission-matcher";
+import {
+  matchesPermissionCode,
+  resolveEffectivePermissions,
+  isEffectivePermissionGranted,
+} from "../lib/permission-matcher";
 
 export interface AuthRequest extends Request {
   tenantId?: string;
@@ -44,6 +51,9 @@ export interface AuthRequest extends Request {
     id?: string;
     workspaceRole?: string;
     permissions?: string[];
+    deniedPermissions?: string[];
+    permissionScopes?: Record<string, string>;
+    permissionVersion?: number;
     pqcVerified?: boolean;
     pqcAuthProtocol?: string;
     profile?: { fullName?: string | null; avatarUrl?: string | null } | null;
@@ -268,28 +278,50 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
     req.tenantId = tenantId ?? undefined;
 
     let userPermissions: string[] = cachedPermissions || (Array.isArray(decoded.permissions) ? [...decoded.permissions] : []);
+    let deniedPermissions: string[] = cachedEntry?.deniedPermissions || [];
+    let permissionScopes: Record<string, string> = cachedEntry?.permissionScopes || {};
     let resolvedAssignment: any = cachedEntry?.roleAssignmentLoaded ? cachedEntry.roleAssignment : undefined;
     let roleAssignmentLoaded = Boolean(cachedEntry?.roleAssignmentLoaded);
 
     if (!cachedPermissions && tenantId && userId) {
       try {
         const db = rawPrisma || prisma;
-        const assignment = await db.userRoleAssignment.findUnique({
-          where: { userId_tenantId: { userId, tenantId } },
-          include: {
-            role: {
-              include: {
-                permissions: { include: { permission: true } },
+        const [assignment, overrides] = await Promise.all([
+          db.userRoleAssignment.findUnique({
+            where: { userId_tenantId: { userId, tenantId } },
+            include: {
+              role: {
+                include: {
+                  permissions: { include: { permission: true } },
+                },
               },
             },
-          },
-        });
+          }),
+          db.userPermissionOverride
+            ? db.userPermissionOverride.findMany({
+                where: { userId, tenantId },
+                include: { permission: { select: { code: true } } },
+              }).catch(() => [])
+            : Promise.resolve([]),
+        ]);
         resolvedAssignment = assignment;
         roleAssignmentLoaded = true;
-        if (assignment?.role?.permissions) {
-          const roleCodes = assignment.role.permissions.map((rp: any) => rp.permission.code);
-          userPermissions = Array.from(new Set([...userPermissions, ...roleCodes]));
-        }
+        const roleCodes = assignment?.role?.permissions
+          ? assignment.role.permissions.map((rp: any) => rp.permission.code)
+          : [];
+        const eff = resolveEffectivePermissions({
+          rolePermissions: Array.from(new Set([...userPermissions, ...roleCodes])),
+          roleScopes: (assignment?.role as any)?.permissionScopes || undefined,
+          overrides: (overrides || []).map((ov: any) => ({
+            code: ov.permission?.code || "",
+            effect: ov.effect,
+            scope: ov.scope,
+            expiresAt: ov.expiresAt,
+          })),
+        });
+        userPermissions = eff.grantedPermissions;
+        deniedPermissions = eff.deniedPermissions;
+        permissionScopes = eff.permissionScopes;
       } catch { }
     }
 
@@ -337,10 +369,20 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       ]));
     }
 
+    // Re-apply explicit DENY overrides even after default system role grants
+    if (deniedPermissions.length > 0) {
+      userPermissions = userPermissions.filter(
+        (code) => !matchesPermissionCode(code, deniedPermissions)
+      );
+    }
+
     const effectiveCacheKey = `${userId}:${tenantId || decoded.tenantId || "default"}`;
     const cacheRecord = {
       account,
       userPermissions,
+      deniedPermissions,
+      permissionScopes,
+      permissionVersion: (account as any).permissionVersion ?? 1,
       roleAssignment: resolvedAssignment,
       roleAssignmentLoaded,
       expiresAt: Date.now() + 60000,
@@ -362,6 +404,9 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
           ? "Workspace Admin"
           : resolvedAssignment?.role?.name || (decoded as any).workspaceRole,
       permissions: userPermissions,
+      deniedPermissions,
+      permissionScopes,
+      permissionVersion: (account as any).permissionVersion ?? 1,
       isImpersonating,
       profile: account.profile
         ? {
@@ -502,16 +547,30 @@ export function requirePermission(permissionCode: string) {
         });
       }
 
-      // Workspace Admin role has full access within its own verified tenant
+      // 3b. Enforce explicit DENY overrides first (takes precedence over role AND Workspace Admin)
+      const userDeniedCodes: string[] = Array.isArray(req.user.deniedPermissions)
+        ? req.user.deniedPermissions
+        : [];
+      if (userDeniedCodes.length > 0 && matchesPermissionCode(permissionCode, userDeniedCodes)) {
+        return res.status(403).json({
+          error: `Forbidden: Permission (${permissionCode}) is explicitly denied for your account`,
+          code: "RBAC_EXPLICIT_DENY",
+        });
+      }
+
+      // Workspace Admin role has full access within its own verified tenant (unless explicitly denied above)
       if (assignment.role.name === "Workspace Admin") {
         return next();
       }
 
-      // 4. Verify permission exists on role (including normalized resource & action aliases)
+      // 4. Verify permission exists on role or active ALLOW overrides (including normalized resource & action aliases)
       const rolePermCodes: string[] = Array.isArray(assignment.role.permissions)
         ? assignment.role.permissions.map((rp: any) => rp.permission?.code).filter(Boolean)
         : [];
-      const hasPerm = matchesPermissionCode(permissionCode, rolePermCodes);
+      const effectiveGranted = Array.from(
+        new Set([...rolePermCodes, ...(req.user.permissions || [])])
+      );
+      const hasPerm = isEffectivePermissionGranted(permissionCode, effectiveGranted, userDeniedCodes);
 
       if (!hasPerm) {
         return res.status(403).json({

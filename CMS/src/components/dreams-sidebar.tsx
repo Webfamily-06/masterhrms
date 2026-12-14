@@ -1,19 +1,13 @@
 import { Link, useRouterState } from "@/lib/router-compat";
 import React, { useState, useEffect, Fragment, useMemo } from "react";
 import type { ProfileWithRoles } from "@/lib/session";
-import { isModuleAllowed, isWorkspaceAdminUser, hasMappedManagementAccess, hasPermission } from "@/lib/permissions";
+import { isModuleAllowed, hasMappedManagementAccess, hasPermission } from "@/lib/permissions";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { useNavigationResolver } from "@/lib/navigation-resolver";
-import {
-  resolveStandaloneModules,
-  resolveIntegratedAddons,
-  resolveExtensionItems,
-} from "@/lib/addon-navigation";
 import { hrSidebar, filterHRSidebar, HRMenuItem } from "@/nav/hr-sidebar";
-import { employeeSidebar, filterEmployeeSidebar, EmployeeMenuItem, EmployeeMenuSection } from "@/nav/employee-sidebar";
+import { employeeSidebar, filterEmployeeSidebar } from "@/nav/employee-sidebar";
 import {
-  TENANT_HR_ADDON_ITEMS,
   TENANT_EXTRA_EXTENSION_ITEMS,
   isTenantAddonHrRoute,
 } from "@/nav/tenant-addons";
@@ -29,6 +23,8 @@ import {
   VENDOR_SIDEBAR_SECTIONS,
   CUSTOMER_SIDEBAR_SECTIONS,
 } from "@/nav/partner-sidebars";
+import { COMMON_APPS_REGISTRY } from "@/nav/common-apps";
+import { CommonAppsNavigation } from "@/components/navigation/common-apps-navigation";
 import { cn } from "@/lib/utils";
 import { PageTabsMenu } from "@/components/navigation/page-tabs-menu";
 
@@ -470,6 +466,16 @@ export function DreamsSidebar({
     if (currentPath === "/integrations" || currentPath === "/shopify") {
       setOpenMenus((p) => ({ ...p, ecommerce: true }));
     }
+    for (const app of COMMON_APPS_REGISTRY) {
+      const appKey = `common_app_${app.id}`;
+      const matched = app.children.some((c) => {
+        const portalRoute = c.routeByPortal[isEmployeeOnly ? (showManagerSection ? "manager" : "me") : isHrView ? "hr" : "tenant"] || c.routeByPortal.default;
+        return portalRoute && (currentPath === portalRoute || currentPath.startsWith(portalRoute + "/"));
+      });
+      if (matched) {
+        setOpenMenus((p) => (p[appKey] ? p : { ...p, [appKey]: true }));
+      }
+    }
     // Auto-expand active HR / Tenant-HR submenu for the current route
     for (const section of hrSidebar) {
       for (const item of section.children || []) {
@@ -643,6 +649,9 @@ export function DreamsSidebar({
               <i className={cn("ph-duotone", item.icon)}></i>
             )}
             <span className="truncate">{item.label}</span>
+            {item.addonSlug && (
+              <span className="sidebar-addon-pill">Add-on</span>
+            )}
           </Link>
         </li>
       );
@@ -831,11 +840,49 @@ export function DreamsSidebar({
     });
   }, [isProjectsCoreActive]);
 
+  const deniedPermissions: string[] = Array.isArray((profile as any)?.deniedPermissions)
+    ? (profile as any).deniedPermissions
+    : [];
+
+  const isCoreUnlockAllowed = (coreKey?: string): boolean => {
+    if (!coreKey || isSuperAdmin) return true;
+    switch (coreKey) {
+      case "projects":
+        return isProjectsUnlocked;
+      case "crm":
+        return isCrmUnlocked;
+      case "finance":
+        return isFinanceUnlocked;
+      case "commerce":
+      case "pos":
+        return isPosUnlocked;
+      case "support":
+        return isSupportUnlocked;
+      case "hrms":
+      case "hrm":
+        return isHrmsUnlocked;
+      default:
+        return isCoreActive(coreKey, [coreKey]);
+    }
+  };
+
   const visibleTenantSections = useMemo(() => {
+    const sortByPriority = (items: TenantNavItem[]): TenantNavItem[] =>
+      [...items].sort((a, b) => (a.priority ?? 50) - (b.priority ?? 50));
+
     const filterItems = (items: TenantNavItem[]): TenantNavItem[] =>
-      items
+      sortByPriority(items)
         .map((item): TenantNavItem | null => {
-          if ((item.coreKey === "projects" || item.key === "dash_project") && !isProjectsUnlocked) {
+          if (item.coreKey && !isCoreUnlockAllowed(item.coreKey)) {
+            return null;
+          }
+          if (item.moduleKey && !isSuperAdmin && !isModuleAllowed(item.moduleKey, profile)) {
+            return null;
+          }
+          if (item.addonSlug && !isSuperAdmin && !isEntitled(item.addonSlug)) {
+            return null;
+          }
+          if (item.permission && !isSuperAdmin && !hasPermission(item.permission, profile)) {
             return null;
           }
           if (item.children && item.children.length > 0) {
@@ -855,7 +902,58 @@ export function DreamsSidebar({
       if (nextItems.length === 0) return null;
       return { ...section, items: nextItems };
     }).filter((s): s is (typeof TENANT_SIDEBAR_SECTIONS)[number] => s !== null);
-  }, [isProjectsUnlocked]);
+  }, [
+    isProjectsUnlocked,
+    isCrmUnlocked,
+    isFinanceUnlocked,
+    isPosUnlocked,
+    isSupportUnlocked,
+    isHrmsUnlocked,
+    isSuperAdmin,
+    profile,
+    isEntitled,
+  ]);
+
+  const tenantDashboardSections = useMemo(
+    () => visibleTenantSections.filter((s) => s.tier === "dashboard"),
+    [visibleTenantSections],
+  );
+  const tenantModuleSections = useMemo(
+    () => visibleTenantSections.filter((s) => s.tier !== "dashboard"),
+    [visibleTenantSections],
+  );
+
+  const commonAppsContext = useMemo(
+    () => ({
+      portal: (isEmployeeOnly
+        ? showManagerSection
+          ? "manager"
+          : "me"
+        : isHrView
+          ? "hr"
+          : "tenant") as "tenant" | "hr" | "me" | "manager",
+      tenantId: currentTenantId,
+      isWorkspaceAdmin: isTenantAdmin || isSuperAdmin,
+      isHrAdmin,
+      isManager: isManager || showManagerSection,
+      permissions: profile?.permissions || [],
+      deniedPermissions,
+      isAddonActive: (slug: string) => isSuperAdmin || isEntitled(slug),
+    }),
+    [
+      isEmployeeOnly,
+      showManagerSection,
+      isHrView,
+      currentTenantId,
+      isTenantAdmin,
+      isSuperAdmin,
+      isHrAdmin,
+      isManager,
+      profile?.permissions,
+      deniedPermissions,
+      isEntitled,
+    ],
+  );
 
   const homeRoute = isSuperAdmin
     ? "/super"
@@ -1077,7 +1175,122 @@ export function DreamsSidebar({
             </ul>
           ) : isEmployeeOnly ? (
             <ul>
-              {filteredEmployeeSidebar.map((section) => (
+              {filteredEmployeeSidebar.slice(0, 1).map((section) => (
+                <Fragment key={section.label}>
+                  <li className="menu-title">
+                    <span>{section.label.toUpperCase()}</span>
+                  </li>
+                  {section.children?.map((item) => {
+                    if (item.children && item.children.length > 0) {
+                      const menuKey =
+                        EMPLOYEE_SUBMENU_KEY_MAP[item.label] ||
+                        `me_${item.label.toLowerCase().replace(/[^a-z0-9]/g, "_")}`;
+                      const isOpen = openMenus[menuKey] ?? false;
+                      const isSubActive = item.children.some(
+                        (c) =>
+                          c.path &&
+                          (currentPath === c.path ||
+                            (c.path !== "/me" &&
+                              c.path !== "/me/dashboard" &&
+                              currentPath.startsWith(c.path + "/")))
+                      );
+                      const iconClass = item.icon || "ph-folder";
+
+                      return (
+                        <li key={item.label} className="submenu">
+                          <a
+                            href="#"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              toggleSubmenu(menuKey);
+                            }}
+                            className={cn(
+                              "cursor-pointer",
+                              isOpen && "subdrop",
+                              isSubActive && "active"
+                            )}
+                          >
+                            <i className={cn("ph-duotone", iconClass)}></i>
+                            <span>{item.label}</span>
+                            <span className="menu-arrow"></span>
+                          </a>
+                          <ul style={{ display: !isMini && isOpen ? "block" : "none" }}>
+                            {item.children.map((child) => {
+                              const currentPathClean = currentPath.split("?")[0];
+                              const activeTabParam = currentProjectTab || null;
+                              const hasExactChildMatch = Boolean(
+                                item.children?.some(
+                                  (c) =>
+                                    c.path &&
+                                    (isTenantNavPathActive(c.path, currentPathClean, activeTabParam) ||
+                                      currentPath === c.path)
+                                )
+                              );
+                              const isChildActive =
+                                child.path &&
+                                (child.path.includes("?")
+                                  ? isTenantNavPathActive(child.path, currentPathClean, activeTabParam)
+                                  : (!activeTabParam && (currentPathClean === child.path || currentPath === child.path)) ||
+                                    (!hasExactChildMatch &&
+                                      child.path !== "/me" &&
+                                      child.path !== "/me/dashboard" &&
+                                      currentPath.startsWith(child.path + "/")));
+                                return (
+                                  <li key={child.path || child.label}>
+                                    <Link
+                                      to={child.path!}
+                                      onClick={onCloseMobile}
+                                      className={cn(isChildActive && "active")}
+                                    >
+                                      <span className="truncate flex-1">{child.label}</span>
+                                      {child.addonSlug && (
+                                        <span className="sidebar-addon-pill">Add-on</span>
+                                      )}
+                                    </Link>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </li>
+                        );
+                      }
+
+                      const isActive =
+                        item.path &&
+                        (currentPath === item.path ||
+                          (item.path === "/me/dashboard" && currentPath === "/me") ||
+                          (item.path !== "/me" &&
+                            item.path !== "/me/dashboard" &&
+                            currentPath.startsWith(item.path + "/")));
+                      const iconClass = item.icon || "ph-circle";
+
+                      return (
+                        <li key={item.path || item.label}>
+                          <Link
+                            to={item.path!}
+                            onClick={onCloseMobile}
+                            className={cn(isActive && "active")}
+                          >
+                            <i className={cn("ph-duotone", iconClass)}></i>
+                            <span>{item.label}</span>
+                            {item.addonSlug && (
+                              <span className="sidebar-addon-pill">Add-on</span>
+                            )}
+                          </Link>
+                        </li>
+                      );
+                    })}
+                </Fragment>
+              ))}
+              <CommonAppsNavigation
+                context={commonAppsContext}
+                currentPath={currentPath}
+                isMini={isMini}
+                openMenus={openMenus}
+                onToggleSubmenu={toggleSubmenu}
+                onNavigate={onCloseMobile}
+              />
+              {filteredEmployeeSidebar.slice(1).map((section) => (
                 <Fragment key={section.label}>
                   <li className="menu-title">
                     <span>{section.label.toUpperCase()}</span>
@@ -1254,12 +1467,21 @@ export function DreamsSidebar({
             </ul>
           ) : isHrView ? (
             <ul>
-              {renderHrMenuSections(filteredHrSidebar, "hrpanel")}
+              {renderHrMenuSections(filteredHrSidebar.slice(0, 1), "hrpanel")}
+              <CommonAppsNavigation
+                context={commonAppsContext}
+                currentPath={currentPath}
+                isMini={isMini}
+                openMenus={openMenus}
+                onToggleSubmenu={toggleSubmenu}
+                onNavigate={onCloseMobile}
+              />
+              {renderHrMenuSections(filteredHrSidebar.slice(1), "hrpanel")}
             </ul>
           ) : (
             <ul>
-              {/* ===================== ORDERED TENANT SIDEBAR SECTIONS ===================== */}
-              {visibleTenantSections.map((section) => (
+              {/* ===================== SECTION 1: DASHBOARD ===================== */}
+              {tenantDashboardSections.map((section) => (
                 <Fragment key={section.key}>
                   <li className="menu-title">
                     <span>{section.title.toUpperCase()}</span>
@@ -1268,181 +1490,25 @@ export function DreamsSidebar({
                 </Fragment>
               ))}
 
-              {/* ===================== HR & WORKFORCE SUITE ===================== */}
-              {filteredTenantHrSidebar.length > 0 && (
-                <li className="menu-title">
-                  <span>HR &amp; WORKFORCE SUITE</span>
-                </li>
-              )}
+              {/* ===================== SECTION 2: APPS ===================== */}
+              <CommonAppsNavigation
+                context={commonAppsContext}
+                currentPath={currentPath}
+                isMini={isMini}
+                openMenus={openMenus}
+                onToggleSubmenu={toggleSubmenu}
+                onNavigate={onCloseMobile}
+              />
 
-              {/* Detailed HR & Workforce Sub-Modules not individually listed under HRM */}
-              {renderHrMenuSections(filteredTenantHrSidebar, "tenanthr", true)}
-
-              {/* ===================== EXTENSIONS & ADD-ONS ===================== */}
-              <li className="menu-title">
-                <span>EXTENSIONS &amp; ADD-ONS</span>
-              </li>
-
-              {/* Standalone Add-on Modules (E-Commerce, Planning, Strategy Studio, Smart Dashboard, Smart Reports, AI Advisor) */}
-              {(() => {
-                const standaloneModules = resolveStandaloneModules(isEntitled, isAdminOrSuper, currentPath).filter(
-                  (m) => m.key !== "projects"
-                );
-                if (!standaloneModules.length) return null;
-
-                return standaloneModules.map((mod) =>
-                  mod.navigationMode === "standalone_with_submenu" ? (
-                    <li key={mod.id} className="submenu">
-                      <a
-                        href="#"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          toggleSubmenu(mod.key);
-                        }}
-                        className={cn(
-                          "cursor-pointer",
-                          openMenus[mod.key] && "subdrop",
-                          mod.activeRoute && "active"
-                        )}
-                      >
-                        <i className={cn("ph-duotone", mod.icon)}></i>
-                        <span>{mod.label}</span>
-                        <span className="sidebar-addon-pill">Add-on</span>
-                        <span className="menu-arrow"></span>
-                      </a>
-                      <ul style={{ display: !isMini && openMenus[mod.key] ? "block" : "none" }}>
-                        {mod.children.map((child) => (
-                          <li key={child.id}>
-                            <Link
-                              to={child.route}
-                              onClick={onCloseMobile}
-                              className={cn(child.isActive && "active")}
-                            >
-                              {child.label}
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                    </li>
-                  ) : (
-                    <li key={mod.id}>
-                      <Link
-                        to={mod.routes[0] || "/"}
-                        onClick={onCloseMobile}
-                        className={cn(mod.activeRoute && "active")}
-                      >
-                        <i className={cn("ph-duotone", mod.icon)}></i>
-                        <span>{mod.label}</span>
-                        <span className="sidebar-addon-pill">Add-on</span>
-                      </Link>
-                    </li>
-                  )
-                );
-              })()}
-
-              {/* Standalone Strategic & Non-/hr Add-ons (avoiding duplicate /hr/* links) */}
-              {(() => {
-                const hrAddonItems = TENANT_HR_ADDON_ITEMS.filter(
-                  (item) => !item.path.startsWith("/hr/") && (!item.addonSlug || isEntitled(item.addonSlug))
-                );
-                if (!hrAddonItems.length) return null;
-                const anyActive = hrAddonItems.some(
-                  (i) => currentPath === i.path || currentPath.startsWith(`${i.path}/`)
-                );
-
-                return (
-                  <li className="submenu">
-                    <a
-                      href="#"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        toggleSubmenu("tenantHrAddons");
-                      }}
-                      className={cn(
-                        "cursor-pointer",
-                        openMenus.tenantHrAddons && "subdrop",
-                        anyActive && "active"
-                      )}
-                    >
-                      <i className="ph-duotone ph-users-three"></i>
-                      <span>HR &amp; Workforce Add-ons</span>
-                      <span className="sidebar-addon-pill">{hrAddonItems.length}</span>
-                      <span className="menu-arrow"></span>
-                    </a>
-                    <ul style={{ display: !isMini && openMenus.tenantHrAddons ? "block" : "none" }}>
-                      {hrAddonItems.map((item) => {
-                        const isItemActive =
-                          currentPath === item.path || currentPath.startsWith(`${item.path}/`);
-                        return (
-                          <li key={item.id}>
-                            <Link
-                              to={item.path}
-                              onClick={onCloseMobile}
-                              className={cn(isItemActive && "active")}
-                            >
-                              {item.label}
-                            </Link>
-                          </li>
-                        );
-                      })}
-                    </ul>
+              {/* ===================== SECTION 3: BUSINESS MODULES ===================== */}
+              {tenantModuleSections.map((section) => (
+                <Fragment key={section.key}>
+                  <li className="menu-title">
+                    <span>{section.title.toUpperCase()}</span>
                   </li>
-                );
-              })()}
-
-              {/* Extensions & Connectors (Merged & Deduplicated) */}
-              {(() => {
-                const baseExtensions = resolveExtensionItems(isEntitled, isAdminOrSuper, currentPath);
-                const seenRoutes = new Set(baseExtensions.map((i) => i.route));
-                const extraExtensions = TENANT_EXTRA_EXTENSION_ITEMS.filter(
-                  (item) =>
-                    !seenRoutes.has(item.path) &&
-                    (!item.addonSlug || isEntitled(item.addonSlug))
-                ).map((item) => ({
-                  id: item.id,
-                  label: item.label,
-                  route: item.path,
-                  isActive: currentPath === item.path || currentPath.startsWith(`${item.path}/`),
-                }));
-                const allExtensions = [...baseExtensions, ...extraExtensions];
-                if (!allExtensions.length) return null;
-                const anyActive = allExtensions.some((i) => i.isActive);
-
-                return (
-                  <li className="submenu">
-                    <a
-                      href="#"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        toggleSubmenu("extensions");
-                      }}
-                      className={cn(
-                        "cursor-pointer",
-                        openMenus.extensions && "subdrop",
-                        anyActive && "active"
-                      )}
-                    >
-                      <i className="ph-duotone ph-sparkle"></i>
-                      <span>Extensions &amp; Connectors</span>
-                      <span className="sidebar-addon-pill">{allExtensions.length}</span>
-                      <span className="menu-arrow"></span>
-                    </a>
-                    <ul style={{ display: !isMini && openMenus.extensions ? "block" : "none" }}>
-                      {allExtensions.map((item) => (
-                        <li key={item.id}>
-                          <Link
-                            to={item.route}
-                            onClick={onCloseMobile}
-                            className={cn(item.isActive && "active")}
-                          >
-                            {item.label}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </li>
-                );
-              })()}
+                  {renderTenantNavItems(section.items, 0)}
+                </Fragment>
+              ))}
 
             {/* Super Admin Platform Operations (STRICTLY HIDDEN for Tenant Admin) */}
             {isSuperAdmin && (

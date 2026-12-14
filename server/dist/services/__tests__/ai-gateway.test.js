@@ -97,6 +97,14 @@ vitest_1.vi.mock("../../middleware/auth", () => ({
         }
         return next();
     },
+    requireRole: (...allowedRoles) => (req, res, next) => {
+        const roles = Array.isArray(req.user?.roles) ? req.user.roles : [];
+        const normalizedAllowed = allowedRoles.map((r) => r.toLowerCase());
+        if (!roles.some((r) => normalizedAllowed.includes(String(r).toLowerCase()))) {
+            return res.status(403).json({ error: "Forbidden", code: "ROLE_REQUIRED" });
+        }
+        return next();
+    },
 }));
 vitest_1.vi.mock("../../middleware/tenant-context.middleware", () => ({
     resolveTenantContext: (_req, _res, next) => next(),

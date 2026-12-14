@@ -8,6 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -100,6 +109,38 @@ function WebhookEndpointsPage() {
   const [search, setSearch] = useState("");
   const [moduleFilter, setModuleFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [quickCreateOpen, setQuickCreateOpen] = useState(false);
+  const [quickName, setQuickName] = useState("");
+  const [quickModule, setQuickModule] = useState("HRM Core");
+  const [quickEventKey, setQuickEventKey] = useState("hrm.employee.created");
+  const [quickMethod, setQuickMethod] = useState<"POST" | "GET" | "PUT">("POST");
+  const [quickUrl, setQuickUrl] = useState("");
+  const [createdSecretPreview, setCreatedSecretPreview] = useState<string | null>(null);
+
+  const createQuickEndpointMutation = useMutation({
+    mutationFn: async () => {
+      if (!quickUrl.trim()) throw new Error("Destination URL is required");
+      return api.post("/addons/webhook/endpoints", {
+        name: quickName.trim() || new URL(quickUrl.trim()).hostname,
+        module: quickModule,
+        eventKey: quickEventKey,
+        events: [quickEventKey],
+        method: quickMethod,
+        url: quickUrl.trim(),
+        timeoutMs: 5000,
+        maxRetries: 3,
+        allowLocalhostForTest: true,
+      });
+    },
+    onSuccess: (res: any) => {
+      toast.success("Webhook endpoint created.");
+      setCreatedSecretPreview(res?.rawSecret || null);
+      setQuickName("");
+      setQuickUrl("");
+      qc.invalidateQueries({ queryKey: ["webhook-endpoints"] });
+    },
+    onError: (err: any) => toast.error(err?.message || "Failed to create webhook endpoint"),
+  });
 
   // Fetch Endpoints
   const { data: endpointsData, isLoading, refetch } = useQuery({
@@ -213,9 +254,19 @@ function WebhookEndpointsPage() {
             >
               <RotateCw className="size-3.5" />
             </Button>
+            <Button
+              size="sm"
+              className="h-8 text-xs font-semibold gap-1.5"
+              onClick={() => {
+                setCreatedSecretPreview(null);
+                setQuickCreateOpen(true);
+              }}
+            >
+              <Plus className="size-3.5" /> Create Endpoint
+            </Button>
             <Link to="/addons/webhook/endpoints/new">
-              <Button size="sm" className="h-8 text-xs font-semibold gap-1.5">
-                <Plus className="size-3.5" /> Create Endpoint
+              <Button size="sm" variant="outline" className="h-8 text-xs">
+                Advanced Page
               </Button>
             </Link>
           </div>
@@ -377,6 +428,103 @@ function WebhookEndpointsPage() {
             </table>
           </div>
         </Card>
+
+        {/* Quick Create Webhook Modal (preserving /addons/webhook/endpoints/new deep link) */}
+        <Dialog open={quickCreateOpen} onOpenChange={setQuickCreateOpen}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="text-sm font-bold flex items-center gap-2">
+                <Webhook className="size-4 text-primary" /> New Outbound Webhook Endpoint
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Register an event-driven webhook listener with HMAC signing.
+              </DialogDescription>
+            </DialogHeader>
+            {createdSecretPreview ? (
+              <div className="space-y-3 py-2 text-xs">
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-1.5">
+                  <p className="font-semibold text-amber-700 dark:text-amber-300">
+                    Copy Signing Secret (shown once):
+                  </p>
+                  <code className="block font-mono bg-background p-2 rounded border text-[11px] break-all">
+                    {createdSecretPreview}
+                  </code>
+                </div>
+                <DialogFooter>
+                  <Button size="sm" onClick={() => setQuickCreateOpen(false)}>
+                    Done
+                  </Button>
+                </DialogFooter>
+              </div>
+            ) : (
+              <div className="space-y-3 py-2 text-xs">
+                <div className="space-y-1">
+                  <Label className="text-xs">Endpoint Name</Label>
+                  <Input
+                    value={quickName}
+                    onChange={(e) => setQuickName(e.target.value)}
+                    placeholder="e.g., Slack Employee Sync"
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Module</Label>
+                    <Input
+                      value={quickModule}
+                      onChange={(e) => setQuickModule(e.target.value)}
+                      className="h-9 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Event Key</Label>
+                    <Input
+                      value={quickEventKey}
+                      onChange={(e) => setQuickEventKey(e.target.value)}
+                      className="h-9 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Method</Label>
+                    <Select value={quickMethod} onValueChange={(v) => setQuickMethod(v as any)}>
+                      <SelectTrigger className="h-9 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="POST">POST</SelectItem>
+                        <SelectItem value="PUT">PUT</SelectItem>
+                        <SelectItem value="GET">GET</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="col-span-3 space-y-1">
+                    <Label className="text-xs">Destination URL</Label>
+                    <Input
+                      value={quickUrl}
+                      onChange={(e) => setQuickUrl(e.target.value)}
+                      placeholder="https://example.com/webhooks/hrms"
+                      className="h-9 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+                <DialogFooter className="pt-2">
+                  <Button variant="outline" size="sm" onClick={() => setQuickCreateOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={createQuickEndpointMutation.isPending}
+                    onClick={() => createQuickEndpointMutation.mutate()}
+                  >
+                    {createQuickEndpointMutation.isPending ? "Creating..." : "Create Endpoint"}
+                  </Button>
+                </DialogFooter>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
       </div>
     </PlanGuard>
   );

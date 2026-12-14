@@ -43,6 +43,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+import {
+  UserPermissionOverridesPanel,
+  type RbacDirectoryUser,
+} from "@/components/roles/user-permission-overrides-panel";
+
 interface RoleUserSummary {
   id: string;
   name: string;
@@ -57,6 +62,8 @@ interface WorkspaceRoleItem {
   description?: string | null;
   isActive: boolean;
   isSystem: boolean;
+  templateKey?: string | null;
+  permissionScopes?: Record<string, string>;
   usersCount: number;
   users?: RoleUserSummary[];
   permissionsCount: number;
@@ -289,8 +296,8 @@ export function ManageRolesConsole() {
   const { currency: workspaceCurrency } = useWorkspaceSettings();
   const currency = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
 
-  // Top-level section tab ("roles" vs "guardrails")
-  const [consoleTab, setConsoleTab] = useState<"roles" | "guardrails">("roles");
+  // Top-level section tab ("roles" | "overrides" | "guardrails")
+  const [consoleTab, setConsoleTab] = useState<"roles" | "overrides" | "guardrails">("roles");
 
   // List/Grid state
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -306,6 +313,10 @@ export function ManageRolesConsole() {
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [roleName, setRoleName] = useState("");
   const [roleLabel, setRoleLabel] = useState("");
+  const [roleIsActive, setRoleIsActive] = useState(true);
+  const [roleTemplateKey, setRoleTemplateKey] = useState<string>("");
+  const [roleScopes, setRoleScopes] = useState<Record<string, string>>({});
+  const [assignUserId, setAssignUserId] = useState<string>("");
   const [selectedCodes, setSelectedCodes] = useState<Set<string>>(new Set());
   const [moduleSearch, setModuleSearch] = useState("");
   const [activeModuleTab, setActiveModuleTab] = useState<string>("HRM");
@@ -386,6 +397,42 @@ export function ManageRolesConsole() {
     },
   });
 
+  const { data: templatesData } = useQuery<{
+    templates: Array<{
+      key: string;
+      name: string;
+      description: string;
+      defaultScope: string;
+      permissionPrefixes: string[];
+      recommendedPermissions: string[];
+    }>;
+  }>({
+    queryKey: ["workspace-role-templates"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/workspace/roles/templates");
+        return res?.data || res || { templates: [] };
+      } catch {
+        return { templates: [] };
+      }
+    },
+  });
+
+  const { data: rbacUsersData } = useQuery<{ users: RbacDirectoryUser[] }>({
+    queryKey: ["workspace-rbac-users"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/workspace/rbac/users");
+        return res?.data || res || { users: [] };
+      } catch {
+        return { users: [] };
+      }
+    },
+  });
+
+  const roleTemplates = templatesData?.templates || [];
+  const rbacUsers = rbacUsersData?.users || [];
+
   const permissions = permCatalogData?.permissions || [];
   const hrDefaultCodes = permCatalogData?.hrDefaultPermissionCodes || [];
 
@@ -443,7 +490,9 @@ export function ManageRolesConsole() {
         name: cleanName,
         description: cleanLabel,
         permissionCodes: Array.from(selectedCodes),
-        isActive: true,
+        permissionScopes: roleScopes,
+        templateKey: roleTemplateKey || undefined,
+        isActive: roleIsActive,
       };
       if (editorMode === "edit" && editingRoleId) {
         return await api.put(`/workspace/roles/${editingRoleId}`, payload);
@@ -453,12 +502,51 @@ export function ManageRolesConsole() {
     onSuccess: () => {
       toast.success(editorMode === "edit" ? "Role permissions updated." : "Role created successfully.");
       queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
+      queryClient.invalidateQueries({ queryKey: ["workspace-rbac-users"] });
       queryClient.invalidateQueries({ queryKey: ["current-profile"] });
       setEditorMode("closed");
       setEditingRoleId(null);
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to save role.");
+    },
+  });
+
+  const duplicateRoleMutation = useMutation({
+    mutationFn: async (roleId: string) => api.post(`/workspace/roles/${roleId}/duplicate`, {}),
+    onSuccess: (res: any) => {
+      toast.success(res?.message || "Role cloned successfully.");
+      queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to clone role.");
+    },
+  });
+
+  const assignUserToRoleMutation = useMutation({
+    mutationFn: async ({ roleId, userId }: { roleId: string; userId: string }) =>
+      api.post(`/workspace/roles/${roleId}/users`, { userId }),
+    onSuccess: (res: any) => {
+      toast.success(res?.message || "User assigned to role.");
+      setAssignUserId("");
+      queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
+      queryClient.invalidateQueries({ queryKey: ["workspace-rbac-users"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to assign user.");
+    },
+  });
+
+  const removeUserFromRoleMutation = useMutation({
+    mutationFn: async ({ roleId, userId }: { roleId: string; userId: string }) =>
+      api.delete(`/workspace/roles/${roleId}/users/${userId}`),
+    onSuccess: (res: any) => {
+      toast.success(res?.message || "User removed from role.");
+      queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
+      queryClient.invalidateQueries({ queryKey: ["workspace-rbac-users"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to remove user.");
     },
   });
 
@@ -516,6 +604,9 @@ export function ManageRolesConsole() {
     setEditingRoleId(null);
     setRoleName("");
     setRoleLabel("");
+    setRoleIsActive(true);
+    setRoleTemplateKey("");
+    setRoleScopes({});
     setSelectedCodes(new Set());
     setModuleSearch("");
     setActiveModuleTab("HRM");
@@ -526,9 +617,33 @@ export function ManageRolesConsole() {
     setEditingRoleId(role.id);
     setRoleName(role.name);
     setRoleLabel(role.description || role.label || role.name);
+    setRoleIsActive(role.isActive !== false);
+    setRoleTemplateKey(role.templateKey || "");
+    setRoleScopes(role.permissionScopes || {});
+    setAssignUserId("");
     setSelectedCodes(new Set(role.permissionCodes || []));
     setModuleSearch("");
     setActiveModuleTab("HRM");
+  };
+
+  const applyTemplatePreset = (templateKey: string) => {
+    const tpl = roleTemplates.find((t) => t.key === templateKey);
+    if (!tpl) return;
+    setRoleTemplateKey(tpl.key);
+    if (!roleName.trim()) setRoleName(tpl.name);
+    if (!roleLabel.trim()) setRoleLabel(tpl.description);
+    const matchedCodes = permissions
+      .filter(
+        (p) =>
+          tpl.recommendedPermissions.includes(p.code) ||
+          tpl.permissionPrefixes.some((pref) => p.code.startsWith(pref)),
+      )
+      .map((p) => p.code);
+    setSelectedCodes(new Set(matchedCodes));
+    const nextScopes: Record<string, string> = {};
+    for (const c of matchedCodes) nextScopes[c] = tpl.defaultScope;
+    setRoleScopes(nextScopes);
+    toast.success(`Applied '${tpl.name}' template (${matchedCodes.length} permissions).`);
   };
 
   const togglePermissionCode = (code: string) => {
@@ -680,8 +795,8 @@ export function ManageRolesConsole() {
 
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
           <CardContent className="p-6 space-y-5">
-            {/* Name & Label Inputs */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Name, Label, Template & Status Controls */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">
                   Name <span className="text-rose-500">*</span>
@@ -689,22 +804,112 @@ export function ManageRolesConsole() {
                 <Input
                   value={roleName}
                   onChange={(e) => setRoleName(e.target.value)}
-                  placeholder="Enter role name (e.g., HR Manager)"
+                  placeholder="Enter role name (e.g., Project Manager)"
                   className="h-10 text-xs"
                 />
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">
-                  Label <span className="text-rose-500">*</span>
+                  Label / Description <span className="text-rose-500">*</span>
                 </Label>
                 <Input
                   value={roleLabel}
                   onChange={(e) => setRoleLabel(e.target.value)}
-                  placeholder="Enter role label (e.g., HR)"
+                  placeholder="Enter role description"
                   className="h-10 text-xs"
                 />
               </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Permission Template</Label>
+                <Select value={roleTemplateKey} onValueChange={applyTemplatePreset}>
+                  <SelectTrigger className="h-10 text-xs">
+                    <SelectValue placeholder="Apply a role template..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {roleTemplates.map((tpl) => (
+                      <SelectItem key={tpl.key} value={tpl.key}>
+                        {tpl.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex items-center justify-between rounded-lg border border-border/70 px-3 h-10">
+                <Label className="text-xs font-semibold cursor-pointer">Role Active Status</Label>
+                <Switch
+                  checked={roleIsActive}
+                  onCheckedChange={setRoleIsActive}
+                />
+              </div>
             </div>
+
+            {/* Assigned Users Management (when editing existing role) */}
+            {editorMode === "edit" && editingRoleId && (
+              <div className="rounded-xl border border-border/80 bg-muted/20 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-xs font-bold text-foreground">Assigned Workspace Users</h4>
+                    <p className="text-[11px] text-muted-foreground">
+                      Users assigned here inherit this role&apos;s permissions and data scopes immediately.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Select value={assignUserId} onValueChange={setAssignUserId}>
+                      <SelectTrigger className="h-8 w-56 text-xs">
+                        <SelectValue placeholder="Assign a workspace user..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {rbacUsers
+                          .filter((u) => u.workspaceRoleId !== editingRoleId)
+                          .map((u) => (
+                            <SelectItem key={u.id} value={u.id}>
+                              {u.fullName} ({u.workspaceRoleName || u.baseRole})
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!assignUserId || assignUserToRoleMutation.isPending}
+                      onClick={() =>
+                        assignUserToRoleMutation.mutate({ roleId: editingRoleId, userId: assignUserId })
+                      }
+                      className="h-8 text-xs"
+                    >
+                      Assign User
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {rbacUsers
+                    .filter((u) => u.workspaceRoleId === editingRoleId)
+                    .map((u) => (
+                      <span
+                        key={u.id}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-[11px]"
+                      >
+                        <span className="font-medium text-foreground">{u.fullName}</span>
+                        <span className="text-muted-foreground">({u.email})</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            removeUserFromRoleMutation.mutate({ roleId: editingRoleId, userId: u.id })
+                          }
+                          disabled={removeUserFromRoleMutation.isPending}
+                          className="text-rose-600 hover:text-rose-700 cursor-pointer ml-0.5"
+                          title="Remove from role"
+                        >
+                          <i className="ph ph-x text-xs" />
+                        </button>
+                      </span>
+                    ))}
+                  {rbacUsers.filter((u) => u.workspaceRoleId === editingRoleId).length === 0 && (
+                    <span className="text-[11px] text-muted-foreground">No users currently assigned to this role.</span>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Search Modules / Permissions */}
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -875,17 +1080,44 @@ export function ManageRolesConsole() {
                             key={`${effectiveTab}-${resKey}`}
                             className="rounded-xl border border-border/80 bg-background/50 p-4 space-y-3"
                           >
-                            {/* Resource Group Header with Select-All Checkbox */}
-                            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-                              <Checkbox
-                                checked={allChecked ? true : someChecked ? "indeterminate" : false}
-                                onCheckedChange={() => toggleResourceGroup(items)}
-                              />
-                              <span className="text-xs font-bold text-foreground">
-                                {formatResourceHeading(resKey)}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground">({resKey})</span>
-                            </label>
+                            {/* Resource Group Header with Select-All Checkbox & Default Scope */}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                                <Checkbox
+                                  checked={allChecked ? true : someChecked ? "indeterminate" : false}
+                                  onCheckedChange={() => toggleResourceGroup(items)}
+                                />
+                                <span className="text-xs font-bold text-foreground">
+                                  {formatResourceHeading(resKey)}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground">({resKey})</span>
+                              </label>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-muted-foreground">Record Scope:</span>
+                                <Select
+                                  value={roleScopes[items[0]?.code] || "tenant"}
+                                  onValueChange={(scopeVal) =>
+                                    setRoleScopes((prev) => {
+                                      const next = { ...prev };
+                                      for (const it of items) next[it.code] = scopeVal;
+                                      return next;
+                                    })
+                                  }
+                                >
+                                  <SelectTrigger className="h-6 w-28 text-[10px]">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="own">Own</SelectItem>
+                                    <SelectItem value="assigned">Assigned</SelectItem>
+                                    <SelectItem value="team">Team</SelectItem>
+                                    <SelectItem value="department">Department</SelectItem>
+                                    <SelectItem value="branch">Branch</SelectItem>
+                                    <SelectItem value="tenant">Tenant-wide</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            </div>
 
                             {/* 3-Column Checkbox Grid */}
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2.5 pl-0.5">
@@ -974,11 +1206,11 @@ export function ManageRolesConsole() {
         }
       />
 
-      {/* Top-Level Section Switcher: Workspace Roles vs Security Policies & Payroll Guardrails */}
+      {/* Top-Level Section Switcher: Workspace Roles vs Individual Overrides vs Security Policies */}
       <Tabs
         sidebarMenu={false}
         value={consoleTab}
-        onValueChange={(v) => setConsoleTab(v as "roles" | "guardrails")}
+        onValueChange={(v) => setConsoleTab(v as "roles" | "overrides" | "guardrails")}
         className="space-y-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -988,6 +1220,13 @@ export function ManageRolesConsole() {
               <span>Workspace Roles</span>
               <Badge variant="soft" className="ml-1 px-1.5 py-0 text-[10px]">
                 {roles.length}
+              </Badge>
+            </TabsTrigger>
+            <TabsTrigger value="overrides" className="gap-1.5 text-xs">
+              <i className="ph ph-user-gear text-sm" />
+              <span>User Permission Overrides</span>
+              <Badge variant="soft" className="ml-1 px-1.5 py-0 text-[10px]">
+                {rbacUsers.reduce((acc, u) => acc + (u.overridesCount || 0), 0)}
               </Badge>
             </TabsTrigger>
             <TabsTrigger value="guardrails" className="gap-1.5 text-xs">
@@ -1161,6 +1400,15 @@ export function ManageRolesConsole() {
                       <div className="inline-flex items-center gap-1 shrink-0">
                         <button
                           type="button"
+                          onClick={() => duplicateRoleMutation.mutate(role.id)}
+                          disabled={duplicateRoleMutation.isPending}
+                          className="size-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                          title="Clone Role"
+                        >
+                          <i className="ph ph-copy text-base" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => openEditRole(role)}
                           className="size-7 rounded-md flex items-center justify-center text-primary hover:bg-primary/10 transition-colors cursor-pointer"
                           title="Edit Role Permissions"
@@ -1290,6 +1538,15 @@ export function ManageRolesConsole() {
                           <div className="inline-flex items-center justify-end gap-1">
                             <button
                               type="button"
+                              onClick={() => duplicateRoleMutation.mutate(role.id)}
+                              disabled={duplicateRoleMutation.isPending}
+                              className="size-7 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                              title="Clone Role"
+                            >
+                              <i className="ph ph-copy text-base" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openEditRole(role)}
                               className="size-7 rounded-md inline-flex items-center justify-center text-primary hover:bg-primary/10 transition-colors cursor-pointer"
                               title="Edit Role"
@@ -1363,6 +1620,11 @@ export function ManageRolesConsole() {
           </div>
         </CardContent>
       </Card>
+        </TabsContent>
+
+        {/* Individual User Permission Overrides Tab */}
+        <TabsContent value="overrides" className="mt-0">
+          <UserPermissionOverridesPanel permissions={permissions} />
         </TabsContent>
 
         {/* PAYDESK 16b: Security Policies & Payroll Approval Guardrails */}

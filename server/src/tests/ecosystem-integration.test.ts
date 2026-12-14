@@ -12,6 +12,7 @@ const mockTenantAddonFindMany = vi.fn();
 const mockTenantAddonUpdate = vi.fn();
 const mockPermissionFindMany = vi.fn();
 const mockWorkspaceRoleFindFirst = vi.fn();
+const mockWorkspaceRoleFindMany = vi.fn();
 const mockRolePermissionCreateMany = vi.fn();
 const mockNotificationDeleteMany = vi.fn();
 
@@ -42,6 +43,7 @@ vi.mock("../prisma", () => {
     },
     workspaceRole: {
       findFirst: (...args: any[]) => mockWorkspaceRoleFindFirst(...args),
+      findMany: (...args: any[]) => mockWorkspaceRoleFindMany(...args),
     },
     rolePermission: {
       createMany: (...args: any[]) => mockRolePermissionCreateMany(...args),
@@ -88,6 +90,7 @@ describe("SaaS Ecosystem Lifecycle & Integration Bridges", () => {
     mockTenantAddonUpdate.mockResolvedValue({});
     mockPermissionFindMany.mockResolvedValue([]);
     mockWorkspaceRoleFindFirst.mockResolvedValue(null);
+    mockWorkspaceRoleFindMany.mockResolvedValue([]);
     mockRolePermissionCreateMany.mockResolvedValue({ count: 0 });
   });
 
@@ -125,10 +128,11 @@ describe("SaaS Ecosystem Lifecycle & Integration Bridges", () => {
     ]);
 
     mockWorkspaceRoleFindFirst.mockImplementation(async ({ where }: any) => {
-      if (where.name === "Employee") return { id: "role-emp", name: "Employee" };
+      if (where.name === "Employee" || where.name?.equals === "Employee") return { id: "role-emp", name: "Employee" };
       if (where.name === "Workspace Admin") return { id: "role-admin", name: "Workspace Admin" };
       return null;
     });
+    mockWorkspaceRoleFindMany.mockResolvedValue([{ id: "role-hr", name: "HR Manager" }]);
 
     const res = await syncTenantEntitlementsAndRoles("tenant-abc", {
       planId: "plan-growth",
@@ -154,6 +158,16 @@ describe("SaaS Ecosystem Lifecycle & Integration Bridges", () => {
     expect(empPermIds).toContain("p-hrm");
     expect(empPermIds).toContain("p-proj");
     expect(empPermIds).not.toContain("p-fin");
+
+    // HR role receives HRM + enabled-module project permissions (excluding unenabled finance)
+    const hrCall = mockRolePermissionCreateMany.mock.calls.find(
+      ([arg]: any) => arg.data?.[0]?.roleId === "role-hr"
+    );
+    expect(hrCall).toBeTruthy();
+    const hrPermIds = hrCall![0].data.map((d: any) => d.permissionId);
+    expect(hrPermIds).toContain("p-hrm");
+    expect(hrPermIds).toContain("p-proj");
+    expect(hrPermIds).not.toContain("p-fin");
   });
 
   it("registers all TenantIntegrationsStudio workspace connectors in SUPPORTED_CONNECTORS", () => {

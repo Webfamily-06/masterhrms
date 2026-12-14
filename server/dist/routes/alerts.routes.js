@@ -4,6 +4,7 @@ exports.alertsRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const super_audit_1 = require("../lib/super-audit");
 const prisma_1 = require("../prisma");
 const tenant_1 = require("../lib/tenant");
 const socket_1 = require("../socket");
@@ -12,12 +13,12 @@ const notification_service_1 = require("../services/notification.service");
 const entitlements_1 = require("../middleware/entitlements");
 const whatsapp_platform_service_1 = require("../services/whatsapp-platform.service");
 exports.alertsRouter = (0, express_1.Router)();
-// GET /api/alerts/config - Retrieve notification settings
-exports.alertsRouter.get("/config", auth_1.requireAuth, async (req, res) => {
+// GET /api/alerts/config - Retrieve notification settings (Tenant Admin only)
+exports.alertsRouter.get("/config", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
     res.json({ success: true, config: (0, alert_notification_service_1.getAlertConfig)() });
 });
-// POST /api/alerts/config - Update Slack & Telegram settings
-exports.alertsRouter.post("/config", auth_1.requireAuth, async (req, res) => {
+// POST /api/alerts/config - Update Slack & Telegram settings (Tenant Admin only)
+exports.alertsRouter.post("/config", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const updated = (0, alert_notification_service_1.updateAlertConfig)(req.body);
         res.json({ success: true, message: "Notification settings updated.", config: updated });
@@ -26,12 +27,12 @@ exports.alertsRouter.post("/config", auth_1.requireAuth, async (req, res) => {
         res.status(500).json({ error: "Failed to update alert config: " + err.message });
     }
 });
-// GET /api/alerts/history - Retrieve recent notification history
-exports.alertsRouter.get("/history", auth_1.requireAuth, async (req, res) => {
+// GET /api/alerts/history - Retrieve recent notification history (Tenant Admin only)
+exports.alertsRouter.get("/history", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
     res.json({ success: true, history: (0, alert_notification_service_1.getAlertHistory)() });
 });
-// POST /api/alerts/test - Dispatch a test notification
-exports.alertsRouter.post("/test", auth_1.requireAuth, async (req, res) => {
+// POST /api/alerts/test - Dispatch a test notification (Tenant Admin only)
+exports.alertsRouter.post("/test", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
     const { channel } = req.body;
     const testMsg = `[TEST ALERT] Stocky real-time notification engine test dispatch at ${new Date().toLocaleTimeString()}!`;
     try {
@@ -361,7 +362,7 @@ const messaging_gateway_service_1 = require("../services/messaging-gateway.servi
  * GET /api/alerts/gateway/config
  * Get tenant messaging gateway configuration
  */
-exports.alertsRouter.get("/gateway/config", auth_1.requireAuth, async (req, res) => {
+exports.alertsRouter.get("/gateway/config", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -377,7 +378,7 @@ exports.alertsRouter.get("/gateway/config", auth_1.requireAuth, async (req, res)
  * POST /api/alerts/gateway/config
  * Save tenant messaging gateway configuration
  */
-exports.alertsRouter.post("/gateway/config", auth_1.requireAuth, async (req, res) => {
+exports.alertsRouter.post("/gateway/config", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -393,7 +394,7 @@ exports.alertsRouter.post("/gateway/config", auth_1.requireAuth, async (req, res
  * POST /api/alerts/gateway/test
  * Test messaging provider in sandbox mode
  */
-exports.alertsRouter.post("/gateway/test", auth_1.requireAuth, async (req, res) => {
+exports.alertsRouter.post("/gateway/test", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)

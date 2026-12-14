@@ -93,6 +93,10 @@ vitest_1.vi.mock("../../middleware/auth", () => ({
         return next();
     },
 }));
+vitest_1.vi.mock("../../middleware/entitlements", () => ({
+    requireEntitlement: () => (_req, _res, next) => next(),
+    requireAddon: () => (_req, _res, next) => next(),
+}));
 vitest_1.vi.mock("../../modules/sms-gateway/sms-gateway.service", () => ({
     SmsGatewayService: mockLegacySmsService,
 }));

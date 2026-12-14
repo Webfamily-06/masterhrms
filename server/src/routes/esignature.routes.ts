@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireAddon } from "../middleware/entitlements";
 import {
   EnvelopeStatus,
   EsignatureEnvelopeError,
@@ -111,7 +112,7 @@ esignatureRouter.post("/public/:token/decline", async (req: Request, res: Respon
 // =========================================================================
 // 2. AUTHENTICATED TENANT-SCOPED ENVELOPE MANAGEMENT ENDPOINTS
 // =========================================================================
-esignatureRouter.use(requireAuth, resolveTenantContext);
+esignatureRouter.use(requireAuth, resolveTenantContext, requireAddon("signature"));
 
 /**
  * GET /api/esignature/envelopes

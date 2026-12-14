@@ -137,6 +137,11 @@ vi.mock("../../middleware/auth", () => ({
   },
 }));
 
+vi.mock("../../middleware/entitlements", () => ({
+  requireEntitlement: () => (_req: any, _res: any, next: any) => next(),
+  requireAddon: () => (_req: any, _res: any, next: any) => next(),
+}));
+
 import {
   AUDIT_CHAIN_GENESIS_HASH,
   computeAuditEventHash,

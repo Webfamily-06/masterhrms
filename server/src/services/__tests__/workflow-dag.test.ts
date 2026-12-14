@@ -114,6 +114,10 @@ vi.mock("../../middleware/tenant-context.middleware", () => ({
   resolveTenantContext: (_req: any, _res: any, next: any) => next(),
 }));
 
+vi.mock("../../middleware/entitlements", () => ({
+  requireAddon: () => (_req: any, _res: any, next: any) => next(),
+}));
+
 vi.mock("../../socket", () => ({
   broadcastToTenant: vi.fn(),
 }));

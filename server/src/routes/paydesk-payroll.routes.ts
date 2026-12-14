@@ -1,10 +1,42 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireHrOrAdmin, isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { prisma } from "../prisma";
 import { PaydeskPayrollService } from "../services/paydesk-payroll.service";
 
+const PAYROLL_RBAC_PERMISSIONS = ["hrm.payroll", "payroll.manage", "hrm.manage"];
+
 export const paydeskPayrollRouter = Router();
-paydeskPayrollRouter.use(requireAuth, resolveTenantContext);
+paydeskPayrollRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrOrAdmin({
+    allowedPermissions: PAYROLL_RBAC_PERMISSIONS,
+    deniedMessage: "Forbidden: Payroll administration access is required.",
+    allowSelfService: [
+      { method: "GET", pattern: /^\/payslips\/[^/]+\/detail$/ },
+      { method: "POST", pattern: /^\/payslips\/[^/]+\/track-open$/ },
+      { method: "GET", pattern: /^\/notifications\/preferences$/ },
+      { method: "PUT", pattern: /^\/notifications\/preferences$/ },
+    ],
+  })
+);
+
+async function assertPayslipAccess(req: AuthRequest, tenantId: string, payslipId: string) {
+  if (isHrOrAdminUser(req, PAYROLL_RBAC_PERMISSIONS)) return;
+  const actorUserId = req.user?.userId || req.user?.id;
+  if (!actorUserId) {
+    throw Object.assign(new Error("Forbidden: Valid user context required"), { status: 403 });
+  }
+  const slip = await prisma.payslip.findFirst({
+    where: { id: payslipId, tenantId },
+    select: { employee: { select: { userId: true } } },
+  });
+  if (!slip || slip.employee?.userId !== actorUserId) {
+    throw Object.assign(new Error("Forbidden: You may only access your own payslips."), { status: 403 });
+  }
+}
 
 function getTenantId(req: AuthRequest): string {
   const tenantId = req.tenantId || req.user?.tenantId;
@@ -344,17 +376,23 @@ paydeskPayrollRouter.put(
 );
 paydeskPayrollRouter.get(
   "/payslips/:id/detail",
-  handle(async (req) => PaydeskPayrollService.getPayslipDetail(getTenantId(req), req.params.id))
+  handle(async (req) => {
+    const tenantId = getTenantId(req);
+    await assertPayslipAccess(req, tenantId, req.params.id);
+    return PaydeskPayrollService.getPayslipDetail(tenantId, req.params.id);
+  })
 );
 paydeskPayrollRouter.post(
   "/payslips/:id/track-open",
-  handle(async (req) =>
-    PaydeskPayrollService.trackPayslipOpen(
-      getTenantId(req),
+  handle(async (req) => {
+    const tenantId = getTenantId(req);
+    await assertPayslipAccess(req, tenantId, req.params.id);
+    return PaydeskPayrollService.trackPayslipOpen(
+      tenantId,
       req.params.id,
       String(req.body?.action || "open")
-    )
-  )
+    );
+  })
 );
 paydeskPayrollRouter.post(
   "/payslips/:id/remind",

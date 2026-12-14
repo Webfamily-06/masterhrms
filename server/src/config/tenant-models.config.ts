@@ -234,6 +234,7 @@ export const DIRECT_TENANT_MODELS = new Set<string>([
   "ChatPushSubscription",
   "WorkspaceRole",
   "UserRoleAssignment",
+  "UserPermissionOverride",
   "TenantModule",
   "CrmLead",
   "CrmProposal",

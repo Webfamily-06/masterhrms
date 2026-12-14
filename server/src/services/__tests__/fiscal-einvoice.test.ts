@@ -786,7 +786,7 @@ describe("FiscalEinvoiceService & Managed Recurring Billing", () => {
       expect(crossTenantEu.status).toBe(404);
     });
 
-    it("preserves all 23 pre-existing invoice routes plus the 3 additive e-invoice routes", () => {
+    it("preserves all 27 pre-existing invoice, POS, template, recurring, and public routes plus the 3 additive e-invoice routes", () => {
       const routes = (invoicesRouter.stack || [])
         .filter((layer: any) => layer.route)
         .map((layer: any) => ({
@@ -794,8 +794,11 @@ describe("FiscalEinvoiceService & Managed Recurring Billing", () => {
           methods: Object.keys(layer.route.methods),
         }));
 
-      expect(routes.length).toBe(26);
+      expect(routes.length).toBe(30);
       const paths = routes.map((r: any) => `${r.methods[0].toUpperCase()} ${r.path}`);
+      expect(paths).toContain("GET /template-settings");
+      expect(paths).toContain("PUT /template-settings");
+      expect(paths).toContain("POST /template-settings/sample-pdf");
       expect(paths).toContain("POST /einvoice/validate-eu");
       expect(paths).toContain("GET /:id/einvoice/zatca");
       expect(paths).toContain("GET /:id/einvoice/eu-xml");
@@ -803,9 +806,15 @@ describe("FiscalEinvoiceService & Managed Recurring Billing", () => {
       expect(paths).toContain("POST /");
       expect(paths).toContain("GET /recurring");
       expect(paths).toContain("POST /recurring/process-due");
+      expect(paths).toContain("GET /:id/pdf");
       expect(paths).toContain("GET /:id");
       expect(paths).toContain("POST /:id/void");
+      expect(paths).toContain("POST /:id/payments");
+      expect(paths).toContain("GET /pos/sales");
+      expect(paths).toContain("POST /pos/sales");
+      expect(paths).toContain("GET /public/client/statement");
       expect(paths).toContain("GET /public/:id");
+      expect(paths).toContain("POST /public/:id/pay");
     });
   });
 });

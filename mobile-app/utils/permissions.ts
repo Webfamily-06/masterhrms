@@ -65,6 +65,16 @@ function isWorkspaceAdmin(user?: UserSession | null): boolean {
  */
 export function hasPermission(user: UserSession | null | undefined, required: string): boolean {
   if (!user || isSuperAdminUser(user)) return false;
+
+  const target = required.toLowerCase().trim();
+  const denied = Array.isArray(user.deniedPermissions)
+    ? user.deniedPermissions.map((p) => String(p).toLowerCase().trim())
+    : [];
+  const prefix = target.includes('.') ? target.split('.')[0] : target;
+  if (denied.includes(target) || denied.includes(`${prefix}.*`) || denied.includes('*')) {
+    return false;
+  }
+
   if (isWorkspaceAdmin(user)) return true;
 
   const perms = user.permissions;
@@ -76,12 +86,10 @@ export function hasPermission(user: UserSession | null | undefined, required: st
     return false;
   }
 
-  const target = required.toLowerCase().trim();
   const normalized = perms.map((p) => String(p).toLowerCase().trim());
   if (normalized.includes(`!${target}`)) return false;
   if (normalized.includes('*') || normalized.includes(target)) return true;
 
-  const prefix = target.includes('.') ? target.split('.')[0] : target;
   if (normalized.includes(`${prefix}.*`) || normalized.includes(`${prefix}.manage`)) return true;
 
   // Match domain prefix when checking e.g. 'hrm.payroll' against 'hrm.payroll.view'

@@ -4,6 +4,7 @@ exports.esignatureRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const entitlements_1 = require("../middleware/entitlements");
 const esignature_envelope_service_1 = require("../services/esignature-envelope.service");
 exports.esignatureRouter = (0, express_1.Router)();
 function extractClientIp(req) {
@@ -104,7 +105,7 @@ exports.esignatureRouter.post("/public/:token/decline", async (req, res) => {
 // =========================================================================
 // 2. AUTHENTICATED TENANT-SCOPED ENVELOPE MANAGEMENT ENDPOINTS
 // =========================================================================
-exports.esignatureRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.esignatureRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireAddon)("signature"));
 /**
  * GET /api/esignature/envelopes
  * List envelopes for the authenticated tenant (never returns plaintext signing tokens).

@@ -782,6 +782,12 @@ export const hrmsApi = {
             })
           : null,
       permissions: Array.isArray(data.permissions) ? data.permissions.map(String) : [],
+      deniedPermissions: Array.isArray(data.deniedPermissions) ? data.deniedPermissions.map(String) : [],
+      permissionScopes:
+        data.permissionScopes && typeof data.permissionScopes === 'object'
+          ? (data.permissionScopes as Record<string, string>)
+          : {},
+      permissionVersion: typeof data.permissionVersion === 'number' ? data.permissionVersion : 1,
       coreModules: Array.isArray(data.coreModules)
         ? (data.coreModules as Array<{ key: string; label?: string; effectiveEnabled?: boolean }>)
         : [],

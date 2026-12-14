@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { prisma } from '../prisma';
 import { requireAuth, AuthRequest } from '../middleware/auth';
+import { requireHrOrAdmin } from '../middleware/hr-rbac.middleware';
 import { resolveTenantContext } from '../middleware/tenant-context.middleware';
 import { Parser, Evaluator } from '../services/formula-engine';
 import { PayrollBatchService } from '../services/payroll-batch.service';
@@ -8,8 +9,16 @@ import { PayrollExportService } from '../services/payroll-export.service';
 
 export const payrollPhase1Router = Router();
 
-// Enforce authentication & tenant isolation
-payrollPhase1Router.use(requireAuth, resolveTenantContext);
+// Enforce authentication, tenant isolation & Payroll/HR RBAC (while preserving public/user GET /states master lookup)
+payrollPhase1Router.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrOrAdmin({
+    allowedPermissions: ['hrm.payroll', 'payroll.manage', 'hrm.manage'],
+    deniedMessage: 'Forbidden: Payroll statutory, batch calculation, and export operations require HR or Admin access.',
+    allowSelfService: [{ method: 'GET', pattern: /^\/states$/ }],
+  })
+);
 
 /**
  * 1. GET /api/payroll/states

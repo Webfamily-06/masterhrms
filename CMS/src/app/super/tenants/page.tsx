@@ -2860,6 +2860,32 @@ function TenantGovernanceDialog({
     },
   });
 
+  const overrideAddonMutation = useMutation({
+    mutationFn: async ({
+      addonSlug,
+      override,
+      reason,
+    }: {
+      addonSlug: string;
+      override: "inherit" | "force_disabled" | "force_enabled";
+      reason?: string;
+    }) =>
+      api.put(`/super/tenants/${tenant.id}/addons/${encodeURIComponent(addonSlug)}/override`, {
+        override,
+        reason: reason || addonGrantReason.trim() || undefined,
+      }),
+    onSuccess: (res: any) => {
+      setAddonError(null);
+      toast.success(res?.message || "Organization add-on availability updated.");
+      refetchAddons();
+    },
+    onError: (err: any) => {
+      const msg = err?.message || "Failed to update organization add-on override.";
+      setAddonError(msg);
+      toast.error(msg);
+    },
+  });
+
   // Mutations: Offboard & Cancel Offboard
   const offboardMutation = useMutation({
     mutationFn: async () =>
@@ -3277,6 +3303,9 @@ function TenantGovernanceDialog({
                       <div className="border border-border rounded-lg divide-y divide-border max-h-48 overflow-y-auto">
                         {assignments.map((a) => {
                           const isProtected = a.source === "PURCHASED" || a.source === "PLAN_INCLUDED";
+                          const overrideState: string = (a as any).superAdminOverride || "inherit";
+                          const isForceDisabled = overrideState === "force_disabled";
+                          const isPlatformDisabled = (a as any).platformStatus && (a as any).platformStatus !== "active";
                           return (
                             <div key={a.id} className="p-2.5 flex items-center justify-between gap-2">
                               <div className="min-w-0">
@@ -3287,31 +3316,77 @@ function TenantGovernanceDialog({
                                   </Badge>
                                   <Badge
                                     variant="secondary"
-                                    className={`text-[10px] ${a.status === "active"
-                                      ? "bg-emerald-500/10 text-emerald-600"
-                                      : "text-muted-foreground"
+                                    className={`text-[10px] ${isPlatformDisabled || isForceDisabled
+                                      ? "bg-rose-500/10 text-rose-600"
+                                      : a.status === "active"
+                                        ? "bg-emerald-500/10 text-emerald-600"
+                                        : "text-muted-foreground"
                                       }`}
                                   >
-                                    {a.status}
+                                    {isPlatformDisabled
+                                      ? "platform disabled"
+                                      : isForceDisabled
+                                        ? "org disabled"
+                                        : overrideState === "force_enabled"
+                                          ? "force enabled"
+                                          : a.status}
                                   </Badge>
                                 </div>
-                                {isProtected && a.status === "active" && (
-                                  <p className="text-[10px] text-amber-600 mt-0.5">
-                                    Protected ({a.source === "PURCHASED" ? "commercially purchased" : "plan-included"}) — cannot be manually revoked.
+                                {isForceDisabled ? (
+                                  <p className="text-[10px] text-rose-600 mt-0.5">
+                                    Non-destructively disabled for this org (subscription/purchase preserved).
                                   </p>
+                                ) : isProtected && a.status === "active" ? (
+                                  <p className="text-[10px] text-amber-600 mt-0.5">
+                                    Protected ({a.source === "PURCHASED" ? "commercially purchased" : "plan-included"}) — disable non-destructively instead of revoking.
+                                  </p>
+                                ) : null}
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {isForceDisabled ? (
+                                  <Button
+                                    size="xs"
+                                    variant="outline"
+                                    disabled={overrideAddonMutation.isPending}
+                                    onClick={() =>
+                                      overrideAddonMutation.mutate({
+                                        addonSlug: a.addonSlug,
+                                        override: "inherit",
+                                        reason: "Restored via Super Admin Governance Drawer",
+                                      })
+                                    }
+                                    className="text-emerald-600 border-emerald-200 hover:bg-emerald-50"
+                                  >
+                                    Restore Access
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="xs"
+                                    variant="outline"
+                                    disabled={overrideAddonMutation.isPending}
+                                    onClick={() =>
+                                      overrideAddonMutation.mutate({
+                                        addonSlug: a.addonSlug,
+                                        override: "force_disabled",
+                                        reason: addonGrantReason.trim() || "Disabled for organization by Super Admin",
+                                      })
+                                    }
+                                    className="text-rose-600 border-rose-200 hover:bg-rose-50"
+                                  >
+                                    Disable for Org
+                                  </Button>
+                                )}
+                                {!isProtected && a.status === "active" && (
+                                  <Button
+                                    size="xs"
+                                    variant="destructive"
+                                    disabled={revokeAddonMutation.isPending}
+                                    onClick={() => revokeAddonMutation.mutate(a.addonSlug)}
+                                  >
+                                    Revoke
+                                  </Button>
                                 )}
                               </div>
-                              {a.status === "active" && (
-                                <Button
-                                  size="xs"
-                                  variant={isProtected ? "outline" : "destructive"}
-                                  disabled={revokeAddonMutation.isPending}
-                                  onClick={() => revokeAddonMutation.mutate(a.addonSlug)}
-                                  className="shrink-0"
-                                >
-                                  Revoke
-                                </Button>
-                              )}
                             </div>
                           );
                         })}

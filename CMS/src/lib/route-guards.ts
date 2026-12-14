@@ -1,4 +1,5 @@
 import { isTenantWorkspaceHost } from "@/lib/platform-domain";
+import { matchesPermissionCode } from "@/lib/permissions";
 
 /**
  * Client-Side UX Route Guard Chain
@@ -27,6 +28,7 @@ export interface AuthUserState {
   tenantId: string | null;
   roles: string[];
   permissions: string[];
+  deniedPermissions: string[];
   enabledModules: string[];
   isSuperAdmin: boolean;
   isTenantAdmin: boolean;
@@ -44,6 +46,7 @@ export function getClientAuthState(): AuthUserState {
       tenantId: null,
       roles: [],
       permissions: [],
+      deniedPermissions: [],
       enabledModules: [],
       isSuperAdmin: false,
       isTenantAdmin: false,
@@ -86,6 +89,10 @@ export function getClientAuthState(): AuthUserState {
     ? user.permissions
     : (Array.isArray(tokenPayload?.permissions) ? tokenPayload.permissions : []);
 
+  const deniedPermissions: string[] = (user?.deniedPermissions && Array.isArray(user.deniedPermissions))
+    ? user.deniedPermissions
+    : (Array.isArray(tokenPayload?.deniedPermissions) ? tokenPayload.deniedPermissions : []);
+
   const enabledModules: string[] = user?.enabledModules || [];
   const normalizedRoles = roles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
   const roleName = String(user?.workspaceRole?.name || user?.role || "").toLowerCase().replace(/[-_ ]/g, "");
@@ -93,12 +100,13 @@ export function getClientAuthState(): AuthUserState {
   const isTenantAdmin =
     isSuperAdmin ||
     normalizedRoles.some((r) =>
-      ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner", "hradmin", "hr_admin", "hrmanager", "hr_manager", "hr"].includes(r)
+      ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r)
     ) ||
-    roleName.includes("admin") ||
-    roleName.includes("owner") ||
-    roleName.includes("tenant") ||
-    roleName.includes("hr");
+    roleName === "admin" ||
+    roleName.includes("workspaceadmin") ||
+    roleName.includes("tenantadmin") ||
+    roleName.includes("organizationadmin") ||
+    roleName.includes("owner");
 
   const resolvedTenantId =
     user?.tenantId ||
@@ -111,6 +119,7 @@ export function getClientAuthState(): AuthUserState {
     tenantId: resolvedTenantId,
     roles,
     permissions,
+    deniedPermissions,
     enabledModules,
     isSuperAdmin,
     isTenantAdmin,
@@ -236,9 +245,16 @@ export function evaluateRouteAccess(
     }
   }
 
-  // 6. Permission Guard (Tenant Admin has all permissions automatically)
-  if (options.requiredPermission && !auth.isSuperAdmin && !auth.isTenantAdmin) {
-    if (!auth.permissions.includes(options.requiredPermission)) {
+  // 6. Permission Guard (explicit DENY takes precedence even over roles/admins)
+  if (options.requiredPermission && !auth.isSuperAdmin) {
+    if (auth.deniedPermissions.length > 0 && matchesPermissionCode(options.requiredPermission, auth.deniedPermissions)) {
+      return {
+        allowed: false,
+        redirectUrl: "/403",
+        reason: `Permission '${options.requiredPermission}' is explicitly denied for your account`,
+      };
+    }
+    if (!auth.isTenantAdmin && !matchesPermissionCode(options.requiredPermission, auth.permissions)) {
       return {
         allowed: false,
         redirectUrl: "/403",

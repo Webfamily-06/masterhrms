@@ -4,9 +4,11 @@ exports.smsGatewayRouter = void 0;
 const express_1 = require("express");
 const sms_gateway_service_1 = require("./sms-gateway.service");
 const auth_1 = require("../../middleware/auth");
+const super_audit_1 = require("../../lib/super-audit");
+const entitlements_1 = require("../../middleware/entitlements");
 const omnichannel_broker_service_1 = require("../../services/omnichannel-broker.service");
 exports.smsGatewayRouter = (0, express_1.Router)();
-exports.smsGatewayRouter.use(auth_1.requireAuth);
+exports.smsGatewayRouter.use(auth_1.requireAuth, (0, entitlements_1.requireEntitlement)("sms-gateway"));
 function resolveTenantContext(req) {
     const tenantId = req.tenantId || req.user?.tenantId || undefined;
     const userId = req.user?.userId || req.user?.id || undefined;
@@ -30,7 +32,7 @@ function handleOmnichannelError(res, err, fallbackMessage) {
     return res.status(400).json({ error: message || fallbackMessage });
 }
 // 1. Get SMS configuration (credentials masked)
-exports.smsGatewayRouter.get("/config", async (req, res) => {
+exports.smsGatewayRouter.get("/config", super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const tenantId = req.tenantId || req.user?.tenantId;
         if (!tenantId)
@@ -43,7 +45,7 @@ exports.smsGatewayRouter.get("/config", async (req, res) => {
     }
 });
 // 2. Update SMS configuration
-exports.smsGatewayRouter.put("/config", async (req, res) => {
+exports.smsGatewayRouter.put("/config", super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const tenantId = req.tenantId || req.user?.tenantId;
         const userId = req.user?.userId;
@@ -70,7 +72,7 @@ exports.smsGatewayRouter.put("/config", async (req, res) => {
     }
 });
 // 3. Test SMS provider connection
-exports.smsGatewayRouter.post("/test", async (req, res) => {
+exports.smsGatewayRouter.post("/test", super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const tenantId = req.tenantId || req.user?.tenantId;
         if (!tenantId)
@@ -148,7 +150,7 @@ exports.smsGatewayRouter.get("/omnichannel/providers", async (req, res) => {
     }
 });
 // 6. Save omnichannel provider config (Vault AES-256-GCM encryption + SSRF validation)
-exports.smsGatewayRouter.put("/omnichannel/providers/:providerKey", async (req, res) => {
+exports.smsGatewayRouter.put("/omnichannel/providers/:providerKey", super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = resolveTenantContext(req);
         if (!tenantId)

@@ -4,6 +4,8 @@ exports.publicApiRouter = void 0;
 const express_1 = require("express");
 const public_api_service_1 = require("./public-api.service");
 const auth_1 = require("../../middleware/auth");
+const super_audit_1 = require("../../lib/super-audit");
+const entitlements_1 = require("../../middleware/entitlements");
 const zero_trust_sso_service_1 = require("../../services/zero-trust-sso.service");
 exports.publicApiRouter = (0, express_1.Router)();
 function handleZeroTrustRouteError(res, err, fallbackMessage) {
@@ -40,8 +42,8 @@ exports.publicApiRouter.post("/verify", async (req, res) => {
     const result = await public_api_service_1.PublicApiService.verifyApiKey(rawKey, requiredScope);
     return res.json(result);
 });
-// --- Management Endpoints (Require User Authentication) ---
-exports.publicApiRouter.use(auth_1.requireAuth);
+// --- Management Endpoints (Require User Authentication, Tenant Admin & Public API entitlement) ---
+exports.publicApiRouter.use(auth_1.requireAuth, super_audit_1.requireTenantAdmin, (0, entitlements_1.requireEntitlement)("public-api"));
 // 3. List tenant API keys
 exports.publicApiRouter.get("/keys", async (req, res) => {
     try {

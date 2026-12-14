@@ -57,15 +57,6 @@ export const employeeSidebar: EmployeeMenuSection[] = [
       { label: "My Dashboard", path: "/me/dashboard", icon: "ph-squares-four" },
       { label: "My Approvals", path: "/me/approvals", icon: "ph-check-circle" },
       { label: "Team Manager Hub", path: "/me/team/hub", icon: "ph-users-four" },
-      { label: "My Calendar", path: "/me/calendar", icon: "ph-calendar" },
-      {
-        label: "My Tasks & Todo",
-        icon: "ph-check-square-offset",
-        children: [
-          { label: "My Todo List", path: "/me/todo", icon: "ph-check-square" },
-          { label: "My Task Timeline", path: "/me/todo/gantt", icon: "ph-chart-bar-horizontal" },
-        ],
-      },
       {
         label: "My Projects",
         icon: "ph-kanban",
@@ -110,7 +101,6 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         ],
       },
       { label: "My Notes", path: "/me/notes", icon: "ph-note-pencil" },
-      { label: "Team Chat", path: "/me/chat", icon: "ph-chat-circle-dots" },
       { label: "My Reminders", path: "/me/notifications/reminders", icon: "ph-alarm" },
       { label: "My Notifications", path: "/me/notifications", icon: "ph-bell" },
       { label: "My Feedback & Suggestions", path: "/me/feedback", icon: "ph-chat-centered-text" },

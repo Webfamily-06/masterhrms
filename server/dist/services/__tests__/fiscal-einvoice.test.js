@@ -673,15 +673,18 @@ function buildValidEuInvoice(overrides = {}) {
             const crossTenantEu = await invokeApp(appB, "GET", `/api/invoices/${sale2Id}/einvoice/eu-xml?sellerVat=DE123456789`);
             (0, vitest_1.expect)(crossTenantEu.status).toBe(404);
         });
-        (0, vitest_1.it)("preserves all 23 pre-existing invoice routes plus the 3 additive e-invoice routes", () => {
+        (0, vitest_1.it)("preserves all 27 pre-existing invoice, POS, template, recurring, and public routes plus the 3 additive e-invoice routes", () => {
             const routes = (invoices_routes_1.invoicesRouter.stack || [])
                 .filter((layer) => layer.route)
                 .map((layer) => ({
                 path: layer.route.path,
                 methods: Object.keys(layer.route.methods),
             }));
-            (0, vitest_1.expect)(routes.length).toBe(26);
+            (0, vitest_1.expect)(routes.length).toBe(30);
             const paths = routes.map((r) => `${r.methods[0].toUpperCase()} ${r.path}`);
+            (0, vitest_1.expect)(paths).toContain("GET /template-settings");
+            (0, vitest_1.expect)(paths).toContain("PUT /template-settings");
+            (0, vitest_1.expect)(paths).toContain("POST /template-settings/sample-pdf");
             (0, vitest_1.expect)(paths).toContain("POST /einvoice/validate-eu");
             (0, vitest_1.expect)(paths).toContain("GET /:id/einvoice/zatca");
             (0, vitest_1.expect)(paths).toContain("GET /:id/einvoice/eu-xml");
@@ -689,9 +692,15 @@ function buildValidEuInvoice(overrides = {}) {
             (0, vitest_1.expect)(paths).toContain("POST /");
             (0, vitest_1.expect)(paths).toContain("GET /recurring");
             (0, vitest_1.expect)(paths).toContain("POST /recurring/process-due");
+            (0, vitest_1.expect)(paths).toContain("GET /:id/pdf");
             (0, vitest_1.expect)(paths).toContain("GET /:id");
             (0, vitest_1.expect)(paths).toContain("POST /:id/void");
+            (0, vitest_1.expect)(paths).toContain("POST /:id/payments");
+            (0, vitest_1.expect)(paths).toContain("GET /pos/sales");
+            (0, vitest_1.expect)(paths).toContain("POST /pos/sales");
+            (0, vitest_1.expect)(paths).toContain("GET /public/client/statement");
             (0, vitest_1.expect)(paths).toContain("GET /public/:id");
+            (0, vitest_1.expect)(paths).toContain("POST /public/:id/pay");
         });
     });
 });

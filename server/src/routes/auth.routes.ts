@@ -2470,7 +2470,7 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
       }));
       activeAddons = ["*"];
     } else if (tenantId) {
-      const [resolvedCoreMods, tenantAddons, initialAssignment] = await Promise.all([
+      const [resolvedCoreMods, tenantAddons, initialAssignment, platformAddonRows, userOverrides] = await Promise.all([
         resolveTenantCoreModules(tenantId),
         db.tenantAddon.findMany({
           where: {
@@ -2495,14 +2495,42 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
             },
           },
         }),
+        db.addon.findMany({
+          where: { status: { not: "active" } },
+          select: { slug: true },
+        }),
+        db.userPermissionOverride
+          ? db.userPermissionOverride.findMany({
+              where: { userId: user!.id, tenantId },
+              include: { permission: { select: { code: true } } },
+            }).catch(() => [])
+          : Promise.resolve([]),
       ]);
 
       coreModules = resolvedCoreMods;
+      const platformDisabledSet = new Set(platformAddonRows.map((a) => a.slug.toLowerCase()));
       const activeAddonSlugs = new Set(
         tenantAddons
-          .filter((a) => !a.trialEndsAt || new Date(a.trialEndsAt) > new Date())
+          .filter(
+            (a) =>
+              (!a.trialEndsAt || new Date(a.trialEndsAt) > new Date()) &&
+              (a as any).superAdminOverride !== "force_disabled" &&
+              !platformDisabledSet.has(a.addonSlug.toLowerCase())
+          )
           .map((a) => a.addonSlug.toLowerCase())
       );
+
+      // Include force_enabled overrides if not platform-disabled
+      const forcedOnRows = await db.tenantAddon.findMany({
+        where: { tenantId, superAdminOverride: "force_enabled" },
+        select: { addonSlug: true },
+      }).catch(() => []);
+      for (const f of forcedOnRows) {
+        const s = f.addonSlug.toLowerCase();
+        if (!platformDisabledSet.has(s)) {
+          activeAddonSlugs.add(s);
+        }
+      }
 
       enabledModules = expandEnabledModuleKeys(coreModules);
 
@@ -2546,6 +2574,9 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
           assignment = { role: adminRole } as any;
         }
       }
+
+      let deniedPermissions: string[] = [];
+      let permissionScopes: Record<string, string> = {};
 
       if (isImpersonating && tenantId) {
         const allPerms = await db.permission.findMany({ select: { code: true } });
@@ -2595,6 +2626,25 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
         }
       }
 
+      if (!isImpersonating && Array.isArray(userOverrides) && userOverrides.length > 0) {
+        const { resolveEffectivePermissions } = await import("../lib/permission-matcher");
+        const eff = resolveEffectivePermissions({
+          rolePermissions: permissions,
+          roleScopes: (assignment?.role as any)?.permissionScopes || undefined,
+          overrides: userOverrides.map((ov: any) => ({
+            code: ov.permission?.code || "",
+            effect: ov.effect,
+            scope: ov.scope,
+            expiresAt: ov.expiresAt,
+          })),
+        });
+        permissions = eff.grantedPermissions;
+        deniedPermissions = eff.deniedPermissions;
+        permissionScopes = eff.permissionScopes;
+      } else if ((assignment?.role as any)?.permissionScopes) {
+        permissionScopes = (assignment?.role as any).permissionScopes;
+      }
+
       const isEmployeeSystemRole = workspaceRole?.name === "Employee";
       allowedDashboards = ERP_MODULES.filter((mod) => {
         const isModEnabled = enabledModules.includes(mod.key);
@@ -2602,10 +2652,12 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
           workspaceRole?.name === "Workspace Admin" ||
           matchesPermissionCode(mod.permission, permissions) ||
           (mod.key === "hrm" && !isEmployeeSystemRole && permissions.some((p) => p.startsWith("hrm.")));
-        return isModEnabled && hasDashboardPerm;
+        return isModEnabled && hasDashboardPerm && !matchesPermissionCode(mod.permission, deniedPermissions);
       }).map((m) => m.key);
 
       activeAddons = Array.from(activeAddonSlugs);
+      (req as any)._resolvedDeniedPermissions = deniedPermissions;
+      (req as any)._resolvedPermissionScopes = permissionScopes;
     }
 
     const matchingEmployee = user!.employees?.find((e: any) => e.tenantId === tenantId) || user!.employees?.[0];
@@ -2642,6 +2694,9 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
       roles,
       workspaceRole,
       permissions,
+      deniedPermissions: (req as any)._resolvedDeniedPermissions || [],
+      permissionScopes: (req as any)._resolvedPermissionScopes || {},
+      permissionVersion: (user as any)?.permissionVersion ?? 1,
       enabledModules,
       coreModules,
       activeAddons,

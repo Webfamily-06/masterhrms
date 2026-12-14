@@ -239,27 +239,49 @@ async function requireAuth(req, res, next) {
         }
         req.tenantId = tenantId ?? undefined;
         let userPermissions = cachedPermissions || (Array.isArray(decoded.permissions) ? [...decoded.permissions] : []);
+        let deniedPermissions = cachedEntry?.deniedPermissions || [];
+        let permissionScopes = cachedEntry?.permissionScopes || {};
         let resolvedAssignment = cachedEntry?.roleAssignmentLoaded ? cachedEntry.roleAssignment : undefined;
         let roleAssignmentLoaded = Boolean(cachedEntry?.roleAssignmentLoaded);
         if (!cachedPermissions && tenantId && userId) {
             try {
                 const db = prisma_1.rawPrisma || prisma_1.prisma;
-                const assignment = await db.userRoleAssignment.findUnique({
-                    where: { userId_tenantId: { userId, tenantId } },
-                    include: {
-                        role: {
-                            include: {
-                                permissions: { include: { permission: true } },
+                const [assignment, overrides] = await Promise.all([
+                    db.userRoleAssignment.findUnique({
+                        where: { userId_tenantId: { userId, tenantId } },
+                        include: {
+                            role: {
+                                include: {
+                                    permissions: { include: { permission: true } },
+                                },
                             },
                         },
-                    },
-                });
+                    }),
+                    db.userPermissionOverride
+                        ? db.userPermissionOverride.findMany({
+                            where: { userId, tenantId },
+                            include: { permission: { select: { code: true } } },
+                        }).catch(() => [])
+                        : Promise.resolve([]),
+                ]);
                 resolvedAssignment = assignment;
                 roleAssignmentLoaded = true;
-                if (assignment?.role?.permissions) {
-                    const roleCodes = assignment.role.permissions.map((rp) => rp.permission.code);
-                    userPermissions = Array.from(new Set([...userPermissions, ...roleCodes]));
-                }
+                const roleCodes = assignment?.role?.permissions
+                    ? assignment.role.permissions.map((rp) => rp.permission.code)
+                    : [];
+                const eff = (0, permission_matcher_1.resolveEffectivePermissions)({
+                    rolePermissions: Array.from(new Set([...userPermissions, ...roleCodes])),
+                    roleScopes: assignment?.role?.permissionScopes || undefined,
+                    overrides: (overrides || []).map((ov) => ({
+                        code: ov.permission?.code || "",
+                        effect: ov.effect,
+                        scope: ov.scope,
+                        expiresAt: ov.expiresAt,
+                    })),
+                });
+                userPermissions = eff.grantedPermissions;
+                deniedPermissions = eff.deniedPermissions;
+                permissionScopes = eff.permissionScopes;
             }
             catch { }
         }
@@ -306,10 +328,17 @@ async function requireAuth(req, res, next) {
                 "hrm.employees.delete",
             ]));
         }
+        // Re-apply explicit DENY overrides even after default system role grants
+        if (deniedPermissions.length > 0) {
+            userPermissions = userPermissions.filter((code) => !(0, permission_matcher_1.matchesPermissionCode)(code, deniedPermissions));
+        }
         const effectiveCacheKey = `${userId}:${tenantId || decoded.tenantId || "default"}`;
         const cacheRecord = {
             account,
             userPermissions,
+            deniedPermissions,
+            permissionScopes,
+            permissionVersion: account.permissionVersion ?? 1,
             roleAssignment: resolvedAssignment,
             roleAssignmentLoaded,
             expiresAt: Date.now() + 60000,
@@ -330,6 +359,9 @@ async function requireAuth(req, res, next) {
                 ? "Workspace Admin"
                 : resolvedAssignment?.role?.name || decoded.workspaceRole,
             permissions: userPermissions,
+            deniedPermissions,
+            permissionScopes,
+            permissionVersion: account.permissionVersion ?? 1,
             isImpersonating,
             profile: account.profile
                 ? {
@@ -461,15 +493,26 @@ function requirePermission(permissionCode) {
                     code: "RBAC_TENANT_MISMATCH",
                 });
             }
-            // Workspace Admin role has full access within its own verified tenant
+            // 3b. Enforce explicit DENY overrides first (takes precedence over role AND Workspace Admin)
+            const userDeniedCodes = Array.isArray(req.user.deniedPermissions)
+                ? req.user.deniedPermissions
+                : [];
+            if (userDeniedCodes.length > 0 && (0, permission_matcher_1.matchesPermissionCode)(permissionCode, userDeniedCodes)) {
+                return res.status(403).json({
+                    error: `Forbidden: Permission (${permissionCode}) is explicitly denied for your account`,
+                    code: "RBAC_EXPLICIT_DENY",
+                });
+            }
+            // Workspace Admin role has full access within its own verified tenant (unless explicitly denied above)
             if (assignment.role.name === "Workspace Admin") {
                 return next();
             }
-            // 4. Verify permission exists on role (including normalized resource & action aliases)
+            // 4. Verify permission exists on role or active ALLOW overrides (including normalized resource & action aliases)
             const rolePermCodes = Array.isArray(assignment.role.permissions)
                 ? assignment.role.permissions.map((rp) => rp.permission?.code).filter(Boolean)
                 : [];
-            const hasPerm = (0, permission_matcher_1.matchesPermissionCode)(permissionCode, rolePermCodes);
+            const effectiveGranted = Array.from(new Set([...rolePermCodes, ...(req.user.permissions || [])]));
+            const hasPerm = (0, permission_matcher_1.isEffectivePermissionGranted)(permissionCode, effectiveGranted, userDeniedCodes);
             if (!hasPerm) {
                 return res.status(403).json({
                     error: "Forbidden: You do not have permission (" + permissionCode + ") to perform this action",

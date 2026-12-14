@@ -280,7 +280,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "portal": "hr",
     "module": "attendance",
     "label": "Biometric Hardware Hub",
-    "route": "/biometric-sync",
+    "route": "/tenant/biometric-sync",
     "icon": "Fingerprint",
     "order": 129,
     "section": "Workforce Management",
@@ -291,7 +291,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "portal": "hr",
         "module": "attendance",
         "label": "Terminal Overview",
-        "route": "/biometric-sync?tab=overview",
+        "route": "/tenant/biometric-sync?tab=overview",
         "icon": "LayoutDashboard",
         "order": 129.1,
         "moduleKey": "biometric-sync"
@@ -301,7 +301,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "portal": "hr",
         "module": "attendance",
         "label": "Cloud ADMS Setup",
-        "route": "/biometric-sync?tab=adms",
+        "route": "/tenant/biometric-sync?tab=adms",
         "icon": "Cloud",
         "order": 129.2,
         "moduleKey": "biometric-sync"
@@ -311,7 +311,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "portal": "hr",
         "module": "attendance",
         "label": "Employee Mapping",
-        "route": "/biometric-sync?tab=employees",
+        "route": "/tenant/biometric-sync?tab=employees",
         "icon": "Users",
         "order": 129.3,
         "moduleKey": "biometric-sync"
@@ -321,7 +321,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "portal": "hr",
         "module": "attendance",
         "label": "Punch Audit Logs",
-        "route": "/biometric-sync?tab=logs",
+        "route": "/tenant/biometric-sync?tab=logs",
         "icon": "Clock",
         "order": 129.4,
         "moduleKey": "biometric-sync"
@@ -331,7 +331,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "portal": "hr",
         "module": "attendance",
         "label": "Diagnostics & DLLs",
-        "route": "/biometric-sync?tab=diagnostics",
+        "route": "/tenant/biometric-sync?tab=diagnostics",
         "icon": "Cpu",
         "order": 129.5,
         "moduleKey": "biometric-sync"
@@ -586,7 +586,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "portal": "hr",
         "module": "lifecycle",
         "label": "Award",
-        "route": "/hr/lifecycle/awards",
+        "route": "/hr/awards",
         "icon": "Award",
         "order": 221
       },
@@ -1191,7 +1191,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "portal": "hr",
     "module": "media",
     "label": "Media Library",
-    "route": "/hr/media",
+    "route": "/hr/files",
     "icon": "FolderOpen",
     "order": 420,
     "section": "Communication & Content"
@@ -1242,7 +1242,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "portal": "hr",
     "module": "settings",
     "label": "Custom Domain",
-    "route": "/settings/custom-domain",
+    "route": "/tenant/domain",
     "icon": "Globe",
     "order": 515,
     "section": "Settings & Administration"
@@ -1272,7 +1272,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "portal": "hr",
     "module": "settings",
     "label": "Users & Roles",
-    "route": "/users",
+    "route": "/tenant/users",
     "icon": "Users",
     "order": 525,
     "section": "Settings & Administration"
@@ -1953,7 +1953,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "portal": "me",
     "module": "media",
     "label": "Media Library",
-    "route": "/me/media",
+    "route": "/me/files",
     "icon": "FolderOpen",
     "order": 420,
     "section": "Communication & Content"
@@ -2100,7 +2100,7 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "portal": "client",
     "module": "client",
     "label": "Client Overview",
-    "route": "/client",
+    "route": "/client-dashboard",
     "icon": "LayoutDashboard",
     "order": 10
   },

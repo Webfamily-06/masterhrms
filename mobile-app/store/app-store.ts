@@ -41,6 +41,9 @@ export interface UserSession {
   roles: string[];
   workspaceRole?: WorkspaceRoleSummary | null;
   permissions?: string[];
+  deniedPermissions?: string[];
+  permissionScopes?: Record<string, string>;
+  permissionVersion?: number;
   coreModules?: CoreModuleEntitlement[];
   enabledModules?: string[];
   activeAddons?: string[];
@@ -474,6 +477,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       roles: Array.isArray(payload.roles) && payload.roles.length > 0 ? payload.roles : current.roles,
       workspaceRole: payload.workspaceRole !== undefined ? payload.workspaceRole : current.workspaceRole,
       permissions: Array.isArray(payload.permissions) ? payload.permissions : current.permissions,
+      deniedPermissions: Array.isArray(payload.deniedPermissions)
+        ? payload.deniedPermissions
+        : current.deniedPermissions,
+      permissionScopes:
+        payload.permissionScopes && typeof payload.permissionScopes === 'object'
+          ? payload.permissionScopes
+          : current.permissionScopes,
+      permissionVersion:
+        typeof payload.permissionVersion === 'number'
+          ? payload.permissionVersion
+          : current.permissionVersion,
       coreModules: Array.isArray(payload.coreModules) ? payload.coreModules : current.coreModules,
       enabledModules: Array.isArray(payload.enabledModules) ? payload.enabledModules : current.enabledModules,
       activeAddons: Array.isArray(payload.activeAddons) ? payload.activeAddons : current.activeAddons,
